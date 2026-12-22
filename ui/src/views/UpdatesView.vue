@@ -8,6 +8,8 @@ import { ref, useTemplateRef, onMounted, onUnmounted, computed, watch, nextTick 
 import { useEventListener } from "../composables/useEventListener";
 import MenuButton, { type MenuButtonItem } from "../components/MenuButton.vue";
 import UpdateSettingsDialog from "../components/UpdateSettingsDialog.vue";
+import ChangelogDialog from "../components/ChangelogDialog.vue";
+import { changelogTarget } from "../utils/gameChangelog";
 import { useRoute, useRouter } from "vue-router";
 import { UPDATE_SETTINGS_HASH } from "../utils/settingsPointers";
 import {
@@ -92,6 +94,10 @@ const games = gamesStore.games;
 const markingUpdatedIds = ref(new Set<number>());
 const recheckingIds = ref(new Set<number>());
 const downloadOffers = ref(new Map<number, DownloadOffer>());
+const changelogGame = ref<GameRecord | null>(null);
+const openChangelog = (game: GameRecord) => {
+  changelogGame.value = game;
+};
 
 let offersRequest = 0;
 const loadDownloadOffers = async () => {
@@ -1122,6 +1128,10 @@ onUnmounted(() => {
       @set-notifications="setDesktopNotifications"
       @retry-notifications="loadUpdateSettings"
     />
+    <ChangelogDialog
+      :game="changelogGame"
+      @close="changelogGame = null"
+    />
 
     <!-- Check status: progress, outcome and errors. Not a live region: the
          announcer at the top of the page speaks the changes that matter. -->
@@ -1448,8 +1458,18 @@ onUnmounted(() => {
               <p v-if="updateTrackingNote(game)" class="text-xs" style="color: var(--text-muted)" data-testid="update-tracking-note">
                 {{ updateTrackingNote(game) }}
               </p>
-              <p class="flex flex-wrap items-center gap-x-2 text-xs" style="color: var(--text-secondary)">
+              <p class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" style="color: var(--text-secondary)">
                 <span v-if="game.developer" class="truncate">{{ game.developer }}</span>
+                <button
+                  v-if="changelogTarget(game)"
+                  type="button"
+                  class="changelog-row-btn text-xs font-medium rounded-md px-1 py-0.5 shrink-0"
+                  :aria-label="`Changelog for ${game.title}`"
+                  data-testid="update-changelog-btn"
+                  @click="openChangelog(game)"
+                >
+                  Changelog
+                </button>
                 <button
                   v-if="downloadStatus(game.id)"
                   type="button"
@@ -1819,6 +1839,15 @@ onUnmounted(() => {
 .update-entry { color: var(--text-primary); }
 .update-entry:hover { color: var(--brand); }
 .update-entry:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.changelog-row-btn {
+  color: var(--brand);
+  background: transparent;
+}
+.changelog-row-btn:hover {
+  text-decoration: underline;
+  background: var(--bg-inset);
+}
+.changelog-row-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 /* "old →" stays on one line; a long new version wraps under it inside the row. */
 .update-version {
   display: inline-flex;

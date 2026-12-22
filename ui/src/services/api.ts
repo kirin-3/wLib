@@ -1225,6 +1225,23 @@ export interface DownloadRanking {
   purchases_from: "game" | "global" | "default";
 }
 export interface DownloadReview { code: Exclude<DownloadReviewCode, "">; message: string }
+export type ChangelogSite = "f95" | "lc";
+export interface GameChangelogEntry {
+  version: string;
+  text: string;
+}
+export interface GameChangelogView {
+  shown: GameChangelogEntry[];
+  older: GameChangelogEntry[];
+  notes: string[];
+  truncated: boolean;
+}
+export interface GameChangelogResponse extends ApiBasicResponse {
+  site?: ChangelogSite;
+  installed?: string;
+  latest?: string;
+  changelog?: GameChangelogView | null;
+}
 export interface UpdateDownloadLinks extends ApiBasicResponse {
   site?: DownloadSite;
   sites?: DownloadSiteOption[];
@@ -1234,6 +1251,7 @@ export interface UpdateDownloadLinks extends ApiBasicResponse {
   version?: string;
   archive_password?: string;
   builds?: UpdateBuild[];
+  changelog?: GameChangelogView | null;
 }
 export interface UpdateDownloadJob {
   job_id: string;
@@ -5503,6 +5521,9 @@ class ApiService {
 
   async getUpdateDownloadLinks(gameId: number, site: DownloadSite | "" = ""): Promise<UpdateDownloadLinks> {
     return this.invokeNetwork<UpdateDownloadLinks>("get_update_download_links", "download link check", [gameId, site]);
+  }
+  async getGameChangelog(gameId: number, site: ChangelogSite): Promise<GameChangelogResponse> {
+    return this.invokeNetwork<GameChangelogResponse>("get_game_changelog", "changelog read", [gameId, site]);
   }
   async closeUpdateDownloadLinks(gameId: number): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("close_update_download_links", gameId);

@@ -372,6 +372,11 @@
   "get_extension_pairing": [],
   "get_extension_service_status": [],
   "get_f95_account_read_status": [],
+  "get_game_changelog": [
+    "game_id",
+    "site",
+    "allow_network_once"
+  ],
   "get_game_companion_tools": [
     "game_id"
   ],

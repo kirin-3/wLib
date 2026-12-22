@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import cast
+from typing import Literal, cast
 
 from core import database
 from core.api_mixins.base import ApiBase, normalize_thread_url
@@ -175,6 +175,50 @@ class DownloadsMixin(ApiBase):
             with explicit_network_scope():
                 return self._update_downloads.get_links(game_id, wanted)
         return self._update_downloads.get_links(game_id, wanted)
+
+    def get_game_changelog(
+        self,
+        game_id: object,
+        site: object,
+        allow_network_once: object = False,
+    ) -> dict[str, object]:
+        """The changelog of the game's F95 or LC thread, read through the extension."""
+        from core.network_policy import explicit_network_scope
+        from core.sources.identity import uses_source
+        from core.sources.tracking import effective_game
+
+        wanted_id = self._coerce_db_id(game_id)
+        if wanted_id is None:
+            return {
+                "success": False,
+                "code": "invalid_game",
+                "error": "Invalid game ID",
+            }
+        if site != "f95" and site != "lc":
+            return {
+                "success": False,
+                "code": "invalid_site",
+                "error": "Changelog is only available for F95Zone and LewdCorner threads",
+            }
+        wanted_site: Literal["f95", "lc"] = "f95" if site == "f95" else "lc"
+        game = effective_game(wanted_id)
+        if not game:
+            return {"success": False, "code": "not_found", "error": "Game not found"}
+        if not uses_source(game, wanted_site, off=()):
+            return {
+                "success": False,
+                "code": "no_thread",
+                "error": "This game does not use that site",
+            }
+        blocked, permit = _network_gate(
+            "changelog read", allow_network_once, wanted_site
+        )
+        if blocked is not None:
+            return blocked
+        if permit:
+            with explicit_network_scope():
+                return self._update_downloads.get_changelog(wanted_id, wanted_site)
+        return self._update_downloads.get_changelog(wanted_id, wanted_site)
 
     def close_update_download_links(self, game_id: int) -> dict[str, object]:
         self._update_downloads.clear(game_id)

@@ -3,10 +3,11 @@
 import {computed, ref, useId, useTemplateRef, watch} from 'vue';
 import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCopy, IconDeviceFloppy, IconDownload, IconExternalLink, IconInfoCircle, IconLoader2, IconPuzzle, IconRefresh, IconSend, IconSettings, IconX} from '@tabler/icons-vue';
 import {useRouter} from 'vue-router';
-import {api, type DownloadRanking, type DownloadReview, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
+import {api, type DownloadRanking, type DownloadReview, type DownloadSite, type DownloadSiteOption, type GameChangelogView, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
 import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
+import GameChangelogText from '../GameChangelogText.vue';
 import {IDLE_ROW, INSTALL_FIRST_NOTE, settleExtraStart, type ExtraRowStatus} from '../../utils/additionalFiles';
 import {isInstalled} from '../../utils/libraryGames';
 import {updateModsNote} from '../../utils/gameUpdateStatus';
@@ -33,6 +34,14 @@ const chosenMirror = ref<UpdateMirror | null>(null);
 const version = ref('');
 const archivePassword = ref('');
 const passwordCopied = ref(false);
+const changelog = ref<GameChangelogView | null>(null);
+const changelogOpen = ref(false);
+function onChangelogToggle(event: Event) {
+  const details = event.target;
+  if (details instanceof HTMLDetailsElement) changelogOpen.value = details.open;
+}
+const changelogInstalled = computed(() => (game.value && !wishlisted.value ? (game.value.version || '') : ''));
+const changelogLatest = computed(() => version.value || updateVersion.value);
 let passwordCopyTimer: ReturnType<typeof setTimeout> | null = null;
 const sites = ref<DownloadSiteOption[]>([]);
 const activeSite = ref<DownloadSite | ''>('');
@@ -130,6 +139,7 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
   activeSite.value = site;
   review.value = null;
   loading.value = true; error.value = ''; version.value = ''; archivePassword.value = ''; passwordCopied.value = false; builds.value = []; extraStatus.value = {};
+  changelog.value = null; changelogOpen.value = false;
   chosenBuild.value = null; chosenMirror.value = null;
   // A selected torrent remains selected when changing thread sites.
   userChose = !!chosenTorrent.value;
@@ -148,6 +158,9 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
     platform.value = capabilities.platform === 'windows' ? 'windows' : 'linux';
     builds.value = response.builds || []; version.value = response.version || '';
     archivePassword.value = visibleArchivePassword(response.archive_password);
+    changelog.value = !modMode.value && (activeSite.value === 'f95' || activeSite.value === 'lc')
+      ? (response.changelog ?? null)
+      : null;
     const choice = modMode.value ? null : preselect(builds.value,platform.value);
     if (!userChose && !chosenTorrent.value) { chosenBuild.value = choice?.build || null; chosenMirror.value = choice?.mirror || null; }
   } catch (e) { if (current === generation) error.value = String(e instanceof Error ? e.message : e); }
@@ -567,6 +580,27 @@ async function copyArchivePassword() {
             </div>
           </details>
           <p v-else-if="extrasNeedInstall" class="text-sm" style="color: var(--text-muted)" data-testid="extras-install-first">{{ INSTALL_FIRST_NOTE }}</p>
+
+          <details
+            v-if="!modMode && changelog"
+            class="other"
+            :open="changelogOpen"
+            data-testid="picker-changelog"
+            @toggle="onChangelogToggle"
+          >
+            <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
+              <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
+              <span>Changelog</span>
+            </summary>
+            <div v-if="changelogOpen" class="mt-3">
+              <GameChangelogText
+                :changelog="changelog"
+                :installed="changelogInstalled"
+                :latest="changelogLatest"
+                compact
+              />
+            </div>
+          </details>
 
           <div v-if="chosenBuild?.kind === 'old'" class="callout callout-warn" data-testid="older-version-note">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />

@@ -322,6 +322,7 @@ const MOCK_EXPLICIT_NETWORK_METHODS = new Set([
   "check_game_for_updates",
   "check_lc_plus",
   "find_rpdl_torrents",
+  "get_game_changelog",
   "get_rpdl_magnet",
   "get_update_download_links",
   "lookup_thread_details",
@@ -348,6 +349,7 @@ export class MockBackend {
   _mockCompanionRuns = new Set<string>();
   _mockCompanionWine = new Set<number>();
   _mockPendingMetadata = new Set<number>();
+  _mockChangelogFailures = new Set<string>();
   _mockUpdateStatus: UpdateStatusResponse | null = null;
   _mockUrmInstalled = new Set<number>();
   _mockToolRuns = new Map<number, MockToolRun>();
@@ -2669,20 +2671,21 @@ export class MockBackend {
         const shown = option?.review ? {code: option.review, message: option.review_message || ""} : null;
         if (!option) return {success:false, sites, ranking, review:null, error:"This game has no available thread for downloads"};
         const decision = {sites, ranking, review:shown};
-        if (site === "dlsite") {
-          return {success:true, site, ...decision, version:"", archive_password:"", builds:[{
-            label:"Your DLsite purchase", section:"", platform:"windows", kind:"full",
-            mirrors:[{link_id:"mock-dlsite-purchase",host:"dlsite",label:"DLsite (2 files)",part:"",split:false,in_app:true}],
+        if (site === "dlsite" || site === "ryuugames") {
+          return {success:true, site, ...decision, version:"", archive_password:"", changelog:null, builds:[{
+            label:site === "dlsite" ? "Your DLsite purchase" : "Ryuugames post", section:"", platform:"windows", kind:"full",
+            mirrors:[{link_id:`mock-${site}-purchase`,host:site === "dlsite" ? "dlsite" : "pixeldrain",label:site === "dlsite" ? "DLsite (2 files)" : "Pixeldrain",part:"",split:false,in_app:true}],
           }]};
         }
         const prefix = site === "lc" ? "mock-lc" : "mock";
+        const pickerChangelog = this._mockChangelogView(game, site === "lc" ? "lc" : "f95");
         // "wlib-mock-thread-sections" = "on": a thread with every picker group.
         // Use it with a wishlisted game in "wlib-mock-games" (no exe_path) to see
         // the "Install the game first" line instead of Additional files.
         if (localStorage.getItem("wlib-mock-thread-sections") === "on") {
-          return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"", builds:mockSectionBuilds(prefix)};
+          return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"", changelog:pickerChangelog, builds:mockSectionBuilds(prefix)};
         }
-        return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"f95zone", builds:[{
+        return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"f95zone", changelog:pickerChangelog, builds:[{
           // Listed first, as a post with an "Old Versions" spoiler above the current links would be.
           label:"Win", section:"Old Versions", platform:"windows", kind:"old",
           mirrors:[{link_id:`${prefix}-old-mega`,host:"mega",label:"MEGA",part:"",split:false,in_app:true}],
@@ -2703,6 +2706,54 @@ export class MockBackend {
           label:"Walkthrough Mod", section:"Mods", platform:"unknown", kind:"extra",
           mirrors:[{link_id:`${prefix}-mod-walkthrough-attachment`,host:"f95",label:"F95 attachment",part:"",split:false,in_app:false}],
         }] : [])]};
+      }
+      case "get_game_changelog": {
+        const game = readMockGames().find(item => item.id === args[0]);
+        if (!game) return {success:false, code:"not_found", error:"Game not found"};
+        const site = args[1] === "lc" ? "lc" : args[1] === "f95" ? "f95" : "";
+        if (!site) return {success:false, code:"invalid_site", error:"Changelog is only available for F95Zone and LewdCorner threads"};
+        const mode = localStorage.getItem("wlib-mock-changelog") || "";
+        const installed = game.exe_path ? (game.version || "") : "";
+        const latest = game.latest_version || "";
+        const respond = () => {
+          if (mode === "fail_once") {
+            const key = `${game.id}:${site}`;
+            if (!this._mockChangelogFailures.has(key)) {
+              this._mockChangelogFailures.add(key);
+              return {success:false, site, installed, latest, code:"scraper_error", error:"Temporary network failure"};
+            }
+          }
+          if (mode === "signed_out") {
+            return {
+              success:false, site, installed, latest,
+              code: site === "lc" ? "lc_login_required" : "login_required",
+              error: site === "lc" ? "Sign in to LewdCorner in your browser" : "Sign in to F95Zone in your browser",
+            };
+          }
+          if (mode === "no_extension") {
+            return {
+              success:false, site, installed, latest,
+              code: site === "lc" ? "lc_extension_unavailable" : "extension_unavailable",
+              error: site === "lc"
+                ? "Open a browser with the wLib extension and turn on its LewdCorner switch"
+                : "Open a browser with the wLib extension",
+            };
+          }
+          if (mode === "rate_limited") {
+            return {success:false, site, installed, latest, code:"rate_limited", error:"Rate limited by F95Zone; try again in 45 seconds"};
+          }
+          if (mode === "error") {
+            return {success:false, site, installed, latest, code:"scraper_error", error:"Could not read the changelog"};
+          }
+          const view = this._mockChangelogView(game, site);
+          return {success:true, site, installed, latest, changelog:view};
+        };
+        const delayMatch = /^delay(?::(\d+))?$/.exec(mode);
+        if (delayMatch) {
+          const ms = Number(delayMatch[1] || "250");
+          return new Promise(resolve => setTimeout(() => resolve(respond()), ms));
+        }
+        return respond();
       }
       case "close_update_download_links":
         return {success:true};
@@ -4266,6 +4317,75 @@ export class MockBackend {
       default:
         return unavailable;
     }
+  }
+
+  _mockChangelogView(
+    game: { title?: string; version?: string; latest_version?: string },
+    site: "f95" | "lc",
+  ): {
+    shown: { version: string; text: string }[];
+    older: { version: string; text: string }[];
+    notes: string[];
+    truncated: boolean;
+  } | null {
+    const mode = localStorage.getItem("wlib-mock-changelog") || "";
+    if (mode === "none") return null;
+    if (mode === "f95_only" && site === "lc") return null;
+    if (mode === "lc_only" && site === "f95") return null;
+    const latest = game.latest_version || "v0.10";
+    const installed = game.version || "v0.8";
+    const siteTag = site === "lc" ? "LewdCorner" : "F95Zone";
+    const title = game.title || "Game";
+    if (mode === "latest_missing") {
+      return {
+        shown: [],
+        older: [
+          { version: installed, text: `• Earlier ${siteTag} release for ${title}\n• Minor fixes` },
+          { version: "v0.7", text: "• Initial chapter" },
+        ],
+        notes: ["latest_missing"],
+        truncated: false,
+      };
+    }
+    if (mode === "installed_missing") {
+      return {
+        shown: [{ version: latest, text: `• New ${siteTag} chapter for ${title}\n• Added gallery replay` }],
+        older: [{ version: "v0.7", text: "• Earlier scene adjustments" }],
+        notes: ["installed_missing"],
+        truncated: false,
+      };
+    }
+    if (mode === "nothing_newer") {
+      return { shown: [], older: [{ version: installed, text: "• Current release" }], notes: [], truncated: false };
+    }
+    if (mode === "both_missing") {
+      return {
+        shown: [{ version: "v0.9", text: `• Previous ${siteTag} build notes for ${title}` }],
+        older: [{ version: "v0.8", text: "• Earlier build notes" }],
+        notes: ["latest_missing", "installed_missing"],
+        truncated: false,
+      };
+    }
+    if (mode === "unsplit") {
+      return {
+        shown: [{ version: "", text: `FIXES (${siteTag}):\n• Fixed crash on save load\n• Adjusted dialogue pacing` }],
+        older: [],
+        notes: ["unsplit"],
+        truncated: false,
+      };
+    }
+    return {
+      shown: [
+        { version: latest, text: `• New ${siteTag} story scenes for ${title}\n• Fixed save migration\n• Updated UI text` },
+        { version: "v0.9", text: "• Added two side events\n• Fixed audio loop" },
+      ],
+      older: [
+        { version: installed, text: "• Previous release notes" },
+        { version: "v0.7", text: "• First public release" },
+      ],
+      notes: [],
+      truncated: mode === "truncated",
+    };
   }
 }
 

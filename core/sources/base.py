@@ -6,8 +6,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Literal, Protocol, TypedDict, cast
+from typing import Literal, NotRequired, Protocol, TypedDict, cast
 
+from core.changelog import ParsedChangelog
 from core.source_choices import BUILTIN_PROVIDER_ORDER
 from core.sources.fields import FieldContract
 
@@ -104,6 +105,7 @@ class BuildRead(TypedDict):
     version_fallback: bool
     error: str
     code: str
+    changelog: NotRequired[ParsedChangelog | None]
 
 
 class ThreadLinkReader(Protocol):
@@ -150,7 +152,7 @@ def build_read_from_thread(result: Mapping[str, object]) -> BuildRead:
             code if isinstance(code, str) else "",
         )
     builds = result.get("builds")
-    return {
+    read: BuildRead = {
         "success": True,
         "version": str(result.get("version") or ""),
         "builds": list(cast(list[object], builds)) if isinstance(builds, list) else [],
@@ -159,6 +161,11 @@ def build_read_from_thread(result: Mapping[str, object]) -> BuildRead:
         "error": "",
         "code": "",
     }
+    if "changelog" in result:
+        raw_changelog = result.get("changelog")
+        if raw_changelog is None or isinstance(raw_changelog, ParsedChangelog):
+            read["changelog"] = raw_changelog
+    return read
 
 
 # A thread's dev status in `game_source_state.dev_status` ('' when none).

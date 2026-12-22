@@ -54,6 +54,7 @@ import {
   IconChevronDown,
   IconChevronUp,
   IconExternalLinkFilled,
+  IconFileText,
   IconFileZip,
   IconFlameFilled,
   IconFolderOpenFilled,
@@ -72,6 +73,8 @@ import {
   IconDeviceGamepad2Filled,
 } from "@tabler/icons-vue";
 import { gamePage, storeLabel, type GamePage } from "../../utils/storeLinks";
+import { changelogTarget } from "../../utils/gameChangelog";
+import ChangelogDialog from "../ChangelogDialog.vue";
 import { downloadSites, latestSiteLabel, normalizeLcThreadUrl, showLcFields } from "../../utils/lewdcorner";
 import { api, onWebviewReady, type BookmarkCandidate, type PersonalBookmark, type StoreLink } from "../../services/api";
 import {
@@ -881,6 +884,8 @@ const summaryCatalogMissing = computed(() => sourceSummary.value?.catalog === "m
 // about the game's sources. What needs the user stays visible either way.
 const sourcesOpen = ref(false);
 const sourceListingsOpen = ref(false);
+// Declared here because the immediate game watcher below resets it.
+const changelogOpen = ref(false);
 // The control that opened the listings, so Escape returns focus to it.
 let listingsOpener: HTMLElement | null = null;
 const openerOf = (event?: Event): HTMLElement | null =>
@@ -1221,6 +1226,7 @@ watch(
       clearSourceReview();
       sourceLoadFailed.value = false;
       migrateReviewOpen.value = false;
+      changelogOpen.value = false;
       sourcesOpen.value = false;
       sourceListingsOpen.value = false;
       listingsOpener = null;
@@ -3485,7 +3491,9 @@ const updateMainTitle = computed(() => {
   }[updateAction.value];
   return [action, updateModsNote(enabledMods.value), "(Alt+U)"].filter(Boolean).join(" ");
 });
+const gameChangelogTarget = computed(() => (props.game ? changelogTarget(props.game) : null));
 const updateMenuItems = computed<MenuButtonItem[]>(() => [
+  ...(gameChangelogTarget.value ? [{ id: "changelog", label: "Changelog", icon: IconFileText }] : []),
   ...(updateAction.value === "install-ready" && canDownloadUpdate.value ? [{ id: "download", label: "Download again", icon: IconDownload }] : []),
   ...(updateAction.value === "install" ? [] : [{ id: "install", label: INSTALL_UPDATE_LABEL, icon: IconFileZip }]),
   { id: "skip", label: `Skip version ${latestVersion.value}`, disabled: savingSkip.value },
@@ -3504,9 +3512,13 @@ const openUpdate = async () => {
   await nextTick();
   runUpdateMain();
 };
-const chooseUpdateMenuItem = (id: string) => {
+const chooseUpdateMenuItem = async (id: string) => {
   if (!props.game) return;
-  if (id === "install") runFooterAction("archive");
+  if (id === "changelog") {
+    await nextTick();
+    updateMenu.value?.focus();
+    changelogOpen.value = true;
+  } else if (id === "install") runFooterAction("archive");
   else if (id === "download") runFooterAction("download");
   else if (id === "skip") void toggleSkippedVersion();
 };
@@ -7376,6 +7388,10 @@ const removeAttachment = async (name: string) => {
       :title="gameIsUnlinked ? 'Find sources' : 'Change source'"
       submit-label="Apply"
       @apply="applySingleMigrate"
+    />
+    <ChangelogDialog
+      :game="changelogOpen ? (props.game ?? null) : null"
+      @close="changelogOpen = false"
     />
   </div>
 </template>

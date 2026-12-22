@@ -8,6 +8,7 @@ import threading
 import time
 from contextlib import contextmanager
 from collections.abc import Callable, Generator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from html import unescape
 from html.parser import HTMLParser
@@ -1129,36 +1130,148 @@ def f95_get_bytes(url: str, max_bytes: int) -> bytes:
     return _run_paced_f95_request(transport, background=True)
 
 
+@dataclass(frozen=True)
+class _ThreadPageRead:
+    ok: bool
+    thread_id: str = ""
+    status: int = 0
+    html: str = ""
+    error: dict[str, object] | None = None
+
+
+def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRead:
+    """Read a thread's HTML through the extension under the site's network rules."""
+    if site == "lc":
+        thread = lewdcorner.normalize_thread_url(url)
+        if not thread:
+            return _ThreadPageRead(
+                ok=False,
+                error={
+                    "success": False,
+                    "code": "invalid_url",
+                    "error": "Invalid LewdCorner thread URL",
+                },
+            )
+        thread_id = lewdcorner.extract_thread_id(thread)
+        try:
+            assert_network_allowed(site="lc", url=thread)
+            response = extension_bridge.fetch(thread, site="lc")
+        except NetworkPolicyBlockedError as exc:
+            return _ThreadPageRead(
+                ok=False,
+                error={"success": False, "code": exc.code, "error": exc.message},
+            )
+        except (extension_bridge.BridgeFailed, extension_bridge.BridgeUnavailable):
+            return _ThreadPageRead(
+                ok=False,
+                error={
+                    "success": False,
+                    "code": "lc_extension_unavailable",
+                    "error": "Open a browser with the wLib extension and turn on its LewdCorner switch",
+                },
+            )
+        from core import lewdcorner_plus
+
+        lewdcorner_plus.note_thread_page(thread_id, response.body, response.status)
+        return _ThreadPageRead(
+            ok=True, thread_id=thread_id, status=response.status, html=response.body
+        )
+
+    thread_id = extract_thread_id(url)
+    if not thread_id:
+        return _ThreadPageRead(
+            ok=False,
+            error={
+                "success": False,
+                "code": "invalid_url",
+                "error": "Invalid F95Zone thread URL",
+            },
+        )
+    try:
+        assert_network_allowed(site="f95", url=url)
+    except NetworkPolicyBlockedError as exc:
+        return _ThreadPageRead(
+            ok=False,
+            error={"success": False, "code": exc.code, "error": exc.message},
+        )
+    if not extension_bridge.is_available():
+        return _ThreadPageRead(
+            ok=False,
+            error={
+                "success": False,
+                "code": "extension_unavailable",
+                "error": "Open a browser with the wLib extension",
+            },
+        )
+    try:
+        status, html = _f95_get_via_extension(
+            f"https://f95zone.to/threads/{thread_id}/"
+        )
+    except (extension_bridge.BridgeFailed, extension_bridge.BridgeUnavailable):
+        return _ThreadPageRead(
+            ok=False,
+            error={
+                "success": False,
+                "code": "extension_unavailable",
+                "error": "Open a browser with the wLib extension and try again",
+            },
+        )
+    except _F95RequestError as exc:
+        # The 429 cooldown refuses the request before the extension sees it.
+        return _ThreadPageRead(
+            ok=False,
+            error={"success": False, "code": exc.code, "error": str(exc)},
+        )
+    scraper = Scraper()
+    issue = scraper._classify_page_issue(status, scraper._page_title(html), html)  # pyright: ignore[reportPrivateUsage]
+    if issue:
+        return _ThreadPageRead(ok=False, error={"success": False, **issue})
+    if status != 200:
+        return _ThreadPageRead(
+            ok=False,
+            error={
+                "success": False,
+                "code": "scraper_error",
+                "error": f"F95Zone returned HTTP {status}",
+            },
+        )
+    return _ThreadPageRead(ok=True, thread_id=thread_id, status=status, html=html)
+
+
+def _parse_changelog_safe(
+    html: str, site: lewdcorner.Site, thread_id: str
+) -> tuple[bool, object]:
+    """Parse a thread's changelog; return ``(ok, ParsedChangelog | None)``.
+
+    Never logs post HTML or text on error.
+    """
+    from core.changelog import parse_changelog
+
+    try:
+        return True, parse_changelog(html, site=site)
+    except Exception as exc:
+        logging.getLogger("wlib.scraper").warning(
+            "Thread %s (%s): changelog parse failed (%s)",
+            thread_id,
+            site,
+            type(exc).__name__,
+        )
+        return False, None
+
+
 def _fetch_lc_thread_download_links(url: str) -> dict[str, object]:
+    from core.changelog import ParsedChangelog
     from core.download_links import parse_download_links
 
-    thread = lewdcorner.normalize_thread_url(url)
-    if not thread:
-        return {
-            "success": False,
-            "code": "invalid_url",
-            "error": "Invalid LewdCorner thread URL",
-        }
-    try:
-        assert_network_allowed(site="lc", url=thread)
-        response = extension_bridge.fetch(thread, site="lc")
-    except NetworkPolicyBlockedError as exc:
-        return {"success": False, "code": exc.code, "error": exc.message}
-    except (extension_bridge.BridgeFailed, extension_bridge.BridgeUnavailable):
-        return {
-            "success": False,
-            "code": "lc_extension_unavailable",
-            "error": "Open a browser with the wLib extension and turn on its LewdCorner switch",
-        }
-    from core import lewdcorner_plus
-
-    lewdcorner_plus.note_thread_page(
-        lewdcorner.extract_thread_id(thread), response.body, response.status
-    )
+    page_read = _read_thread_page(url, site="lc")
+    if not page_read.ok:
+        return dict(
+            page_read.error or {"success": False, "error": "Could not read thread"}
+        )
     login = "Sign in to LewdCorner in your browser"
     try:
         page = lewdcorner.parse_thread_page(
-            response.body, response.status, for_downloads=True
+            page_read.html, page_read.status, for_downloads=True
         )
     except lewdcorner.LcUpdateError as exc:
         message = {
@@ -1167,10 +1280,18 @@ def _fetch_lc_thread_download_links(url: str) -> dict[str, object]:
             "lc_extract_failed": "Could not read download links from LewdCorner",
         }.get(exc.code, str(exc))
         return {"success": False, "code": exc.code, "error": message}
-    result = parse_download_links(response.body, "lc", page_version=page.version)
+    result = parse_download_links(page_read.html, "lc", page_version=page.version)
     if not result["signed_in"]:
         return {"success": False, "code": "lc_login_required", "error": login}
-    return {"success": True, **result}
+    payload: dict[str, object] = {"success": True, **result}
+    cl_ok, parsed = _parse_changelog_safe(page_read.html, "lc", page_read.thread_id)
+    if cl_ok:
+        payload["changelog"] = (
+            parsed
+            if isinstance(parsed, ParsedChangelog) and not parsed.signed_out
+            else None
+        )
+    return payload
 
 
 def fetch_thread_download_links(
@@ -1180,48 +1301,17 @@ def fetch_thread_download_links(
     if site == "lc":
         return _fetch_lc_thread_download_links(f95_url)
 
+    from core.changelog import ParsedChangelog
     from core.download_links import parse_download_links
 
-    thread_id = extract_thread_id(f95_url)
-    if not thread_id:
-        return {
-            "success": False,
-            "code": "invalid_url",
-            "error": "Invalid F95Zone thread URL",
-        }
-    try:
-        assert_network_allowed(site="f95", url=f95_url)
-    except NetworkPolicyBlockedError as exc:
-        return {"success": False, "code": exc.code, "error": exc.message}
-    if not extension_bridge.is_available():
-        return {
-            "success": False,
-            "code": "extension_unavailable",
-            "error": "Open a browser with the wLib extension",
-        }
-    try:
-        status, html = _f95_get_via_extension(
-            f"https://f95zone.to/threads/{thread_id}/"
+    page_read = _read_thread_page(f95_url, site="f95")
+    if not page_read.ok:
+        return dict(
+            page_read.error or {"success": False, "error": "Could not read thread"}
         )
-    except (extension_bridge.BridgeFailed, extension_bridge.BridgeUnavailable):
-        return {
-            "success": False,
-            "code": "extension_unavailable",
-            "error": "Open a browser with the wLib extension and try again",
-        }
-    except _F95RequestError as exc:
-        # The 429 cooldown refuses the request before the extension sees it.
-        return {"success": False, "code": exc.code, "error": str(exc)}
+    html = page_read.html
+    thread_id = page_read.thread_id
     scraper = Scraper()
-    issue = scraper._classify_page_issue(status, scraper._page_title(html), html)  # pyright: ignore[reportPrivateUsage]
-    if issue:
-        return {"success": False, **issue}
-    if status != 200:
-        return {
-            "success": False,
-            "code": "scraper_error",
-            "error": f"F95Zone returned HTTP {status}",
-        }
     result = parse_download_links(html)
     # True when the release comes from the thread read's rules, not from a
     # bracketed title version: a download saved as "Unknown" before those rules
@@ -1246,7 +1336,93 @@ def fetch_thread_download_links(
     logging.getLogger("wlib.scraper").info(
         "Thread %s: found %d download links", thread_id, count
     )
-    return {"success": True, **result, "version_fallback": version_fallback}
+    payload: dict[str, object] = {
+        "success": True,
+        **result,
+        "version_fallback": version_fallback,
+    }
+    cl_ok, parsed = _parse_changelog_safe(html, "f95", thread_id)
+    if cl_ok:
+        payload["changelog"] = (
+            parsed
+            if isinstance(parsed, ParsedChangelog) and not parsed.signed_out
+            else None
+        )
+    return payload
+
+
+def fetch_thread_changelog(
+    url: str, site: lewdcorner.Site = "f95"
+) -> dict[str, object]:
+    """Fetch and parse a thread's changelog through the browser extension."""
+    from core.changelog import ParsedChangelog
+
+    page_read = _read_thread_page(url, site=site)
+    if not page_read.ok:
+        return dict(
+            page_read.error or {"success": False, "error": "Could not read thread"}
+        )
+
+    if site == "lc":
+        login = "Sign in to LewdCorner in your browser"
+        signed_out_readable = False
+        try:
+            _ = lewdcorner.parse_thread_page(
+                page_read.html, page_read.status, for_downloads=True
+            )
+        except lewdcorner.LcUpdateError as exc:
+            if exc.code == "lc_login_required" and page_read.status == 200:
+                try:
+                    _ = lewdcorner.parse_thread_page(
+                        page_read.html, page_read.status, for_downloads=False
+                    )
+                    signed_out_readable = True
+                except lewdcorner.LcUpdateError:
+                    return {
+                        "success": False,
+                        "code": "lc_login_required",
+                        "error": login,
+                    }
+            else:
+                message = {
+                    "lc_login_required": login,
+                    "lc_plus_required": "This is an LC Plus thread. Use F95Zone or an LC Plus account.",
+                    "lc_extract_failed": "Could not read the changelog from LewdCorner",
+                }.get(exc.code, str(exc))
+                return {"success": False, "code": exc.code, "error": message}
+        cl_ok, parsed = _parse_changelog_safe(page_read.html, "lc", page_read.thread_id)
+        if not cl_ok:
+            return {
+                "success": False,
+                "code": "lc_extract_failed",
+                "error": "Could not read the changelog from LewdCorner",
+            }
+        if isinstance(parsed, ParsedChangelog) and parsed.signed_out:
+            return {"success": False, "code": "lc_login_required", "error": login}
+        if signed_out_readable and parsed is None:
+            return {"success": False, "code": "lc_login_required", "error": login}
+        return {"success": True, "changelog": parsed}
+
+    if _xenforo_signed_in(page_read.html) is False:
+        return {
+            "success": False,
+            "code": "login_required",
+            "error": "Sign in to F95Zone in your browser",
+        }
+    cl_ok, parsed = _parse_changelog_safe(page_read.html, "f95", page_read.thread_id)
+    if not cl_ok:
+        return {
+            "success": False,
+            "code": "scraper_error",
+            "error": "Could not read the changelog from F95Zone",
+        }
+    if isinstance(parsed, ParsedChangelog) and parsed.signed_out:
+        return {
+            "success": False,
+            "code": "login_required",
+            "error": "Sign in to F95Zone in your browser",
+        }
+    return {"success": True, "changelog": parsed}
 
 
 def resolve_download_link(

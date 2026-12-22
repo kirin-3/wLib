@@ -3,17 +3,20 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
+from collections import OrderedDict
 from urllib.parse import urlsplit
 import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import NamedTuple, cast, final
+from typing import Literal, NamedTuple, cast, final
 from collections.abc import Callable, Mapping, Sequence
 
 from core import database, extension_bridge, game_lookup, lewdcorner, scraper
+from core.changelog import ChangelogView, ParsedChangelog, select_changelog
 from core.download_policy import (
     DOWNLOAD_POLICY_COLUMN,
     DOWNLOAD_POLICY_SETTING,
@@ -51,6 +54,7 @@ from core.sources.base import (
 from core.sources.identity import game_identities, uses_source
 from core.sources.registry import build_providers, build_site
 from core.sources.tracking import effective_game
+from core.versions import actionable_remote_version
 
 
 # A build identity: what a saved download stores instead of its link.
@@ -71,6 +75,14 @@ class _LinkKey(NamedTuple):
 
 KEY_FIELDS = _LinkKey._fields
 LINK_SECONDS = 300
+CHANGELOG_CACHE_TTL_SECONDS = 30 * 60
+CHANGELOG_CACHE_MAX_ITEMS = 20
+
+
+@dataclass(frozen=True)
+class _CachedChangelog:
+    parsed: ParsedChangelog | None
+    stored_at: float
 
 
 @dataclass
@@ -342,6 +354,136 @@ class UpdateDownloads:
         self.generations: dict[int, int] = {}
         self.fetches: dict[int, int] = {}
         self.picker_fetches: dict[int, int] = {}
+        self._changelog_cache: OrderedDict[
+            tuple[int, str, str, str], _CachedChangelog
+        ] = OrderedDict()
+
+    def _evict_expired_changelogs(self, now: float) -> None:
+        expired = [
+            key
+            for key, item in self._changelog_cache.items()
+            if now - item.stored_at >= CHANGELOG_CACHE_TTL_SECONDS
+        ]
+        for key in expired:
+            del self._changelog_cache[key]
+
+    def _get_cached_changelog(
+        self, key: tuple[int, str, str, str]
+    ) -> tuple[bool, ParsedChangelog | None]:
+        now = time.monotonic()
+        with self.lock:
+            self._evict_expired_changelogs(now)
+            item = self._changelog_cache.get(key)
+            if item is None:
+                return False, None
+            self._changelog_cache.move_to_end(key)
+            return True, item.parsed
+
+    def _store_cached_changelog(
+        self, key: tuple[int, str, str, str], parsed: ParsedChangelog | None
+    ) -> None:
+        now = time.monotonic()
+        with self.lock:
+            self._evict_expired_changelogs(now)
+            self._changelog_cache[key] = _CachedChangelog(parsed=parsed, stored_at=now)
+            self._changelog_cache.move_to_end(key)
+            while len(self._changelog_cache) > CHANGELOG_CACHE_MAX_ITEMS:
+                _ = self._changelog_cache.popitem(last=False)
+
+    def _picker_changelog(
+        self,
+        game_id: int,
+        game: Mapping[str, object],
+        site: BuildSite,
+        listing: str,
+        read: BuildRead,
+    ) -> ChangelogView | None:
+        """The changelog of the page the picker just read, also kept for the dialog.
+
+        Any problem gives None: it must never stop the page's downloads.
+        """
+        parsed = read.get("changelog")
+        if site not in ("f95", "lc") or "changelog" not in read:
+            return None
+        latest = str(game.get("latest_version") or "")
+        if listing:
+            self._store_cached_changelog((game_id, site, listing, latest), parsed)
+        if parsed is None:
+            return None
+        installed = (
+            str(game.get("version") or "") if database.is_game_installed(game) else ""
+        )
+        if actionable_remote_version(read["version"]):
+            latest = read["version"]
+        try:
+            return select_changelog(parsed, installed, latest)
+        except Exception as exc:
+            logging.getLogger("wlib.scraper").warning(
+                "Game %s (%s): changelog selection failed (%s)",
+                game_id,
+                site,
+                type(exc).__name__,
+            )
+            return None
+
+    def get_changelog(
+        self, game_id: int, site: Literal["f95", "lc"]
+    ) -> dict[str, object]:
+        """Return the selected changelog for a game's F95 or LC thread."""
+        try:
+            game = effective_game(game_id)
+        except sqlite3.Error:
+            game = database.get_game(game_id)
+        if not game:
+            return {"success": False, "code": "not_found", "error": "Game not found"}
+        if not uses_source(game, site):
+            return {
+                "success": False,
+                "code": "no_thread",
+                "error": "This game does not use that site",
+            }
+        ref = next((item for item in game_identities(game) if item.site == site), None)
+        if ref is None or not ref.url:
+            return {
+                "success": False,
+                "code": "no_thread",
+                "error": "This game does not use that site",
+            }
+        installed = (
+            str(game.get("version") or "") if database.is_game_installed(game) else ""
+        )
+        latest = str(game.get("latest_version") or "")
+        cache_key = (game_id, site, ref.external_id, latest)
+        hit, parsed = self._get_cached_changelog(cache_key)
+        if not hit:
+            fetched = scraper.fetch_thread_changelog(ref.url, site=site)
+            if not fetched.get("success"):
+                code = fetched.get("code")
+                return {
+                    "success": False,
+                    "site": site,
+                    "installed": installed,
+                    "latest": latest,
+                    "code": code if isinstance(code, str) else None,
+                    "error": str(
+                        fetched.get("error") or "Could not load the changelog"
+                    ),
+                }
+            raw_parsed = fetched.get("changelog")
+            parsed = raw_parsed if isinstance(raw_parsed, ParsedChangelog) else None
+            self._store_cached_changelog(cache_key, parsed)
+        view: ChangelogView | None = (
+            select_changelog(parsed, installed, latest)
+            if isinstance(parsed, ParsedChangelog)
+            else None
+        )
+        return {
+            "success": True,
+            "site": site,
+            "installed": installed,
+            "latest": latest,
+            "changelog": view,
+        }
 
     def get_links(
         self, game_id: int, site: str = "", *, picker: bool = True
@@ -538,6 +680,9 @@ class UpdateDownloads:
         timer = threading.Timer(LINK_SECONDS, expire)
         timer.daemon = True
         timer.start()
+        changelog_view = self._picker_changelog(
+            game_id, game, selected, listing, result
+        )
         return {
             "success": True,
             "site": selected,
@@ -545,6 +690,7 @@ class UpdateDownloads:
             "version": result["version"],
             "archive_password": archive_password,
             "builds": output,
+            "changelog": changelog_view,
         }
 
     def clear(self, game_id: int) -> None:
