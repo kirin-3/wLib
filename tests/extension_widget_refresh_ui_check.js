@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Run with playwright-cli run-code --filename tests/extension_widget_refresh_ui_check.js.
-async page => {
+async mainPage => {
+  // The fake clock covers a whole browser context and cannot be removed. In a context of its own it does not
+  // reach the checks that run after this one.
+  const context = await mainPage.context().browser().newContext();
+  const page = await context.newPage();
   const threadUrl = 'https://f95zone.to/threads/widget-refresh-test.123/';
   const storeUrl = 'https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html';
   const routeFixture = route => route.fulfill({
@@ -62,10 +66,10 @@ async page => {
     }
   }
 
-  await page.route(threadUrl, routeFixture);
-  await page.route(storeUrl, routeFixture);
-  await page.clock.install();
   try {
+    await page.route(threadUrl, routeFixture);
+    await page.route(storeUrl, routeFixture);
+    await page.clock.install();
     for (const duplicate of [false, true]) {
       await mount(threadUrl, 'content.js');
       await configure({duplicate});
@@ -122,8 +126,6 @@ async page => {
     await checkCount(4);
     return 'PASS: F95 and store-site widgets refresh after Wishlist, duplicate and return-after-add';
   } finally {
-    await page.unroute(threadUrl, routeFixture);
-    await page.unroute(storeUrl, routeFixture);
-    await page.goto('about:blank');
+    await context.close();
   }
 }

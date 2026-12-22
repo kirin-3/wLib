@@ -14,7 +14,7 @@ async (page) => {
   const onError = (error) => pageErrors.push(error.message);
   page.on("pageerror", onError);
   const dispatch = (action) => page.evaluate(async (act) => {
-    const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((x) => /\/src\/utils\/controllerActions\.ts/.test(x));
+    const modUrl = "/src/utils/controllerActions.ts"; // by URL: the resource timing buffer can be full in Vite dev
     (await import(modUrl)).dispatchController(act, () => {});
   }, action);
   const lists = {

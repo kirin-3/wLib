@@ -242,7 +242,7 @@ async (page) => {
       await page.getByTitle("Open Tracked fixture", { exact: true }).click();
       await dialog.getByRole("tab", { name: "Info", exact: true }).click();
       const dispatch = (action) => page.evaluate(async (act) => {
-        const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((url) => url.includes("/src/utils/controllerActions.ts"));
+        const modUrl = "/src/utils/controllerActions.ts"; // by URL: the resource timing buffer can be full in Vite dev
         (await import(modUrl)).dispatchController(act, () => {});
       }, action);
       await dialog.getByTestId("tracking-sources-toggle").focus();

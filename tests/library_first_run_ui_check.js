@@ -35,7 +35,7 @@ async (page) => {
   const optionalList = () => page.getByRole("list", { name: "Optional site integrations" });
   const labels = (list) => list.locator(".library-first-run-option-label").allInnerTexts();
   const dispatch = (action) => page.evaluate(async (act) => {
-    const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((x) => /\/src\/utils\/controllerActions\.ts/.test(x));
+    const modUrl = "/src/utils/controllerActions.ts"; // by URL: the resource timing buffer can be full in Vite dev
     (await import(modUrl)).dispatchController(act, () => {});
   }, action);
   const focusedText = () => page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, " ").trim() ?? "");

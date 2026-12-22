@@ -67,11 +67,11 @@ async (page) => {
     await page.reload();
   };
   const dispatch = async (action) => page.evaluate(async (act) => {
-    const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((x) => /\/src\/utils\/controllerActions\.ts/.test(x));
+    const modUrl = "/src/utils/controllerActions.ts"; // by URL: the resource timing buffer can be full in Vite dev
     (await import(modUrl)).dispatchController(act, () => {});
   }, action);
   const hintLabels = async () => page.evaluate(async () => {
-    const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((x) => /\/src\/utils\/controllerActions\.ts/.test(x));
+    const modUrl = "/src/utils/controllerActions.ts"; // by URL: the resource timing buffer can be full in Vite dev
     return (await import(modUrl)).currentHints().map((h) => `${h.button}:${h.label}`);
   });
   const inViewport = (locator) => locator.evaluate((el) => {

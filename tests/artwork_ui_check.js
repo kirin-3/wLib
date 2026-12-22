@@ -9,15 +9,15 @@ async (page) => {
   const keys = ["wlib-mock-games", "wlib-mock-settings", "wlib-mock-store-gallery", "wlib-mock-gallery-choice", "wlib-mock-cover-candidates", "wlib-theme", "wlib-tv-mode", "wlib-interface-scale", "wlib-ui-motion"];
   const previous = await page.evaluate((keys) => keys.map((key) => [key, localStorage.getItem(key)]), keys);
   const previousUrl = page.url();
-  // Serve the synthetic forum screenshot without contacting an image host.
-  await page.route("https://attachments.f95zone.to/2026/01/one.png", route => route.fulfill({
+  // Serve the synthetic forum screenshot without contacting an image host. The strip loads it from the preview host.
+  await page.route(/^https:\/\/(attachments|preview)\.f95zone\.to\/2026\/01\/one\.png$/, route => route.fulfill({
     contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>',
   }));
   const pageErrors = [];
   const onError = (error) => pageErrors.push(error.message);
   page.on("pageerror", onError);
   const dispatch = (action) => page.evaluate(async (act) => {
-    const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((x) => /\/src\/utils\/controllerActions\.ts/.test(x));
+    const modUrl = "/src/utils/controllerActions.ts"; // by URL: the resource timing buffer can be full in Vite dev
     (await import(modUrl)).dispatchController(act, () => {});
   }, action);
   const start = async (opts = {}) => {
@@ -68,6 +68,9 @@ async (page) => {
   };
   const strip = (detail) => detail.locator(".screenshot-thumb-button").evaluateAll((items) =>
     items.map((item) => ({ label: item.getAttribute("aria-label") || "", content: item.dataset.content || "" })));
+  // The mock images are data URLs with their content class in the text, so a hidden one shows in its address.
+  const hiddenImages = () => page.evaluate(() => [...document.images].map((image) => decodeURIComponent(image.src))
+    .filter((src) => /\((mature|unclassified)\)/.test(src)));
   const openGallery = async (detail) => {
     await detail.getByRole("tab", { name: "Info" }).click();
     const toggle = detail.getByTestId("gallery-sources-toggle");
@@ -150,11 +153,11 @@ async (page) => {
     await openGallery(detail);
     await detail.getByTestId("gallery-mode-combine").click();
     await detail.getByTestId("gallery-sources-hidden").waitFor();
+    check((await hiddenImages()).length === 0, `no hidden image on Info: ${JSON.stringify(await hiddenImages())}`);
     await detail.getByRole("tab", { name: "Overview" }).click();
     shots = await strip(detail);
     check(shots.every((shot) => shot.content !== "mature" && shot.content !== "unclassified"), `hidden classes never render: ${JSON.stringify(shots)}`);
-    const loaded = await page.evaluate(() => performance.getEntriesByType("resource").map((x) => decodeURIComponent(x.name)).filter((x) => /\((mature|unclassified)\)/.test(x)));
-    check(loaded.length === 0, `no hidden image was requested: ${loaded.join(", ")}`);
+    check((await hiddenImages()).length === 0, `no hidden image on Overview: ${JSON.stringify(await hiddenImages())}`);
 
     phase = "restricted placeholder";
     detail = await start({ mature: false, onlyMature: true });

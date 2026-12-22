@@ -109,12 +109,8 @@ async page => {
 
       // Controller focus lands on the notice's button.
       await page.evaluate(async () => {
-        const res = performance.getEntriesByType('resource').map(x => x.name);
-        const modUrl = res.find(x => /\/src\/utils\/inputModality\.ts/.test(x));
-        if (modUrl) {
-          const mod = await import(modUrl);
-          mod.setInputModality('controller');
-        }
+        const url = '/src/utils/inputModality.ts'; // by URL: the resource timing buffer can be full in Vite dev
+        (await import(url)).setInputModality('controller');
       });
       const forgetBtn = oldNotice.getByTestId('forget-download-root');
       await forgetBtn.focus();

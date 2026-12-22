@@ -43,7 +43,14 @@ async page => {
     await proton.fill('/keyboard-save');
     await page.keyboard.press('ArrowDown');
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-settings') || '{}').proton_path === '/keyboard-save');
-    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    // Wait for the sidebar's width transition too: a measurement between two of its frames sees a layout that is
+    // never painted, before the page has moved the jump target back into place.
+    const settle = () => page.evaluate(async () => {
+      const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await frames();
+      await Promise.allSettled(document.getAnimations().filter(item => item instanceof CSSTransition).map(item => item.finished));
+      await frames();
+    });
     const checkJump = async (id, scale) => {
       await settle();
       const state = await page.evaluate(id => {
