@@ -55,7 +55,7 @@ async (page) => {
       const url = performance.getEntriesByType("resource").map(entry => entry.name).find(name => name.includes("/src/utils/controllerActions.ts")) ?? "/src/utils/controllerActions.ts";
       return (await import(url)).currentHints();
     });
-    check(hints.some(hint => hint.button === "Y" && hint.label === "More"), "The controller hints must show Y More: " + JSON.stringify(hints));
+    check(hints.some(hint => hint.button === "Y" && hint.label === "Update and more"), "The controller hints must show Y Update and more for a game with an update: " + JSON.stringify(hints));
     await dispatch("search");
     const menu = dialog.getByRole("menu", { name: "Game actions" });
     await menu.waitFor({ timeout: 3000 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { initialMoreMenuItem, moreMenuItems, type MoreMenuInput } from "./detailActions.ts";
+import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type MoreMenuInput } from "./detailActions.ts";
 import { integrationsSummary } from "./launchIntegrations.ts";
 
 const f95 = { url: "https://f95zone.to/threads/1/", site: "f95", label: "F95 thread" };
@@ -33,6 +33,38 @@ test("safe actions come first, then a separator and the file actions", () => {
   assert.deepEqual(items.filter((item) => item.separatorBefore).map((item) => item.id), ["move"]);
   assert.deepEqual(items.filter((item) => item.danger).map((item) => item.id), ["uninstall", "remove"]);
   assert.equal(initialMoreMenuItem(items)?.id, "check-updates");
+});
+
+test("an update that can start comes first and takes the first focus", () => {
+  const items = moreMenuItems({ ...base, update: { kind: "download", version: "0.9.1" } });
+  assert.deepEqual(items.slice(0, 2).map((item) => item.label), ["Download update 0.9.1", "Check for updates"]);
+  assert.deepEqual(initialMoreMenuItem(items)?.action, { kind: "update" });
+  assert.equal(moreMenuItems({ ...base, update: { kind: "install", version: "2.0" } })[0]?.label, "Install update 2.0");
+  // Nothing else in the menu changes.
+  assert.deepEqual(items.slice(1), moreMenuItems(base));
+});
+
+test("Alt+U is the update shortcut; AltGr and Ctrl+Alt type letters", () => {
+  const key = (extra: Partial<KeyboardEvent> = {}, altGraph = false) => isUpdateShortcut({
+    key: "u", altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, getModifierState: (name: string) => altGraph && name === "AltGraph", ...extra,
+  });
+  assert.equal(key(), true);
+  assert.equal(key({ key: "U" }), true);
+  assert.equal(key({ altKey: false }), false);
+  assert.equal(key({ ctrlKey: true }), false);
+  assert.equal(key({ metaKey: true }), false);
+  assert.equal(key({ shiftKey: true }), false);
+  assert.equal(key({ key: "i" }), false);
+  assert.equal(key({}, true), false);
+});
+
+test("the footer has one main action for each state, and a reason when it is off", () => {
+  const state = { backingUpSaves: false, installed: true, running: false };
+  assert.equal(footerAction(state).label, "Play");
+  assert.equal(footerAction({ ...state, running: true }).label, "Stop");
+  assert.equal(footerAction({ ...state, installed: false }).id, "setup");
+  assert.equal(footerAction(state).blockedReason, undefined);
+  assert.match(footerAction({ ...state, backingUpSaves: true }).blockedReason ?? "", /backing up the saves/);
 });
 
 test("a running check shows progress and is not the first focus", () => {

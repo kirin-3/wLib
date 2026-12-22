@@ -5,7 +5,7 @@ import { ENGINE_OPTIONS, isRpgMakerEngine, type EngineOption } from "../../utils
 import SettingsHelpLink from "../settings/SettingsHelpLink.vue";
 import { confirmAction } from "../../utils/confirm";
 import { addLeaveGuard } from "../../utils/leaveGuard";
-import { useControllerActions, type ControllerHandlers } from "../../utils/controllerActions";
+import { refreshControllerHints, useControllerActions, type ControllerHandlers } from "../../utils/controllerActions";
 import { focusCandidates } from "../../utils/spatialFocus";
 import { startPoller, type Poller } from "../../utils/polling";
 import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
@@ -96,7 +96,8 @@ import { useVersionDefault } from "../../composables/useVersionDefault";
 import { gamesStore } from "../../composables/useGamesStore";
 import { seriesFilterOptions, NO_SERIES_FILTER } from "../../utils/series";
 import { copyLink } from "../../utils/copyLink";
-import { initialMoreMenuItem, moreMenuItems, type MoreMenuItem } from "../../utils/detailActions";
+import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type MoreMenuItem } from "../../utils/detailActions";
+import { placePopover } from "../../utils/popoverPlacement";
 import { integrationsSummary } from "../../utils/launchIntegrations";
 import {
   buildIgnoredSourceRows,
@@ -130,7 +131,7 @@ import {useUpdateDownloads} from "../../composables/useUpdateDownloads";
 import { gameDownloadStatus, isUnfinished } from "../../utils/downloadQueue";
 import { gameCheckLine, updateKeepsText, updateModsNote } from "../../utils/gameUpdateStatus";
 const updateDownloads = useUpdateDownloads();
-import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
+import { modalStack, rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
@@ -1600,6 +1601,20 @@ const actionsContainer = useTemplateRef<HTMLElement>("actionsContainer");
 const collectionsContainer = useTemplateRef<HTMLElement>("collectionsContainer");
 const actionsButton = useTemplateRef<HTMLButtonElement>("actionsButton");
 const collectionsButton = useTemplateRef<HTMLButtonElement>("collectionsButton");
+// The styles that keep the open popover inside the dialog and the scroll area.
+const popoverStyle = ref<Record<string, string>>({});
+const popoverUp = ref(false);
+function placeHeaderPopover() {
+  const button = actionsOpen.value ? actionsButton.value : collectionsOpen.value ? collectionsButton.value : null;
+  const panel = button?.parentElement?.querySelector<HTMLElement>(".header-popover");
+  if (!button || !panel) return;
+  const { up, maxHeight, transform } = placePopover(button, panel);
+  popoverUp.value = up;
+  popoverStyle.value = { maxHeight, transform };
+}
+useEventListener(window, "resize", placeHeaderPopover);
+// A choice can change the size of the popover or move its button.
+watch([collectionMembership, collectionOptions, collectionError], placeHeaderPopover, { flush: "post" });
 function closePopover(kind: "actions" | "collections", focus = true) {
   if (kind === "actions") actionsOpen.value = false;
   else collectionsOpen.value = false;
@@ -1622,7 +1637,12 @@ function togglePopover(kind: "actions" | "collections") {
   actionsOpen.value = kind === "actions" && opening;
   collectionsOpen.value = kind === "collections" && opening;
   if (!opening) return;
-  void nextTick(() => {
+  popoverStyle.value = {};
+  popoverUp.value = false;
+  void nextTick(async () => {
+    placeHeaderPopover();
+    // Focus moves once the popover is in place, so it does not scroll the header.
+    await nextTick();
     if (kind === "collections") {
       collectionsContainer.value?.querySelector<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]')?.focus();
       return;
@@ -1640,6 +1660,7 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
   canCheckUpdates: canCheckUpdates.value,
   checksOff: !!props.game?.update_checks_off,
   checkingUpdates: props.updateCheckState.running,
+  update: updateReady.value ? { kind: canDownloadUpdate.value ? "download" : "install", version: latestVersion.value } : undefined,
   hasFiles: !!props.game && isInstalled(props.game),
   folder: props.game ? gameFolder(props.game.exe_path || "") : "",
   deleting: deleting.value,
@@ -1648,6 +1669,10 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
 const runMoreItem = (item: MoreMenuItem) => {
   if (item.disabled) return;
   const action = item.action;
+  if (action.kind === "update") {
+    void openUpdate();
+    return;
+  }
   // Move, Uninstall and Remove close the menu themselves; the others give focus back to More.
   if (action.kind === "toggle-checks") {
     closePopover("actions");
@@ -3016,6 +3041,12 @@ const settleFields = async (): Promise<boolean> => {
 // own "Saved"; one toast gives the result, because the field may be out of view.
 let savingNow = false;
 const onDialogKeydown = (event: KeyboardEvent) => {
+  if (isUpdateShortcut(event) && hasUpdate.value && modalStack[modalStack.length - 1]?.container.value === modalRef.value) {
+    event.preventDefault();
+    if (updateReady.value) void openUpdate();
+    else notify(updateBlockedReason.value, "info");
+    return;
+  }
   if (!isSaveShortcut(event)) return;
   // The browser must not open its "Save page" dialog, even when a save already runs.
   event.preventDefault();
@@ -3089,13 +3120,23 @@ const downloadStatusText = computed(() => gameDownloadStatus(downloadJob.value))
 const modalRef = useTemplateRef<HTMLElement>("modalRef");
 const detailControllerHandlers: ControllerHandlers = {
   back: () => { if (actionsOpen.value) { closePopover("actions"); return true; } if (collectionsOpen.value) { closePopover("collections"); return true; } return false; },
-  play: () => launchGame(),
+  // X always does what the main footer button does, or says why it cannot.
+  play: () => {
+    if (footerMain.value.blockedReason) notify(footerMain.value.blockedReason, "info");
+    else runFooterMain();
+  },
   // Y opens the More menu (Check for updates, Move, Uninstall, links) from any
   // place in the dialog, so a controller user does not walk up to the header.
   search: () => togglePopover("actions"),
   prevTab: () => cycleControllerTab(-1),
   nextTab: () => cycleControllerTab(1),
-  hints: [{ button: "A", label: "Select" }, { button: "B", label: "Back" }, { button: "X", label: "Play" }, { button: "Y", label: "More" }, { button: "LB/RB", label: "Tabs" }],
+  hints: () => [
+    { button: "A", label: "Select" },
+    { button: "B", label: "Back" },
+    { button: "X", label: footerMain.value.label },
+    { button: "Y", label: updateReady.value ? "Update and more" : "More" },
+    { button: "LB/RB", label: "Tabs" },
+  ],
 };
 useControllerActions(modalRef, detailControllerHandlers);
 // In the source controls, left and right stay in one source row: a row's
@@ -3323,6 +3364,11 @@ const setPlayStatus = (value: PlayStatus) => {
   });
 };
 
+const creditLine = computed(() => [
+  developer.value ? `by ${developer.value}` : "",
+  publisher.value ? `Published by ${publisher.value}` : "",
+].filter(Boolean).join(" · "));
+
 // Header play status menu: canonical statuses, then custom ones, each with its icon.
 const currentStatusOption = computed(() => getPlayStatusMeta(playStatus.value));
 const statusMenuItems = computed<MenuButtonItem[]>(() => statuses.value.map(s => ({
@@ -3346,6 +3392,8 @@ const getModFromThread = () => {
 const downloadBlockedReason = computed(() =>
   hasUnfinishedDownload.value ? downloadStatusText.value : props.isRunning ? "Stop the game to update" : "");
 const updateBlockedReason = computed(() => (canDownloadUpdate.value ? downloadBlockedReason.value : ""));
+// An update that can start now: first in the More menu, and Alt+U opens it.
+const updateReady = computed(() => hasUpdate.value && !updateBlockedReason.value);
 // The text beside the update button. An unfinished download has its status
 // button there, which is the reason too.
 const updateHint = computed(() => {
@@ -3358,7 +3406,7 @@ const updateMainTitle = computed(() => {
   const action = canDownloadUpdate.value
     ? `Download version ${latestVersion.value} and install it over this one.`
     : "Install the new version from a downloaded archive.";
-  return [action, updateModsNote(enabledMods.value)].filter(Boolean).join(" ");
+  return [action, updateModsNote(enabledMods.value), "(Alt+U)"].filter(Boolean).join(" ");
 });
 const setupMenuItems: MenuButtonItem[] = [
   { id: "install", label: "Install from archive", icon: IconDownload },
@@ -3377,6 +3425,14 @@ const runUpdateMain = () => {
   if (!props.game) return;
   if (canDownloadUpdate.value) updateDownloads.open(props.game);
   else openInstallArchive({ gameId: props.game.id });
+};
+// From the More menu or Alt+U. An open popover closes first, so focus comes back
+// to its button after the picker or the install dialog.
+const openUpdate = async () => {
+  if (actionsOpen.value) closePopover("actions");
+  if (collectionsOpen.value) closePopover("collections");
+  await nextTick();
+  runUpdateMain();
 };
 const chooseUpdateMenuItem = (id: string) => {
   if (!props.game) return;
@@ -3999,6 +4055,23 @@ const launchGame = () => {
   if (payload) emit("launch", payload);
 };
 
+// The one main action of the footer: its button and controller X both run it.
+const footerMain = computed(() => footerAction({
+  backingUpSaves: !!props.backingUpSaves,
+  installed: !needsSetup.value,
+  running: !!props.isRunning,
+}));
+const runFooterMain = () => {
+  if (!props.game || footerMain.value.blockedReason) return;
+  if (footerMain.value.id === "setup") {
+    // Focus goes to the field to fill in, so this also does something when the Launch tab is open.
+    selectTab("Launch");
+    void nextTick(() => modalRef.value?.querySelector<HTMLElement>("#detail-exe")?.focus());
+  } else if (footerMain.value.id === "stop") emit("stop", props.game.id);
+  else launchGame();
+};
+watch([footerMain, updateReady], () => { void nextTick(refreshControllerHints); });
+
 const launchTarget = (target: LaunchTarget) => {
   if (props.isRunning || props.backingUpSaves) return;
   const payload = buildLaunchPayload(target.exe_path);
@@ -4337,7 +4410,7 @@ const removeAttachment = async (name: string) => {
       data-controller-panels
       tabindex="-1"
       @keydown="onDialogKeydown"
-      class="modal-content relative flex h-[min(calc(var(--app-vh)*0.9),52rem)] w-full max-w-[56rem] flex-col overflow-hidden rounded-xl"
+      class="modal-content relative flex h-[min(calc(var(--app-vh)*0.9),60rem)] w-full flex-col overflow-hidden rounded-xl"
     >
       <!-- Favorite, More and Close stay in this corner in both header states. -->
       <div data-toast-ceiling class="detail-toolbar absolute z-20" :class="{ 'detail-toolbar--compact': headerCompact }">
@@ -4354,7 +4427,7 @@ const removeAttachment = async (name: string) => {
         </button>
         <div ref="actionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'actions')">
           <button ref="actionsButton" type="button" class="modal-toolbar-action" aria-label="More actions" title="More actions" aria-haspopup="menu" :aria-expanded="actionsOpen" @click="togglePopover('actions')"><IconDots class="ui-action-icon" /></button>
-          <div v-if="actionsOpen" role="menu" aria-label="Game actions" tabindex="-1" class="header-popover actions-popover">
+          <div v-if="actionsOpen" role="menu" aria-label="Game actions" tabindex="-1" class="header-popover actions-popover" :class="{ 'header-popover--up': popoverUp }" :style="popoverStyle">
             <template v-for="item in moreItems" :key="item.id">
               <div v-if="item.separatorBefore" role="separator" class="popover-separator"></div>
               <!-- A blocked item stays focusable (aria-disabled), so arrow keys and the
@@ -4383,7 +4456,7 @@ const removeAttachment = async (name: string) => {
         </button>
       </div>
 
-      <div ref="scrollBody" class="modal-scroll-body detail-scroller min-h-0 flex-1 overflow-y-auto" data-controller-scroll @scroll.passive="onDetailScroll" @pointerdown="scrollPointerHeld = true">
+      <div ref="scrollBody" class="modal-scroll-body detail-scroller min-h-0 flex-1 overflow-y-auto" :class="{ 'detail-scroller--over': collectionsOpen && popoverUp }" data-controller-scroll @scroll.passive="onDetailScroll" @pointerdown="scrollPointerHeld = true">
       <!-- Compact header: shows when the tab content scrolls down. The full header scrolls under it. -->
       <div ref="compactBar" class="detail-compact-bar" :class="{ 'is-visible': headerCompact }" :inert="!headerCompact" data-testid="game-detail-compact-bar">
         <button type="button" class="compact-identity" :aria-label="`Show the full header of ${title || game.title || 'this game'}`" title="Back to top" @click="scrollDetailToTop">
@@ -4428,8 +4501,12 @@ const removeAttachment = async (name: string) => {
             <CoverPlaceholder v-else :title="game.title" class="h-full w-full" />
           </div>
           <div class="game-info">
-            <div class="game-title-row">
-              <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || 'Untitled game' }}</h2>
+            <div class="game-identity">
+              <div class="game-title-row">
+                <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || 'Untitled game' }}</h2>
+              </div>
+              <!-- One line at every size; the title has it all. -->
+              <p v-if="creditLine" class="game-developer" :title="creditLine">{{ creditLine }}</p>
             </div>
             <div v-if="droppedCover" class="dropped-cover-bar" role="group" aria-label="Dropped cover" data-testid="detail-dropped-cover-bar">
               <span class="min-w-0 truncate">New cover: {{ droppedCover.name }}</span>
@@ -4444,11 +4521,6 @@ const removeAttachment = async (name: string) => {
               <button type="button" class="modal-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
             </div>
             <p v-else-if="droppedCoverError" role="alert" class="text-sm" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
-            <p v-if="developer || publisher" class="game-developer">
-              <template v-if="developer">by {{ developer }}</template>
-              <template v-if="developer && publisher"> · </template>
-              <template v-if="publisher">Published by {{ publisher }}</template>
-            </p>
             <div class="game-badges">
               <span class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
               <!-- Plain text, not a chip: it is no button. The button is in the footer. -->
@@ -4492,20 +4564,7 @@ const removeAttachment = async (name: string) => {
                 <span class="truncate">{{ game.series }}</span>
                 <span v-if="game.series_order" style="color: var(--text-muted)">#{{ game.series_order }}</span>
               </span>
-              <span v-for="name in collectionMembership" :key="name" class="collection-chip collection-chip-active">{{ name }}</span>
-              <div ref="collectionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'collections')">
-                <button ref="collectionsButton" type="button" class="collection-chip" aria-haspopup="menu" :aria-expanded="collectionsOpen" @click="togglePopover('collections')">+ Collection</button>
-                <div v-if="collectionsOpen" role="menu" aria-label="Collections" class="header-popover collection-popover">
-                  <p v-if="!collectionOptions.length" class="text-xs" style="color: var(--text-muted)">No collections yet.</p>
-                  <button v-for="name in collectionOptions" :key="name" type="button" role="menuitemcheckbox" :aria-checked="gameInCollection(name)" class="popover-item" @click="toggleModalCollection(name)">{{ gameInCollection(name) ? '✓ ' : '' }}{{ name }}</button>
-                  <div class="flex gap-2 mt-2">
-                    <input v-model="newCollectionName" aria-label="New collection name" type="text" placeholder="New collection" class="modal-input flex-1 min-w-0 !py-1.5 !text-xs" @keydown.enter.prevent="createModalCollection" />
-                    <button class="modal-btn" :disabled="collectionBusy" @click="createModalCollection">Add</button>
-                  </div>
-                  <p v-if="collectionError" role="alert" class="text-xs mt-2" style="color: var(--danger-text)">{{ collectionError }}</p>
-                  <FieldSaveFeedback v-else-if="hasError('collections')" v-bind="feedbackOf('collections')" class="mt-2" />
-                </div>
-              </div>
+              <span v-for="name in collectionMembership" :key="name" class="collection-chip collection-chip-active header-collection">{{ name }}</span>
             </div>
             <div class="game-actions">
               <MenuButton
@@ -4532,6 +4591,26 @@ const removeAttachment = async (name: string) => {
               >
                 <span>{{ OWNERSHIP_LABELS[ownership] }}</span>
               </MenuButton>
+              <div ref="collectionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'collections')">
+                <button ref="collectionsButton" type="button" class="collection-chip" aria-haspopup="menu" :aria-expanded="collectionsOpen" :title="collectionMembership.length ? `In ${collectionMembership.join(', ')}` : 'Add this game to a collection'" @click="togglePopover('collections')">
+                  <span :class="{ 'collection-label-roomy': collectionMembership.length }">+ Collection</span>
+                  <!-- A low dialog has no room for the collection chips: the button counts them. -->
+                  <span v-if="collectionMembership.length" class="collection-label-dense">Collections ({{ collectionMembership.length }})</span>
+                </button>
+                <div v-if="collectionsOpen" role="menu" aria-label="Collections" class="header-popover collection-popover" :class="{ 'header-popover--up': popoverUp }" :style="popoverStyle">
+                  <p v-if="!collectionOptions.length" class="text-xs" style="color: var(--text-muted)">No collections yet.</p>
+                  <div v-else class="collection-popover-list" role="none">
+                    <button v-for="name in collectionOptions" :key="name" type="button" role="menuitemcheckbox" :aria-checked="gameInCollection(name)" class="popover-item" @click="toggleModalCollection(name)">{{ gameInCollection(name) ? '✓ ' : '' }}{{ name }}</button>
+                  </div>
+                  <!-- Stays in view while a long list scrolls. -->
+                  <div class="flex shrink-0 gap-2 mt-2">
+                    <input v-model="newCollectionName" aria-label="New collection name" type="text" placeholder="New collection" class="modal-input flex-1 min-w-0 !py-1.5 !text-xs" @keydown.enter.prevent="createModalCollection" />
+                    <button class="modal-btn" :disabled="collectionBusy" @click="createModalCollection">Add</button>
+                  </div>
+                  <p v-if="collectionError" role="alert" class="text-xs mt-2" style="color: var(--danger-text)">{{ collectionError }}</p>
+                  <FieldSaveFeedback v-else-if="hasError('collections')" v-bind="feedbackOf('collections')" class="mt-2" />
+                </div>
+              </div>
               <MenuButton
                 v-if="needsSetup && canDownloadUpdate"
                 split
@@ -4620,8 +4699,9 @@ const removeAttachment = async (name: string) => {
       </div>
 
       <div class="detail-panels p-6">
-        <section v-show="activeTab === 'Overview'" id="game-detail-panel-Overview" role="tabpanel" aria-labelledby="game-detail-tab-Overview" tabindex="0" class="space-y-6">
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <section v-show="activeTab === 'Overview'" id="game-detail-panel-Overview" role="tabpanel" aria-labelledby="game-detail-tab-Overview" tabindex="0" class="detail-overview space-y-6">
+          <!-- In a wide dialog the facts stand in a column on the right (.detail-facts). -->
+          <div class="detail-facts grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div
               v-for="(item, index) in summaryItems"
               :key="item.label"
@@ -7293,6 +7373,7 @@ const removeAttachment = async (name: string) => {
                 :main-disabled="!!updateBlockedReason"
                 :main-disabled-reason="updateBlockedReason"
                 :main-title="updateMainTitle"
+                main-keyshortcuts="Alt+U"
                 @main="runUpdateMain"
                 @select="chooseUpdateMenuItem"
               >
@@ -7303,17 +7384,17 @@ const removeAttachment = async (name: string) => {
               </MenuButton>
             </div>
             <button
-              @click="game && needsSetup ? selectTab('Launch') : isRunning && game ? emit('stop', game.id) : launchGame()"
-              :disabled="!!backingUpSaves"
-              :title="backingUpSaves ? 'Backing up saves…' : game && needsSetup ? 'Choose an executable in the Launch tab' : isRunning ? 'Stop the game and all processes in its Wine prefix.' : 'Play game'"
+              :disabled="!!footerMain.blockedReason"
+              :title="footerMain.title"
               class="launch-btn footer-launch-btn ui-action-btn"
-              :class="needsSetup ? 'ui-setup-btn' : isRunning ? 'ui-stop-btn' : 'ui-play-btn'"
+              :class="{ 'ui-setup-btn': footerMain.id === 'setup', 'ui-stop-btn': footerMain.id === 'stop', 'ui-play-btn': footerMain.id === 'play' || footerMain.id === 'backup' }"
+              @click="runFooterMain"
             >
-              <IconLoader2 v-if="backingUpSaves" class="ui-action-icon animate-spin" aria-hidden="true" />
-              <IconDownload v-else-if="needsSetup" class="ui-action-icon" aria-hidden="true" />
-              <IconPlayerStopFilled v-else-if="isRunning" class="ui-action-icon" />
-              <IconPlayerPlayFilled v-else class="ui-action-icon" />
-              {{ backingUpSaves ? 'Backing up saves…' : game && needsSetup ? 'Set up' : isRunning ? 'Stop' : 'Play' }}
+              <IconLoader2 v-if="footerMain.id === 'backup'" class="ui-action-icon animate-spin" aria-hidden="true" />
+              <IconDownload v-else-if="footerMain.id === 'setup'" class="ui-action-icon" aria-hidden="true" />
+              <IconPlayerStopFilled v-else-if="footerMain.id === 'stop'" class="ui-action-icon" aria-hidden="true" />
+              <IconPlayerPlayFilled v-else class="ui-action-icon" aria-hidden="true" />
+              {{ footerMain.label }}
             </button>
           </div>
         </div>
@@ -7344,7 +7425,11 @@ const removeAttachment = async (name: string) => {
 .header-popover-anchor { position: relative; }
 .header-popover { position: absolute; z-index: 30; top: calc(100% + .3rem); padding: .5rem; min-width: 14rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg-surface); box-shadow: 0 6px 20px #0003; }
 .actions-popover { right: 0; }
-.collection-popover { left: 0; max-height: 16rem; overflow-y: auto; width: 17rem; }
+.header-popover--up { top: auto; bottom: calc(100% + .3rem); }
+/* A popover that opens upward covers the corner toolbar, not the other way round. */
+.detail-scroller--over { position: relative; z-index: 21; }
+.collection-popover { left: 0; display: flex; flex-direction: column; width: 17rem; }
+.collection-popover-list { min-height: 0; max-height: 13rem; overflow-y: auto; }
 .popover-item { display: block; width: 100%; text-align: left; padding: .5rem; border-radius: .3rem; color: var(--text-primary); }
 .popover-item:hover, .popover-item:focus-visible { background: var(--bg-overlay); }
 .popover-item[aria-disabled="true"] { color: var(--text-muted); cursor: not-allowed; }
@@ -7352,7 +7437,7 @@ const removeAttachment = async (name: string) => {
 .popover-item-reason { display: block; font-size: 0.75rem; font-weight: 400; color: var(--text-muted); }
 .popover-item--danger { color: var(--danger-text); }
 .popover-separator { height: 1px; margin: .375rem .25rem; background: var(--border); }
-.actions-popover { min-width: 15rem; }
+.actions-popover { min-width: 15rem; overflow-y: auto; }
 .actions-popover:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .actions-popover .popover-item { min-height: var(--detail-target); font-size: 0.875rem; }
 
@@ -7486,6 +7571,10 @@ const removeAttachment = async (name: string) => {
   --detail-bar-h: 3.5rem;
   --detail-target: 2.25rem;
 }
+/* 56rem up to a 90rem window; from there it grows, to 74rem in a 105rem window. */
+.detail-modal .modal-content {
+  max-width: clamp(56rem, calc(var(--app-vw) * 1.2 - 52rem), 74rem);
+}
 @media (pointer: coarse) {
   .detail-modal {
     --detail-btn: 2.75rem;
@@ -7507,8 +7596,8 @@ const removeAttachment = async (name: string) => {
   border-width: 0;
   border-radius: 0;
 }
-.detail-modal--tv .detail-footer {
-  padding-bottom: calc(1rem + 2.5rem);
+.detail-modal--tv .modal-content .detail-footer {
+  padding-block: 0.75rem calc(0.75rem + 2.5rem);
 }
 
 /* Favorite, More and Close: one set of controls for both header states. */
@@ -7664,9 +7753,20 @@ const removeAttachment = async (name: string) => {
 
 .game-developer {
   margin-top: 0.125rem;
+  overflow: hidden;
   font-size: 0.875rem;
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.collection-label-dense {
+  display: none;
+}
+/* One height for the whole action row: 38px, or 44px on coarse pointers and in TV mode. */
+.game-actions :deep(.menu-button-trigger),
+.game-actions .modal-toolbar-action,
+.game-actions button.collection-chip {
+  min-height: var(--detail-btn);
 }
 
 .game-badges,
@@ -7729,9 +7829,79 @@ const removeAttachment = async (name: string) => {
   overflow: hidden;
 }
 
+/* A low dialog (TV mode on a Steam Deck, a small window, a large interface scale):
+   the header takes less height, so the tab content gets the room. Title and developer
+   share the height of the corner toolbar, and the badges and the actions share one
+   row when they fit. Every control stays; the collection chips become a count. */
+@container game-detail (max-height: 37.5rem) {
+  .detail-header {
+    padding-block: 0.75rem;
+  }
+  .detail-toolbar {
+    top: 0.75rem;
+  }
+  .detail-toolbar--compact {
+    transform: translateY(calc((var(--detail-bar-h) - var(--detail-btn)) / 2 - 0.75rem));
+  }
+  .game-header {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 1rem;
+  }
+  .game-cover {
+    width: 4.5rem;
+    height: 6rem;
+    min-height: 0;
+  }
+  .game-info {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .game-identity,
+  .dropped-cover-bar {
+    flex: 0 0 100%;
+    margin: 0;
+  }
+  .game-identity {
+    min-width: 0;
+    min-height: var(--detail-btn);
+    padding-right: calc(3 * var(--detail-btn) + 1rem + 0.75rem);
+  }
+  .game-title-row {
+    min-height: 0;
+    padding-right: 0;
+  }
+  .game-title {
+    padding-top: 0;
+    font-size: 1.25rem;
+    -webkit-line-clamp: 1;
+    overflow-wrap: normal;
+    word-break: break-all;
+  }
+  .game-badges,
+  .game-actions {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .game-badges .header-collection,
+  .collection-label-roomy {
+    display: none;
+  }
+  .collection-label-dense {
+    display: inline;
+  }
+  .detail-panels {
+    padding-top: 1rem;
+  }
+  .detail-footer {
+    padding-block: 0.75rem;
+  }
+}
+
 /* A narrow dialog: the title goes under the corner toolbar instead of beside it,
-   so it is not cut to a few letters. */
-@container game-detail (max-width: 36rem) {
+   so it is not cut to a few letters. A low dialog has no height for that. */
+@container game-detail (max-width: 26rem) or ((max-width: 36rem) and (min-height: 37.51rem)) {
   .game-header {
     grid-template-columns: 5rem minmax(0, 1fr);
     gap: 1rem;
@@ -7742,6 +7912,9 @@ const removeAttachment = async (name: string) => {
   }
   .game-title-row {
     padding-top: calc(var(--detail-btn) + 0.5rem);
+    padding-right: 0;
+  }
+  .game-identity {
     padding-right: 0;
   }
 }
@@ -7897,6 +8070,13 @@ const removeAttachment = async (name: string) => {
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--text-muted);
+}
+
+/* 44px with the border: a low dialog (see the header) has no room to spare. */
+@container game-detail (max-height: 37.5rem) {
+  .detail-tab {
+    padding-block: 0.6875rem;
+  }
 }
 
 .detail-tab:hover {
@@ -8212,9 +8392,14 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
     min-height: 0;
   }
 
+  .game-info > .game-badges {
+    margin-top: 0.5rem;
+  }
+
   .game-info > .game-actions {
     grid-column: 1 / -1;
     margin-right: -2.875rem;
+    padding-top: 0.75rem;
   }
 
   .game-title {
@@ -8224,7 +8409,8 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 
 .modal-content {
-  container: game-detail / inline-size;
+  /* The size is fixed, so the header can also follow the height. */
+  container: game-detail / size;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-modal);
@@ -8838,6 +9024,31 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
   .launch-target-form-actions {
     justify-content: flex-start;
+  }
+}
+
+/* A wide dialog: the facts stand in their own column on the right, and the text and
+   lists keep the line length they have in a narrower dialog. The facts cover all rows
+   (rows with no section have no height, because margins make the space, not gaps). */
+@container game-detail (min-width: 66rem) {
+  .detail-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 16rem;
+    column-gap: 1.5rem;
+    align-items: start;
+  }
+  .detail-overview > * {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .detail-overview > .detail-facts {
+    grid-column: 2;
+    grid-row: 1 / span 30;
+    grid-template-columns: minmax(0, 1fr);
+    margin-block: 0;
+  }
+  .detail-facts > .summary-card {
+    grid-column: auto;
   }
 }
 

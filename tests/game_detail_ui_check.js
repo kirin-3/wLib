@@ -77,14 +77,14 @@ async (page) => {
     const hintId = await updateMain.getAttribute("aria-describedby");
     check(hintId === "game-detail-update-hint" && (await page.locator(`#${hintId}`).textContent()) === "Saves are kept", "The update button must say that saves are kept");
     check(await tab("Overview").getAttribute("aria-selected") === "true", "Overview must open by default");
-    // The header row keeps play status, ownership and the primary thread. Copy link and
+    // The header row keeps play status, ownership, + Collection and the primary thread. Copy link and
     // Check for updates are in More, and the check result shows in the header row.
     const headerRow = dialog.locator(".game-actions");
-    check(JSON.stringify((await headerRow.getByRole("button").allInnerTexts()).map(text => text.trim())) === JSON.stringify(["Not started", "Owned", "Open F95 thread"]), "The header row must hold only play status, ownership and Open F95 thread");
+    check(JSON.stringify((await headerRow.getByRole("button").allInnerTexts()).map(text => text.trim())) === JSON.stringify(["Not started", "Owned", "+ Collection", "Open F95 thread"]), "The header row must hold only play status, ownership, + Collection and Open F95 thread");
     await dialog.getByRole("button", { name: "More actions" }).click();
     const moreItems = (await dialog.getByRole("menu", { name: "Game actions" }).getByRole("menuitem").allInnerTexts()).map(text => text.trim());
-    check(JSON.stringify(moreItems) === JSON.stringify(["Check for updates", "Stop checking for updates", "Copy F95 thread link", "Open folder", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
-    check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === "Check for updates", "The first safe item must take focus");
+    check(JSON.stringify(moreItems) === JSON.stringify(["Download update 2.0", "Check for updates", "Stop checking for updates", "Copy F95 thread link", "Open folder", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
+    check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === "Download update 2.0", "The first safe item must take focus");
     await dialog.getByRole("menuitem", { name: "Check for updates" }).click();
     const checkStatus = dialog.getByTestId("update-check-status");
     await page.waitForFunction(() => /available|up to date|Could not/i.test(document.querySelector('[data-testid="update-check-status"]')?.textContent || ""), null, { timeout: 5000 });
