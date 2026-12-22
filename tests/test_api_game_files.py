@@ -510,6 +510,22 @@ def test_version_bulk(env):
         assert (library / f"{name}1").exists()
 
 
+def test_two_folders_of_one_game_go_aside_in_one_clock_tick(env, monkeypatch):
+    """Windows' clock can return one time_ns() for both folders."""
+    from core.database import add_game_launch_target
+
+    api, library, _ = env
+    gid = _install(library / "game")
+    exe = library / "old" / "game.exe"
+    exe.parent.mkdir()
+    exe.touch()
+    add_game_launch_target(gid, "old", str(exe), version_kind="installed")
+    monkeypatch.setattr(time, "time_ns", lambda: 1_700_000_000_000_000_000)
+    result = api.uninstall_games([gid])
+    assert result["success"] is True, result
+    assert not (library / "game").exists() and not (library / "old").exists()
+
+
 def test_version_events_for_make_default_prune_and_uninstalls(env):
     from core import database
 

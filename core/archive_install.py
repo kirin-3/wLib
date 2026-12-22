@@ -965,6 +965,28 @@ def copy_tree_parallel(
     return len(files) + len(linked)
 
 
+_stamp_lock = threading.Lock()
+_last_stamp = 0
+
+
+def unique_stamped_path(folder: str, prefix: str) -> str:
+    """`folder/<prefix><time_ns>`, a name that does not exist yet.
+
+    Windows' clock can return the same time_ns() for calls close together, so
+    two folders set aside in one tick got one name and the second rename
+    failed. Each call gets a larger number than the last one in this process,
+    and a number taken on disk is skipped. The number stays a time_ns() value
+    (19 digits), so the trash sweep still knows the name.
+    """
+    global _last_stamp
+    with _stamp_lock:
+        stamp = max(time.time_ns(), _last_stamp + 1)
+        while os.path.lexists(os.path.join(folder, f"{prefix}{stamp}")):
+            stamp += 1
+        _last_stamp = stamp
+    return os.path.join(folder, f"{prefix}{stamp}")
+
+
 _trash_lock = threading.Lock()
 _trash_in_flight: set[str] = set()
 
@@ -999,7 +1021,7 @@ def defer_remove_tree(path: str, trash_root: str) -> bool:
     """
     if not trash_root:
         return False
-    trash = os.path.join(trash_root, f"{TRASH_PREFIX}{time.time_ns()}")
+    trash = unique_stamped_path(trash_root, TRASH_PREFIX)
     try:
         os.rename(path, trash)
     except OSError:

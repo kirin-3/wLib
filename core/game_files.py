@@ -46,6 +46,7 @@ from core.archive_install import (
     sweep_trash,
     trash_root_for,
     tree_bytes,
+    unique_stamped_path,
 )
 from core.wine_process_names import WINE_BACKGROUND_NAMES
 
@@ -920,7 +921,7 @@ def trash_root(root: str, library_folders: Sequence[str]) -> str:
     if library_trash and defer_remove_tree(root, library_trash):
         return "library"
     parent = os.path.dirname(os.path.abspath(root).rstrip(os.sep))
-    trash = os.path.join(parent, f"{TRASH_PREFIX}{time.time_ns()}")
+    trash = unique_stamped_path(parent, TRASH_PREFIX)
     # The sweep must not drop the record while the folder is not there yet.
     with _record_lock:
         _active_records.add(trash)
@@ -971,7 +972,7 @@ def stage_removal(root: str, library_folders: Sequence[str]) -> StagedRemoval:
     for folder in (library_trash, parent):
         if not folder:
             continue
-        staged = os.path.join(folder, f"{UNINSTALL_PREFIX}{time.time_ns()}")
+        staged = unique_stamped_path(folder, UNINSTALL_PREFIX)
         try:
             os.rename(root, staged)
         except OSError as exc:
@@ -1546,7 +1547,7 @@ def _move_folder(
         hooks.moved(job.game_id)
         return MoveOutcome("moved")
 
-    temp = os.path.join(dest, f"{MOVE_PREFIX}{time.time_ns()}")
+    temp = unique_stamped_path(dest, MOVE_PREFIX)
     with _record_lock:
         _active_records.add(temp)
     add_job("move", temp)
