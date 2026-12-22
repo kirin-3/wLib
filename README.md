@@ -36,8 +36,6 @@
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/library.png">
     <img src="docs/readme/update-demo.webp" width="100%" alt="A game gets an update in wLib: choose a build, download it, install it and press Play">
   </picture>
-  <br>
-  <sub>From the green Update tag to playing the new version. The download is sped up.</sub>
 </p>
 
 <p align="center">
@@ -124,7 +122,7 @@ The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers mo
 
 </details>
 
-With an empty library, **wLib 1.3.0 used about 170 MiB of RAM** at idle on Linux. The chart shows the median over four minutes for each app, measured on December 14–15, 2026. f69 is a small Zig program without a browser engine, so it needs far less than the others.
+With an empty library, **wLib 1.3.0 used about 170 MiB of RAM** at idle on Linux. The chart shows the median over four minutes for each app, measured on December 14–15, 2026.
 
 ![Idle RAM on Linux in MiB. f69 10, wLib 170, LewdCorner Launcher 174, F95zone Library 201, Atlas 244, XLibrary 276 and F95Checker 286.](docs/readme/idle-memory.svg)
 
