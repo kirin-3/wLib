@@ -18,9 +18,14 @@ platform names, the "Latest Update" date (`dateversionrelease`), the
 "Allow others to update?") and a translation hint from the language text.
 A field the page does not show stays unknown.
 
-No feed gives a Plus (`Premium`) thread's version, tags and screenshots to the
-builder, so for those threads this step also stores the page's Version field,
-tags and first-post images.
+For a Plus (`Premium`) thread this step also stores the page's Version field,
+tags and first-post images: without a Plus account no feed gives them. A page
+without a version or tags keeps the stored ones.
+
+The feed has no full-size images since 2026-12-02. So a `Free` thread without
+a cover gets the first attachment image of its first post, and one without
+screenshots gets the others. Stored images of a `Free` thread are never
+replaced. Threads stored without a cover are read once more for this.
 """
 
 import logging
@@ -228,9 +233,11 @@ def page_tags(page: str) -> list[str]:
     return tags
 
 
-def page_screenshots(post: str, cover_url: str | None) -> list[str]:
+def page_screenshots(
+    post: str, cover_url: str | None, limit: int = MAX_SCREENSHOTS
+) -> list[str]:
     """Full attachment links that wrap an image in the first post's message,
-    in page order, each once, at most `MAX_SCREENSHOTS`, without the cover."""
+    in page order, each once, at most `limit`, without the cover."""
     body = _message_body(post)
     if body is None:
         return []
@@ -242,9 +249,18 @@ def page_screenshots(post: str, cover_url: str | None) -> list[str]:
         url = href.group(1)
         if _ATTACHMENT_URL_RE.fullmatch(url) and url != cover_url and url not in urls:
             urls.append(url)
-            if len(urls) >= MAX_SCREENSHOTS:
+            if len(urls) >= limit:
                 break
     return urls
+
+
+def page_images(post: str, cover_url: str | None) -> tuple[str | None, list[str]]:
+    """The cover and the screenshots the first post gives a thread that has
+    `cover_url`; without one, the first image is the cover."""
+    if cover_url:
+        return None, page_screenshots(post, cover_url)
+    images = page_screenshots(post, None, MAX_SCREENSHOTS + 1)
+    return (images[0] if images else None), images[1:]
 
 
 def page_version(post: str) -> str | None:
@@ -345,7 +361,7 @@ class LcThreadsSource:
             # A login on a guest request means a cookie was sent; store nothing.
             raise self._stop(ctx, "LC answered a guest request with a logged-in page")
         elif response.status in MISSING_STATUSES:
-            # LC's "no permission" page, e.g. a Plus thread for a Standard account.
+            # LC's "no permission" page.
             details = {"status": "missing"}
         else:
             try:
@@ -356,8 +372,11 @@ class LcThreadsSource:
                 log.warning("lc_threads: no first post on thread %s", thread_id)
                 details = {"status": "unreadable"}
         if not premium:
+            cover, others = (
+                page_images(post, cover_url) if post is not None else (None, [])
+            )
             ctx.rows += ctx.catalog.upsert_lc_details(
-                thread_id, thread_ts, ctx.now(), details
+                thread_id, thread_ts, ctx.now(), details, cover, others
             )
             return False
         screens = page_screenshots(post, cover_url) if post is not None else []
@@ -383,8 +402,9 @@ class LcThreadsSource:
             raise RateLimited(self.name, paused)
 
     def incremental(self, ctx: SourceContext) -> None:
-        """Read every thread whose page changed since it was read, and the
-        Plus threads whose screenshots were never taken from their page."""
+        """Read every thread whose page changed since it was read, then the
+        Plus threads and the threads without a cover whose images were never
+        taken from their page."""
         self._check_pause(ctx)
         since = self._since(ctx)
         without_images = 0
@@ -392,17 +412,11 @@ class LcThreadsSource:
             while queue := ctx.catalog.lc_details_queue(
                 since, QUEUE_CHUNK, QUEUE_CHANGED
             ):
-                covers = ctx.catalog.lc_premium_covers(
+                targets = ctx.catalog.lc_page_targets(
                     thread_id for thread_id, _ts in queue
                 )
                 for thread_id, thread_ts in queue:
-                    if self._read(
-                        ctx,
-                        thread_id,
-                        thread_ts,
-                        thread_id in covers,
-                        covers.get(thread_id),
-                    ):
+                    if self._read(ctx, thread_id, thread_ts, *targets[thread_id]):
                         without_images += 1
                     ctx.checkpoint()
         finally:
@@ -419,10 +433,8 @@ class LcThreadsSource:
         if not queue:
             return True
         thread_id, thread_ts = queue[0]
-        covers = ctx.catalog.lc_premium_covers([thread_id])
-        if self._read(
-            ctx, thread_id, thread_ts, thread_id in covers, covers.get(thread_id)
-        ):
+        targets = ctx.catalog.lc_page_targets([thread_id])
+        if self._read(ctx, thread_id, thread_ts, *targets[thread_id]):
             self._log_without_images(1)
         return False
 

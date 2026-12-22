@@ -3,7 +3,7 @@
 
 import copy
 import json
-import re
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -16,11 +16,19 @@ from catalog_fakes import (
     make_context,
     rows,
 )
-from catalog_server.net import Pacer, Response
+from catalog_server.net import Pacer, RateLimited, Response
 from catalog_server.runner import background_step, fresh_step, run_source
-from catalog_server.sources.lc import LcSource, parse_page
+from catalog_server.sources.lc import (
+    AI_PLUS,
+    GAMES,
+    LcCategoryError,
+    LcSource,
+    feed_url,
+    parse_page,
+)
 
 PAGE = fixture_json("lc_latest_page.json")
+COMPACT = fixture_json("lc_latest_page_compact.json")
 CHALLENGE = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>"
 
 
@@ -41,8 +49,86 @@ def _page(number, items, total_items):
     return json_response(payload)
 
 
+def _query(request):
+    return parse_qs(urlsplit(request.url).query)
+
+
 def _page_number(request):
-    return int(re.search(r"[?&]page=(\d+)", request.url).group(1))
+    return int(_query(request)["page"][0])
+
+
+def _category(request):
+    return _query(request)["cat"][0]
+
+
+def _item(thread_id, ts, *, plus=False):
+    """A compact feed item."""
+    return {
+        **copy.deepcopy(COMPACT["result"]["items"][0]),
+        "id": thread_id,
+        "t": f"T{thread_id}",
+        "ts": ts,
+        "p": plus,
+    }
+
+
+class Feed:
+    """The feed by category: (`total`, items of each page). `requested` holds
+    each request as (category, page); a page past the end has no items."""
+
+    def __init__(self, **changes):
+        self.pages = {
+            GAMES: (
+                270,
+                [[_item(1, 900), _item(2, 800)], [_item(3, 700)], [_item(4, 600)]],
+            ),
+            "AI": (100, [[_item(11, 890)], [_item(12, 300)]]),
+            AI_PLUS: (2, [[_item(21, 500, plus=True), _item(22, 400, plus=True)]]),
+            **{name.replace("_PLUS", "+"): value for name, value in changes.items()},
+        }
+        self.requested = []
+        self.fail_on = None
+
+    def __call__(self, request):
+        key = (_category(request), _page_number(request))
+        self.requested.append(key)
+        if key == self.fail_on:
+            return Response(429, b"")
+        total, pages = self.pages[key[0]]
+        items = pages[key[1] - 1] if key[1] <= len(pages) else []
+        payload = {"items": items, "page": key[1], "hasMore": key[1] < len(pages)}
+        if total is not None:
+            payload["total"] = total
+        return json_response({"status": "ok", "result": payload})
+
+
+ALL_PAGES = [
+    (GAMES, 1),
+    (GAMES, 2),
+    (GAMES, 3),
+    ("AI", 1),
+    ("AI", 2),
+    (AI_PLUS, 1),
+]
+
+
+def _sweep(ctx):
+    """Sweep steps up to the end of the sweep; the number of steps."""
+    for step in range(1, 20):
+        if LcSource().sweep_step(ctx):
+            return step
+    raise AssertionError("the sweep did not end")
+
+
+def _ids(ctx):
+    return [
+        row[0]
+        for row in rows(
+            ctx.catalog,
+            "SELECT thread_id FROM lc_threads WHERE removed_at IS NULL "
+            + "ORDER BY thread_id",
+        )
+    ]
 
 
 def test_feed_items_become_rows_with_tier_prefixes_and_screens():
@@ -96,9 +182,12 @@ def test_sweep_stores_prefix_names_and_resumes_after_429(tmp_path):
     items = _items()
     # 135 items is two feed pages.
     pages = {1: _page(1, items[:45], 135), 2: _page(2, items[45:], 135)}
+    small = {"AI": _page(1, items[:1], 1), AI_PLUS: _page(1, [], 0)}
     limited = {"on": True}
 
     def transport(request):
+        if _category(request) != GAMES:
+            return small[_category(request)]
         number = _page_number(request)
         if number == 2 and limited["on"]:
             return Response(429, b"")
@@ -124,9 +213,12 @@ def test_sweep_stores_prefix_names_and_resumes_after_429(tmp_path):
 def test_incremental_stops_at_the_high_water_mark(tmp_path):
     items = _items()
     newest = items[0]["timestamp"]
+    ai_page = _page(1, items[:1], 1)
     requested = []
 
     def transport(request):
+        if _category(request) != GAMES:
+            return _page(1, [], 0) if _category(request) == AI_PLUS else ai_page
         number = _page_number(request)
         requested.append(number)
         return _page(number, items[(number - 1) * 10 : number * 10], 9443)
@@ -182,7 +274,7 @@ def test_no_login_stores_nothing_and_ends_only_the_feed(tmp_path, response):
 
 def test_a_feed_listing_turns_an_imported_premium_row_into_a_free_row(tmp_path):
     items = _items()
-    ctx, _ = make_context(tmp_path, lambda request: _page(1, items, 90))
+    ctx, _ = make_context(tmp_path, lambda request: _page(1, items, 180))
     ctx.catalog.upsert(
         "lc_threads",
         "thread_id",
@@ -190,7 +282,7 @@ def test_a_feed_listing_turns_an_imported_premium_row_into_a_free_row(tmp_path):
         "2026-01-01T00:00:00Z",
         origin="import",
     )
-    assert LcSource().sweep_step(ctx) is True
+    assert LcSource().sweep_step(ctx) is False
     title, tier, origin, prefixes = rows(
         ctx.catalog,
         "SELECT title, tier, origin, prefixes FROM lc_threads WHERE thread_id = 25452",
@@ -200,20 +292,15 @@ def test_a_feed_listing_turns_an_imported_premium_row_into_a_free_row(tmp_path):
 
 
 def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
-    items = _items()
-
-    def transport(request):
-        number = _page_number(request)
-        return _page(number, items[(number - 1) * 10 : number * 10], 9443)
-
-    ctx, _ = make_context(tmp_path, transport)
-    ctx.state.put("lc", "hwm_ts", items[15]["timestamp"])
+    ctx, _ = make_context(tmp_path, Feed())
+    ctx.state.put("lc", "hwm_ts", 900)
+    ctx.state.put("lc", "hwm_ts_ai", 890)
+    ctx.state.put("lc", "hwm_ts_ai_plus", 500)
     fresh_step(LcSource(), ctx)
     assert background_step(LcSource(), ctx) is False
     assert lanes(ctx.state, "lc") == ["fresh", "fresh", "fresh", "background"]
 
 
-COMPACT = fixture_json("lc_latest_page_compact.json")
 # Prefix names as the long feed stored them; "Other" and "AI" have two IDs.
 STORED_PREFIXES = {
     2: "Flash",
@@ -325,3 +412,197 @@ def test_a_compact_listing_keeps_the_stored_forum_cover_and_screens(tmp_path):
     assert json.loads(screens) == ["https://lewdcorner.com/attachments/shot-png.2/"]
     assert json.loads(prefixes) == [9, 24, 69]
     assert ctx.catalog.count("lc") == 90
+
+
+# --- The three categories ----------------------------------------------------
+
+
+def test_the_category_is_encoded_in_the_url():
+    assert "&cat=Games&" in feed_url(GAMES, 1)
+    assert "?page=2&" in feed_url(AI_PLUS, 2) and "&cat=AI%2B&" in feed_url(AI_PLUS, 2)
+
+
+def test_a_sweep_reads_all_three_categories_in_order(tmp_path):
+    feed = Feed()
+    ctx, _ = make_context(tmp_path, feed)
+    # Complete only at the last page of the last category.
+    assert _sweep(ctx) == 6
+    assert feed.requested == ALL_PAGES
+    assert _ids(ctx) == [1, 2, 3, 4, 11, 12, 21, 22]
+    assert ctx.catalog.count("lc") == 6 and ctx.catalog.count("lc_plus") == 2
+    LcSource().reset_sweep(ctx)
+    assert not {"sweep_category", "sweep_page", "sweep_total_pages"} & set(
+        ctx.state.items("lc")
+    )
+
+
+def test_a_sweep_resumes_in_its_category_after_a_rate_limit(tmp_path):
+    feed = Feed()
+    feed.fail_on = ("AI", 2)
+    ctx, _ = make_context(tmp_path, feed)
+    result = run_source(LcSource(), ctx)
+    assert result.status == "rate_limited" and not result.sweep_completed
+    assert ctx.state.get("lc", "sweep_category") == 1
+    assert ctx.state.get("lc", "sweep_page") == 2
+
+    feed.fail_on = None
+    feed.requested.clear()
+    clock = FakeClock(start=1_900_000_000.0)
+    ctx.pacer = Pacer(ctx.state, feed, clock=clock, sleep=clock.sleep)
+    assert _sweep(ctx) == 2
+    assert feed.requested == [("AI", 2), (AI_PLUS, 1)]
+
+
+def test_a_sweep_from_before_the_categories_goes_on_in_games(tmp_path):
+    feed = Feed()
+    ctx, _ = make_context(tmp_path, feed)
+    ctx.state.put("lc", "hwm_ts", 900)
+    ctx.state.put("lc", "sweep_page", 2)
+    ctx.state.put("lc", "sweep_total_pages", 3)
+    assert _sweep(ctx) == 5
+    assert feed.requested == ALL_PAGES[1:]
+
+
+def test_the_total_of_one_category_is_not_used_for_the_next(tmp_path):
+    ctx, _ = make_context(tmp_path, Feed())
+    ctx.state.put("lc", "sweep_page", 3)
+    assert LcSource().sweep_step(ctx) is False
+    assert ctx.state.get("lc", "sweep_category") == 1
+    assert ctx.state.get("lc", "sweep_page") == 1
+    assert ctx.state.get("lc", "sweep_total_pages") is None
+
+
+def test_the_first_check_reads_all_ai_pages_and_games_to_its_mark(tmp_path):
+    feed = Feed()
+    ctx, _ = make_context(tmp_path, feed)
+    ctx.state.put("lc", "hwm_ts", 750)
+    LcSource().incremental(ctx)
+    assert feed.requested == [
+        (GAMES, 1),
+        (GAMES, 2),
+        ("AI", 1),
+        ("AI", 2),
+        (AI_PLUS, 1),
+    ]
+    assert ctx.state.get("lc", "hwm_ts") == 900
+    assert ctx.state.get("lc", "hwm_ts_ai") == 890
+    assert ctx.state.get("lc", "hwm_ts_ai_plus") == 500
+
+    # From then on each category stops at its own mark.
+    feed.requested.clear()
+    feed.pages["AI"] = (100, [[_item(13, 895), _item(11, 890)], [_item(12, 300)]])
+    LcSource().incremental(ctx)
+    assert feed.requested == [(GAMES, 1), ("AI", 1), ("AI", 2), (AI_PLUS, 1)]
+    assert ctx.state.get("lc", "hwm_ts_ai") == 895
+    assert ctx.state.get("lc", "hwm_ts") == 900
+
+
+def test_a_first_read_that_is_cut_off_stores_no_mark(tmp_path):
+    feed = Feed()
+    feed.fail_on = ("AI", 2)
+    ctx, _ = make_context(tmp_path, feed)
+    ctx.state.put("lc", "hwm_ts", 750)
+    with pytest.raises(RateLimited):
+        LcSource().incremental(ctx)
+    # The new games are kept, with their mark.
+    assert ctx.state.get("lc", "hwm_ts") == 900
+    assert ctx.state.get("lc", "hwm_ts_ai") is None
+
+
+def test_an_empty_page_inside_a_first_read_is_an_error(tmp_path):
+    feed = Feed(AI=(100, [[_item(11, 890)], []]))
+    ctx, _ = make_context(tmp_path, feed)
+    ctx.state.put("lc", "hwm_ts", 750)
+    with pytest.raises(ValueError, match="empty page 2 of 2 in AI"):
+        LcSource().incremental(ctx)
+    assert ctx.state.get("lc", "hwm_ts_ai") is None
+
+
+def test_no_check_runs_before_the_first_sweep_started(tmp_path):
+    feed = Feed()
+    ctx, _ = make_context(tmp_path, feed)
+    ctx.state.put("lc", "hwm_ts_ai", 1)
+    LcSource().incremental(ctx)
+    assert feed.requested == []
+
+
+WRONG_ANSWERS = {
+    "everything": (Feed(AI=(10_431, [[_item(90, 990)]])), "AI", "10431 threads"),
+    "half-of-games": (Feed(AI=(135, [[_item(90, 990)]])), "AI", "135 threads"),
+    "ai-without-total": (Feed(AI=(None, [[_item(90, 990)]])), "AI", "without a total"),
+    "ai-empty": (Feed(AI=(0, [[]])), "AI", "total of 0"),
+    "plus-without-total": (
+        Feed(AI_PLUS=(None, [[_item(90, 990, plus=True)]])),
+        AI_PLUS,
+        "without a total",
+    ),
+    "not-plus": (
+        Feed(AI_PLUS=(2, [[_item(91, 991, plus=True), _item(90, 990)]])),
+        AI_PLUS,
+        "not Plus",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", WRONG_ANSWERS)
+def test_a_wrong_category_answer_is_refused(tmp_path, name):
+    feed, category, reason = WRONG_ANSWERS[name]
+    ctx, _ = make_context(tmp_path, feed)
+    result = run_source(LcSource(), ctx)
+    assert result.status == "error" and reason in (result.detail or "")
+    # Nothing of the answer is stored and the sweep does not end.
+    assert not {90, 91} & set(_ids(ctx))
+    assert {1, 2, 3, 4} <= set(_ids(ctx))
+    assert ctx.state.source_status("lc")["sweep_completed_at"] is None
+    assert feed.requested[-1] == (category, 1)
+    # The regular check refuses it too.
+    with pytest.raises(LcCategoryError, match=reason):
+        LcSource().incremental(ctx)
+    assert not {90, 91} & set(_ids(ctx))
+
+
+def test_an_ai_answer_is_refused_while_the_games_total_is_unknown(tmp_path):
+    ctx, _ = make_context(tmp_path, Feed())
+    ctx.state.put("lc", "sweep_category", 1)
+    with pytest.raises(LcCategoryError, match="no Games total"):
+        LcSource().sweep_step(ctx)
+    assert _ids(ctx) == []
+
+
+def test_an_empty_plus_ai_category_counts_as_read(tmp_path):
+    feed = Feed(AI_PLUS=(0, [[]]))
+    ctx, _ = make_context(tmp_path, feed)
+    assert _sweep(ctx) == 6
+    assert feed.requested == ALL_PAGES
+    assert ctx.state.get("lc", "games_total") == 270
+    LcSource().incremental(ctx)
+    assert ctx.state.get("lc", "hwm_ts_ai_plus") is None
+
+
+def test_a_removed_ai_thread_comes_back_with_its_cover_and_forum(tmp_path):
+    ctx, _ = make_context(tmp_path, Feed())
+    cover = "https://lewdcorner.com/attachments/cover-png.1/"
+    ctx.catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            {
+                "thread_id": 12,
+                "title": "Old",
+                "version": "0.1",
+                "ts": 200,
+                "node_id": 212,
+                "cover_url": cover,
+                "url": "u",
+            }
+        ],
+        "2026-01-01T00:00:00Z",
+    )
+    assert ctx.catalog.mark_removed("lc", "2026-12-12T00:00:00Z", "2026-12-12") == 1
+    ctx.state.put("lc", "hwm_ts", 900)
+    LcSource().incremental(ctx)
+    assert rows(
+        ctx.catalog,
+        "SELECT title, ts, node_id, cover_url, removed_at FROM lc_threads "
+        + "WHERE thread_id = 12",
+    ) == [("T12", 300, 212, cover, None)]

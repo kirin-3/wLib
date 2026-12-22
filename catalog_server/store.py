@@ -7,7 +7,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import NamedTuple, cast
 
 from core.catalog_format import META_SCHEMA_VERSION, SCHEMA_VERSION
 
@@ -23,8 +23,9 @@ IMPORT_ORIGIN = "import"
 # Version of the developer-ID kinds kept from first posts. Details stored with
 # an older version are read again (2 added DLsite and FANZA work IDs).
 IDS_VERSION = 2
-# Version of the Plus screenshot lists taken from LC thread pages. Plus threads
-# whose page was read before it (`screens_version` lower) are read once again.
+# Version of the images taken from LC thread pages. Plus threads, and Free
+# threads without a cover, whose page was read before it (`screens_version`
+# lower) are read once again.
 SCREENS_VERSION = 1
 
 # `origin` is set on rows imported from elsewhere (NULL when the source
@@ -588,9 +589,10 @@ SOURCE_TABLES: dict[str, tuple[tuple[str, str], ...]] = {
     "animesharing": (("animesharing_threads", "thread_id"),),
 }
 
-# The rows of a shared table that each source owns. A Standard feed never
-# lists Plus threads and the Plus listings never list Free ones, so each
-# sweep marks, counts and reports only its own tier.
+# The rows of a shared table that each source marks, counts and reports. The
+# Plus listings never list Free threads, and the feed lists Plus ones only
+# while the builder's account has Plus. So a feed sweep marks only Free
+# threads: losing Plus removes nothing.
 SOURCE_ROWS: dict[str, str] = {
     "lc": "tier = 'Free'",
     "lc_plus": "tier = 'Premium'",
@@ -621,6 +623,16 @@ DLSITE_DETAILS_NEW_DAYS = 7
 DLSITE_DETAILS_COVERED_BY: tuple[str, ...] = ("f95", "lc", "vndb", "ryuugames")
 
 
+class LcListingState(NamedTuple):
+    """What the guest Plus listing needs to know of a stored LC thread."""
+
+    ts: int | None
+    tier: str
+    origin: str | None
+    has_cover: bool
+    has_forum: bool
+
+
 @dataclass(frozen=True)
 class VndbTag:
     """One tag of VNDB's tag tree, as kept in `state.sqlite`."""
@@ -631,6 +643,10 @@ class VndbTag:
     meta: bool
     applicable: bool
     parents: tuple[str, ...]
+
+
+# Current rows that the source's own sweeps did not see since a given time.
+_MISSING = "WHERE removed_at IS NULL AND origin IS NULL AND last_seen < ?"
 
 
 def _owned(source: str) -> str:
@@ -942,12 +958,24 @@ class CatalogStore:
         with self.conn:
             for table, _key in SOURCE_TABLES[source]:
                 marked += self.conn.execute(
-                    f"UPDATE {table} SET removed_at = ? "
-                    + "WHERE removed_at IS NULL AND origin IS NULL AND last_seen < ?"
-                    + _owned(source),
+                    f"UPDATE {table} SET removed_at = ? {_MISSING}{_owned(source)}",
                     (now, sweep_started_at),
                 ).rowcount
         return marked
+
+    def count_missing(self, source: str, sweep_started_at: str) -> int:
+        """How many rows `mark_removed` would mark."""
+        missing = 0
+        for table, _key in SOURCE_TABLES[source]:
+            row = cast(
+                tuple[int],
+                self.conn.execute(
+                    f"SELECT COUNT(*) FROM {table} {_MISSING}{_owned(source)}",
+                    (sweep_started_at,),
+                ).fetchone(),
+            )
+            missing += row[0]
+        return missing
 
     def dlsite_details_queue(
         self, kind: str, limit: int, *, now: str | None = None
@@ -1286,10 +1314,11 @@ class CatalogStore:
         """Like `f95_details_queue`: changed threads newest first, then never-read ones.
 
         Details imported from Atlas and never checked on LC (`thread_ts` NULL)
-        count as never read. Plus threads whose screenshots were not taken
-        from their page (`screens_version` below `SCREENS_VERSION`) and that
-        did not change, read or not, join the changed threads (rank 0), after
-        the really changed ones, most viewed first. Details read before the current
+        count as never read. Plus threads, and Free threads without a cover,
+        whose images were not taken from their page (`screens_version` below
+        `SCREENS_VERSION`) and that did not change, read or not, join the
+        changed threads (rank 0), after the really changed ones, most viewed
+        first. Details read before the current
         `IDS_VERSION` come last. `kind` splits the queue as in
         `f95_details_queue`."""
         read = "d.thread_ts IS NOT NULL"
@@ -1298,12 +1327,15 @@ class CatalogStore:
             f"({read} AND t.ts <= d.thread_ts AND d.status = 'ok' "
             + "AND d.origin IS NULL AND d.ids_version < :ids)"
         )
-        # A Plus page whose screenshots were never taken from it and that did
-        # not change: never read (no details, or details only from the Atlas
+        # A Plus or coverless thread whose images were never taken from its page
+        # and that did not change: never read (no details, or details only from the Atlas
         # import) and not new since `since_ts`, or read and not changed since.
         old_screens = (
-            "(t.tier = 'Premium' AND COALESCE(d.screens_version, 0) < :screens "
-            + f"AND ((NOT ({read}) AND t.ts <= :since) OR t.ts <= d.thread_ts))"
+            "((t.tier = 'Premium' OR t.cover_url IS NULL) "
+            + "AND COALESCE(d.screens_version, 0) < :screens "
+            + f"AND ((NOT ({read}) AND t.ts <= :since) "
+            # Never NULL: a NULL here would lose the newest-first order.
+            + "OR COALESCE(t.ts <= d.thread_ts, 0)))"
         )
         changed = f"({read} OR t.ts > :since)"
         rank = (
@@ -1330,13 +1362,43 @@ class CatalogStore:
         return cast(list[tuple[int, int]], rows.fetchall())
 
     def upsert_lc_details(
-        self, thread_id: int, thread_ts: int, now: str, details: Mapping[str, object]
+        self,
+        thread_id: int,
+        thread_ts: int,
+        now: str,
+        details: Mapping[str, object],
+        cover_url: str | None = None,
+        screens: Sequence[str] = (),
     ) -> int:
         """Store what LC's page gave. A page without details (`missing`,
         `unreadable`) keeps stored `ok` or imported Atlas values and only
-        records the read."""
+        records the read.
+
+        `cover_url` and `screens` are the first post's images. They fill a
+        missing cover and missing screenshots and never replace stored ones.
+        Any read of a thread without a cover marks its images as taken
+        (`SCREENS_VERSION`), also when the page gave none, so it is not read
+        again for them until it changes."""
         with self.conn:
             self._write_lc_details(thread_id, thread_ts, now, details)
+            # After the details, whose replaced row resets the version.
+            _ = self.conn.execute(
+                "UPDATE lc_thread_details SET screens_version = ? WHERE thread_id = ? "
+                + "AND thread_id IN (SELECT thread_id FROM lc_threads WHERE cover_url IS NULL)",
+                (SCREENS_VERSION, thread_id),
+            )
+            if cover_url:
+                _ = self.conn.execute(
+                    "UPDATE lc_threads SET cover_url = ? "
+                    + "WHERE thread_id = ? AND cover_url IS NULL",
+                    (cover_url, thread_id),
+                )
+            if screens:
+                _ = self.conn.execute(
+                    "UPDATE lc_threads SET screens = ? "
+                    + "WHERE thread_id = ? AND screens = '[]'",
+                    (json.dumps(list(screens), ensure_ascii=False), thread_id),
+                )
         return 1
 
     def upsert_lc_premium_details(
@@ -1350,11 +1412,12 @@ class CatalogStore:
         screens: Sequence[str] = (),
     ) -> int:
         """Like `upsert_lc_details`, and in the same transaction the page's
-        version, tags and screenshots for a Premium thread, whose feed is not
-        readable. Any read marks the screenshots as taken (`SCREENS_VERSION`).
+        version, tags and screenshots for a Premium thread. Any read marks the
+        screenshots as taken (`SCREENS_VERSION`).
 
-        The version is written only while the thread still has the `ts` the
-        page was read for, so a version always belongs to its update date.
+        A page without a version or tags keeps the stored ones, which can be
+        the feed's. Both are written only while the thread still has the `ts`
+        the page was read for, so a version always belongs to its update date.
         Screenshots are written whatever the `ts`, and an empty list keeps the
         stored one. Free threads keep the feed's version, tags and screenshots."""
         with self.conn:
@@ -1365,11 +1428,12 @@ class CatalogStore:
             )
             if details["status"] == "ok":
                 _ = self.conn.execute(
-                    "UPDATE lc_threads SET version = ?, tags = ? "
+                    "UPDATE lc_threads SET version = COALESCE(?, version), "
+                    + "tags = COALESCE(?, tags) "
                     + "WHERE thread_id = ? AND tier = 'Premium' AND ts = ?",
                     (
-                        version,
-                        json.dumps(list(tags), ensure_ascii=False),
+                        version or None,
+                        json.dumps(list(tags), ensure_ascii=False) if tags else None,
                         thread_id,
                         thread_ts,
                     ),
@@ -1404,39 +1468,63 @@ class CatalogStore:
                 wanted if any_status else [*wanted, IMPORT_ORIGIN],
             ).rowcount
 
-    def lc_listing_state(
-        self, thread_ids: Iterable[int]
-    ) -> dict[int, tuple[int | None, str, str | None]]:
-        """`ts`, tier and origin of the stored LC threads among `thread_ids`."""
+    def lc_listing_state(self, thread_ids: Iterable[int]) -> dict[int, LcListingState]:
+        """The stored LC threads among `thread_ids`, for the Plus listing."""
         wanted = list(thread_ids)
         if not wanted:
             return {}
         marks = ", ".join(["?"] * len(wanted))
         found = cast(
-            list[tuple[int, int | None, str, str | None]],
+            list[tuple[int, int | None, str, str | None, int, int]],
             self.conn.execute(
-                f"SELECT thread_id, ts, tier, origin FROM lc_threads WHERE thread_id IN ({marks})",
+                "SELECT thread_id, ts, tier, origin, cover_url IS NOT NULL, "
+                + f"node_id IS NOT NULL FROM lc_threads WHERE thread_id IN ({marks})",
                 wanted,
             ).fetchall(),
         )
-        return {thread_id: (ts, tier, origin) for thread_id, ts, tier, origin in found}
+        return {
+            thread_id: LcListingState(ts, tier, origin, bool(cover), bool(forum))
+            for thread_id, ts, tier, origin, cover, forum in found
+        }
 
-    def lc_premium_covers(self, thread_ids: Iterable[int]) -> dict[int, str | None]:
-        """The `Premium` threads among `thread_ids`, with their cover URL."""
+    def fill_lc_listing(
+        self,
+        node_id: int,
+        tier: str,
+        covers: Iterable[tuple[int, str | None]],
+        now: str,
+    ) -> int:
+        """Record that a guest Plus listing shows these stored threads, whose
+        other fields belong to the feed: set the forum, the tier and, when the
+        card has one, the cover. `covers` is (thread ID, card cover) pairs."""
+        values = [(node_id, tier, cover, now, thread_id) for thread_id, cover in covers]
+        with self.conn:
+            _ = self.conn.executemany(
+                "UPDATE lc_threads SET node_id = ?, tier = ?, "
+                + "cover_url = COALESCE(?, cover_url), last_seen = ?, removed_at = NULL "
+                + "WHERE thread_id = ?",
+                values,
+            )
+        return len(values)
+
+    def lc_page_targets(
+        self, thread_ids: Iterable[int]
+    ) -> dict[int, tuple[bool, str | None]]:
+        """Whether each of these threads is `Premium`, and its cover URL."""
         wanted = list(thread_ids)
         if not wanted:
             return {}
         marks = ", ".join(["?"] * len(wanted))
-        return dict(
-            cast(
-                list[tuple[int, str | None]],
-                self.conn.execute(
-                    f"SELECT thread_id, cover_url FROM lc_threads WHERE thread_id IN ({marks}) "
-                    + "AND tier = 'Premium'",
-                    wanted,
-                ).fetchall(),
-            )
+        found = cast(
+            list[tuple[int, str, str | None]],
+            self.conn.execute(
+                f"SELECT thread_id, tier, cover_url FROM lc_threads WHERE thread_id IN ({marks})",
+                wanted,
+            ).fetchall(),
         )
+        return {
+            thread_id: (tier == "Premium", cover) for thread_id, tier, cover in found
+        }
 
     def _write_lc_details(
         self, thread_id: int, thread_ts: int, now: str, details: Mapping[str, object]

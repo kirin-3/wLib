@@ -10,6 +10,7 @@ from catalog_fakes import (
     FakeClock,
     FakeTransport,
     fixture_bytes,
+    json_response,
     lanes,
     make_context,
     rows,
@@ -307,7 +308,7 @@ def test_an_imported_row_becomes_ordinary_and_is_read_again(tmp_path):
         origin="import",
     )
     ctx.catalog.import_lc_details({23129: {"overview": "Atlas"}}, NOW)
-    # The Standard account was refused this page before.
+    # LC refused this page before.
     ctx.catalog.upsert_lc_premium_details(
         23129, jun22, NOW, {"status": "missing"}, None, []
     )
@@ -636,3 +637,169 @@ def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
     fresh_step(LcPlusSource(), ctx)
     assert background_step(LcPlusSource(), ctx) is False
     assert lanes(ctx.state, "lc_plus") == ["fresh", "fresh", "fresh", "background"]
+
+
+# --- Plus threads the feed also lists ----------------------------------------
+
+
+def _feed_row(ts, **changes):
+    """Thread 24724 as the feed stores it; its card is dated Oct 13, 2026."""
+    return {
+        "thread_id": 24724,
+        "title": "Acmesia (feed title)",
+        "creator": "Feed developer",
+        "version": "1.1",
+        "updated_at": "feed time",
+        "ts": ts,
+        "tier": "Premium",
+        "prefixes": [22],
+        "tags": ["rpg"],
+        "url": "u",
+        **changes,
+    }
+
+
+# 03:24 UTC on the card's day and on the day after it.
+SAME_DAY = _day("Oct 13, 2026") + 12_240
+CARD_A_DAY_EARLIER = _day("Oct 14, 2026") + 12_240
+
+
+@pytest.mark.parametrize("ts", [SAME_DAY, CARD_A_DAY_EARLIER])
+def test_a_card_only_fills_a_row_the_feed_lists(tmp_path, ts):
+    ctx, _ = _context(tmp_path, FakeTransport())
+    ctx.catalog.upsert("lc_threads", "thread_id", [_feed_row(ts)], NOW)
+    ctx.catalog.upsert_lc_premium_details(24724, ts, NOW, {"status": "ok"}, None, [])
+    card = parse_listing(_one_page("lc_plus_119_page1.html")).cards[1]
+    # Not unchanged: the row had no cover and no forum yet.
+    assert LcPlusSource()._store(ctx, 119, [card]) is False
+    assert _stored(ctx.catalog)[24724] == (
+        "Acmesia (feed title)",
+        "Feed developer",
+        "1.1",
+        ts,
+        119,
+        "Premium",
+        "[22]",
+        None,
+    )
+    assert rows(
+        ctx.catalog, "SELECT cover_url, updated_at, last_seen FROM lc_threads"
+    ) == [(card.cover_url, "feed time", ctx.now())]
+    assert ctx.rows == 1
+    # Its page is not read again.
+    assert ctx.catalog.lc_details_queue(0, 10) == []
+    assert LcPlusSource()._store(ctx, 119, [card]) is True
+
+
+def test_a_later_card_day_takes_the_row_over_from_the_feed(tmp_path):
+    ctx, _ = _context(tmp_path, FakeTransport())
+    ts = _day("Oct 12, 2026") + 12_240
+    ctx.catalog.upsert("lc_threads", "thread_id", [_feed_row(ts)], NOW)
+    ctx.catalog.upsert_lc_premium_details(24724, ts, NOW, {"status": "ok"}, None, [])
+    card = parse_listing(_one_page("lc_plus_119_page1.html")).cards[1]
+    assert LcPlusSource()._store(ctx, 119, [card]) is False
+    stored = _stored(ctx.catalog)[24724]
+    assert stored[1:4] == ("opopoworld", None, _day("Oct 13, 2026"))
+    assert ctx.catalog.lc_details_queue(0, 10) == [(24724, _day("Oct 13, 2026"))]
+
+
+def test_the_fresh_check_goes_on_while_feed_rows_lack_a_cover(tmp_path):
+    first = _with_last_page("lc_plus_119_page1.html", 5)
+    transport = _listing_transport(
+        {
+            (119, 1): first,
+            (119, 2): first,
+            (213, 1): _one_page("lc_plus_213_page1.html"),
+        }
+    )
+    ctx, _ = _context(tmp_path, transport)
+    ctx.state.mark_sweep_completed("lc_plus", NOW)
+    cards = parse_listing(first).cards
+    ctx.catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [_feed_row(card.ts + 60, thread_id=card.thread_id) for card in cards],
+        NOW,
+    )
+    LcPlusSource()._store(
+        ctx, 213, parse_listing(_one_page("lc_plus_213_page1.html")).cards
+    )
+    LcPlusSource().incremental(ctx)
+    # Page 1 filled the covers, so page 2 needed nothing.
+    assert _requested(transport) == [(119, 1), (119, 2), (213, 1)]
+    transport.requests.clear()
+    LcPlusSource().incremental(ctx)
+    assert _requested(transport) == [(119, 1), (213, 1)]
+
+
+def test_a_second_round_of_all_lc_steps_changes_no_version(tmp_path):
+    from catalog_server.sources.lc import LcSource
+    from catalog_server.sources.lc_threads import LcThreadsSource
+
+    transport = _listing_transport(
+        {
+            (119, 1): _one_page("lc_plus_119_page1.html"),
+            (213, 1): _one_page("lc_plus_213_page1.html"),
+        }
+    )
+    listed = [
+        card
+        for name in ("lc_plus_119_page1.html", "lc_plus_213_page1.html")
+        for card in parse_listing(_one_page(name)).cards
+    ]
+    # The feed's time is 03:24 UTC on the day after each card's date.
+    items = [
+        {
+            "id": card.thread_id,
+            "t": card.title,
+            "v": f"feed {card.thread_id}",
+            "ts": card.ts + 86_400 + 12_240,
+            "tg": ["rpg"],
+            "p": True,
+        }
+        for card in listed
+    ]
+    items.sort(key=lambda item: -item["ts"])
+
+    def feed(request):
+        games = "cat=Games&" in request.url
+        result = {
+            "items": items if games else [],
+            "total": len(items) if games else 0,
+            "hasMore": False,
+        }
+        if "cat=AI&" in request.url:
+            # Without threads this category is an error.
+            result |= {"items": [{"id": 1, "t": "Free", "ts": 5}], "total": 1}
+        return json_response({"status": "ok", "result": result})
+
+    transport.route("/latest-updates/api", feed)
+    # A Plus page without a Version field and without tags.
+    page = (
+        b'<html data-logged-in="false"><article class="message message--post">'
+        + b'<article class="message-body">Text</article></article></html>'
+    )
+    transport.route("/threads/", Response(200, page))
+    ctx, clock = _context(tmp_path, transport)
+    ctx.state.put("lc", "hwm_ts", 1)
+    ctx.state.mark_sweep_completed("lc_plus", NOW)
+    steps = (LcSource(), LcPlusSource(), LcThreadsSource())
+
+    def check():
+        transport.requests.clear()
+        for step in steps:
+            fresh_step(step, ctx)
+        clock.sleep(3600)
+        pages = [r for r in transport.requests if "/threads/" in r.url]
+        versions = rows(
+            ctx.catalog,
+            "SELECT thread_id, version, ts, tags FROM lc_threads ORDER BY thread_id",
+        )
+        return len(pages), versions
+
+    ctx.state.put("lc_threads", "since_ts", 0)
+    first_pages, first = check()
+    assert first_pages == len(items) + 1
+    expected = [(item["id"], item["v"], item["ts"], '["rpg"]') for item in items]
+    assert first == sorted([*expected, (1, None, 5, "[]")])
+    assert check() == (0, first)

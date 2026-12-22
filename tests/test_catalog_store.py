@@ -470,10 +470,10 @@ def test_lc_details_queue_reads_changed_threads_before_never_read_ones(tmp_path)
         "lc_threads",
         "thread_id",
         [
-            _lc_row(1, 100, views=5),
-            _lc_row(2, 200, views=999),
-            _lc_row(3, 300, views=1),
-            _lc_row(4, 50, views=10),
+            _lc_row(1, 100, views=5, cover_url="c"),
+            _lc_row(2, 200, views=999, cover_url="c"),
+            _lc_row(3, 300, views=1, cover_url="c"),
+            _lc_row(4, 50, views=10, cover_url="c"),
         ],
         now,
     )
@@ -637,7 +637,7 @@ def test_each_lc_sweep_marks_only_its_own_tier(tmp_path):
         jan,
         origin="import",
     )
-    # The Standard feed never lists the Plus threads; its sweep leaves them alone.
+    # Without Plus the feed lists no Plus thread; its sweep leaves them alone.
     catalog.upsert("lc_threads", "thread_id", [_lc_row(1, 10)], mar)
     assert catalog.mark_removed("lc", feb, mar) == 0
     # The Plus listing never lists Free threads; it marks Plus thread 900,
@@ -680,6 +680,110 @@ def test_premium_page_values_replace_the_version_and_tags(tmp_path):
         "SELECT status FROM lc_thread_details WHERE thread_id = 24724"
     ).fetchone()
     assert status == ("ok",)
+
+
+def test_a_premium_page_without_a_version_or_tags_keeps_the_stored_ones(tmp_path):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    now = "2026-01-01T00:00:00Z"
+    row = _lc_row(24724, 100, tier="Premium", version="1.1", tags=["rpg"])
+    catalog.upsert("lc_threads", "thread_id", [row], now)
+
+    def read(version, tags, ts=100):
+        catalog.upsert_lc_premium_details(
+            24724, ts, now, {"status": "ok"}, version, tags
+        )
+        return catalog.conn.execute("SELECT version, tags FROM lc_threads").fetchone()
+
+    assert read(None, []) == ("1.1", '["rpg"]')
+    assert read("1.2", []) == ("1.2", '["rpg"]')
+    assert read(None, ["2dcg"]) == ("1.2", '["2dcg"]')
+    # Read for another date: neither is written.
+    assert read("0.9", ["old"], ts=90) == ("1.2", '["2dcg"]')
+
+
+def test_a_plus_listing_fills_only_what_the_feed_does_not_give(tmp_path):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    jan, feb = "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"
+    feed = {
+        "tier": "Premium",
+        "creator": "Kogumaya",
+        "version": "1.1",
+        "updated_at": "x",
+        "prefixes": [22],
+        "tags": ["rpg"],
+        "platforms": ["Windows"],
+        "screens": ["s"],
+        "likes": 3,
+        "rating": 4.5,
+    }
+    catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            _lc_row(1, 100, views=7, cover_url=None, **feed),
+            _lc_row(2, 100, views=7, cover_url="old", **feed),
+        ],
+        jan,
+    )
+    assert catalog.mark_removed("lc_plus", feb, feb) == 2
+
+    def stored():
+        cursor = catalog.conn.execute("SELECT * FROM lc_threads ORDER BY thread_id")
+        names = [column[0] for column in cursor.description]
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+    before = stored()
+    state = catalog.lc_listing_state([1, 2])
+    assert [(state[n].has_cover, state[n].has_forum) for n in (1, 2)] == [
+        (False, False),
+        (True, False),
+    ]
+    assert catalog.fill_lc_listing(119, "Premium", [(1, "new"), (2, None)], feb) == 2
+    filled = {"node_id": 119, "last_seen": feb, "removed_at": None}
+    assert stored() == [
+        {**before[0], **filled, "cover_url": "new"},
+        # A card without a cover keeps the stored one.
+        {**before[1], **filled, "cover_url": "old"},
+    ]
+    assert catalog.lc_listing_state([1])[1] == (100, "Premium", None, True, True)
+
+
+def test_threads_without_a_cover_are_read_once_more_after_changed_ones(tmp_path):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    now = "2026-01-01T00:00:00Z"
+    catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            _lc_row(1, 100, views=5, tier="Free", cover_url=None),
+            _lc_row(2, 100, views=50, tier="Free", cover_url=None),
+            _lc_row(3, 100, views=20, tier="Free", cover_url=None),
+            _lc_row(4, 300, views=1, cover_url="c", tier="Free"),  # changed
+            _lc_row(5, 100, views=999, cover_url="c", tier="Free"),
+            _lc_row(6, 100, views=999, cover_url=None, tier="Premium"),
+            _lc_row(7, 2000, views=1, tier="Free", cover_url=None),  # new, never read
+            _lc_row(8, 1500, views=900, tier="Free", cover_url=None),  # new, never read
+        ],
+        now,
+    )
+    for thread_id in range(1, 7):
+        catalog.upsert_lc_details(thread_id, 100, now, {"status": "ok"})
+    # As stored before this step took images: only the Plus page counts as read.
+    catalog.conn.execute(
+        "UPDATE lc_thread_details SET screens_version = (thread_id = 6)"
+    )
+    catalog.conn.commit()
+
+    def queue():
+        return [n for n, _ts in catalog.lc_details_queue(1000, 10, "changed")]
+
+    # New and changed threads newest first, then coverless ones by views.
+    assert queue() == [7, 8, 4, 2, 3, 1]
+    assert catalog.lc_details_queue(1000, 10, "backfill") == []
+    catalog.upsert_lc_details(2, 100, now, {"status": "ok"}, "cover", ["shot"])
+    catalog.upsert_lc_details(3, 100, now, {"status": "missing"})
+    catalog.upsert_lc_details(1, 100, now, {"status": "unreadable"})
+    assert queue() == [7, 8, 4]
 
 
 def test_a_premium_page_read_for_an_older_date_keeps_the_version_empty(tmp_path):

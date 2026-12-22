@@ -104,6 +104,16 @@ SITE_LIMITS: dict[str, SiteLimits] = {
 # A 429, a rate-limit answer or an LC challenge pauses the pacer key this long.
 PAUSE_SECONDS = 6 * 60 * 60
 
+# Sources whose unusually large removals wait for the operator, and what counts
+# as one: more than this many rows and more than this share of the source's
+# current rows. LC normally loses 1 to 7 threads a day; when it moved its AI
+# games to other categories, 917 went missing at once.
+REMOVAL_HOLD_SOURCES = ("lc", "lc_plus")
+REMOVAL_HOLD_ROWS = 50
+REMOVAL_HOLD_PERCENT = 2
+# An accepted removal may grow by this much until the sweep that applies it.
+REMOVAL_ACCEPT_MARGIN_PERCENT = 10
+
 # The daemon: a fresh check per source every hour, publishes at these UTC hours.
 FRESH_INTERVAL_SECONDS = 60 * 60
 PUBLISH_HOURS_UTC = (0, 6, 12, 18)

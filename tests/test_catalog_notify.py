@@ -98,6 +98,23 @@ def test_login_loss_and_missing_cookie_are_problems():
     assert "vndb" not in problems and "vndb" in _field(payload, "Notes")
 
 
+def test_held_removals_are_problems_with_the_command_to_accept_them():
+    result = _result(
+        lc=SourceResult("ok", total=9_900),
+        # Long enough to be cut: the held removals stay readable.
+        **{name: SourceResult("error", detail="x" * 5000) for name in "abcd"},
+    )
+    result.held_removals = {"lc": 1_917, "lc_plus": 60}
+    payload = build_report(result, sources=SOURCES, skipped={})
+    assert _embed(payload)["title"] == "Catalog published, with problems"
+    assert _embed(payload)["color"] == COLOR_WARNING
+    problems = _field(payload, "Problems")
+    assert "**lc** holds the removal of 1,917 entries" in problems
+    assert "`python -m catalog_server accept-removals lc`" in problems
+    assert "**lc_plus** holds the removal of 60 entries" in problems
+    assert "`python -m catalog_server accept-removals lc_plus`" in problems
+
+
 def test_unpublished_run_is_red_with_the_reason():
     result = RunResult(run_id=1, publish_refused="f95 dropped from 1000 to 1 rows")
     payload = build_report(result, sources=SOURCES, skipped={})

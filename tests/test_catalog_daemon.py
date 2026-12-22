@@ -213,6 +213,42 @@ def published_record(state):
     return next(run for run in state.recent_runs() if run["published"])
 
 
+def test_every_publish_report_names_held_removals_until_they_are_accepted(
+    tmp_path, monkeypatch
+):
+    from catalog_server.notify import COLOR_OK, COLOR_WARNING, build_report
+
+    monkeypatch.setattr(runner, "publish_tag_map", lambda *_args: TagMapResult())
+    embeds = []
+
+    def report(result):
+        payload = build_report(result, sources=frozenset({"lc"}), skipped={})
+        embeds.append(payload["embeds"][0])
+        if len(embeds) == 2:
+            assert runner.accept_held_removals(state, "lc") == 917
+
+    daemon, _clock, state = _daemon(
+        tmp_path,
+        [StepSource("lc", sweep=False)],
+        storage=MemoryStorage(),
+        report=report,
+    )
+    state.put("lc", "held_removals", {"count": 917, "at": "2027-01-15T07:00:00Z"})
+    daemon.run(until=NOON + 12 * HOUR + 60)
+    assert [embed["color"] for embed in embeds] == [
+        COLOR_WARNING,
+        COLOR_WARNING,
+        COLOR_OK,
+    ]
+    problems = [
+        next(f["value"] for f in embed["fields"] if f["name"] == "Problems")
+        for embed in embeds
+    ]
+    for text in problems[:2]:
+        assert "917 entries" in text and "accept-removals lc`" in text
+    assert problems[2] == "None."
+
+
 def test_a_failed_publish_retries_once_after_30_minutes(tmp_path):
     storage = MemoryStorage(fail_on="v1/snapshots/")
     reports = []

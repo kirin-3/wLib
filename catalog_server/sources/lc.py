@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""LewdCorner's login-gated latest-updates feed (90 games per page, about 105 pages).
+"""LewdCorner's login-gated latest-updates feed (90 games per page, about 120 pages).
 
-`cat=Games` returns the Games and AI Games forums (and, for a Plus account,
-their Plus forums), sorted strictly by each item's `timestamp`, the time of
-its last update. Only items in the game forums are kept; other forums are
-skipped and counted in the log. The feed answers only a logged-in account: an
+Three categories are read in order: `Games` (which includes Games+ for a Plus
+account), `AI` and `AI+`. Each is sorted strictly by each item's `timestamp`,
+the time of its last update, and has its own high-water mark. A sweep is
+complete only after the last page of the last category. LC answers a category
+name it does not know with every thread of the site and no error, so an answer
+for an AI category that looks like that is refused (`_check_category`).
+
+Only items in the game forums are kept; other forums are skipped and counted
+in the log. The feed answers only a logged-in account: an
 answer without a login stores nothing and ends this step. The guest steps
 (`lc_plus`, `lc_threads`) still run; a rate limit or a challenge on any LC
 step stops all of them for the pause (`lc_pause`).
@@ -24,6 +29,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import cast
+from urllib.parse import quote
 
 from ..net import Pacer, Response
 from .base import SourceContext
@@ -33,8 +39,21 @@ log = logging.getLogger(__name__)
 PER_PAGE = 90
 FEED_URL = (
     "https://lewdcorner.com/latest-updates/api"
-    + f"?page={{page}}&per_page={PER_PAGE}&cat=Games&sort=date"
+    + f"?page={{page}}&per_page={PER_PAGE}&cat={{category}}&sort=date"
 )
+GAMES = "Games"
+AI_PLUS = "AI+"
+# The feed categories, in sweep order. The state key `sweep_category` is an
+# index into this tuple.
+CATEGORIES: tuple[str, ...] = (GAMES, "AI", AI_PLUS)
+# State key of each category's high-water mark.
+HWM_KEYS: dict[str, str] = {
+    GAMES: "hwm_ts",
+    "AI": "hwm_ts_ai",
+    AI_PLUS: "hwm_ts_ai_plus",
+}
+# State key of the last `Games` total, which the AI totals are checked against.
+GAMES_TOTAL_KEY = "games_total"
 THREAD_URL = "https://lewdcorner.com/threads/{thread_id}/"
 # Games, AI Games, Games+ and AI Games+ (the last two are LC Plus forums).
 GAME_NODES = frozenset({6, 212, 119, 213})
@@ -72,6 +91,10 @@ LC_STEPS = ("lc", "lc_plus", "lc_threads")
 
 class LcLoginError(ValueError):
     """The feed answered without a logged-in session."""
+
+
+class LcCategoryError(ValueError):
+    """The feed answered an AI category with something that is not it."""
 
 
 def lc_pause(pacer: Pacer) -> str | None:
@@ -183,7 +206,7 @@ def parse_page(
             unreadable += 1
             continue
         node_id = _int(entry.get("node_id"))
-        # A compact item names no forum; `cat=Games` lists only the game forums.
+        # A compact item names no forum; the categories list only game forums.
         if not compact and node_id not in GAME_NODES:
             skipped[node_id] += 1
             continue
@@ -268,14 +291,57 @@ def parse_page(
     return rows, names, len(cast(list[object], items)), pages, has_more
 
 
+def feed_url(category: str, page: int) -> str:
+    return FEED_URL.format(category=quote(category, safe=""), page=page)
+
+
+def _feed_total(payload: Mapping[str, object]) -> int | None:
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        return None
+    return _int(cast(dict[str, object], result).get("total"))
+
+
+def _check_category(
+    category: str, total: int | None, games_total: int | None, tiers: Sequence[object]
+) -> None:
+    """Raise LcCategoryError when an answer for an AI category is not that
+    category. For a name LC does not know it sends every thread, without an
+    error; those rows must not be stored, and must not end a sweep."""
+    if category == GAMES:
+        return
+    if total is None:
+        raise LcCategoryError(f"LC sent category {category} without a total")
+    if games_total is None:
+        raise LcCategoryError(
+            f"LC category {category} cannot be checked: no {GAMES} total is known"
+        )
+    if total * 2 >= games_total:
+        raise LcCategoryError(
+            f"LC sent {total} threads for category {category} ({GAMES} has "
+            + f"{games_total}); it may no longer know this category"
+        )
+    if category == AI_PLUS and any(tier != "Premium" for tier in tiers):
+        raise LcCategoryError(f"LC listed a thread that is not Plus in {category}")
+    if not total and (tiers or category != AI_PLUS):
+        # Without Plus, `AI+` is empty; `AI` never is.
+        raise LcCategoryError(f"LC sent category {category} with a total of 0")
+
+
+def _stamps(rows: Sequence[Mapping[str, object]]) -> list[int]:
+    return [ts for row in rows if isinstance(ts := row["ts"], int)]
+
+
 class LcSource:
     name: str = "lc"
 
     def _fetch(
-        self, ctx: SourceContext, page: int
+        self, ctx: SourceContext, category: str, page: int
     ) -> tuple[list[dict[str, object]], int, int | None, bool]:
+        """Fetch and store one page: its rows, the item count, the category's
+        page count (0 for an empty `AI+`, None without a total) and `hasMore`."""
         response = ctx.pacer.request(
-            self.name, FEED_URL.format(page=page), ok_statuses=_LOGIN_STATUSES
+            self.name, feed_url(category, page), ok_statuses=_LOGIN_STATUSES
         )
         # A lost login raises LcLoginError: this step stores nothing and ends,
         # and the guest steps still run.
@@ -283,19 +349,43 @@ class LcSource:
         rows, names, count, pages, has_more = parse_page(
             payload, ctx.catalog.lc_prefix_ids_by_name()
         )
+        total = _feed_total(payload)
+        stored = ctx.state.get(self.name, GAMES_TOTAL_KEY)
+        # Before anything is stored.
+        _check_category(
+            category,
+            total,
+            stored if isinstance(stored, int) else None,
+            [row["tier"] for row in rows],
+        )
+        if category == GAMES and total:
+            ctx.state.put(self.name, GAMES_TOTAL_KEY, total)
+        if category == AI_PLUS and total == 0:
+            pages = 0
         ctx.catalog.upsert_lc_prefix_names(names)
         ctx.upsert("lc_threads", "thread_id", rows)
         return rows, count, pages, has_more
 
     def incremental(self, ctx: SourceContext) -> None:
-        high_water = ctx.state.get(self.name, "hwm_ts")
-        if not isinstance(high_water, int):
+        if not isinstance(ctx.state.get(self.name, HWM_KEYS[GAMES]), int):
+            # The first sweep has not started; it reads every category.
             return
+        for index, category in enumerate(CATEGORIES):
+            if index:
+                ctx.checkpoint()
+            mark = ctx.state.get(self.name, HWM_KEYS[category])
+            if isinstance(mark, int):
+                self._read_new(ctx, category, mark)
+            else:
+                self._read_all(ctx, category)
+
+    def _read_new(self, ctx: SourceContext, category: str, high_water: int) -> None:
+        """Read the pages with updates newer than the category's mark."""
         newest = high_water
         page = 1
         while True:
-            rows, _count, pages, has_more = self._fetch(ctx, page)
-            stamps = [row["ts"] for row in rows if isinstance(row["ts"], int)]
+            rows, _count, pages, has_more = self._fetch(ctx, category, page)
+            stamps = _stamps(rows)
             newest = max([newest, *stamps])
             if (
                 not stamps
@@ -307,16 +397,41 @@ class LcSource:
             ctx.checkpoint()
             page += 1
         # Only advance once every page above the old mark was stored.
-        ctx.state.put(self.name, "hwm_ts", newest)
+        ctx.state.put(self.name, HWM_KEYS[category], newest)
+
+    def _read_all(self, ctx: SourceContext, category: str) -> None:
+        """Read a category without a mark to its end, then store its mark. A
+        read that is cut off stores no mark and starts again at page 1."""
+        stamps: list[int] = []
+        page = 1
+        while True:
+            rows, count, pages, _has_more = self._fetch(ctx, category, page)
+            total = pages or 0
+            if not count and page <= total:
+                raise ValueError(
+                    f"LC returned an empty page {page} of {total} in {category}"
+                )
+            stamps += _stamps(rows)
+            if page >= total:
+                break
+            ctx.checkpoint()
+            page += 1
+        if stamps:
+            ctx.state.put(self.name, HWM_KEYS[category], max(stamps))
 
     def sweep_due(self, ctx: SourceContext) -> bool:
         del ctx
         return True
 
     def sweep_step(self, ctx: SourceContext) -> bool:
+        # A sweep from before the AI categories has only `sweep_page`; it goes
+        # on in `Games`.
+        index = ctx.state.get(self.name, "sweep_category", 0)
+        index = index if isinstance(index, int) and 0 <= index < len(CATEGORIES) else 0
+        category = CATEGORIES[index]
         page = ctx.state.get(self.name, "sweep_page", 1)
         page = page if isinstance(page, int) and page > 0 else 1
-        rows, count, fetched_pages, _has_more = self._fetch(ctx, page)
+        rows, count, fetched_pages, _has_more = self._fetch(ctx, category, page)
         if fetched_pages is None:
             # A reply without its total must not end the sweep: every later
             # page would be marked removed. Use the count from earlier pages.
@@ -325,19 +440,34 @@ class LcSource:
                 raise ValueError(f"LC returned page {page} without a total")
             fetched_pages = stored
         total = fetched_pages
-        if page == 1 and ctx.state.get(self.name, "hwm_ts") is None:
-            stamps = [row["ts"] for row in rows if isinstance(row["ts"], int)]
+        if (
+            category == GAMES
+            and page == 1
+            and ctx.state.get(self.name, HWM_KEYS[GAMES]) is None
+        ):
+            stamps = _stamps(rows)
             if stamps:
-                ctx.state.put(self.name, "hwm_ts", max(stamps))
+                ctx.state.put(self.name, HWM_KEYS[GAMES], max(stamps))
         ctx.state.put(self.name, "sweep_total_pages", total)
         if not count and page <= total:
             # An empty page inside the feed is a failed request, not the end.
-            raise ValueError(f"LC returned an empty page {page} of {total}")
-        if page >= total:
-            return True
-        ctx.state.put(self.name, "sweep_page", page + 1)
-        ctx.checkpoint()
-        return False
+            raise ValueError(
+                f"LC returned an empty page {page} of {total} in {category}"
+            )
+        if page < total:
+            ctx.state.put(self.name, "sweep_page", page + 1)
+            ctx.checkpoint()
+            return False
+        if index + 1 < len(CATEGORIES):
+            # The page first: a stop between these writes reads a category
+            # again, and never skips the start of the next one.
+            ctx.state.put(self.name, "sweep_page", 1)
+            ctx.state.put(self.name, "sweep_total_pages", None)
+            ctx.state.put(self.name, "sweep_category", index + 1)
+            ctx.checkpoint()
+            return False
+        return True
 
     def reset_sweep(self, ctx: SourceContext) -> None:
-        ctx.state.put(self.name, "sweep_page", None)
+        for key in ("sweep_page", "sweep_total_pages", "sweep_category"):
+            ctx.state.put(self.name, key, None)

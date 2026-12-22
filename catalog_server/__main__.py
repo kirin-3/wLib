@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Command line: `python -m catalog_server serve|run|status|check-f95-login|check-lc-login|check-steam-key`."""
+"""Command line: `python -m catalog_server serve|run|status|accept-removals|check-f95-login|check-lc-login|check-steam-key`."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ from core.catalog_format import SOURCES
 from .browser import BrowserTransport, f95_login_cookies, lc_login_cookies
 from .config import (
     BROWSER_SITES_ENV,
+    REMOVAL_HOLD_SOURCES,
     USER_AGENT,
     browser_sites_from_env,
     data_dir,
@@ -36,7 +37,7 @@ from .locks import (
 from .net import Pacer, Request, Transport, urllib_transport
 from .notify import build_report, send_report
 from .publish import R2Storage, Storage
-from .runner import RunResult, run
+from .runner import RunResult, accept_held_removals, run
 from .sources import STEPS, get_sources
 from .sources.steam import app_list_url, parse_app_list
 from .store import LANE_BACKGROUND, SOURCE_TABLES, open_stores
@@ -78,6 +79,7 @@ class Args(argparse.Namespace):
     until_swept: list[str] = []
     no_publish: bool = False
     force_publish: bool = False
+    step: str = ""
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -133,6 +135,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _ = commands.add_parser(
         "status", help="show the builder, recent runs, budgets, pauses and cursors"
+    )
+    accept_parser = commands.add_parser(
+        "accept-removals",
+        help="let the next complete sweep of a LewdCorner step mark the entries "
+        + "removed that it holds back (see the report's Problems)",
+    )
+    _ = accept_parser.add_argument(
+        "step", choices=REMOVAL_HOLD_SOURCES, help="the step that holds a removal"
     )
     _ = commands.add_parser(
         "check-f95-login",
@@ -196,6 +206,27 @@ def _status(folder: str) -> int:
         catalog.close()
         state.close()
     print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _accept_removals(folder: str, step: str) -> int:
+    with tool_lock(folder) as acquired:
+        if not acquired:
+            log.error("%s; try again later", busy_message())
+            return 1
+        catalog, state = open_stores(folder)
+        try:
+            count = accept_held_removals(state, step)
+        finally:
+            catalog.close()
+            state.close()
+    if count is None:
+        log.error("%s holds no removal; nothing changed", step)
+        return 1
+    print(
+        f"Accepted: the next complete {step} sweep marks the {count:,} held entries "
+        + "removed, unless many more are missing by then"
+    )
     return 0
 
 
@@ -396,6 +427,8 @@ def main(
     folder = args.data_dir or data_dir()
     if args.command == "status":
         return _status(folder)
+    if args.command == "accept-removals":
+        return _accept_removals(folder, args.step)
 
     collects = args.command in ("run", "serve")
     try:

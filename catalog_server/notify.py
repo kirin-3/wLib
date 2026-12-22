@@ -4,8 +4,8 @@
 The daemon sends one report per publish, built from the cycle's run record:
 all steps since the previous publish. The report gives each step's new,
 removed and total rows, the requests it sent, and every problem: failed or
-rate-limited steps, lost logins, steps skipped for a missing cookie, a
-refused publish, an error that ended the publish, the tag map rows (DLsite
+rate-limited steps, lost logins, steps skipped for a missing cookie, removals
+held for the operator, a refused publish, an error that ended the publish, the tag map rows (DLsite
 and VNDB) that this publish's map check changed or dropped, an unreadable map
 file, and problems with the VNDB tag tree.
 """
@@ -78,6 +78,12 @@ def build_report(
     detail steps); `skipped` maps steps left out of the run to the reason."""
     problems: list[str] = []
     notes: list[str] = []
+    # First, so a long list of other problems never cuts them off.
+    for name, count in result.held_removals.items():
+        problems.append(
+            f"**{name}** holds the removal of {count:,} entries. If they are really "
+            + f"gone: `python -m catalog_server accept-removals {name}`"
+        )
     for name, outcome in result.sources.items():
         detail = _cut(outcome.detail or "", _DETAIL_LIMIT)
         if outcome.status == "ok":

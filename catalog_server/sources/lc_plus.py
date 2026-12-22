@@ -2,13 +2,24 @@
 """The guest listings of LewdCorner's Plus forums, Games+ (node 119) and AI
 Games+ (node 213), newest update first, 20 threads per page.
 
-The builder's LC account is Standard, so its feed never lists Plus threads,
-but a guest (no cookie) can open these listings and the Plus thread pages.
-Each card gives the thread ID, the title with its bracket tags, the prefix
-labels, the cover and the day of the last update. The version is never taken
-from the card title: it comes from the thread page's Version field
-(`lc_threads`), and the stored version is cleared whenever the card shows a
-new date, so a version always belongs to its date.
+While the builder's LC account has Plus, the feed (`lc`) also lists these
+threads, with exact update times, versions, tags and prefixes, but without the
+forum and the full-size cover. A guest (no cookie) can open these listings and
+the Plus thread pages. Each card gives the thread ID, the title with its
+bracket tags, the prefix labels, the cover and the day of the last update. The
+version is never taken from the card title.
+
+Who owns a stored Plus row shows in its `ts`: a listing stores UTC midnight,
+the feed an exact time (see `_store`).
+
+- A row from the feed keeps all its values while the card shows the same or an
+  earlier day in UTC; the card only fills the forum, the tier and the cover.
+  Cards are dated in LC's guest time zone, often a day before the feed.
+- A later card day means the feed no longer lists the thread, for example
+  after Plus ended. The listing then writes the row and clears the version.
+- A row from the listing is written by the listing. Its version comes from the
+  feed or from the page's Version field (`lc_threads`) and is cleared when the
+  card shows another date, so a version always belongs to its date.
 
 A page must be LC's own guest forum page; anything else (a Cloudflare
 challenge, a login page, a page with a login) stores nothing and stops LC for
@@ -36,6 +47,7 @@ LISTING_URL = "https://lewdcorner.com/forums/{node}/{page}?order=latest_update_d
 TIER = "Premium"
 # Threads per listing page.
 PER_PAGE = 20
+_DAY = 86_400
 # The card label for the prefix the feed names "Completed".
 _LABEL_NAMES = {"complete": "completed"}
 
@@ -114,6 +126,12 @@ def split_title(text: str) -> tuple[str, str | None]:
     title = rest.strip()
     creator = groups[-1] if len(groups) >= 2 and groups[-1] else None
     return title, creator
+
+
+def _feed_owns(ts: int | None, card_ts: int) -> bool:
+    """Whether the feed wrote a row with this `ts` (not UTC midnight) and the
+    card's day is not after the row's day in UTC."""
+    return ts is not None and ts % _DAY != 0 and card_ts <= ts
 
 
 def _day_ts(text: str) -> int:
@@ -229,13 +247,17 @@ class LcPlusSource:
         return found
 
     def _store(self, ctx: SourceContext, node: int, cards: Sequence[Card]) -> bool:
-        """Upsert the cards; True when every card was already stored unchanged."""
+        """Store the cards; True when every card was already stored unchanged,
+        with a cover and a forum."""
         if not cards:
             return False
         stored = ctx.catalog.lc_listing_state(card.thread_id for card in cards)
         prefix_ids = self._prefix_ids(ctx, cards)
         changed: list[dict[str, object]] = []
         same: list[dict[str, object]] = []
+        # Threads whose row belongs to the feed, with the card's cover.
+        filled: list[tuple[int, str | None]] = []
+        complete = True
         # Stored threads whose version is cleared here. Their page must be read
         # again even when the details step read it for a later `ts` (an Atlas
         # or feed time on the same day is later than the card's midnight), or
@@ -265,18 +287,22 @@ class LcPlusSource:
             if before is None:
                 changed.append({**row, "version": None})
                 continue
-            ts, tier, origin = before
-            if ts != card.ts or origin is not None or tier != TIER:
+            complete = complete and before.has_cover and before.has_forum
+            ordinary = before.origin is None and before.tier == TIER
+            if ordinary and _feed_owns(before.ts, card.ts):
+                filled.append((card.thread_id, card.cover_url))
+            elif not ordinary or before.ts != card.ts:
                 # A new date, an Atlas row or a thread new to Plus has no
-                # version until its page is read.
+                # version until the feed or its page gives one.
                 changed.append({**row, "version": None})
                 cleared.append(card.thread_id)
             else:
                 same.append(row)
         ctx.upsert("lc_threads", "thread_id", changed)
         ctx.upsert("lc_threads", "thread_id", same)
+        ctx.rows += ctx.catalog.fill_lc_listing(node, TIER, filled, ctx.now())
         _ = ctx.catalog.mark_lc_pages_unread(cleared, any_status=True)
-        return not changed
+        return complete and not changed
 
     def incremental(self, ctx: SourceContext) -> None:
         if ctx.state.source_status(self.name)["sweep_completed_at"] is None:

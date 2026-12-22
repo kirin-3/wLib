@@ -5,10 +5,17 @@ import json
 
 import pytest
 
-from catalog_fakes import FakeClock, FakeTransport, fixture_bytes, make_context, rows
+from catalog_fakes import (
+    FakeClock,
+    FakeTransport,
+    fixture_bytes,
+    held_run_lock,
+    make_context,
+    rows,
+)
 from catalog_server.__main__ import main
 from catalog_server.net import Response
-from catalog_server.runner import run
+from catalog_server.runner import held_removals, run, run_source
 from catalog_server.sources.base import SourceContext
 from catalog_server.sources.dlsite import DlsiteSource
 from catalog_server.sources.ryuugames import RyuugamesSource
@@ -385,7 +392,17 @@ def _lc_run(tmp_path, monkeypatch, lc_answer):
         Response(200, fixture_bytes("ryuugames_posts.json"), {"X-WP-TotalPages": "1"}),
     )
 
+    # The AI categories have no threads of their own here: `AI` repeats one
+    # games thread, `AI+` is empty.
+    page = json.loads(fixture_bytes("lc_latest_page.json"))
+    one_item = {"items": page["result"]["items"][:1], "total": 1, "hasMore": False}
+    no_items = {"items": [], "total": 0, "hasMore": False}
+
     def answer(url):
+        for category, result in (("AI&", one_item), ("AI%2B&", no_items)):
+            if f"cat={category}" in url:
+                payload = {"status": "ok", "result": result}
+                return FakePage(200, json.dumps(payload).encode())
         if "/latest-updates/api" in url:
             return lc_answer
         return FakePage(200, fixture_bytes("lc_thread_6.html"))
@@ -637,3 +654,168 @@ def test_run_publishes_a_core_patch_from_the_live_core(tmp_path, monkeypatch):
     third = one_run()
     assert "core_patches" not in third.manifest
     assert load_base(str(work)) is None
+
+
+# --- Held removals -------------------------------------------------------------
+
+
+class SweepSource(FakeSource):
+    """Lists `listed` LC threads (a range of IDs) in one sweep page."""
+
+    def __init__(self, name="lc", tier="Free"):
+        super().__init__(name, "lc_threads", "thread_id")
+        self.tier = tier
+
+    def list_threads(self, count):
+        self.listed = [
+            {"thread_id": n, "title": "T", "tier": self.tier, "url": "u"}
+            for n in range(count)
+        ]
+
+
+def _sweeps(ctx, clock, source, *counts):
+    """One complete sweep for each number of threads the site then lists."""
+    for count in counts:
+        source.list_threads(count)
+        clock.now += 86400
+        assert run_source(source, ctx).sweep_completed
+
+
+def _marked(ctx):
+    return rows(
+        ctx.catalog, "SELECT COUNT(*) FROM lc_threads WHERE removed_at IS NOT NULL"
+    )[0][0]
+
+
+@pytest.mark.parametrize(("name", "tier"), [("lc", "Free"), ("lc_plus", "Premium")])
+def test_an_unusually_large_lc_removal_is_held_until_the_threads_return(
+    tmp_path, name, tier
+):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    source = SweepSource(name, tier)
+    _sweeps(ctx, clock, source, 9_900, 8_983)
+    # Missing once: nothing to mark or hold yet.
+    assert held_removals(ctx.state) == {}
+    _sweeps(ctx, clock, source, 8_983)
+    assert _marked(ctx) == 0 and ctx.catalog.count(name) == 9_900
+    assert ctx.state.get(name, "held_removals") == {"count": 917, "at": clock.iso()}
+    # It stays held, and counted, sweep after sweep.
+    _sweeps(ctx, clock, source, 8_983)
+    assert held_removals(ctx.state) == {name: 917} and _marked(ctx) == 0
+    _sweeps(ctx, clock, source, 9_900)
+    assert held_removals(ctx.state) == {} and _marked(ctx) == 0
+
+
+@pytest.mark.parametrize("missing", [7, 50, 60, 198])
+def test_usual_lc_removals_are_marked(tmp_path, missing):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    source = SweepSource()
+    left = 9_900 - missing
+    _sweeps(ctx, clock, source, 9_900, left, left)
+    assert _marked(ctx) == missing and held_removals(ctx.state) == {}
+
+
+def test_a_small_step_may_lose_up_to_50_threads(tmp_path):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    _sweeps(ctx, clock, SweepSource("lc_plus", "Premium"), 100, 50, 50)
+    assert _marked(ctx) == 50
+
+
+def test_other_sources_hold_no_removal(tmp_path):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    source = FakeSource("ryuugames", "ryuu_posts", "post_id")
+    for count in (1_000, 100, 100):
+        source.listed = [_ryuu_row(n) for n in range(count)]
+        clock.now += 86400
+        assert run_source(source, ctx).sweep_completed
+    assert ctx.catalog.count("ryuugames") == 100
+    assert ctx.state.get("ryuugames", "held_removals") is None
+
+
+def _accept(tmp_path, step="lc"):
+    return main(["--data-dir", str(tmp_path), "accept-removals", step])
+
+
+def test_an_accepted_removal_is_marked_by_the_next_sweep(tmp_path, capsys):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    source = SweepSource()
+    _sweeps(ctx, clock, source, 9_900, 8_983, 8_983)
+    assert _accept(tmp_path) == 0
+    assert "917 held entries" in capsys.readouterr().out
+    # Accepted: reports no longer name it, and nothing is marked before the sweep.
+    assert held_removals(ctx.state) == {} and _marked(ctx) == 0
+    _sweeps(ctx, clock, source, 8_983)
+    assert _marked(ctx) == 917 and held_removals(ctx.state) == {}
+    # The acceptance is used up: the next large removal is held again.
+    assert ctx.state.get("lc", "accepted_removals") is None
+    _sweeps(ctx, clock, source, 8_066, 8_066)
+    assert _marked(ctx) == 917 and held_removals(ctx.state) == {"lc": 917}
+
+
+@pytest.mark.parametrize(
+    ("missing", "marked"), [(1_008, 1_008), (1_009, 0), (3_000, 0)]
+)
+def test_an_accepted_removal_may_grow_by_ten_percent(tmp_path, missing, marked):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    source = SweepSource()
+    left = 9_900 - missing
+    _sweeps(ctx, clock, source, 9_900, 8_983, 8_983)
+    # The site drops more threads: held sweep by sweep until the count is known.
+    _sweeps(ctx, clock, source, left)
+    assert _accept(tmp_path) == 0
+    _sweeps(ctx, clock, source, left)
+    assert _marked(ctx) == marked
+    assert held_removals(ctx.state) == ({} if marked else {"lc": missing})
+    assert ctx.state.get("lc", "accepted_removals") is None
+
+
+def test_an_acceptance_is_used_up_when_the_threads_come_back(tmp_path):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    source = SweepSource()
+    _sweeps(ctx, clock, source, 9_900, 8_983, 8_983)
+    assert _accept(tmp_path) == 0
+    _sweeps(ctx, clock, source, 9_900, 8_983, 8_983)
+    assert _marked(ctx) == 0 and held_removals(ctx.state) == {"lc": 917}
+
+
+def test_accepting_without_a_held_removal_fails_and_changes_nothing(tmp_path, caplog):
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    _sweeps(ctx, clock, SweepSource(), 9_900, 8_983, 8_983)
+    before = ctx.state.items("lc")
+    assert _accept(tmp_path, "lc_plus") == 1
+    assert "lc_plus holds no removal" in caplog.text
+    assert ctx.state.items("lc_plus") == {} and ctx.state.items("lc") == before
+    with pytest.raises(SystemExit):
+        _accept(tmp_path, "f95")
+
+
+def test_a_busy_builder_keeps_the_removal_held(tmp_path, monkeypatch, caplog):
+    from catalog_server import locks
+
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    _sweeps(ctx, clock, SweepSource(), 9_900, 8_983, 8_983)
+    monkeypatch.setattr(locks, "TOOL_LOCK_TIMEOUT_SECONDS", 0.2)
+    with held_run_lock(tmp_path):
+        assert _accept(tmp_path) == 1
+    assert "builder busy" in caplog.text
+    assert held_removals(ctx.state) == {"lc": 917}
+    assert ctx.state.get("lc", "accepted_removals") is None
+
+
+def test_a_run_reports_held_removals_also_without_the_lc_steps(tmp_path):
+    from test_catalog_publish import MemoryStorage
+
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    _sweeps(ctx, clock, SweepSource(), 9_900, 8_983, 8_983)
+    result = run(
+        ctx.catalog,
+        ctx.state,
+        ctx.pacer,
+        {},
+        [],
+        storage=MemoryStorage(),
+        work_dir=str(tmp_path),
+        now=clock.iso,
+        force_publish=True,
+    )
+    assert result.held_removals == {"lc": 917}
