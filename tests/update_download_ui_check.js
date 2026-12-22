@@ -140,6 +140,8 @@ async page => {
     await page.getByRole('button',{name:'Download update',exact:true}).click();
     const picker = page.getByRole('dialog',{name:'Download update'});
     await picker.getByRole('button',{name:'Download',exact:true}).click();
+    // F95Zone gives no version for this build, so wLib asks first.
+    await page.getByRole('dialog',{name:'Download from F95Zone?'}).getByRole('button',{name:'Download this build',exact:true}).click();
     await picker.waitFor({state:'detached',timeout:8000}).catch(()=>{throw new Error('The picker did not close after the download was added');});
     const toast = page.getByRole('button',{name:'Open Downloads'});
     await toast.first().waitFor({timeout:8000});

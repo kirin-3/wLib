@@ -109,6 +109,10 @@ html { zoom: var(--ui-scale, 1); }
   --motion-slow: 200ms;
 
   --rating-accent: #facc15;
+  /* The favorite heart: the accent, so it never reads as the gold of a rating. On a
+     cover it stands on the dark scrim in both themes, so it is lighter there. */
+  --favorite: var(--brand-text);
+  --favorite-on-cover: color-mix(in srgb, var(--brand) 45%, #fff);
   --success-bg: rgba(34, 197, 94, 0.15);
   --success-border: rgba(34, 197, 94, 0.35);
   --success-text: #4ade80;
@@ -374,14 +378,17 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
   filter: brightness(1.15);
 }
 
-/* Stop actions use the danger tint so they never look like Play or the accent. */
-.ui-stop-btn {
+/* Stop actions use the danger tint so they never look like Play or the accent. The
+   confirm button of a dialog that deletes has the same look: never a solid fill. */
+.ui-stop-btn,
+.ui-danger-btn {
   background: var(--danger-bg);
   box-shadow: inset 0 0 0 1px var(--danger-border);
   color: var(--danger-text);
 }
 
-.ui-stop-btn:hover:not(:disabled) {
+.ui-stop-btn:hover:not(:disabled),
+.ui-danger-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger-border) 55%, var(--danger-bg));
   box-shadow: inset 0 0 0 1px var(--danger-text);
 }
@@ -649,7 +656,7 @@ label:has(.peer:disabled + .ui-toggle) {
 .space-y-5 > * { --row-gap: 1.25rem; }
 
 /* The Settings button set. Secondary is the default; add one modifier for the other kinds:
-   --primary (the main action of a row), --danger (removes or deletes), --link (a text action). */
+   --primary (the main action of a row), --play (starts or updates a game), --danger (removes or deletes), --link (a text action). */
 .ui-card-btn {
   display: inline-flex;
   align-items: center;
@@ -666,8 +673,13 @@ label:has(.peer:disabled + .ui-toggle) {
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, filter var(--motion-fast) ease;
 }
 .ui-card-btn:hover:not(:disabled) { background: var(--border-hover); }
+/* 36px targets in game details, 44px on coarse pointers and in TV mode, also in child components. */
+.detail-modal :is(.ui-card-btn:not(.ui-card-btn--link), .settings-input:not(textarea)) { min-height: var(--detail-target, 2.25rem); }
 .ui-card-btn--primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .ui-card-btn--primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.08); }
+/* --play: starts, updates or downloads the game. The fixed green, never the accent. */
+.ui-card-btn--play { background: var(--play); border-color: var(--play); color: var(--on-play); }
+.ui-card-btn--play:hover:not(:disabled) { background: var(--play); filter: brightness(1.15); }
 .ui-card-btn--danger { background: transparent; border-color: var(--danger-border); color: var(--danger-text); }
 .ui-card-btn--danger:hover:not(:disabled) { background: var(--danger-bg); }
 .ui-card-btn--link {
@@ -720,7 +732,7 @@ label:has(.peer:disabled + .ui-toggle) {
   transform: none !important;
   cursor: not-allowed;
 }
-.detail-modal :is(.modal-btn, .tools-btn, .saves-btn, .modal-toolbar-action, .footer-action, .ui-play-btn, .source-action-btn, .field-reset-btn, .launch-target-action):is(:disabled, [aria-disabled="true"]) {
+.detail-modal :is(.modal-toolbar-action, .footer-action, .ui-play-btn, .source-action-btn, .field-reset-btn, .launch-target-action):is(:disabled, [aria-disabled="true"]) {
   background: var(--bg-raised) !important;
 }
 .detail-modal button:is(:disabled, [aria-disabled="true"]) svg {

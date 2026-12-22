@@ -101,7 +101,7 @@ import { useVersionDefault } from "../../composables/useVersionDefault";
 import { gamesStore } from "../../composables/useGamesStore";
 import { seriesFilterOptions, NO_SERIES_FILTER } from "../../utils/series";
 import { copyLink } from "../../utils/copyLink";
-import { footerAction, INSTALL_UPDATE_LABEL, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type FooterAction, type MoreMenuItem } from "../../utils/detailActions";
+import { footerAction, INSTALL_UPDATE_LABEL, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, updateKind, type FooterAction, type MoreMenuItem, type UpdateKind } from "../../utils/detailActions";
 import { placePopover } from "../../utils/popoverPlacement";
 import { integrationsSummary } from "../../utils/launchIntegrations";
 import {
@@ -133,11 +133,13 @@ import DOMPurify from "dompurify";
 import { getSafeNotesLinkUrl, noteLinkUrl, noteLinkLabel, noteLinkHost, hasNoteLink } from "../../utils/notesLinks";
 import { openInstallArchive } from "../../utils/installArchive";
 import MenuButton, { type MenuButtonItem } from "../MenuButton.vue";
+import VersionText from "../VersionText.vue";
 import {useUpdateDownloads} from "../../composables/useUpdateDownloads";
-import { awaitsSeedAnswer, gameDownloadStatus, isUnfinished } from "../../utils/downloadQueue";
+import { awaitsSeedAnswer, gameDownloadStatus, isUnfinished, jobHasVersion } from "../../utils/downloadQueue";
 import { gameCheckLine, updateKeepsText, updateModsNote } from "../../utils/gameUpdateStatus";
 const updateDownloads = useUpdateDownloads();
 import { modalStack, rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
+import { focusAfterRemoval } from "../../utils/removalFocus";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
@@ -524,6 +526,7 @@ const removePersonalBookmarkEntry = (index: number) => {
     editingBookmarkIndex.value -= 1;
   }
   personalBookmarks.value = removePersonalBookmark(personalBookmarks.value, index);
+  focusAfterRemove("bookmarks", index, "#detail-bookmark-url");
   void saveInstantField("personal_bookmarks");
 };
 const openBookmark = async (url: string) => {
@@ -536,6 +539,7 @@ const openBookmark = async (url: string) => {
 };
 const removeSitePage = (index: number) => {
   siteLinks.value = siteLinks.value.filter((_, position) => position !== index);
+  focusAfterRemove("site-links", index, "#detail-site-url");
   void saveInstantField("links");
 };
 const lcEnabled = ref(false);
@@ -698,7 +702,6 @@ const otherTitlesOpen = ref(false);
 const latestVersion = ref("");
 const skippedVersion = ref("");
 const savingSkip = ref(false);
-const engineMenuOpen = ref(false);
 // Launch says what starts (executable, targets, arguments); Compatibility says
 // how it runs (runtime, Wine / Proton, isolation, Advanced).
 const baseTabs = ["Overview", "Journal", "Launch", "Compatibility", "Info", "Notes"] as const;
@@ -882,6 +885,9 @@ const openerOf = (event?: Event): HTMLElement | null =>
   event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 const focusSoon = (target: () => HTMLElement | null | undefined) =>
   void nextTick(() => target()?.focus({ preventScroll: false }));
+/** After a removal: the Remove button of the next row (`data-remove`), else `fallback`. */
+const focusAfterRemove = (list: string, index: number, fallback: string) =>
+  void focusAfterRemoval(() => modalRef.value, `[data-remove="${list}"]`, index, fallback);
 const inDialog = (selector: string) => modalRef.value?.querySelector<HTMLElement>(selector);
 
 /** Open Sources. Its line is often at the bottom edge, so it moves up to show what opened. */
@@ -1678,7 +1684,7 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
   canCheckUpdates: canCheckUpdates.value,
   checksOff: !!props.game?.update_checks_off,
   checkingUpdates: props.updateCheckState.running,
-  update: updateReady.value ? { kind: canDownloadUpdate.value ? "download" : "install", version: latestVersion.value } : undefined,
+  update: updateReady.value ? { kind: updateAction.value, version: latestVersion.value } : undefined,
   hasFiles: !!props.game && isInstalled(props.game),
   folder: props.game ? gameFolder(props.game.exe_path || "") : "",
   deleting: deleting.value,
@@ -1720,7 +1726,6 @@ const ratingFappability = ref(0);
 const ratingGameplay = ref(0);
 
 const deleting = ref(false);
-const engineDropdownRef = useTemplateRef<HTMLElement>("engineDropdownRef");
 
 const customStatuses = ref<string[]>([]);
 const statuses = computed(() => getPlayStatusOptions([...customStatuses.value, playStatus.value]));
@@ -2823,7 +2828,6 @@ watch(
       }
     } else {
       executableModifiedRequestId.value++;
-      engineMenuOpen.value = false;
       newTag.value = "";
       activeTab.value = "Overview";
       notesEditing.value = false;
@@ -2911,21 +2915,11 @@ const onCustomPrefixToggle = () => {
   commitText("custom_prefix");
 };
 
-const selectEngine = (value: EngineOption) => {
-  engineMenuOpen.value = false;
-  if (engine.value === value) return;
-  engine.value = value;
-  void saveInstantField("engine");
-};
-
 const handleOutsideClick = (event: MouseEvent) => {
   const target = event.target;
   if (!(target instanceof Node)) return;
   if (actionsOpen.value && !actionsContainer.value?.contains(target)) closePopover("actions");
   if (collectionsOpen.value && !collectionsContainer.value?.contains(target)) closePopover("collections");
-  if (engineMenuOpen.value && !engineDropdownRef.value?.contains(target)) {
-    engineMenuOpen.value = false;
-  }
 };
 
 onMounted(() => {
@@ -3040,7 +3034,6 @@ const openWebPlayerExportsFolder = async () => {
 };
 
 const close = () => {
-  engineMenuOpen.value = false;
   newTag.value = "";
   activeTab.value = "Overview";
   notesEditing.value = false;
@@ -3288,7 +3281,6 @@ watch(() => props.updateCheckState.message, (message) => {
 
 const selectTab = (tab: DetailTab) => {
   activeTab.value = tab;
-  engineMenuOpen.value = false;
   const body = scrollBody.value;
   if (body) body.scrollTop = scrollTopForTabChange(body.scrollTop, detailHeader.value?.offsetHeight ?? 0, compactBar.value?.offsetHeight ?? 0);
   // A narrow window or TV mode can make the tab list scroll sideways: keep the selected tab in view.
@@ -3316,8 +3308,7 @@ useModalKeyboard(
   // Escape (and controller Back) first leaves an Info section opened from
   // Overview, or closes Sources, focusing the control that opened it.
   () => {
-    if (engineMenuOpen.value) engineMenuOpen.value = false;
-    else if (activeTab.value === "Info" && returnFromInfo()) return;
+    if (activeTab.value === "Info" && returnFromInfo()) return;
     else if (
       activeTab.value === "Overview" &&
       sourcesOpen.value &&
@@ -3444,7 +3435,12 @@ const downloadBlockedReason = computed(() =>
 const needsSeedAnswer = computed(() => !!downloadJob.value && awaitsSeedAnswer(downloadJob.value));
 const readyJob = computed(() =>
   downloadJob.value?.state === "ready" && !needsSeedAnswer.value ? downloadJob.value : undefined);
-const updateBlockedReason = computed(() => (canDownloadUpdate.value ? downloadBlockedReason.value : ""));
+// The new version itself is downloaded: the update button installs it. An older one does not count.
+const updateAction = computed<UpdateKind>(() => updateKind({
+  canDownload: canDownloadUpdate.value,
+  downloadReady: !!readyJob.value && jobHasVersion(readyJob.value, latestVersion.value),
+}));
+const updateBlockedReason = computed(() => (updateAction.value === "install" ? "" : downloadBlockedReason.value));
 // An update that can start now: first in the More menu, and Alt+U opens it.
 const updateReady = computed(() => hasUpdate.value && !updateBlockedReason.value);
 // The text beside the update button. An unfinished download has its status
@@ -3456,19 +3452,23 @@ const updateHint = computed(() => {
 });
 const updateMainTitle = computed(() => {
   if (updateBlockedReason.value) return updateBlockedReason.value;
-  const action = canDownloadUpdate.value
-    ? `Download version ${latestVersion.value} and install it over this one.`
-    : "Install the new version from a downloaded archive.";
+  const action = {
+    download: `Download version ${latestVersion.value} and install it over this one.`,
+    "install-ready": `Install the downloaded version ${latestVersion.value} over this one.`,
+    install: "Install the new version from a downloaded archive.",
+  }[updateAction.value];
   return [action, updateModsNote(enabledMods.value), "(Alt+U)"].filter(Boolean).join(" ");
 });
 const updateMenuItems = computed<MenuButtonItem[]>(() => [
-  ...(canDownloadUpdate.value ? [{ id: "install", label: INSTALL_UPDATE_LABEL, icon: IconFileZip }] : []),
+  ...(updateAction.value === "install-ready" && canDownloadUpdate.value ? [{ id: "download", label: "Download again", icon: IconDownload }] : []),
+  ...(updateAction.value === "install" ? [] : [{ id: "install", label: INSTALL_UPDATE_LABEL, icon: IconFileZip }]),
   { id: "skip", label: `Skip version ${latestVersion.value}`, disabled: savingSkip.value },
 ]);
 const runUpdateMain = () => {
   if (!props.game) return;
-  if (canDownloadUpdate.value) updateDownloads.open(props.game);
-  else openInstallArchive({ gameId: props.game.id });
+  if (updateAction.value === "install-ready") runFooterAction("install-ready");
+  else if (updateAction.value === "download") runFooterAction("download");
+  else runFooterAction("archive");
 };
 // From the More menu or Alt+U. An open popover closes first, so focus comes back
 // to its button after the picker or the install dialog.
@@ -3480,7 +3480,8 @@ const openUpdate = async () => {
 };
 const chooseUpdateMenuItem = (id: string) => {
   if (!props.game) return;
-  if (id === "install") openInstallArchive({ gameId: props.game.id });
+  if (id === "install") runFooterAction("archive");
+  else if (id === "download") runFooterAction("download");
   else if (id === "skip") void toggleSkippedVersion();
 };
 
@@ -3867,6 +3868,8 @@ const { makingDefaultTargetId, makeVersionTargetDefault } = useVersionDefault(ap
 
 const deleteLaunchTarget = async (target: LaunchTarget) => {
   if (deletingTargetId.value !== null) return;
+  const place = orderedLaunchTargets.value.findIndex((item) => item.id === target.id);
+  let removed = false;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
   const file = await api.checkPath(target.exe_path, "file").catch(() => null);
@@ -3885,6 +3888,7 @@ const deleteLaunchTarget = async (target: LaunchTarget) => {
     }
     if (isCurrentGame(gameId)) {
       launchTargets.value = launchTargets.value.filter((item) => item.id !== target.id);
+      removed = true;
       if (editingTargetId.value === target.id) {
         cancelEditLaunchTarget();
       }
@@ -3895,6 +3899,7 @@ const deleteLaunchTarget = async (target: LaunchTarget) => {
     notifyError("Error removing launch target: " + String(e));
   } finally {
     deletingTargetId.value = null;
+    if (removed) focusAfterRemove("launch-targets", place, ".launch-target-add-button");
   }
 };
 
@@ -4116,6 +4121,11 @@ const footerMain = computed(() => footerAction({
   downloadReady: readyJob.value !== undefined,
   hasUpdate: hasUpdate.value,
 }));
+// Beside a button that installs the finished download, "Ready to install" says nothing new.
+const footerDownloadStatus = computed(() => {
+  const installsIt = hasUpdate.value ? updateAction.value === "install-ready" : footerMain.value.id === "install-ready";
+  return installsIt ? "" : downloadStatusText.value;
+});
 const FOOTER_ICONS: Record<FooterAction["id"], Component> = {
   backup: IconLoader2,
   download: IconDownload,
@@ -4124,6 +4134,11 @@ const FOOTER_ICONS: Record<FooterAction["id"], Component> = {
   exe: IconFolderOpenFilled,
   stop: IconPlayerStopFilled,
   play: IconPlayerPlayFilled,
+};
+const UPDATE_ICONS: Record<UpdateKind, Component> = {
+  download: IconDownload,
+  "install-ready": IconPackage,
+  install: IconFileZip,
 };
 const footerMenuItems = computed<MenuButtonItem[]>(() =>
   footerMain.value.menu.map((item) => ({ ...item, icon: FOOTER_ICONS[item.id] })));
@@ -4390,6 +4405,7 @@ const addNoteLink = () => {
 
 const removeNoteLink = (index: number) => {
   noteLinks.value = noteLinks.value.filter((_, position) => position !== index);
+  focusAfterRemove("guides", index, "[aria-label='Guide URL']");
   void saveInstantField("note_links");
 };
 
@@ -4496,6 +4512,7 @@ const openAttachment = async (name: string) => {
 const removeAttachment = async (name: string) => {
   if (removingAttachment.value !== null || !props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
+  const place = attachments.value.findIndex((item) => item.name === name);
   if (!(await confirmAction({ title: "Remove attachment", message: `Remove ${name}? The attached copy will be deleted.`, confirmLabel: "Remove", danger: true }))) return;
   removingAttachment.value = name;
   try {
@@ -4516,6 +4533,7 @@ const removeAttachment = async (name: string) => {
     }
   } finally {
     removingAttachment.value = null;
+    if (!attachments.value.some((item) => item.name === name)) focusAfterRemove("attachments", place, "[data-testid='attach-file']");
   }
 };
 </script>
@@ -4643,12 +4661,12 @@ const removeAttachment = async (name: string) => {
               <button
                 ref="droppedCoverUse"
                 type="button"
-                class="modal-btn"
+                class="ui-card-btn"
                 data-testid="detail-dropped-cover-use"
                 :disabled="coverBusy"
                 @click="applyDroppedCover"
               >Use this cover</button>
-              <button type="button" class="modal-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
+              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
             </div>
             <p v-else-if="droppedCoverError" role="alert" class="dropped-cover-bar" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
             <div class="game-badges">
@@ -4664,7 +4682,7 @@ const removeAttachment = async (name: string) => {
                 <span class="version-change-value version-change-new" aria-hidden="true">{{ latestVersion }}</span>
                 <span v-if="latestSiteLabel(game)" class="version-change-site">{{ latestSiteLabel(game) }}</span>
               </span>
-              <span v-else-if="version" class="identity-badge version-badge">{{ version }}</span>
+              <span v-else-if="version" class="identity-badge version-badge font-mono">{{ version }}</span>
               <span v-if="checkLine" class="check-line" data-testid="detail-check-line" :data-state="updateCheckState.running ? 'checking' : checkLine.state">
                 <span :title="updateCheckState.running ? undefined : checkLine.title">{{ updateCheckState.running ? "Checking for updates…" : checkLine.text }}</span>
                 <button
@@ -4734,8 +4752,8 @@ const removeAttachment = async (name: string) => {
                   </div>
                   <!-- Stays in view while a long list scrolls. -->
                   <div class="flex shrink-0 gap-2 mt-2">
-                    <input v-model="newCollectionName" aria-label="New collection name" type="text" placeholder="New collection" class="modal-input flex-1 min-w-0 !py-1.5 !text-xs" @keydown.enter.prevent="createModalCollection" />
-                    <button class="modal-btn" :disabled="collectionBusy" @click="createModalCollection">Add</button>
+                    <input v-model="newCollectionName" aria-label="New collection name" type="text" placeholder="New collection" class="settings-input flex-1 min-w-0 !py-1.5 !text-xs" @keydown.enter.prevent="createModalCollection" />
+                    <button class="ui-card-btn" :disabled="collectionBusy" @click="createModalCollection">Add</button>
                   </div>
                   <p v-if="collectionError" role="alert" class="text-xs mt-2" style="color: var(--danger-text)">{{ collectionError }}</p>
                   <FieldSaveFeedback v-else-if="hasError('collections')" v-bind="feedbackOf('collections')" class="mt-2" />
@@ -4747,11 +4765,11 @@ const removeAttachment = async (name: string) => {
                 <button type="button" class="modal-toolbar-action ui-action-btn" @click="resumeChecks">Resume update checks</button>
               </template>
               <template v-else-if="updateSkipped && !hasUpdate && !needsSetup">
-                <span class="text-sm" style="color: var(--text-secondary)">Version {{ skippedVersion }} skipped</span>
+                <span class="text-sm" style="color: var(--text-secondary)">Version <span class="font-mono">{{ skippedVersion }}</span> skipped</span>
                 <button ref="stopSkippingButton" type="button" @click="toggleSkippedVersion"
                   :disabled="savingSkip" class="modal-toolbar-action ui-action-btn"
                   style="color: var(--text-primary)">
-                  Stop skipping {{ skippedVersion }}
+                  <span>Stop skipping <span class="font-mono">{{ skippedVersion }}</span></span>
                 </button>
               </template>
               <!-- The primary thread opens from here. Copy link, other thread pages and
@@ -4877,7 +4895,7 @@ const removeAttachment = async (name: string) => {
               <button
                 v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
                 type="button"
-                class="modal-btn"
+                class="ui-card-btn"
                 :disabled="updateCheckState.running"
                 @click="requestUpdateCheck"
               >
@@ -4941,10 +4959,10 @@ const removeAttachment = async (name: string) => {
                 :aria-describedby="lockNoteId('tags')"
                 type="text"
                 placeholder="Add a tag…"
-                class="modal-input flex-1 !py-1.5 !text-xs"
+                class="settings-input flex-1 !py-1.5 !text-xs"
                 @keydown.enter.prevent="addTag"
               />
-              <button type="button" class="modal-btn" @click="addTag">Add tag</button>
+              <button type="button" class="ui-card-btn" @click="addTag">Add tag</button>
             </div>
           </div>
 
@@ -5485,14 +5503,14 @@ const removeAttachment = async (name: string) => {
             </div>
             <div>
               <div class="field-label-row">
-                <label for="detail-exe" class="modal-label !mb-0">Executable path</label>
+                <label for="detail-exe" class="settings-field-label">Executable path</label>
                 <FieldSaveFeedback v-bind="statusOf('exe_path')" />
               </div>
               <div class="flex gap-2">
                 <input
                   v-model="exePath" id="detail-exe"
                   type="text"
-                  class="modal-input flex-1 font-mono"
+                  class="settings-input flex-1 font-mono"
                   :readonly="moving"
                   :aria-invalid="invalidAttr('exe_path')"
                   :aria-describedby="moving ? 'detail-moving-note' : undefined"
@@ -5500,7 +5518,7 @@ const removeAttachment = async (name: string) => {
                   @blur="commitText('exe_path')"
                   @keydown.enter.prevent="commitText('exe_path')"
                 />
-                <button @click="browseExe" class="modal-btn ui-action-btn" :disabled="moving">
+                <button @click="browseExe" class="ui-card-btn" :disabled="moving">
                   <IconFolderOpenFilled class="ui-action-icon" />
                   Browse
                 </button>
@@ -5511,7 +5529,7 @@ const removeAttachment = async (name: string) => {
             </div>
 
             <div>
-              <h4 class="modal-label">Launch targets</h4>
+              <h4 class="settings-field-label mb-1">Launch targets</h4>
               <div class="launch-target-panel">
                 <div class="launch-target-row launch-target-card">
                   <div class="launch-target-main">
@@ -5522,24 +5540,24 @@ const removeAttachment = async (name: string) => {
                           ref="defaultLabelInput"
                           v-model="defaultLabelDraft"
                           type="text"
-                          class="modal-input w-full"
+                          class="settings-input w-full"
                           placeholder="Default"
                           @keydown.enter.prevent="saveDefaultTargetLabel"
                           @keydown.esc.stop.prevent="cancelRenameDefaultTarget"
                         />
                       </label>
                       <div class="launch-target-form-actions">
-                        <button @click="cancelRenameDefaultTarget" class="modal-btn">Cancel</button>
+                        <button @click="cancelRenameDefaultTarget" class="ui-card-btn">Cancel</button>
                         <button
                           @click="saveDefaultTargetLabel"
                           :disabled="savingDefaultLabel"
-                          class="modal-btn ui-action-btn"
+                          class="ui-card-btn"
                         >
                           {{ savingDefaultLabel ? "Saving…" : "Save name" }}
                         </button>
                       </div>
                     </div>
-                    <div v-else class="launch-target-name" data-testid="default-target-label">{{ defaultTargetDisplayLabel }}</div>
+                    <div v-else class="launch-target-name" data-testid="default-target-label"><VersionText :text="defaultTargetDisplayLabel" :versions="[formatVersionTargetLabel(version)]" /></div>
                     <div class="launch-target-path" :title="exePath">
                       {{ exePath || "No executable selected" }}
                     </div>
@@ -5581,7 +5599,7 @@ const removeAttachment = async (name: string) => {
                         <input
                           v-model="editTargetLabel"
                           type="text"
-                          class="modal-input w-full"
+                          class="settings-input w-full"
                           :placeholder="editTargetVersion.trim() ? formatVersionTargetLabel(editTargetVersion) : 'Part 2'"
                         />
                       </label>
@@ -5591,10 +5609,10 @@ const removeAttachment = async (name: string) => {
                           <input
                             v-model="editTargetPath"
                             type="text"
-                            class="modal-input flex-1 min-w-0 font-mono"
+                            class="settings-input flex-1 min-w-0 font-mono"
                             placeholder="/path/to/part2.exe"
                           />
-                          <button @click="browseEditTargetPath" class="modal-btn">
+                          <button @click="browseEditTargetPath" class="ui-card-btn">
                             Browse
                           </button>
                         </div>
@@ -5605,7 +5623,7 @@ const removeAttachment = async (name: string) => {
                         <input
                           v-model="editTargetVersion"
                           type="text"
-                          class="modal-input w-full"
+                          class="settings-input w-full"
                           placeholder="0.8.2"
                           data-testid="edit-target-version"
                         />
@@ -5626,18 +5644,18 @@ const removeAttachment = async (name: string) => {
                           type="button"
                           @click="unmarkLaunchTargetVersion(target)"
                           :disabled="savingTargetId === target.id"
-                          class="modal-btn mr-auto"
+                          class="ui-card-btn mr-auto"
                           data-testid="not-a-version-btn"
                         >
                           Not a version
                         </button>
-                        <button @click="cancelEditLaunchTarget" class="modal-btn">
+                        <button @click="cancelEditLaunchTarget" class="ui-card-btn">
                           Cancel
                         </button>
                         <button
                           @click="saveLaunchTarget(target)"
                           :disabled="savingTargetId === target.id"
-                          class="modal-btn ui-action-btn"
+                          class="ui-card-btn"
                         >
                           {{ savingTargetId === target.id ? "Saving…" : "Save target" }}
                         </button>
@@ -5647,7 +5665,7 @@ const removeAttachment = async (name: string) => {
                     <div v-else class="launch-target-row">
                       <div class="launch-target-main">
                         <div class="launch-target-name-row">
-                          <span class="launch-target-name">{{ launchTargetDisplayLabel(target) }}</span>
+                          <span class="launch-target-name"><VersionText :text="launchTargetDisplayLabel(target)" :versions="[target.version, formatVersionTargetLabel(target.version)]" /></span>
                           <span v-if="launchTargetVersionBadge(target)" class="launch-target-version-badge">{{ launchTargetVersionBadge(target) }}</span>
                         </div>
                         <div class="launch-target-path" :title="target.exe_path">
@@ -5697,6 +5715,7 @@ const removeAttachment = async (name: string) => {
                         </button>
                         <!-- Neutral: it forgets the entry and deletes no file. -->
                         <button
+                          data-remove="launch-targets"
                           @click="deleteLaunchTarget(target)"
                           :disabled="deletingTargetId === target.id"
                           class="launch-target-action"
@@ -5719,7 +5738,7 @@ const removeAttachment = async (name: string) => {
                       <input
                         v-model="newTargetLabel"
                         type="text"
-                        class="modal-input w-full"
+                        class="settings-input w-full"
                         :placeholder="newTargetVersion.trim() ? formatVersionTargetLabel(newTargetVersion) : 'Part 2'"
                       />
                     </label>
@@ -5729,10 +5748,10 @@ const removeAttachment = async (name: string) => {
                         <input
                           v-model="newTargetPath"
                           type="text"
-                          class="modal-input flex-1 min-w-0 font-mono"
+                          class="settings-input flex-1 min-w-0 font-mono"
                           placeholder="/path/to/part2.exe"
                         />
-                        <button @click="browseNewTargetPath" class="modal-btn">
+                        <button @click="browseNewTargetPath" class="ui-card-btn">
                           Browse
                         </button>
                       </div>
@@ -5743,7 +5762,7 @@ const removeAttachment = async (name: string) => {
                       <input
                         v-model="newTargetVersion"
                         type="text"
-                        class="modal-input w-full"
+                        class="settings-input w-full"
                         placeholder="0.8.2"
                         data-testid="new-target-version"
                       />
@@ -5759,13 +5778,13 @@ const removeAttachment = async (name: string) => {
                       </div>
                     </div>
                     <div class="launch-target-form-actions">
-                      <button @click="cancelAddLaunchTarget" class="modal-btn">
+                      <button @click="cancelAddLaunchTarget" class="ui-card-btn">
                         Cancel
                       </button>
                       <button
                         @click="addLaunchTarget"
                         :disabled="addingLaunchTarget"
-                        class="modal-btn ui-action-btn"
+                        class="ui-card-btn"
                       >
                         {{ addingLaunchTarget ? "Adding…" : "Add target" }}
                       </button>
@@ -5793,7 +5812,7 @@ const removeAttachment = async (name: string) => {
 
             <div>
               <div class="field-label-row">
-                <label for="detail-command" class="modal-label !mb-0">{{ launchMode === 'custom' ? 'Command' : 'Command-line arguments' }}</label>
+                <label for="detail-command" class="settings-field-label">{{ launchMode === 'custom' ? 'Command' : 'Command-line arguments' }}</label>
                 <FieldSaveFeedback v-bind="statusOf('command_line_args')" />
               </div>
               <input
@@ -5801,7 +5820,7 @@ const removeAttachment = async (name: string) => {
                 id="detail-command"
                 type="text"
                 placeholder="e.g. gamemoderun %command% --fullscreen"
-                class="modal-input w-full font-mono"
+                class="settings-input w-full font-mono"
                 :aria-invalid="invalidAttr('command_line_args')"
                 @blur="commitText('command_line_args')"
                 @keydown.enter.prevent="commitText('command_line_args')"
@@ -5812,20 +5831,20 @@ const removeAttachment = async (name: string) => {
 
             <div v-if="htmlTargetPath">
               <div class="field-label-row">
-                <label for="detail-html-player" class="modal-label !mb-0">Opens in</label>
+                <label for="detail-html-player" class="settings-field-label">Opens in</label>
                 <FieldSaveFeedback v-bind="statusOf('html_player')" />
               </div>
-              <select id="detail-html-player" v-model="htmlPlayer" class="modal-input w-full" @change="saveInstantField('html_player')">
+              <select id="detail-html-player" v-model="htmlPlayer" class="settings-input w-full" @change="saveInstantField('html_player')">
                 <option v-for="option in HTML_PLAYER_OPTIONS" :key="option.value" :value="option.value">{{ option.value === '' ? `Use Settings default (${htmlBuiltinDefault ? 'Built-in player' : 'System browser'})` : option.label }}</option>
               </select>
               <FieldSaveFeedback v-if="hasError('html_player')" v-bind="feedbackOf('html_player')" class="mt-1" />
               <p class="text-xs mt-2" style="color:var(--text-secondary)">{{ resolvedHtmlPlayer === 'builtin' ? "The built-in player runs the game in a wLib window with playtime, Stop, sandbox and No internet. Its saves are kept by wLib." : resolvedHtmlPlayer === 'browser' ? "Opens your default browser. Playtime, Stop, sandbox and No internet do not apply, and saves stay in that browser." : "This launch mode runs the file as a program, not in a player." }}</p>
               <div v-if="webPlayerExportCount > 0" class="flex flex-wrap gap-2 mt-2">
-                <button class="modal-btn" @click="openWebPlayerExportsFolder">Open exports folder</button>
+                <button class="ui-card-btn" @click="openWebPlayerExportsFolder">Open exports folder</button>
               </div>
             </div>
             <div v-else-if="webPlayerExportCount > 0" class="flex flex-wrap gap-2">
-              <button class="modal-btn" @click="openWebPlayerExportsFolder">Open exports folder</button>
+              <button class="ui-card-btn" @click="openWebPlayerExportsFolder">Open exports folder</button>
             </div>
           </section>
 
@@ -5868,7 +5887,7 @@ const removeAttachment = async (name: string) => {
                   <h4 id="launch-group-commands" class="integration-heading">Launch commands</h4>
                   <SettingsHelpLink page="Launching-Games" anchor="launch-commands" topic="Launch commands" />
                 </div>
-                <GameLaunchCommands class="detail-fields" :key="game.id" :game="libraryGame || game" :windows="platformCapabilities.platform === 'windows'" @settings="closeAndNavigate('/settings#launch-commands')" />
+                <GameLaunchCommands :key="game.id" :game="libraryGame || game" :windows="platformCapabilities.platform === 'windows'" @settings="closeAndNavigate('/settings#launch-commands')" />
               </section>
             </div>
           </details>
@@ -5882,10 +5901,10 @@ const removeAttachment = async (name: string) => {
             </div>
             <div>
               <div class="field-label-row">
-                <label for="detail-runtime" class="modal-label !mb-0">Runtime mode</label>
+                <label for="detail-runtime" class="settings-field-label">Runtime mode</label>
                 <FieldSaveFeedback v-bind="statusOf('launch_mode')" />
               </div>
-              <select v-model="launchMode" id="detail-runtime" class="modal-input w-full" @change="saveInstantField('launch_mode')">
+              <select v-model="launchMode" id="detail-runtime" class="settings-input w-full" @change="saveInstantField('launch_mode')">
                 <option
                   v-for="option in launchModeOptions"
                   :key="option.value"
@@ -5960,10 +5979,10 @@ const removeAttachment = async (name: string) => {
               </template>
               <template v-else>
                 <div class="field-label-row">
-                  <label for="detail-easyrpg" class="modal-label !mb-0">EasyRPG Player</label>
+                  <label for="detail-easyrpg" class="settings-field-label">EasyRPG Player</label>
                   <FieldSaveFeedback v-bind="statusOf('easyrpg_mode')" />
                 </div>
-                <select id="detail-easyrpg" v-model="easyrpgMode" class="modal-input w-full" data-testid="easyrpg-select" @change="saveInstantField('easyrpg_mode')">
+                <select id="detail-easyrpg" v-model="easyrpgMode" class="settings-input w-full" data-testid="easyrpg-select" @change="saveInstantField('easyrpg_mode')">
                   <option value="">Default (on when installed)</option>
                   <option value="on">On</option>
                   <option value="off">Off (use Wine / Proton)</option>
@@ -5980,10 +5999,10 @@ const removeAttachment = async (name: string) => {
             <template v-if="showWineProtonControls && !hideWineControlsForAuto">
               <div>
                 <div class="field-label-row">
-                  <label for="game-runner" class="modal-label !mb-0">Runner (Wine / Proton)</label>
+                  <label for="game-runner" class="settings-field-label">Runner (Wine / Proton)</label>
                   <FieldSaveFeedback v-bind="statusOf('proton_version')" />
                 </div>
-                <select id="game-runner" v-model="protonVersion" class="modal-input w-full" @focus="loadAvailableRunners" @change="saveInstantField('proton_version')">
+                <select id="game-runner" v-model="protonVersion" class="settings-input w-full" @focus="loadAvailableRunners" @change="saveInstantField('proton_version')">
                   <option value="">{{ loadingRunners ? 'Loading runners…' : 'Use global default' }}</option>
                   <option v-for="runner in runnerOptions" :key="runner.path" :value="runner.path">{{ runner.name }}</option>
                 </select>
@@ -6011,19 +6030,19 @@ const removeAttachment = async (name: string) => {
                 <FieldSaveFeedback v-if="hasError('custom_prefix') && !useCustomPrefix" v-bind="feedbackOf('custom_prefix')" class="mt-1" />
                 <div v-if="useCustomPrefix" class="mt-3 p-4 rounded-lg space-y-4" style="background: var(--bg-inset); border: 1px dashed var(--border);">
                   <div>
-                    <label for="detail-prefix" class="modal-label">Custom prefix path</label>
+                    <label for="detail-prefix" class="settings-field-label mb-1">Custom prefix path</label>
                     <div class="flex gap-2">
                       <input
                         v-model="customPrefix" id="detail-prefix"
                         type="text"
                         placeholder="/home/user/games/my_game_prefix"
-                        class="modal-input flex-1 font-mono text-xs"
+                        class="settings-input flex-1 font-mono text-xs"
                         :readonly="moving"
                         :aria-invalid="invalidAttr('custom_prefix')"
                         @blur="commitText('custom_prefix')"
                         @keydown.enter.prevent="commitText('custom_prefix')"
                       />
-                      <button @click="browseCustomPrefix" class="modal-btn ui-action-btn" :disabled="moving">
+                      <button @click="browseCustomPrefix" class="ui-card-btn" :disabled="moving">
                         <IconFolderOpenFilled class="ui-action-icon" />
                         Browse
                       </button>
@@ -6032,7 +6051,7 @@ const removeAttachment = async (name: string) => {
                     <PathStatus :path="customPrefix" kind="dir" />
                   </div>
 
-                  <div class="flex gap-2"><button class="modal-btn" @click="openPrefixTool('winecfg')">Winecfg</button><button class="modal-btn" @click="openPrefixTool('winetricks')">Winetricks</button></div>
+                  <div class="flex gap-2"><button class="ui-card-btn" @click="openPrefixTool('winecfg')">Winecfg</button><button class="ui-card-btn" @click="openPrefixTool('winetricks')">Winetricks</button></div>
                   <div v-if="wineControlsVisibility.showRtpInstaller" class="pt-3 border-t border-[var(--border)] space-y-1" data-testid="rtp-installer">
                     <button
                       type="button"
@@ -6065,9 +6084,7 @@ const removeAttachment = async (name: string) => {
               <FieldSaveFeedback v-if="hasError('sandbox_enabled')" v-bind="feedbackOf('sandbox_enabled')" />
               <p id="detail-sandbox-note" class="text-xs" style="color:var(--text-secondary)">{{ sandboxSwitchState(resolvedPlayer, sandboxStatus).note }} <button v-if="sandboxSwitchState(resolvedPlayer, sandboxStatus).needsSettings" class="underline" style="color:var(--brand-text)" @click="closeAndNavigate('/settings#sandbox')">Set up</button></p>
               <p v-if="sandboxEnabled && showWineProtonControls" class="text-xs" style="color:var(--text-secondary)">In the sandbox, a Wine or Proton game uses its own Wine prefix unless you set a custom one. A Proton game also makes a temporary copy of its runtime at each start, and Cheat Engine does not start with it.</p>
-              <div class="flex flex-wrap gap-2">
-                <button class="modal-btn" @click="openSandboxFolder">Open sandbox folder</button>
-              </div>
+              <button v-if="sandboxStatus?.status === 'ready'" type="button" class="ui-card-btn" @click="openSandboxFolder">Open sandbox folder</button>
             </div>
             <div class="space-y-2">
               <label class="flex items-center justify-between gap-2 text-sm">
@@ -6101,10 +6118,10 @@ const removeAttachment = async (name: string) => {
               <div v-if="platformCapabilities.platform === 'linux'" class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div v-for="tool in (['gamemode', 'mangohud', 'gamescope'] as const)" :key="tool">
                   <div class="field-label-row">
-                    <label :for="`detail-${tool}`" class="modal-label !mb-0">{{ performanceToolName(tool) }}</label>
+                    <label :for="`detail-${tool}`" class="settings-field-label">{{ performanceToolName(tool) }}</label>
                     <FieldSaveFeedback v-bind="statusOf(tool)" />
                   </div>
-                  <select :id="`detail-${tool}`" :value="toolOverrides[tool].value" @change="toolOverrides[tool].value = ($event.target as HTMLSelectElement).value as 'default' | 'on' | 'off'; saveInstantField(tool)" class="modal-input w-full" :aria-describedby="`detail-${tool}-note`" :disabled="performanceToolState(tool, performanceTools[tool], sandboxEnabled, launchMode).disabled">
+                  <select :id="`detail-${tool}`" :value="toolOverrides[tool].value" @change="toolOverrides[tool].value = ($event.target as HTMLSelectElement).value as 'default' | 'on' | 'off'; saveInstantField(tool)" class="settings-input w-full" :aria-describedby="`detail-${tool}-note`" :disabled="performanceToolState(tool, performanceTools[tool], sandboxEnabled, launchMode).disabled">
                     <option value="default">Default ({{ performanceDefaults[tool] ? 'On' : 'Off' }})</option><option value="on">On</option><option value="off">Off</option>
                   </select>
                   <FieldSaveFeedback v-if="hasError(tool)" v-bind="feedbackOf(tool)" class="mt-1" />
@@ -6115,19 +6132,19 @@ const removeAttachment = async (name: string) => {
                 <p class="col-span-2 text-xs" style="color:var(--text-secondary)">Gamescope options for this game. Empty fields use the Settings values.</p>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-resolution" class="modal-label !mb-0">Game resolution</label>
+                    <label for="detail-gamescope-resolution" class="settings-field-label">Game resolution</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_resolution')" />
                   </div>
-                  <input id="detail-gamescope-resolution" v-model="gamescopeResolution" type="text" class="modal-input w-full" placeholder="Settings value (for example 816x624)" :aria-invalid="invalidAttr('gamescope_resolution')"
+                  <input id="detail-gamescope-resolution" v-model="gamescopeResolution" type="text" class="settings-input w-full" placeholder="Settings value (for example 816x624)" :aria-invalid="invalidAttr('gamescope_resolution')"
                     @blur="commitText('gamescope_resolution')" @keydown.enter.prevent="commitText('gamescope_resolution')" />
                   <FieldSaveFeedback v-if="hasError('gamescope_resolution')" v-bind="feedbackOf('gamescope_resolution')" class="mt-1" />
                 </div>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-scaler" class="modal-label !mb-0">Scaler</label>
+                    <label for="detail-gamescope-scaler" class="settings-field-label">Scaler</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_scaler')" />
                   </div>
-                  <select id="detail-gamescope-scaler" v-model="gamescopeScaler" class="modal-input w-full" @change="saveInstantField('gamescope_scaler')">
+                  <select id="detail-gamescope-scaler" v-model="gamescopeScaler" class="settings-input w-full" @change="saveInstantField('gamescope_scaler')">
                     <option value="">Settings value</option>
                     <option v-for="option in SCALER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                   </select>
@@ -6135,10 +6152,10 @@ const removeAttachment = async (name: string) => {
                 </div>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-filter" class="modal-label !mb-0">Filter</label>
+                    <label for="detail-gamescope-filter" class="settings-field-label">Filter</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_filter')" />
                   </div>
-                  <select id="detail-gamescope-filter" v-model="gamescopeFilter" class="modal-input w-full" @change="saveInstantField('gamescope_filter')">
+                  <select id="detail-gamescope-filter" v-model="gamescopeFilter" class="settings-input w-full" @change="saveInstantField('gamescope_filter')">
                     <option value="">Settings value</option>
                     <option v-for="option in FILTER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                   </select>
@@ -6146,10 +6163,10 @@ const removeAttachment = async (name: string) => {
                 </div>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-args" class="modal-label !mb-0">Extra arguments</label>
+                    <label for="detail-gamescope-args" class="settings-field-label">Extra arguments</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_args')" />
                   </div>
-                  <input id="detail-gamescope-args" v-model="gamescopeArgs" type="text" class="modal-input w-full font-mono" placeholder="Added after the Settings arguments" :aria-invalid="invalidAttr('gamescope_args')"
+                  <input id="detail-gamescope-args" v-model="gamescopeArgs" type="text" class="settings-input w-full font-mono" placeholder="Added after the Settings arguments" :aria-invalid="invalidAttr('gamescope_args')"
                     @blur="commitText('gamescope_args')" @keydown.enter.prevent="commitText('gamescope_args')" />
                   <FieldSaveFeedback v-if="hasError('gamescope_args')" v-bind="feedbackOf('gamescope_args')" class="mt-1" />
                 </div>
@@ -6192,11 +6209,11 @@ const removeAttachment = async (name: string) => {
 
               <div v-if="platformCapabilities.wayland">
                 <div class="field-label-row">
-                  <label for="detail-display-server" class="modal-label !mb-0">Display server</label>
+                  <label for="detail-display-server" class="settings-field-label">Display server</label>
                   <FieldSaveFeedback v-bind="statusOf('display_server')" class="ml-auto" />
                   <SettingsHelpLink page="Launching-Games" anchor="display-server-linux" topic="Display server" />
                 </div>
-                <select id="detail-display-server" v-model="displayServer" class="modal-input w-full" @change="saveInstantField('display_server')"
+                <select id="detail-display-server" v-model="displayServer" class="settings-input w-full" @change="saveInstantField('display_server')"
                   :aria-describedby="displayServerNote ? 'detail-display-help detail-display-note' : 'detail-display-help'">
                   <option v-for="option in displayOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
@@ -6240,8 +6257,8 @@ const removeAttachment = async (name: string) => {
                   <span
                     v-if="!ceInstalled"
                     id="detail-ce-missing"
-                    class="text-[0.6875rem] px-1.5 py-0.5 rounded font-bold"
-                    style="background: var(--bg-overlay); color: var(--text-muted); border: 1px solid var(--border)"
+                    class="text-xs px-1.5 py-0.5 rounded font-semibold"
+                    style="background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border)"
                   >
                     Not installed
                   </span>
@@ -6276,7 +6293,7 @@ const removeAttachment = async (name: string) => {
           <p v-if="loadingJournal && !sessions.length && !versionEvents.length" role="status">Loading play sessions…</p>
           <div v-else-if="journalError" role="alert">
             <p>Could not load play sessions: {{ journalError }}</p>
-            <button class="modal-btn mt-3 min-h-11" @click="loadJournal">Retry</button>
+            <button class="ui-card-btn mt-3 min-h-11" @click="loadJournal">Retry</button>
           </div>
           <template v-else>
             <div v-if="!sessions.length && !versionEvents.length" class="journal-empty">
@@ -6288,7 +6305,7 @@ const removeAttachment = async (name: string) => {
               <button
                 v-if="!isRunning && !needsSetup"
                 type="button"
-                class="modal-btn ui-action-btn mt-1"
+                class="ui-card-btn mt-1"
                 @click="launchGame"
               >
                 <IconPlayerPlayFilled class="ui-action-icon" aria-hidden="true" />Play now
@@ -6299,7 +6316,7 @@ const removeAttachment = async (name: string) => {
             </div>
             <div v-for="group in journalGroups" :key="group.key" class="journal-version" :data-journal-version="group.key || 'unknown'">
               <div class="journal-version-head">
-                <h3 class="font-semibold break-words">{{ group.key ? group.version : 'Unknown version' }}</h3>
+                <h3 class="font-semibold break-words" :class="{ 'font-mono': group.key }">{{ group.key ? group.version : 'Unknown version' }}</h3>
                 <span v-if="group.isDefault" class="journal-badge journal-badge--default" data-testid="journal-state-badge">Default</span>
                 <span v-else-if="group.isOnDisk" class="journal-badge journal-badge--disk" data-testid="journal-state-badge">On disk</span>
               </div>
@@ -6332,14 +6349,14 @@ const removeAttachment = async (name: string) => {
             <div class="info-grid">
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-version" class="modal-label !mb-0">Version</label>
+                  <label for="detail-version" class="settings-field-label">Version</label>
                   <FieldSaveFeedback v-bind="statusOf('version')" />
                 </div>
                 <input
                   v-model="version" id="detail-version"
                   type="text"
                   placeholder="v1.0"
-                  class="modal-input w-full font-mono"
+                  class="settings-input w-full font-mono"
                   style="color: var(--brand-text)"
                   :aria-invalid="invalidAttr('version')"
                   @blur="commitText('version')"
@@ -6350,14 +6367,14 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-finished-version" class="modal-label !mb-0">Finished version</label>
+                  <label for="detail-finished-version" class="settings-field-label">Finished version</label>
                   <FieldSaveFeedback v-bind="statusOf('finished_version')" />
                 </div>
                 <input
                   v-model="finishedVersion" id="detail-finished-version"
                   type="text"
                   placeholder="Not finished"
-                  class="modal-input w-full font-mono"
+                  class="settings-input w-full font-mono"
                   style="color: var(--brand-text)"
                   :aria-invalid="invalidAttr('finished_version')"
                   @blur="commitText('finished_version')"
@@ -6366,9 +6383,9 @@ const removeAttachment = async (name: string) => {
                 <FieldSaveFeedback v-if="hasError('finished_version')" v-bind="feedbackOf('finished_version')" class="mt-1" />
               </div>
 
-              <div class="info-third relative lock-scope" ref="engineDropdownRef">
+              <div class="info-third lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-engine" class="modal-label !mb-0">Engine</label>
+                  <label for="detail-engine" class="settings-field-label">Engine</label>
                   <FieldLockMark field="engine" :state="lockStateOf('engine')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('engine')" class="ml-auto" />
                   <button
@@ -6388,49 +6405,15 @@ const removeAttachment = async (name: string) => {
                   </button>
                 </div>
                 <p id="detail-lock-desc-engine" class="sr-only">{{ resetGuardReason('engine') || fieldLockDescription('engine', lockStateOf('engine')) }}</p>
-                <button
-                  id="detail-engine" :aria-describedby="lockNoteId('engine')"
-                  type="button"
-                  :aria-expanded="engineMenuOpen"
-                  class="engine-select modal-input w-full"
-                  @click="engineMenuOpen = !engineMenuOpen"
-                >
-                  <span class="identity-badge" :style="selectedEngineStyle">
-                    {{ engine }}
-                  </span>
-                  <IconChevronDown
-                    class="h-4 w-4 shrink-0 transition-transform"
-                    :class="engineMenuOpen ? 'rotate-180' : ''"
-                    style="color: var(--text-muted)"
-                  />
-                </button>
+                <select id="detail-engine" v-model="engine" class="settings-input w-full" :aria-describedby="lockNoteId('engine')" :aria-invalid="invalidAttr('engine')" @change="saveInstantField('engine')">
+                  <option v-for="option in ENGINE_OPTIONS" :key="option" :value="option">{{ option }}</option>
+                </select>
                 <FieldSaveFeedback v-if="hasError('engine')" v-bind="feedbackOf('engine')" class="mt-1" />
-                <div
-                  v-if="engineMenuOpen"
-                  class="engine-menu"
-                >
-                  <button
-                    v-for="option in ENGINE_OPTIONS"
-                    :key="option"
-                    type="button"
-                    class="engine-menu-item"
-                    @click="selectEngine(option)"
-                  >
-                    <span class="identity-badge" :style="getEngineBadgeStyle(option)">
-                      {{ option }}
-                    </span>
-                    <IconCheck
-                      v-if="engine === option"
-                      class="h-4 w-4 shrink-0"
-                      style="color: var(--text-secondary)"
-                    />
-                  </button>
-                </div>
               </div>
 
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-title" class="modal-label !mb-0">Title</label>
+                  <label for="detail-title" class="settings-field-label">Title</label>
                   <FieldLockMark field="title" :state="lockStateOf('title')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('title')" class="ml-auto" />
                   <button
@@ -6450,13 +6433,13 @@ const removeAttachment = async (name: string) => {
                   </button>
                 </div>
                 <p id="detail-lock-desc-title" class="sr-only">{{ resetGuardReason('title') || fieldLockDescription('title', lockStateOf('title')) }}</p>
-                <input v-model="title" id="detail-title" :aria-describedby="lockNoteId('title')" type="text" class="modal-input w-full" :aria-invalid="invalidAttr('title')" @blur="commitText('title')" @keydown.enter.prevent="commitText('title')" />
+                <input v-model="title" id="detail-title" :aria-describedby="lockNoteId('title')" type="text" class="settings-input w-full" :aria-invalid="invalidAttr('title')" @blur="commitText('title')" @keydown.enter.prevent="commitText('title')" />
                 <FieldSaveFeedback v-if="hasError('title')" v-bind="feedbackOf('title')" class="mt-1" />
               </div>
 
               <div class="info-half lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-developer" class="modal-label !mb-0">Developer</label>
+                  <label for="detail-developer" class="settings-field-label">Developer</label>
                   <FieldLockMark field="developer" :state="lockStateOf('developer')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('developer')" class="ml-auto" />
                   <button
@@ -6476,16 +6459,16 @@ const removeAttachment = async (name: string) => {
                   </button>
                 </div>
                 <p id="detail-lock-desc-developer" class="sr-only">{{ resetGuardReason('developer') || fieldLockDescription('developer', lockStateOf('developer')) }}</p>
-                <input v-model="developer" id="detail-developer" :aria-describedby="lockNoteId('developer')" type="text" placeholder="Creator or studio" class="modal-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
+                <input v-model="developer" id="detail-developer" :aria-describedby="lockNoteId('developer')" type="text" placeholder="Creator or studio" class="settings-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
                 <FieldSaveFeedback v-if="hasError('developer')" v-bind="feedbackOf('developer')" class="mt-1" />
               </div>
 
               <div class="info-half">
                 <div class="field-label-row">
-                  <label for="detail-publisher" class="modal-label !mb-0">Publisher</label>
+                  <label for="detail-publisher" class="settings-field-label">Publisher</label>
                   <FieldSaveFeedback v-bind="statusOf('publisher')" class="ml-auto" />
                 </div>
-                <input v-model="publisher" id="detail-publisher" type="text" placeholder="Publisher or distributor" class="modal-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
+                <input v-model="publisher" id="detail-publisher" type="text" placeholder="Publisher or distributor" class="settings-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
                 <FieldSaveFeedback v-if="hasError('publisher')" v-bind="feedbackOf('publisher')" class="mt-1" />
               </div>
             </div>
@@ -6496,7 +6479,7 @@ const removeAttachment = async (name: string) => {
             <div class="info-grid">
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-overview" class="modal-label !mb-0">Description</label>
+                  <label for="detail-overview" class="settings-field-label">Description</label>
                   <FieldLockMark field="overview" :state="lockStateOf('overview')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('overview')" class="ml-auto" />
                   <button
@@ -6516,13 +6499,13 @@ const removeAttachment = async (name: string) => {
                   </button>
                 </div>
                 <p id="detail-lock-desc-overview" class="sr-only">{{ resetGuardReason('overview') || fieldLockDescription('overview', lockStateOf('overview')) }}</p>
-                <textarea v-model="overview" id="detail-overview" :aria-describedby="lockNoteId('overview')" rows="6" placeholder="What the game is about" class="modal-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
+                <textarea v-model="overview" id="detail-overview" :aria-describedby="lockNoteId('overview')" rows="6" placeholder="What the game is about" class="settings-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
                 <FieldSaveFeedback v-if="hasError('overview')" v-bind="feedbackOf('overview')" class="mt-1" />
               </div>
 
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-language" class="modal-label !mb-0">Languages</label>
+                  <label for="detail-language" class="settings-field-label">Languages</label>
                   <FieldLockMark field="language" :state="lockStateOf('language')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('language')" class="ml-auto" />
                   <button
@@ -6542,7 +6525,7 @@ const removeAttachment = async (name: string) => {
                   </button>
                 </div>
                 <p id="detail-lock-desc-language" class="sr-only">{{ resetGuardReason('language') || fieldLockDescription('language', lockStateOf('language')) }}</p>
-                <input v-model="language" id="detail-language" :aria-describedby="lockNoteId('language')" type="text" placeholder="English, Japanese" class="modal-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
+                <input v-model="language" id="detail-language" :aria-describedby="lockNoteId('language')" type="text" placeholder="English, Japanese" class="settings-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
                 <FieldSaveFeedback v-if="hasError('language')" v-bind="feedbackOf('language')" class="mt-1" />
                 <p v-if="languageTags.length" class="text-xs mt-1" style="color: var(--text-muted)">
                   Filter tags: {{ languageTags.join(", ") }}
@@ -6551,19 +6534,19 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-release-date" class="modal-label !mb-0">Release date</label>
+                  <label for="detail-release-date" class="settings-field-label">Release date</label>
                   <FieldSaveFeedback v-bind="statusOf('release_date')" class="ml-auto" />
                 </div>
-                <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
+                <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
                 <FieldSaveFeedback v-if="hasError('release_date')" v-bind="feedbackOf('release_date')" class="mt-1" />
               </div>
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-development-status" class="modal-label !mb-0">Development status</label>
+                  <label for="detail-development-status" class="settings-field-label">Development status</label>
                   <FieldSaveFeedback v-bind="statusOf('development_status')" class="ml-auto" />
                 </div>
-                <select v-model="developmentStatus" id="detail-development-status" class="modal-input w-full" :aria-invalid="invalidAttr('development_status')" @change="saveInstantField('development_status')">
+                <select v-model="developmentStatus" id="detail-development-status" class="settings-input w-full" :aria-invalid="invalidAttr('development_status')" @change="saveInstantField('development_status')">
                   <option value="">Not set (use source status)</option>
                   <option v-for="option in developmentStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
@@ -6572,10 +6555,10 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-translation-status" class="modal-label !mb-0">Translation status</label>
+                  <label for="detail-translation-status" class="settings-field-label">Translation status</label>
                   <FieldSaveFeedback v-bind="statusOf('translation_status')" class="ml-auto" />
                 </div>
-                <select v-model="translationStatus" id="detail-translation-status" class="modal-input w-full" :aria-invalid="invalidAttr('translation_status')" @change="saveInstantField('translation_status')">
+                <select v-model="translationStatus" id="detail-translation-status" class="settings-input w-full" :aria-invalid="invalidAttr('translation_status')" @change="saveInstantField('translation_status')">
                   <option value="">Not set</option>
                   <option v-for="option in translationStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
@@ -6583,7 +6566,7 @@ const removeAttachment = async (name: string) => {
               </div>
 
               <div class="info-full">
-                <GameSeriesFields class="detail-fields" :game="game" :suggestions="seriesSuggestions" />
+                <GameSeriesFields :game="game" :suggestions="seriesSuggestions" />
               </div>
             </div>
             <details class="launch-advanced" data-testid="info-other-titles" :open="otherTitlesOpen || hasError('original_title') || hasError('aliases')" @toggle="otherTitlesOpen = ($event.target as HTMLDetailsElement).open">
@@ -6595,7 +6578,7 @@ const removeAttachment = async (name: string) => {
               <div class="info-grid mt-3">
                 <div class="info-full lock-scope">
                   <div class="field-label-row">
-                    <label for="detail-original-title" class="modal-label !mb-0">Original title</label>
+                    <label for="detail-original-title" class="settings-field-label">Original title</label>
                     <FieldLockMark field="original_title" :state="lockStateOf('original_title')" @show="showLocks" />
                     <FieldSaveFeedback v-bind="statusOf('original_title')" class="ml-auto" />
                     <button
@@ -6615,18 +6598,18 @@ const removeAttachment = async (name: string) => {
                     </button>
                   </div>
                   <p id="detail-lock-desc-original_title" class="sr-only">{{ resetGuardReason('original_title') || fieldLockDescription('original_title', lockStateOf('original_title')) }}</p>
-                  <input v-model="originalTitle" id="detail-original-title" :aria-describedby="lockNoteId('original_title')" type="text" placeholder="Title in the original language" class="modal-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
+                  <input v-model="originalTitle" id="detail-original-title" :aria-describedby="lockNoteId('original_title')" type="text" placeholder="Title in the original language" class="settings-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
                   <FieldSaveFeedback v-if="hasError('original_title')" v-bind="feedbackOf('original_title')" class="mt-1" />
                 </div>
 
                 <div class="info-full lock-scope">
                   <div class="field-label-row">
-                    <label for="detail-aliases" class="modal-label !mb-0">Aliases</label>
+                    <label for="detail-aliases" class="settings-field-label">Aliases</label>
                     <FieldLockMark field="aliases" :state="lockStateOf('aliases')" @show="showLocks" />
                     <FieldSaveFeedback v-bind="statusOf('aliases')" class="ml-auto" />
                   </div>
                   <p id="detail-lock-desc-aliases" class="sr-only">{{ fieldLockDescription('aliases', lockStateOf('aliases')) }}</p>
-                  <textarea v-model="aliasesText" id="detail-aliases" :aria-describedby="lockNoteId('aliases')" rows="2" placeholder="Other titles, one per line" class="modal-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
+                  <textarea v-model="aliasesText" id="detail-aliases" :aria-describedby="lockNoteId('aliases')" rows="2" placeholder="Other titles, one per line" class="settings-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
                   <FieldSaveFeedback v-if="hasError('aliases')" v-bind="feedbackOf('aliases')" class="mt-1" />
                 </div>
               </div>
@@ -6638,7 +6621,7 @@ const removeAttachment = async (name: string) => {
             <div class="info-grid">
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-cover" class="modal-label !mb-0">Cover image URL</label>
+                  <label for="detail-cover" class="settings-field-label">Cover image URL</label>
                   <FieldLockMark field="cover_image_path" :state="lockStateOf('cover_image_path')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('cover_image')" class="ml-auto" />
                   <button
@@ -6662,7 +6645,7 @@ const removeAttachment = async (name: string) => {
                   v-model="coverImage" id="detail-cover" :aria-describedby="lockNoteId('cover_image_path')"
                   type="text"
                   placeholder="https://..."
-                  class="modal-input w-full"
+                  class="settings-input w-full"
                   :readonly="moving"
                   :aria-invalid="invalidAttr('cover_image')"
                   @blur="commitText('cover_image')"
@@ -6670,8 +6653,8 @@ const removeAttachment = async (name: string) => {
                 />
                 <FieldSaveFeedback v-if="hasError('cover_image')" v-bind="feedbackOf('cover_image')" class="mt-1" />
                 <div class="flex flex-wrap gap-2 mt-2">
-                  <button type="button" class="modal-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
-                  <button v-if="localCoverName" type="button" class="modal-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
+                  <button type="button" class="ui-card-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
+                  <button v-if="localCoverName" type="button" class="ui-card-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
                 </div>
                 <GameCoverPicker
                   v-if="game && typeof game.id === 'number'"
@@ -6685,10 +6668,10 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-full">
                 <div class="field-label-row">
-                  <label for="detail-user-screenshots" class="modal-label !mb-0">Screenshot URLs</label>
+                  <label for="detail-user-screenshots" class="settings-field-label">Screenshot URLs</label>
                   <FieldSaveFeedback v-bind="statusOf('user_screenshots')" class="ml-auto" />
                 </div>
-                <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" placeholder="One http:// or https:// image URL per line" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
+                <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" placeholder="One http:// or https:// image URL per line" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
                 <p class="text-xs mt-1" style="color: var(--text-muted)">Your screenshot links stay separate from source screenshots and respect site settings.</p>
                 <FieldSaveFeedback v-if="hasError('user_screenshots')" v-bind="feedbackOf('user_screenshots')" class="mt-1" />
               </div>
@@ -6699,14 +6682,14 @@ const removeAttachment = async (name: string) => {
             <h3 id="info-links-heading" class="detail-group-heading">Links</h3>
             <div>
               <div class="field-label-row">
-                <label for="detail-url" class="modal-label !mb-0">F95Zone thread URL</label>
+                <label for="detail-url" class="settings-field-label">F95Zone thread URL</label>
                 <FieldSaveFeedback v-bind="statusOf('f95_url')" />
               </div>
               <input
                 v-model="f95Url" id="detail-url"
                 type="text"
                 placeholder="https://f95zone.to/threads/..."
-                class="modal-input w-full"
+                class="settings-input w-full"
                 style="color: var(--brand-text)"
                 :aria-invalid="invalidAttr('f95_url')"
                 @blur="commitText('f95_url')"
@@ -6718,7 +6701,7 @@ const removeAttachment = async (name: string) => {
             <template v-if="showLc">
               <div>
                 <div class="field-label-row">
-                  <label for="detail-lc-url" class="modal-label !mb-0">LewdCorner thread URL</label>
+                  <label for="detail-lc-url" class="settings-field-label">LewdCorner thread URL</label>
                   <FieldSaveFeedback v-bind="statusOf('lc_url')" />
                 </div>
                 <input
@@ -6726,7 +6709,7 @@ const removeAttachment = async (name: string) => {
                   v-model="lcUrl"
                   type="text"
                   placeholder="https://lewdcorner.com/threads/..."
-                  class="modal-input w-full"
+                  class="settings-input w-full"
                   style="color: var(--brand-text)"
                   :aria-invalid="invalidAttr('lc_url')"
                   @blur="commitText('lc_url')"
@@ -6738,7 +6721,7 @@ const removeAttachment = async (name: string) => {
 
             <div>
               <div class="field-label-row">
-                <label for="detail-site-url" class="modal-label !mb-0">Other site pages</label>
+                <label for="detail-site-url" class="settings-field-label">Other site pages</label>
                 <FieldSaveFeedback v-bind="statusOf('links')" />
               </div>
               <p class="text-xs mb-2" style="color: var(--text-muted)">DLsite, VNDB and other known game pages. They add sources for details and update checks.</p>
@@ -6747,16 +6730,16 @@ const removeAttachment = async (name: string) => {
                   <span class="min-w-0 truncate" :title="typeof link === 'string' ? link : link.url">
                     {{ typeof link === "string" ? link : `${storeLabel(link.source)} · ${link.url}` }}
                   </span>
-                  <button type="button" class="modal-btn !py-1 !text-xs"
+                  <button type="button" class="ui-card-btn !py-1 !text-xs"
                     :aria-label="`Remove ${typeof link === 'string' ? link : storeLabel(link.source)} link`"
-                    @click="removeSitePage(index)">Remove</button>
+                    data-remove="site-links" @click="removeSitePage(index)">Remove</button>
                 </li>
               </ul>
               <div class="flex items-center gap-2">
-                <input id="detail-site-url" ref="sitePageInput" v-model="newSitePage" class="modal-input min-w-0 flex-1"
+                <input id="detail-site-url" ref="sitePageInput" v-model="newSitePage" class="settings-input min-w-0 flex-1"
                   type="url" placeholder="https://…" @keydown.enter.prevent="addSitePage"
                   :aria-invalid="invalidAttr('links') || !!siteLinkClientError" />
-                <button type="button" class="modal-btn" :disabled="!newSitePage.trim()" @click="addSitePage">Add link</button>
+                <button type="button" class="ui-card-btn" :disabled="!newSitePage.trim()" @click="addSitePage">Add link</button>
               </div>
               <div
                 v-if="pendingBookmarkCandidate"
@@ -6773,22 +6756,22 @@ const removeAttachment = async (name: string) => {
                   Bookmarks are personal references only and travel with your library, including query strings.
                 </p>
                 <div>
-                  <label for="detail-bookmark-confirm-label" class="modal-label">Label (optional)</label>
+                  <label for="detail-bookmark-confirm-label" class="settings-field-label mb-1">Label (optional)</label>
                   <input
                     id="detail-bookmark-confirm-label"
                     ref="detailBookmarkConfirmLabel"
                     v-model="pendingBookmarkLabel"
                     type="text"
                     placeholder="Creator page, devlog…"
-                    class="modal-input w-full"
+                    class="settings-input w-full"
                     @keydown.enter.prevent="confirmPendingBookmark"
                     @keydown.esc.stop.prevent="cancelPendingBookmark"
                   />
                   <p v-if="pendingBookmarkError" class="text-xs mt-1" style="color: var(--danger-text)" role="alert">{{ pendingBookmarkError }}</p>
                 </div>
                 <div class="flex items-center gap-2">
-                  <button type="button" class="modal-btn" data-testid="detail-bookmark-confirm-save" @click="confirmPendingBookmark">Save as bookmark</button>
-                  <button type="button" class="modal-btn" data-testid="detail-bookmark-confirm-cancel" @click="cancelPendingBookmark">Cancel</button>
+                  <button type="button" class="ui-card-btn" data-testid="detail-bookmark-confirm-save" @click="confirmPendingBookmark">Save as bookmark</button>
+                  <button type="button" class="ui-card-btn" data-testid="detail-bookmark-confirm-cancel" @click="cancelPendingBookmark">Cancel</button>
                 </div>
               </div>
               <p v-else-if="siteLinkClientError" class="text-xs mt-2" style="color: var(--danger-text)" role="alert" data-testid="site-link-error">{{ siteLinkClientError }}</p>
@@ -6797,7 +6780,7 @@ const removeAttachment = async (name: string) => {
 
             <div data-testid="detail-personal-bookmarks">
               <div class="field-label-row">
-                <label for="detail-bookmark-url" class="modal-label !mb-0">Personal bookmarks</label>
+                <label for="detail-bookmark-url" class="settings-field-label">Personal bookmarks</label>
                 <FieldSaveFeedback v-bind="statusOf('personal_bookmarks')" />
               </div>
               <p class="text-xs mb-2" style="color: var(--text-muted)">
@@ -6818,7 +6801,7 @@ const removeAttachment = async (name: string) => {
                         type="text"
                         placeholder="Label (optional)"
                         aria-label="Edit bookmark label"
-                        class="modal-input w-full"
+                        class="settings-input w-full"
                         @keydown.enter.prevent="saveEditBookmark"
                         @keydown.esc.stop.prevent="cancelEditBookmark"
                       />
@@ -6827,14 +6810,14 @@ const removeAttachment = async (name: string) => {
                         type="url"
                         placeholder="https://…"
                         aria-label="Edit bookmark URL"
-                        class="modal-input w-full font-mono"
+                        class="settings-input w-full font-mono"
                         @keydown.enter.prevent="saveEditBookmark"
                         @keydown.esc.stop.prevent="cancelEditBookmark"
                       />
                       <p v-if="editBookmarkError" class="text-xs" style="color: var(--danger-text)" role="alert" data-testid="bookmark-edit-error">{{ editBookmarkError }}</p>
                       <div class="flex items-center gap-2">
-                        <button type="button" class="modal-btn !py-1 !text-xs" data-testid="bookmark-edit-save" @click="saveEditBookmark">Save</button>
-                        <button type="button" class="modal-btn !py-1 !text-xs" data-testid="bookmark-edit-cancel" @click="cancelEditBookmark">Cancel</button>
+                        <button type="button" class="ui-card-btn !py-1 !text-xs" data-testid="bookmark-edit-save" @click="saveEditBookmark">Save</button>
+                        <button type="button" class="ui-card-btn !py-1 !text-xs" data-testid="bookmark-edit-cancel" @click="cancelEditBookmark">Cancel</button>
                       </div>
                     </div>
                   </template>
@@ -6844,9 +6827,9 @@ const removeAttachment = async (name: string) => {
                         <span class="block truncate text-sm" style="color: var(--text-primary)">{{ bookmarkDisplayLabel(bm) }}</span>
                         <span class="block truncate text-xs font-mono" style="color: var(--text-muted)">{{ bookmarkDisplayHost(bm.url) }}</span>
                       </button>
-                      <button type="button" class="modal-btn !py-1 !text-xs" :aria-label="`Open bookmark ${bookmarkDisplayLabel(bm)}`" @click="openBookmark(bm.url)">Open</button>
-                      <button type="button" class="modal-btn !py-1 !text-xs" :data-bookmark-edit="index" :aria-label="`Edit bookmark ${bookmarkDisplayLabel(bm)}`" @click="startEditBookmark(index)">Edit</button>
-                      <button type="button" class="modal-btn !py-1 !text-xs" :aria-label="`Remove bookmark ${bookmarkDisplayLabel(bm)}`" @click="removePersonalBookmarkEntry(index)">Remove</button>
+                      <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="`Open bookmark ${bookmarkDisplayLabel(bm)}`" @click="openBookmark(bm.url)">Open</button>
+                      <button type="button" class="ui-card-btn !py-1 !text-xs" :data-bookmark-edit="index" :aria-label="`Edit bookmark ${bookmarkDisplayLabel(bm)}`" @click="startEditBookmark(index)">Edit</button>
+                      <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="`Remove bookmark ${bookmarkDisplayLabel(bm)}`" data-remove="bookmarks" @click="removePersonalBookmarkEntry(index)">Remove</button>
                     </div>
                   </template>
                 </li>
@@ -6859,7 +6842,7 @@ const removeAttachment = async (name: string) => {
                   type="url"
                   placeholder="https://example.com/page"
                   aria-label="Personal bookmark URL"
-                  class="modal-input w-full font-mono"
+                  class="settings-input w-full font-mono"
                   :aria-invalid="!!newBookmarkError || invalidAttr('personal_bookmarks')"
                   @keydown.enter.prevent="addPersonalBookmarkEntry"
                 />
@@ -6870,10 +6853,10 @@ const removeAttachment = async (name: string) => {
                     type="text"
                     placeholder="Label (optional)"
                     aria-label="Personal bookmark label"
-                    class="modal-input min-w-0 flex-1"
+                    class="settings-input min-w-0 flex-1"
                     @keydown.enter.prevent="addPersonalBookmarkEntry"
                   />
-                  <button type="button" class="modal-btn" :disabled="!newBookmarkUrl.trim()" @click="addPersonalBookmarkEntry">Add bookmark</button>
+                  <button type="button" class="ui-card-btn" :disabled="!newBookmarkUrl.trim()" @click="addPersonalBookmarkEntry">Add bookmark</button>
                 </div>
               </div>
               <p v-if="newBookmarkError" class="text-xs mt-1" style="color: var(--danger-text)" role="alert" data-testid="bookmark-add-error">{{ newBookmarkError }}</p>
@@ -6882,12 +6865,12 @@ const removeAttachment = async (name: string) => {
 
             <div class="lock-scope">
               <div class="field-label-row">
-                <label for="detail-links" class="modal-label !mb-0">Developer links</label>
+                <label for="detail-links" class="settings-field-label">Developer links</label>
                 <FieldLockMark field="external_links" :state="lockStateOf('external_links')" @show="showLocks" />
                 <FieldSaveFeedback v-bind="statusOf('external_links')" class="ml-auto" />
               </div>
               <p id="detail-lock-desc-external_links" class="sr-only">{{ fieldLockDescription('external_links', lockStateOf('external_links')) }}</p>
-              <textarea v-model="linksText" id="detail-links" :aria-describedby="lockNoteId('external_links')" rows="3" placeholder="One URL per line: Patreon, itch.io, Discord…" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
+              <textarea v-model="linksText" id="detail-links" :aria-describedby="lockNoteId('external_links')" rows="3" placeholder="One URL per line: Patreon, itch.io, Discord…" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
               <FieldSaveFeedback v-if="hasError('external_links')" v-bind="feedbackOf('external_links')" class="mt-1" />
               <div v-if="detailLinks.length" class="flex flex-wrap gap-2 mt-2">
                 <button v-for="url in detailLinks" :key="url" type="button" class="modal-toolbar-action ui-action-btn" :title="url" @click="api.openInBrowser(url)">
@@ -6962,7 +6945,7 @@ const removeAttachment = async (name: string) => {
               <button
                 v-if="!notesEditing && notes.trim()"
                 type="button"
-                class="modal-btn"
+                class="ui-card-btn"
                 @click="notesEditing = true"
               >
                 Edit
@@ -6970,7 +6953,7 @@ const removeAttachment = async (name: string) => {
               <button
                 v-else-if="notesEditing"
                 type="button"
-                class="modal-btn"
+                class="ui-card-btn"
                 @click="notesEditing = false"
               >
                 Preview
@@ -6990,7 +6973,7 @@ const removeAttachment = async (name: string) => {
                 style="background: var(--bg-raised); border: 1px solid var(--border); color: var(--text-muted)"
               >
                 <p class="mb-3">No notes yet. Track routes, choices, or progress for this game.</p>
-                <button type="button" class="modal-btn" @click="notesEditing = true">
+                <button type="button" class="ui-card-btn" @click="notesEditing = true">
                   Start writing
                 </button>
               </div>
@@ -7001,7 +6984,7 @@ const removeAttachment = async (name: string) => {
                 aria-label="Game notes"
                 rows="10"
                 placeholder="# Notes&#10;&#10;Track routes, choices, and progress here. Markdown is supported."
-                class="modal-input w-full font-mono notes-editor"
+                class="settings-input w-full font-mono notes-editor"
                 :aria-invalid="invalidAttr('progress')"
                 @blur="commitText('progress')"
               ></textarea>
@@ -7017,9 +7000,9 @@ const removeAttachment = async (name: string) => {
               <FieldSaveFeedback v-bind="statusOf('note_links')" />
             </div>
             <form class="flex flex-wrap gap-2 mb-2" @submit.prevent="addNoteLink">
-              <input v-model="newNoteLinkUrl" aria-label="Guide URL" @input="noteLinkError = ''" placeholder="https://example.com/walkthrough" class="modal-input flex-1 min-w-0" />
-              <input v-model="newNoteLinkLabel" aria-label="Guide label" placeholder="Label (optional)" maxlength="200" class="modal-input flex-1 min-w-0" />
-              <button type="submit" class="modal-btn">Add guide</button>
+              <input v-model="newNoteLinkUrl" aria-label="Guide URL" @input="noteLinkError = ''" placeholder="https://example.com/walkthrough" class="settings-input flex-1 min-w-0" />
+              <input v-model="newNoteLinkLabel" aria-label="Guide label" placeholder="Label (optional)" maxlength="200" class="settings-input flex-1 min-w-0" />
+              <button type="submit" class="ui-card-btn">Add guide</button>
             </form>
             <p v-if="noteLinkError" class="text-xs mb-2" role="alert" style="color: var(--danger-text)">{{ noteLinkError }}</p>
             <FieldSaveFeedback v-if="hasError('note_links')" v-bind="feedbackOf('note_links')" class="mb-2" />
@@ -7030,7 +7013,7 @@ const removeAttachment = async (name: string) => {
                   <span class="block truncate text-sm" style="color: var(--text-primary)">{{ noteLinkLabel(link) }}</span>
                   <span class="block truncate text-xs" style="color: var(--text-muted)">{{ noteLinkHost(link) }}</span>
                 </button>
-                <button type="button" class="modal-btn !py-1 !text-xs" :aria-label="`Remove guide ${noteLinkLabel(link)}`" @click="removeNoteLink(index)">Remove</button>
+                <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="`Remove guide ${noteLinkLabel(link)}`" data-remove="guides" @click="removeNoteLink(index)">Remove</button>
               </li>
             </ul>
           </div>
@@ -7040,8 +7023,9 @@ const removeAttachment = async (name: string) => {
               <h3 class="detail-group-heading">Attachments</h3>
               <button
                 type="button"
-                class="modal-btn ui-action-btn"
+                class="ui-card-btn"
                 :disabled="attachingFile"
+                data-testid="attach-file"
                 @click="attachFile"
               >
                 {{ attachingFile ? "Attaching…" : "Attach file" }}
@@ -7079,8 +7063,10 @@ const removeAttachment = async (name: string) => {
                 </button>
                 <button
                   type="button"
-                  class="modal-btn !py-1 !text-xs"
+                  class="ui-card-btn !py-1 !text-xs"
                   :disabled="removingAttachment === item.name"
+                  data-remove="attachments"
+                  :aria-label="removingAttachment === item.name ? undefined : `Remove ${item.name}`"
                   @click="removeAttachment(item.name)"
                 >
                   {{ removingAttachment === item.name ? "Removing…" : "Remove" }}
@@ -7138,17 +7124,17 @@ const removeAttachment = async (name: string) => {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="ml-auto flex flex-wrap items-center justify-end gap-3">
             <!-- Play and Update are the two main actions, so both are green and sit together. -->
-            <div v-if="props.game && (hasUpdate || downloadStatusText)" class="footer-update-group">
+            <div v-if="props.game && (hasUpdate || footerDownloadStatus)" class="footer-update-group">
               <!-- The game's download, in the one place that shows in both header states. -->
               <button
-                v-if="downloadStatusText"
+                v-if="footerDownloadStatus"
                 type="button"
                 class="modal-toolbar-action ui-action-btn footer-download-status"
-                :aria-label="`${downloadStatusText}. Open Downloads`"
-                :title="`${downloadStatusText}. Open Downloads`"
+                :aria-label="`${footerDownloadStatus}. Open Downloads`"
+                :title="`${footerDownloadStatus}. Open Downloads`"
                 data-testid="game-download-status"
                 @click="closeAndNavigate('/downloads')"
-              >{{ downloadStatusText }}</button>
+              >{{ footerDownloadStatus }}</button>
               <span v-if="updateHint" id="game-detail-update-hint" class="footer-update-hint">{{ updateHint }}</span>
               <MenuButton
                 v-if="hasUpdate"
@@ -7169,8 +7155,9 @@ const removeAttachment = async (name: string) => {
                 @select="chooseUpdateMenuItem"
               >
                 <template #main>
-                  <component :is="canDownloadUpdate ? IconDownload : IconFileZip" class="ui-action-icon" aria-hidden="true" />
-                  <template v-if="canDownloadUpdate">Download update</template>
+                  <component :is="UPDATE_ICONS[updateAction]" class="ui-action-icon" aria-hidden="true" />
+                  <template v-if="updateAction === 'download'">Download update</template>
+                  <template v-else-if="updateAction === 'install-ready'">Install update</template>
                   <!-- A narrow footer shows "Install update…", so Play stays on the same line. -->
                   <span v-else>Install update<span class="footer-wide-text"> from archive</span>…</span>
                 </template>
@@ -7235,7 +7222,7 @@ const removeAttachment = async (name: string) => {
 
 <style scoped>
 .favorite-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.375rem; padding-inline: .5rem; color: var(--text-muted); }
-.favorite-toggle--on { color: var(--rating-accent); border-color: color-mix(in srgb, var(--rating-accent) 45%, transparent); background: color-mix(in srgb, var(--rating-accent) 14%, transparent); }
+.favorite-toggle--on { color: var(--favorite); border-color: color-mix(in srgb, var(--favorite) 45%, transparent); background: color-mix(in srgb, var(--favorite) 14%, transparent); }
 .play-status-menu :deep(.menu-button-toggle) { border-color: var(--ui-status-border, var(--border)); background: var(--ui-status-bg, var(--bg-raised)); color: var(--ui-status-text, var(--text-secondary)); font-weight: 600; }
 .play-status-menu :deep(.menu-button-toggle:hover:not(:disabled)) { border-color: var(--ui-status-text, var(--border-hover)); background: var(--ui-status-bg, var(--bg-overlay)); }
 .header-popover-anchor { position: relative; }
@@ -7285,6 +7272,7 @@ const removeAttachment = async (name: string) => {
 }
 
 .journal-panel {
+  font-size: 0.875rem;
   color: var(--text-primary);
 }
 .journal-empty {
@@ -7751,7 +7739,7 @@ const removeAttachment = async (name: string) => {
 
 /* A dropped cover waits here until "Use this cover". */
 .game-cover--dropped {
-  outline: 2px dashed var(--primary);
+  outline: 2px dashed var(--brand);
   outline-offset: 2px;
 }
 .dropped-cover-bar {
@@ -7997,7 +7985,7 @@ const removeAttachment = async (name: string) => {
 }
 
 /* A field whose value cannot be saved: the danger edge, next to the message under it. */
-.modal-input[aria-invalid="true"] {
+.detail-panels :deep(.settings-input[aria-invalid="true"]) {
   border-color: var(--danger-text);
 }
 
@@ -8180,7 +8168,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   padding: 0 0.375rem;
   background: rgb(0 0 0 / 0.7);
   color: #fff;
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   line-height: 1.125rem;
   pointer-events: none;
 }
@@ -8231,64 +8219,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .modal-scroll-body {
   contain: content;
   will-change: scroll-position;
-}
-
-/* Child components (series fields, launch commands) carry .detail-fields and
-   use these field classes too. */
-.modal-label,
-.detail-fields :deep(.modal-label) {
-  display: block;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  margin-bottom: 0.25rem;
-}
-
-.modal-input,
-.detail-fields :deep(.modal-input) {
-  min-width: 0;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
-  color: var(--text-primary);
-  transition: all 0.15s ease;
-}
-.modal-input:focus,
-.detail-fields :deep(.modal-input:focus) {
-  outline: none;
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-glow);
-}
-/* A disabled field loses its fill and gets a dashed edge with muted text, like .settings-input (no fade). */
-.modal-input:disabled,
-.detail-fields :deep(.modal-input:disabled) {
-  background: transparent;
-  border-style: dashed;
-  border-color: var(--border-hover);
-  color: var(--text-muted);
-  cursor: not-allowed;
-}
-
-.modal-btn,
-.detail-fields :deep(.modal-btn) {
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  transition: all 0.15s ease;
-}
-.modal-btn:hover,
-.detail-fields :deep(.modal-btn:hover) {
-  background: var(--border-hover);
-}
-/* 36px targets, 44px on coarse pointers and in TV mode (also in the child components). */
-.detail-modal :deep(:is(.modal-btn, .modal-input:not(textarea))) {
-  min-height: var(--detail-target);
 }
 
 .launch-target-panel {
@@ -8397,7 +8327,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   align-items: center;
   padding: 0.15rem 0.5rem;
   border-radius: 9999px;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   background: var(--bg-overlay);
@@ -8444,7 +8374,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 
 .source-catalog-badge {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 500;
   padding: 0.1rem 0.45rem;
   border-radius: 9999px;
@@ -8467,7 +8397,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   align-items: center;
   padding: 0.2rem 0.55rem;
   border-radius: 9999px;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-primary);
   background: color-mix(in srgb, var(--brand) 14%, var(--bg-surface));
@@ -8534,7 +8464,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .ignored-sources-summary::before {
   content: "▸";
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
   transition: transform 0.15s ease;
 }
@@ -8601,7 +8531,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 
 .launch-target-field-label {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 
@@ -8646,7 +8576,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   line-height: 1.3;
 }
 
@@ -8900,7 +8830,8 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 .info-grid > * { grid-column: span 6; }
 .info-grid > .info-third { grid-column: span 2; }
-.info-grid > .info-half { grid-column: span 3; }
+/* A Reset button makes one label row taller: both fields still stand on one line. */
+.info-grid > .info-half { grid-column: span 3; align-self: end; }
 @container game-detail (max-width: 36rem) {
   .info-grid > .info-third { grid-column: span 3; }
   .info-grid > .info-third + .info-third + .info-third,
@@ -8965,8 +8896,18 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 .detail-heading-row > .detail-group-heading,
 .detail-heading-row > .integration-heading { margin: 0; }
+/* A Help link beside a text of more than one line stands at its first line. */
+.source-notice:has(> .settings-help-link),
+.detail-heading-row:has(> .detail-help-text) { align-items: flex-start; }
+/* Prose in every tab and child component: at most about 75 characters a line. In Inter
+   one ch (a digit) is wider than an average letter, so that is 54ch.
+   A block that is not a paragraph takes .detail-prose. */
+.detail-panels :deep(:is(p:not(.truncate, .source-observations), li:not(:has(> *)), .detail-prose)) {
+  max-width: 54ch;
+}
+/* In a row with a button, the button stays at the right edge. */
+.detail-panels :deep(p.flex-1) { margin-inline-end: auto; }
 .detail-help-text {
-  max-width: 75ch;
   font-size: 0.75rem;
   line-height: 1.125rem;
   color: var(--text-secondary);
@@ -8974,7 +8915,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 /* The game's description on Overview: read-only, four lines until "Show more". */
 .detail-synopsis-text {
-  max-width: 75ch;
   font-size: 0.875rem;
   line-height: 1.375rem;
   color: var(--text-primary);
@@ -9008,7 +8948,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .dev-status-badge--onhold { color: var(--warning-text); }
 .dev-status-badge--abandoned { color: var(--danger-text); }
 .dev-status-attribution {
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-muted);
 }
@@ -9031,50 +8971,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   padding: 0.3rem 0.55rem;
   font-size: 0.75rem;
   font-weight: 600;
-}
-
-.engine-select {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  min-height: 2.375rem;
-  padding-top: 0.375rem;
-  padding-bottom: 0.375rem;
-  text-align: left;
-}
-
-.engine-select .identity-badge {
-  padding: 0.25rem 0.5rem;
-}
-
-.engine-menu {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 0.5rem);
-  left: 0;
-  right: 0;
-  max-height: 16rem;
-  overflow-y: auto;
-  border: 1px solid var(--border-hover);
-  border-radius: 0.75rem;
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-card);
-  padding: 0.4rem;
-}
-
-.engine-menu-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  border-radius: 0.5rem;
-  padding: 0.4rem;
-}
-
-.engine-menu-item:hover {
-  background: var(--bg-raised);
 }
 
 .modal-toolbar {

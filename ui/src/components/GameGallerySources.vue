@@ -168,7 +168,7 @@ const showOnly = (row: GameGallerySource) =>
               @change="setMode(mode)" />
             <span>
               <span class="gallery-sources-mode-name">{{ GALLERY_MODE_LABELS[mode] }}</span>
-              <span class="gallery-sources-mode-hint">{{ GALLERY_MODE_HINTS[mode] }}</span>
+              <span class="gallery-sources-mode-hint detail-prose">{{ GALLERY_MODE_HINTS[mode] }}</span>
             </span>
           </label>
         </fieldset>
@@ -201,15 +201,15 @@ const showOnly = (row: GameGallerySource) =>
                   <img :src="image.thumb" alt="" loading="lazy" decoding="async" @error="previewFailed(image)" />
                 </button>
               </div>
-              <button v-if="row.count && !showsOnly(row)" type="button" class="gs-btn" :disabled="disabled"
+              <button v-if="row.count && !showsOnly(row)" type="button" class="ui-card-btn" :disabled="disabled"
                 :aria-label="`Show only the ${row.display_name} screenshots`" :data-testid="`gallery-only-${row.id}`"
                 @click="showOnly(row)">Show only these</button>
             </div>
             <div v-if="choice.mode === 'combine' && choice.sources.includes(row.id)" class="gallery-sources-actions">
-              <button type="button" class="gs-btn" :disabled="disabled || index === 0"
+              <button type="button" class="ui-card-btn" :disabled="disabled || index === 0"
                 :aria-label="`Move ${row.display_name} up`" :data-testid="`gallery-source-up-${row.id}`"
                 @click="move(row, -1)">Up</button>
-              <button type="button" class="gs-btn" :disabled="disabled || index >= choice.sources.length - 1"
+              <button type="button" class="ui-card-btn" :disabled="disabled || index >= choice.sources.length - 1"
                 :aria-label="`Move ${row.display_name} down`" :data-testid="`gallery-source-down-${row.id}`"
                 @click="move(row, 1)">Down</button>
             </div>
@@ -219,7 +219,7 @@ const showOnly = (row: GameGallerySource) =>
         <p v-if="actionError" class="text-xs" role="alert" style="color: var(--danger-text)" data-testid="gallery-sources-error">
           {{ actionError }}
         </p>
-        <button v-if="gallery.gallery_choice_default === false" type="button" class="gs-btn" :disabled="disabled"
+        <button v-if="gallery.gallery_choice_default === false" type="button" class="ui-card-btn" :disabled="disabled"
           data-testid="gallery-sources-reset" @click="reset">Use the automatic order</button>
       </template>
       <ScreenshotLightbox :images="lightbox?.images ?? []" :start-index="lightbox ? lightbox.index : null"
@@ -338,34 +338,13 @@ const showOnly = (row: GameGallerySource) =>
   flex-wrap: wrap;
   gap: 0.375rem;
 }
-.gs-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--detail-target, 2.25rem);
-  padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
-}
-.gs-btn:hover:not(:disabled) {
-  color: var(--brand-text);
-  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
-  background: var(--bg-overlay);
-}
-.gs-btn:focus-visible,
 .gallery-sources-mode input:focus-visible,
 .gallery-sources-check input:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
-.gs-btn:disabled {
-  color: var(--text-muted);
-  border-style: dashed;
-  cursor: not-allowed;
+/* The reset of the fieldset and list also takes the space the column gives them. */
+.gallery-sources-modes + .gallery-sources-list {
+  margin-block: 0.75rem;
 }
 </style>

@@ -185,7 +185,7 @@ async page => {
     await dialog.getByRole("tab", { name: "Info", exact: true }).click();
     const info = dialog.locator("#game-detail-panel-Info");
     check(await info.locator("#detail-version").evaluate((el) => el.getBoundingClientRect().bottom < el.closest(".detail-scroller").getBoundingClientRect().bottom), "Version must be in view when Info opens");
-    const fields = await info.locator('input[id^="detail-"], textarea[id^="detail-"], button#detail-engine').evaluateAll((items) => items.map((item) => item.id.replace("detail-", "")));
+    const fields = await info.locator('input[id^="detail-"], textarea[id^="detail-"], select#detail-engine').evaluateAll((items) => items.map((item) => item.id.replace("detail-", "")));
     check(fields.slice(0, 5).join() === "version,finished-version,engine,title,developer", `First Info fields: ${fields.slice(0, 5)}`);
     const groups = await info.locator("h3").allInnerTexts();
     check(groups.map((text) => text.split("\n")[0].trim()).join("|") === "Main details|More details|Artwork|Links|Where data comes from|Where fields come from|Where tags come from|Where screenshots come from|Where updates and status come from|Where downloads come from|Metadata protection", `Info groups: ${groups.join(" | ")}`);

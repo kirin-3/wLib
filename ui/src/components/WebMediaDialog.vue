@@ -138,7 +138,7 @@ const stop = async () => {
           </template>
           <template v-else-if="step === 'confirm'">
             <button class="media-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="step = 'choices'">Back</button>
-            <button class="media-danger ui-btn-solid px-5 py-2.5 rounded-lg text-sm font-bold" :disabled="busy" @click="confirmConvert">Replace and convert</button>
+            <button class="ui-danger-btn ui-btn-solid px-5 py-2.5 rounded-lg text-sm font-bold" :disabled="busy" @click="confirmConvert">Replace and convert</button>
           </template>
           <template v-else>
             <button v-if="running" class="media-secondary px-5 py-2.5 rounded-lg text-sm font-medium" :disabled="status?.cancelled" @click="stop">Cancel conversion</button>
@@ -171,8 +171,6 @@ const stop = async () => {
 .media-secondary:hover:not(:disabled) { background: var(--bg-overlay); }
 .media-primary { background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand); }
 .media-primary:hover:not(:disabled) { filter: brightness(1.08); }
-.media-danger { background: #dc2626; color: #fff; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.3); }
-.media-danger:hover:not(:disabled) { background: #b91c1c; }
-.media-secondary:disabled, .media-primary:disabled, .media-danger:disabled { opacity: 0.5; cursor: not-allowed; }
-.media-cancel:focus-visible, .media-secondary:focus-visible, .media-primary:focus-visible, .media-danger:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
+.media-secondary:disabled, .media-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+.media-cancel:focus-visible, .media-secondary:focus-visible, .media-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
 </style>

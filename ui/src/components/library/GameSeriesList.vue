@@ -32,7 +32,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
           :is="member.id === game.id ? 'div' : 'button'"
           :type="member.id === game.id ? undefined : 'button'"
           class="series-row"
-          :class="member.id === game.id ? 'series-row--current' : 'ui-hover-surface'"
+          :class="{ 'ui-hover-surface': member.id !== game.id }"
           :aria-current="member.id === game.id ? 'true' : undefined"
           @click="member.id === game.id || emit('open', member.id)"
         >
@@ -76,10 +76,6 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
   color: var(--text-primary);
   text-align: left;
 }
-.series-row--current {
-  border-color: var(--brand);
-  background: var(--brand-glow-strong);
-}
 .series-position {
   width: 4.5rem;
   flex-shrink: 0;
@@ -115,7 +111,12 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
 }
 .series-current {
   flex-shrink: 0;
-  color: var(--text-secondary);
+  margin-inline-end: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--brand) 55%, transparent);
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--brand) 14%, var(--bg-surface));
+  color: var(--text-primary);
   font-size: 0.75rem;
   font-weight: 600;
 }

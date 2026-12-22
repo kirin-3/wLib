@@ -11,10 +11,11 @@ test("Unity actions and warnings", () => {
   assert.equal(unityActions(state, build, true).install.enabled, false);
   assert.equal(unityWarnings(state).length, 2);
   assert.match(unityActions({ ...state, platform: "linux" }, build, false).install.message, /Linux-native/);
-  // Uninstall and Restore give their reason when they cannot run.
-  assert.equal(unityActions(state, build, false).uninstall.message, "BepInEx is not installed.");
-  assert.match(unityActions(state, build, false).restore.message, /no BepInEx backup/);
-  assert.equal(unityActions({ ...state, has_backup: true }, build, false).restore.message, "");
+  // Uninstall and Restore run only with something to remove or put back, and not twice at once.
+  assert.equal(unityActions(state, build, false).uninstall, false);
+  assert.equal(unityActions(state, build, false).restore, false);
+  assert.equal(unityActions({ ...state, has_backup: true }, build, false).restore, true);
+  assert.equal(unityActions({ ...state, has_backup: true }, build, true).restore, false);
   assert.match(switchWarning({ ...state, installed: { version: "5", major: 5, backend: "mono", complete: true, managed_by_wlib: false } }, build), /plugins/);
 });
 

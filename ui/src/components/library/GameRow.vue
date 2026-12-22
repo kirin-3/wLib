@@ -139,7 +139,7 @@ const onUpdateClick = (event: MouseEvent) => {
           <IconHeartFilled
             v-if="game.is_favorite"
             class="w-3.5 h-3.5 shrink-0"
-            style="color: var(--rating-accent)"
+            style="color: var(--favorite)"
             role="img"
             aria-label="Favorite"
           />

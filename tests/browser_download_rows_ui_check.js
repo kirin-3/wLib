@@ -9,6 +9,8 @@ async page => {
   const checkActions = async (scope, names) => {
     for (const name of names) check(await button(scope, name).isEnabled(), `Missing action: ${name}`);
   };
+  // F95Zone gives no version for the mock build, and now the picker knows the tracked version, so wLib asks before it adds the row.
+  const acceptUnknownVersion = () => button(page.getByRole('dialog', { name: 'Download from F95Zone?' }), 'Download this build').click();
   try {
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => {
@@ -76,6 +78,7 @@ async page => {
       picker = page.getByRole('dialog', { name: 'Download game', exact: true });
       await picker.getByRole('radio', { name: /^Gofile/ }).click();
       await button(picker, 'Open in browser').click();
+      await acceptUnknownVersion();
       await picker.waitFor({ state: 'detached' });
       await row('browser', 'Picker fixture').waitFor();
       check(await page.getByTestId('download-row').filter({ hasText: 'Picker fixture' }).count() === 1, `${theme}: Choose another replaces the browser row`);

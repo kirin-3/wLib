@@ -13,6 +13,16 @@ export interface DetailPage {
   label: string;
 }
 
+/**
+ * What the update button does: "download" opens the build picker, "install-ready"
+ * installs the finished download, "install" asks for an archive. The button, the More
+ * menu and Alt+U read the same kind.
+ */
+export type UpdateKind = "download" | "install-ready" | "install";
+
+export const updateKind = ({ canDownload, downloadReady }: { canDownload: boolean; downloadReady: boolean }): UpdateKind =>
+  downloadReady ? "install-ready" : canDownload ? "download" : "install";
+
 export interface MoreMenuInput {
   /** The page that "Open <site>" in the header opens. */
   primaryPage?: DetailPage | undefined;
@@ -21,8 +31,8 @@ export interface MoreMenuInput {
   canCheckUpdates: boolean;
   checksOff?: boolean;
   checkingUpdates: boolean;
-  /** An update that can start now: "download" opens the picker, "install" the archive dialog. */
-  update?: { kind: "download" | "install"; version: string } | undefined;
+  /** An update that can start now. */
+  update?: { kind: UpdateKind; version: string } | undefined;
   /** An uninstalled game has no folder: no Open folder, Move or Uninstall. */
   hasFiles: boolean;
   /** The folder of the default executable; empty when the game has none. */
@@ -60,7 +70,7 @@ export function moreMenuItems(input: MoreMenuInput): MoreMenuItem[] {
   const safe: MoreMenuItem[] = [];
   if (input.update) {
     const { kind, version } = input.update;
-    const label = kind === "download" ? `Download update ${version}`.trim() : `Install update ${version}`.trim() + " from archive…";
+    const label = `${kind === "download" ? "Download" : "Install"} update ${version}`.trim() + (kind === "install" ? " from archive…" : "");
     safe.push({ id: "update", label, action: { kind: "update" } });
   }
   if (input.canCheckUpdates) {

@@ -4,7 +4,7 @@
 <script setup lang="ts">
 import { defaultTargetLabel, launchTargetDisplayLabel } from "../utils/libraryGames";
 import type { LaunchTarget } from "../services/api";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { IconFileZip, IconFolderPlus, IconLoader2, IconPlayerPlay, IconWorldDownload } from "@tabler/icons-vue";
 import {
   api,
@@ -17,6 +17,7 @@ import {
 import { useEventListener } from "../composables/useEventListener";
 import { confirmAction } from "../utils/confirm";
 import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods, restoreWarnings } from "../utils/gameMods";
+import { focusAfterRemoval } from "../utils/removalFocus";
 import { errorReason } from "../utils/toast";
 import GameModRow from "./GameModRow.vue";
 import GameRecipes, { type RecipeJobRunner } from "./GameRecipes.vue";
@@ -59,10 +60,11 @@ const emit = defineEmits<{
 type JobContext =
   | { kind: "inspect"; path: string; sourceKind: "file" | "folder"; seed: ModSeed | null }
   | { kind: "add" }
-  | { kind: "row"; modId: string }
+  | { kind: "row"; modId: string; removedFrom?: number }
   | { kind: "list" }
   | { kind: "recipe"; onDone: (result: GameModJobResult) => void; onFail: (message: string) => void };
 
+const root = useTemplateRef<HTMLElement>("root");
 const targetId = ref<number>();
 const selectedVersion = computed(() => props.versions.find(t => t.id === targetId.value));
 const folderVersion = ref("");
@@ -182,6 +184,9 @@ const finishJob = async (gameId: number, finished: GameModStatus) => {
     done.onDone(result);
   }
   await load(gameId, true);
+  if (done?.kind === "row" && done.removedFrom !== undefined && result.success !== false) {
+    void focusAfterRemoval(() => root.value, '[data-remove="mods"]', done.removedFrom, "[data-add-mod]");
+  }
 };
 
 const startPolling = (gameId: number) => {
@@ -381,7 +386,8 @@ const remove = async (mod: GameMod) => {
     confirmLabel: "Remove",
     danger: true,
   });
-  if (confirmed) void startJob({ kind: "row", modId: mod.id }, () => api.removeGameMod(props.gameId, mod.id, targetId.value));
+  const removedFrom = mods.value.findIndex((item) => item.id === mod.id);
+  if (confirmed) void startJob({ kind: "row", modId: mod.id, removedFrom }, () => api.removeGameMod(props.gameId, mod.id, targetId.value));
 };
 
 const edited = (mod: GameMod, fields: { name: string; made_for: string }) => {
@@ -411,7 +417,7 @@ const cancelJob = () => {
 </script>
 
 <template>
-  <div class="mods-tab space-y-4" :aria-busy="running || loading">
+  <div ref="root" class="mods-tab space-y-4" :aria-busy="running || loading">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="detail-group-heading !mb-0">Mods</h3>
       <label v-if="versions.length" class="flex items-center gap-2 text-sm">
@@ -427,6 +433,7 @@ const cancelJob = () => {
           class="ui-card-btn !text-xs"
           :disabled="running"
           :data-controller-primary="!mods.length && !running ? '' : undefined"
+          data-add-mod
           @click="addFromFile"
         >
           <IconFileZip class="ui-action-icon" />

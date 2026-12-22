@@ -6,7 +6,7 @@
      tags are locked) and can be undone. Local data only: no request is sent. -->
 <script setup lang="ts">
 import { IconChevronDown } from "@tabler/icons-vue";
-import { computed, ref, watch } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
 import { api, type GameTagPolicy, type GameTagSource, type GameTagSourcesResponse } from "../services/api";
 import {
   SOURCE_STATUS_TEXT,
@@ -24,6 +24,7 @@ import {
   type TagPolicy,
   type TagPolicyMode,
 } from "../utils/tagPolicy";
+import { focusAfterRemoval } from "../utils/removalFocus";
 import { notifyError, notifyUndo } from "../utils/toast";
 
 const props = defineProps<{
@@ -42,6 +43,7 @@ const loadError = ref("");
 const actionError = ref("");
 const acting = ref(false);
 const newExclusion = ref("");
+const root = useTemplateRef<HTMLElement>("root");
 let request = 0;
 
 const load = async () => {
@@ -125,7 +127,7 @@ const run = async (action: () => Promise<GameTagSourcesResponse>, message: strin
 
 const save = (next: TagPolicy, message: string) => {
   const value: GameTagPolicy = normalizePolicy(next);
-  void run(() => api.setGameTagPolicy(props.gameId, value), message);
+  return run(() => api.setGameTagPolicy(props.gameId, value), message);
 };
 
 const setMode = (mode: TagPolicyMode) => {
@@ -157,15 +159,22 @@ const addExcluded = () => {
   newExclusion.value = "";
   save(next, `Sources no longer add “${tag}” to this game.`);
 };
-const removeExcluded = (tag: string) => save(removeExclusion(policy.value, tag), `Sources can add “${tag}” again.`);
-const restore = (tag: string) =>
-  void run(() => api.restoreGameTag(props.gameId, tag), `“${tag}” comes back from its sources.`);
+const removeExcluded = async (tag: string) => {
+  const place = policy.value.exclude.indexOf(tag);
+  await save(removeExclusion(policy.value, tag), `Sources can add “${tag}” again.`);
+  if (!policy.value.exclude.includes(tag)) void focusAfterRemoval(() => root.value, '[data-remove="exclusions"]', place, "#tag-sources-exclude");
+};
+const restore = async (tag: string) => {
+  const place = data.value?.removed?.indexOf(tag) ?? 0;
+  await run(() => api.restoreGameTag(props.gameId, tag), `“${tag}” comes back from its sources.`);
+  if (!data.value?.removed?.includes(tag)) void focusAfterRemoval(() => root.value, '[data-remove="removed-tags"]', place, "#tag-sources-exclude");
+};
 const reset = () =>
   void run(() => api.resetGameTagPolicy(props.gameId), "Tags use all sources again. Tags you removed stay removed.");
 </script>
 
 <template>
-  <section class="tag-sources space-y-3" aria-labelledby="tag-sources-heading" data-testid="tag-sources">
+  <section ref="root" class="tag-sources space-y-3" aria-labelledby="tag-sources-heading" data-testid="tag-sources">
     <h3 id="tag-sources-heading" class="detail-group-heading">
       <button type="button" class="tag-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="tag-sources-body"
         data-testid="tag-sources-toggle" @click="open = !open">
@@ -196,7 +205,7 @@ const reset = () =>
               :data-testid="`tag-mode-${mode}`" @change="setMode(mode)" />
             <span>
               <span class="tag-sources-mode-name">{{ TAG_MODE_LABELS[mode] }}</span>
-              <span class="tag-sources-mode-hint">{{ TAG_MODE_HINTS[mode] }}</span>
+              <span class="tag-sources-mode-hint detail-prose">{{ TAG_MODE_HINTS[mode] }}</span>
             </span>
           </label>
         </fieldset>
@@ -214,10 +223,10 @@ const reset = () =>
               <p class="tag-sources-detail" :title="source.tags.join(', ')">{{ statusText(source) }}</p>
             </div>
             <div v-if="policy.mode === 'preferred'" class="tag-sources-actions">
-              <button type="button" class="ts-btn" :disabled="disabled || index === 0"
+              <button type="button" class="ui-card-btn" :disabled="disabled || index === 0"
                 :aria-label="`Move ${source.display_name} up`" :data-testid="`tag-source-up-${source.site}`"
                 @click="move(source, -1)">Up</button>
-              <button type="button" class="ts-btn" :disabled="disabled || index === sources.length - 1"
+              <button type="button" class="ui-card-btn" :disabled="disabled || index === sources.length - 1"
                 :aria-label="`Move ${source.display_name} down`" :data-testid="`tag-source-down-${source.site}`"
                 @click="move(source, 1)">Down</button>
             </div>
@@ -230,14 +239,14 @@ const reset = () =>
             <li v-for="tag in policy.exclude" :key="tag" class="tag-sources-chip">
               <span>{{ tag }}</span>
               <button type="button" class="ts-chip-btn" :disabled="disabled" :aria-label="`Allow ${tag} again`"
-                :data-testid="`tag-exclude-remove-${tag}`" @click="removeExcluded(tag)">×</button>
+                :data-testid="`tag-exclude-remove-${tag}`" data-remove="exclusions" @click="removeExcluded(tag)">×</button>
             </li>
           </ul>
           <div class="tag-sources-add">
-            <input id="tag-sources-exclude" v-model="newExclusion" type="text" maxlength="100" class="modal-input"
+            <input id="tag-sources-exclude" v-model="newExclusion" type="text" maxlength="100" class="settings-input"
               placeholder="Tag name" :disabled="disabled" :aria-invalid="exclusionError ? 'true' : undefined"
               aria-describedby="tag-sources-exclude-hint" data-testid="tag-exclude-input" @keydown.enter.prevent="addExcluded" />
-            <button type="button" class="ts-btn" :disabled="disabled || !newExclusion.trim()"
+            <button type="button" class="ui-card-btn" :disabled="disabled || !newExclusion.trim()"
               data-testid="tag-exclude-add" @click="addExcluded">Exclude</button>
           </div>
           <p id="tag-sources-exclude-hint" class="tag-sources-mode-hint">
@@ -261,8 +270,8 @@ const reset = () =>
           <ul class="tag-sources-chips" aria-label="Tags you removed">
             <li v-for="tag in data.removed" :key="tag" class="tag-sources-chip">
               <span>{{ tag }}</span>
-              <button type="button" class="ts-btn" :disabled="disabled || data.locked" :aria-label="`Restore ${tag}`"
-                :data-testid="`tag-restore-${tag}`" @click="restore(tag)">Restore</button>
+              <button type="button" class="ui-card-btn" :disabled="disabled || data.locked" :aria-label="`Restore ${tag}`"
+                :data-testid="`tag-restore-${tag}`" data-remove="removed-tags" @click="restore(tag)">Restore</button>
             </li>
           </ul>
         </div>
@@ -270,7 +279,7 @@ const reset = () =>
         <p v-if="actionError" class="text-xs" role="alert" style="color: var(--danger-text)" data-testid="tag-sources-error">
           {{ actionError }}
         </p>
-        <button v-if="!data.is_default" type="button" class="ts-btn" :disabled="disabled" data-testid="tag-sources-reset"
+        <button v-if="!data.is_default" type="button" class="ui-card-btn" :disabled="disabled" data-testid="tag-sources-reset"
           @click="reset">Use all sources</button>
       </template>
     </div>
@@ -373,7 +382,7 @@ const reset = () =>
   display: flex;
   margin-top: 0.375rem;
 }
-.tag-sources-add .modal-input {
+.tag-sources-add .settings-input {
   flex: 1 1 10rem;
   min-width: 0;
 }
@@ -407,7 +416,6 @@ const reset = () =>
   border-bottom: 1px solid var(--border);
   padding: 0.25rem 0;
 }
-.ts-btn,
 .ts-chip-btn {
   display: inline-flex;
   align-items: center;
@@ -427,29 +435,29 @@ const reset = () =>
   border-radius: 999px;
   font-size: 0.875rem;
 }
-.ts-btn:hover:not(:disabled),
 .ts-chip-btn:hover:not(:disabled) {
   color: var(--brand-text);
   border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
   background: var(--bg-overlay);
 }
-.ts-btn:focus-visible,
 .ts-chip-btn:focus-visible,
 .tag-sources-mode input:focus-visible,
 .tag-sources-check input:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
-.ts-btn:disabled,
 .ts-chip-btn:disabled {
   color: var(--text-muted);
   border-style: dashed;
   cursor: not-allowed;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ts-btn,
   .ts-chip-btn {
     transition: none;
   }
+}
+/* The reset of the fieldset and list also takes the space the column gives them. */
+.tag-sources-modes + .tag-sources-list {
+  margin-block: 0.75rem;
 }
 </style>

@@ -153,7 +153,7 @@ const choosePurchase = (value: string) => {
       <template v-else>
         <div class="space-y-2">
           <label for="game-download-order" class="download-label" id="game-download-order-label">Download order</label>
-          <select id="game-download-order" class="modal-input w-full" :disabled="disabled" data-testid="game-download-order-select"
+          <select id="game-download-order" class="settings-input w-full" :disabled="disabled" data-testid="game-download-order-select"
             aria-describedby="game-download-result" :value="orderChoice"
             @change="chooseOrder(($event.target as HTMLSelectElement).value)">
             <option value="inherit">{{ inheritOrderLabel(response.global_policy?.order) }}</option>
@@ -171,7 +171,7 @@ const choosePurchase = (value: string) => {
         </div>
         <div class="space-y-2">
           <label for="game-download-purchases" class="download-label">Verified purchases</label>
-          <select id="game-download-purchases" class="modal-input w-full" :disabled="disabled" data-testid="game-download-purchases-select"
+          <select id="game-download-purchases" class="settings-input w-full" :disabled="disabled" data-testid="game-download-purchases-select"
             :value="purchaseChoice" @change="choosePurchase(($event.target as HTMLSelectElement).value)">
             <option value="inherit">{{ inheritPurchaseLabel(response.global_policy?.prefer_purchases) }}</option>
             <option value="on">Prefer verified purchases</option>

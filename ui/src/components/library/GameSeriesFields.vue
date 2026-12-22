@@ -57,12 +57,12 @@ watch(
 <template>
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]" data-testid="game-series-fields">
     <div class="min-w-0">
-      <label :for="`${id}-series`" class="modal-label">Series</label>
+      <label :for="`${id}-series`" class="settings-field-label mb-1">Series</label>
       <input
         :id="`${id}-series`"
         v-model="series"
         type="text"
-        class="modal-input w-full"
+        class="settings-input w-full"
         :maxlength="SERIES_NAME_MAX + 20"
         :list="`${id}-series-names`"
         placeholder="No series"
@@ -78,12 +78,12 @@ watch(
       <FieldSaveFeedback :state="seriesSave.state.value" :error="seriesSave.error.value" />
     </div>
     <div class="min-w-0">
-      <label :for="`${id}-position`" class="modal-label">Position</label>
+      <label :for="`${id}-position`" class="settings-field-label mb-1">Position</label>
       <input
         :id="`${id}-position`"
         v-model="position"
         type="text"
-        class="modal-input w-full"
+        class="settings-input w-full"
         :maxlength="SERIES_ORDER_MAX + 10"
         placeholder="1, 2, Side story…"
         autocomplete="off"

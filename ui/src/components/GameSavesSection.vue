@@ -3,6 +3,7 @@
 import { computed, ref, useId, watch } from "vue";
 import { IconFolderOpenFilled, IconLoader2, IconRefresh } from "@tabler/icons-vue";
 import { api, type GameSavesResponse } from "../services/api";
+import VersionText from "./VersionText.vue";
 import { backupReasonText, formatBackupLabel, getSaveActionState } from "../utils/gameSaves";
 import { notify, notifyError } from "../utils/toast";
 import PathStatus from "./PathStatus.vue";
@@ -203,7 +204,7 @@ const busyText = computed(() => {
       <h3 class="detail-group-heading">Saves</h3>
       <button
         type="button"
-        class="saves-btn ui-action-btn !py-1 !text-xs"
+        class="ui-card-btn"
         :disabled="loading || busy !== ''"
         @click="load(gameId, true)"
       >
@@ -246,23 +247,23 @@ const busyText = computed(() => {
                 {{ entry.description }}
                 <span
                   v-if="entry.path === saves.effective"
-                  class="saves-in-use ml-1 text-[0.6875rem]"
+                  class="saves-in-use ml-1 text-xs"
                   style="color: var(--brand-text)"
                   >In use</span
                 >
               </p>
-              <p class="truncate text-[0.6875rem] font-mono" style="color: var(--text-muted)" :title="entry.path">
+              <p class="truncate text-xs font-mono" style="color: var(--text-muted)" :title="entry.path">
                 {{ entry.path }}
               </p>
             </div>
             <span
-              class="text-[0.6875rem] px-1.5 py-0.5 rounded shrink-0"
+              class="text-xs px-1.5 py-0.5 rounded shrink-0"
               style="background: var(--bg-surface); color: var(--text-muted); border: 1px solid var(--border)"
               >{{ entry.type }}</span
             >
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs"
+              class="ui-card-btn"
               :disabled="busy !== ''"
               :aria-label="`Open folder: ${entry.description}`"
               @click="open(entry.path)"
@@ -272,7 +273,7 @@ const busyText = computed(() => {
             <button
               v-if="entry.path !== saves.effective"
               type="button"
-              class="saves-btn !py-1 !text-xs"
+              class="ui-card-btn"
               :disabled="busy !== ''"
               @click="setFolder(entry.path)"
             >
@@ -288,7 +289,7 @@ const busyText = computed(() => {
       <div class="flex flex-wrap gap-2">
         <button
           type="button"
-          class="saves-btn ui-action-btn"
+          class="ui-card-btn"
           :disabled="!actions.canOpen"
           :aria-describedby="actions.canOpen ? undefined : blockedReason"
           @click="open(saves.effective)"
@@ -298,7 +299,7 @@ const busyText = computed(() => {
         </button>
         <button
           type="button"
-          class="saves-btn ui-action-btn"
+          class="ui-card-btn"
           :disabled="!actions.canBackup"
           :aria-describedby="actions.canBackup ? undefined : blockedReason"
           @click="backup"
@@ -307,7 +308,7 @@ const busyText = computed(() => {
         </button>
         <button
           type="button"
-          class="saves-btn ui-action-btn"
+          class="ui-card-btn"
           :disabled="!actions.canImport"
           :aria-describedby="actions.canImport ? undefined : blockedReason"
           @click="importFolder"
@@ -316,7 +317,7 @@ const busyText = computed(() => {
         </button>
         <button
           type="button"
-          class="saves-btn ui-action-btn"
+          class="ui-card-btn"
           :disabled="busy !== ''"
           @click="chooseFolder"
         >
@@ -325,7 +326,7 @@ const busyText = computed(() => {
         <button
           v-if="saves.override"
           type="button"
-          class="saves-btn ui-action-btn"
+          class="ui-card-btn"
           :disabled="busy !== ''"
           @click="setFolder('')"
         >
@@ -354,12 +355,12 @@ const busyText = computed(() => {
             <div class="flex-1 min-w-0" :title="item.name">
               <p class="truncate text-sm" style="color: var(--text-primary)">{{ formatBackupLabel(item.name) }}</p>
               <p v-if="backupReasonText(item)" class="text-xs" style="color: var(--text-secondary)" data-testid="save-backup-reason">
-                {{ backupReasonText(item) }}
+                <VersionText :text="backupReasonText(item)" :versions="[item.version, item.next_version]" />
               </p>
             </div>
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs"
+              class="ui-card-btn"
               :disabled="busy !== ''"
               :aria-label="`Open folder: backup of ${formatBackupLabel(item.name)}`"
               @click="openBackup(item.name)"
@@ -368,7 +369,7 @@ const busyText = computed(() => {
             </button>
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs"
+              class="ui-card-btn"
               :disabled="!actions.canRestore"
               :aria-label="`Restore the backup of ${formatBackupLabel(item.name)}`"
               :aria-describedby="actions.canRestore ? undefined : blockedReason"
@@ -394,29 +395,5 @@ const busyText = computed(() => {
   font-weight: 500;
   color: var(--text-secondary);
   margin-bottom: 0.25rem;
-}
-
-/* 36px target (44px on coarse pointers and in TV mode, from --detail-target). */
-.saves-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--detail-target, 2.25rem);
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  transition: all 0.15s ease;
-}
-
-.saves-btn:hover:not(:disabled) {
-  background: var(--border-hover);
-}
-
-.saves-btn:disabled {
-  cursor: not-allowed;
 }
 </style>

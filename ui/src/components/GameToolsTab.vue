@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { confirmAction } from "../utils/confirm";
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { IconLoader2 } from "@tabler/icons-vue";
 import {
@@ -48,6 +48,7 @@ import { dayTimeText } from "../utils/dateText";
 import { formatLabel } from "../utils/rpgmSaveEditor";
 import { notify, notifyError } from "../utils/toast";
 import RpgmSaveEditor from "./modals/RpgmSaveEditor.vue";
+import VersionText from "./VersionText.vue";
 import RpgmPluginsCard from "./RpgmPluginsCard.vue";
 import { startPoller, type Poller } from "../utils/polling";
 
@@ -280,10 +281,12 @@ const openEditor = (file: string): void => {
 const unity = computed(() => tools.value?.unity ?? null);
 const selectedBuild = computed(() => builds.value.find((build) => build.id === buildId.value) ?? null);
 const filteredBuilds = computed(() => builds.value.filter((build) => build.major === major.value));
+const bepinexText = computed(() => {
+  const installed = unity.value?.installed;
+  if (!installed) return "BepInEx is not installed.";
+  return `BepInEx ${installed.version || "Unknown"} (${installed.backend}) ${installed.complete ? "installed" : "incomplete"}`;
+});
 const unityState = computed(() => unity.value ? unityActions(unity.value, selectedBuild.value, isBusy.value) : null);
-const unityBlockedReasonId = useId();
-const unityBlockedReasons = computed(() => [unityState.value?.uninstall.message ?? "", unityState.value?.restore.message ?? ""].filter(Boolean));
-const unityBlockedId = (message: string | undefined) => (message && !isBusy.value ? unityBlockedReasonId : undefined);
 const pickBuild = () => {
   const options = filteredBuilds.value;
   const preferred = options.find((b) => b.channel === (major.value === 5 ? "stable" : "be")) ?? options[0];
@@ -645,7 +648,7 @@ const useExtractedChecked = computed({
                 {{ dayTimeText(slot.modified) }}<span v-if="slot.playtime"> · {{ slot.playtime }}</span>
               </p>
             </div>
-            <button type="button" class="tools-btn ui-action-btn" :disabled="isBusy" @click="openEditor(slot.file)">Open</button>
+            <button type="button" class="ui-card-btn" :disabled="isBusy" @click="openEditor(slot.file)">Open</button>
           </li>
         </ul>
         <p class="text-xs" style="color: var(--text-muted)">
@@ -662,7 +665,7 @@ const useExtractedChecked = computed({
           <IconLoader2 class="ui-action-icon animate-spin shrink-0" />
           <span class="truncate">{{ formatToolProgress(progressInput) }}</span>
         </p>
-        <button type="button" class="tools-btn" :disabled="cancelling" @click="cancel">
+        <button type="button" class="ui-card-btn" :disabled="cancelling" @click="cancel">
           {{ cancelling ? "Cancelling…" : "Cancel" }}
         </button>
       </div>
@@ -733,7 +736,7 @@ const useExtractedChecked = computed({
               Extract to a folder (the game is not changed)
             </label>
             <div v-if="extractMode === 'folder'" class="flex items-center gap-2 pl-5">
-              <button type="button" class="tools-btn" :disabled="isBusy" @click="chooseOutput">
+              <button type="button" class="ui-card-btn" :disabled="isBusy" @click="chooseOutput">
                 Choose output folder…
               </button>
               <span
@@ -754,7 +757,7 @@ const useExtractedChecked = computed({
           <div class="flex items-center gap-3">
             <button
               type="button"
-              class="tools-btn ui-action-btn"
+              class="ui-card-btn"
               :disabled="!extractState.enabled"
               @click="extract"
             >
@@ -806,7 +809,7 @@ const useExtractedChecked = computed({
           <div class="flex items-center gap-3">
             <button
               type="button"
-              class="tools-btn ui-action-btn"
+              class="ui-card-btn"
               :disabled="!decryptState?.enabled"
               @click="decrypt"
             >
@@ -871,7 +874,7 @@ const useExtractedChecked = computed({
               Extract to a folder (the game is not changed)
             </label>
             <div v-if="extractMode === 'folder'" class="flex items-center gap-2 pl-5">
-              <button type="button" class="tools-btn" :disabled="isBusy" @click="chooseOutput">
+              <button type="button" class="ui-card-btn" :disabled="isBusy" @click="chooseOutput">
                 Choose output folder…
               </button>
               <span
@@ -892,7 +895,7 @@ const useExtractedChecked = computed({
           <div class="flex items-center gap-3">
             <button
               type="button"
-              class="tools-btn ui-action-btn"
+              class="ui-card-btn"
               :disabled="!rgssExtractState?.enabled"
               @click="extractRgss"
             >
@@ -937,31 +940,30 @@ const useExtractedChecked = computed({
     <template v-else-if="tools && engine === 'unity' && unity">
       <section class="tools-card space-y-3" aria-labelledby="tools-unity-title">
         <h3 id="tools-unity-title" class="text-sm font-medium" style="color: var(--text-primary)">BepInEx</h3>
-        <p class="text-xs" style="color: var(--text-secondary)">Backend: {{ unityBackendLabel(unity.build.backend) }} · Architecture: {{ unity.build.arch || "Unknown" }} · Unity: {{ unity.build.version || "Unknown" }}</p>
-        <p class="text-xs" style="color: var(--text-secondary)">{{ unity.installed ? `BepInEx ${unity.installed.version || "Unknown"} (${unity.installed.backend}) ${unity.installed.complete ? "installed" : "incomplete"}` : "BepInEx is not installed." }}</p>
+        <p class="text-xs" style="color: var(--text-secondary)">Backend: {{ unityBackendLabel(unity.build.backend) }} · Architecture: {{ unity.build.arch || "Unknown" }} · Unity: <span :class="{ 'font-mono': unity.build.version }">{{ unity.build.version || "Unknown" }}</span></p>
+        <p class="text-xs" style="color: var(--text-secondary)"><VersionText :text="bepinexText" :versions="[unity.installed?.version]" /></p>
         <p v-for="warning in unityWarnings(unity)" :key="warning" class="text-xs" style="color: var(--text-muted)">{{ warning }}</p>
         <p v-if="unity.platform === 'linux'" class="text-xs" style="color: var(--text-muted)">{{ unityState?.install.message }}</p>
         <template v-else>
-          <button v-if="!versionsLoaded" type="button" class="tools-btn" :disabled="versionLoading || isBusy" @click="loadVersions">{{ versionLoading ? "Loading versions…" : "Load versions" }}</button>
+          <button v-if="!versionsLoaded" type="button" class="ui-card-btn" :disabled="versionLoading || isBusy" @click="loadVersions">{{ versionLoading ? "Loading versions…" : "Load versions" }}</button>
           <template v-else>
             <div class="flex flex-wrap gap-3 items-center text-xs" style="color: var(--text-secondary)">
               <label v-if="unity.build.backend !== 'il2cpp'"><input v-model="major" type="radio" :value="5" :disabled="isBusy" /> BepInEx 5</label>
               <label><input v-model="major" type="radio" :value="6" :disabled="isBusy" /> BepInEx 6</label>
-              <select v-model="buildId" class="tools-btn" :disabled="isBusy" aria-label="BepInEx version">
+              <select v-model="buildId" class="settings-input" :disabled="isBusy" aria-label="BepInEx version">
                 <option v-for="build in filteredBuilds" :key="build.id" :value="build.id">{{ build.id }}{{ build.channel === 'be' ? ' (development build)' : '' }}</option>
               </select>
             </div>
-            <button type="button" class="tools-btn" :disabled="!unityState?.install.enabled" @click="installBepinex">{{ unity.installed ? "Update / Reinstall" : "Install" }}</button>
+            <button type="button" class="ui-card-btn" :disabled="!unityState?.install.enabled" @click="installBepinex">{{ unity.installed ? "Update / Reinstall" : "Install" }}</button>
           </template>
           <p v-if="unityState?.install.message && !isBusy" class="text-xs" style="color: var(--text-muted)">{{ unityState.install.message }}</p>
           <p v-for="warning in versionWarnings" :key="warning" class="text-xs" style="color: var(--text-muted)">{{ warning }}</p>
-          <label class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)"><input v-model="removeUserData" type="checkbox" :disabled="isBusy" /> Also remove plugins and config</label>
-          <div class="flex gap-2">
-            <button type="button" class="tools-btn" :disabled="!unityState?.uninstall.enabled" :aria-describedby="unityBlockedId(unityState?.uninstall.message)" @click="uninstallBepinex">Uninstall</button>
-            <button type="button" class="tools-btn" :disabled="!unityState?.restore.enabled" :aria-describedby="unityBlockedId(unityState?.restore.message)" @click="restoreBepinex">Restore</button>
+          <!-- Only what applies: nothing to uninstall without BepInEx, nothing to restore without a backup. -->
+          <label v-if="unity.installed" class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)"><input v-model="removeUserData" type="checkbox" :disabled="isBusy" /> Also remove plugins and config</label>
+          <div v-if="unity.installed || unity.has_backup" class="flex gap-2" data-unity-manage>
+            <button v-if="unity.installed" type="button" class="ui-card-btn" :disabled="!unityState?.uninstall" @click="uninstallBepinex">Uninstall</button>
+            <button v-if="unity.has_backup" type="button" class="ui-card-btn" :disabled="!unityState?.restore" @click="restoreBepinex">Restore</button>
           </div>
-          <!-- Why Uninstall or Restore cannot run, in words (a title is not read with a keyboard or controller). -->
-          <p v-if="unityBlockedReasons.length && !isBusy" :id="unityBlockedReasonId" class="text-xs" style="color: var(--text-muted)" data-unity-blocked-reason>{{ unityBlockedReasons.join(" ") }}</p>
         </template>
       </section>
 
@@ -977,7 +979,7 @@ const useExtractedChecked = computed({
               <IconLoader2 class="ui-action-icon animate-spin shrink-0" />
               <span class="truncate">{{ decensorProgressText }}</span>
             </p>
-            <button v-if="busy !== 'decensor_remove'" type="button" class="tools-btn" :disabled="cancelling" @click="cancel">
+            <button v-if="busy !== 'decensor_remove'" type="button" class="ui-card-btn" :disabled="cancelling" @click="cancel">
               {{ cancelling ? "Cancelling…" : "Cancel" }}
             </button>
           </div>
@@ -995,7 +997,7 @@ const useExtractedChecked = computed({
             <p class="text-xs flex-1 min-w-0" style="color: var(--text-secondary)" data-decensor-scan>
               {{ decensor.scan ? scanSummary(decensor.scan) : decensorRunning ? "" : "The game files are not scanned yet." }}
             </p>
-            <button type="button" class="tools-btn" :disabled="!decensorState.scan" @click="scanDecensor">
+            <button type="button" class="ui-card-btn" :disabled="!decensorState.scan" @click="scanDecensor">
               {{ decensor.scan ? "Scan again" : "Scan" }}
             </button>
           </div>
@@ -1010,7 +1012,7 @@ const useExtractedChecked = computed({
             >
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-sm font-medium" style="color: var(--text-primary)">{{ pack.name }}</span>
-                <span v-if="pack.version" class="text-xs" style="color: var(--text-muted)">v{{ pack.version }}</span>
+                <span v-if="pack.version" class="font-mono text-xs" style="color: var(--text-muted)">v{{ pack.version }}</span>
                 <span v-if="pack.most_likely" class="decensor-badge" data-decensor-badge>Most likely</span>
                 <span v-if="packRowState(pack, decensorInstalled, isBusy).installed" class="decensor-badge decensor-badge-installed">Installed</span>
               </div>
@@ -1026,7 +1028,7 @@ const useExtractedChecked = computed({
               <button
                 v-if="pack.available"
                 type="button"
-                class="tools-btn"
+                class="ui-card-btn"
                 :disabled="!packRowState(pack, decensorInstalled, isBusy).canInstall"
                 :data-controller-primary="pack.most_likely && !decensorInstalled && !isBusy ? '' : undefined"
                 @click="installDecensor(pack.id)"
@@ -1061,14 +1063,14 @@ const useExtractedChecked = computed({
               <button
                 v-if="!decensorNoneLeft"
                 type="button"
-                class="tools-btn"
+                class="ui-card-btn"
                 :disabled="!decensorState.next"
                 :data-controller-primary="decensorState.next ? '' : undefined"
                 @click="nextDecensorOption"
               >
                 Didn't work
               </button>
-              <button type="button" class="tools-btn" :disabled="!decensorState.remove" @click="removeDecensor">Remove decensor</button>
+              <button type="button" class="ui-card-btn" :disabled="!decensorState.remove" @click="removeDecensor">Remove decensor</button>
             </div>
           </div>
         </template>
@@ -1106,27 +1108,6 @@ const useExtractedChecked = computed({
   padding: 1rem;
 }
 
-/* 36px targets (44px on coarse pointers and in TV mode, from --detail-target). */
-.tools-btn {
-  min-height: var(--detail-target, 2.25rem);
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  transition: all 0.15s ease;
-}
-
-.tools-btn:hover:not(:disabled) {
-  background: var(--border-hover);
-}
-
-.tools-btn:disabled {
-  cursor: not-allowed;
-}
-
 /* A radio or checkbox row: the whole label is the target. */
 label:has(> input[type="radio"]),
 label:has(> input[type="checkbox"]:not(.sr-only)) {
@@ -1142,12 +1123,6 @@ label:has(> input[type="checkbox"]:not(.sr-only):disabled) {
   /* Wins over a label's own inline text color. */
   color: var(--text-muted) !important;
   cursor: not-allowed;
-}
-/* A disabled version list: no fill, dashed edge, muted text, like a disabled field. */
-select.tools-btn:disabled {
-  background: transparent;
-  border-style: dashed;
-  color: var(--text-muted);
 }
 label:has(> input[type="radio"]) > input,
 label:has(> input[type="checkbox"]:not(.sr-only)) > input {
@@ -1177,7 +1152,7 @@ label:has(> input[type="checkbox"]:not(.sr-only)) > input {
 }
 
 .decensor-badge {
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   padding: 0.0625rem 0.5rem;
   border-radius: 9999px;
@@ -1204,7 +1179,7 @@ label:has(> input[type="checkbox"]:not(.sr-only)) > input {
 
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 </style>

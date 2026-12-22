@@ -233,14 +233,14 @@ const toggleCompare = (row: FieldExplanation) => {
               </p>
             </div>
             <div class="field-sources-actions">
-              <button v-if="row.candidates?.length" type="button" class="fs-btn" :aria-expanded="comparing === row.field"
+              <button v-if="row.candidates?.length" type="button" class="ui-card-btn" :aria-expanded="comparing === row.field"
                 :aria-controls="`field-sources-compare-${row.field}`" :data-testid="`field-compare-${row.field}`"
                 :aria-describedby="`field-sources-reason-${row.field}`" @click="toggleCompare(row)">
                 {{ comparing === row.field ? "Hide" : `Compare (${row.candidates.length})` }}
               </button>
-              <button v-if="row.choice || row.dormant_policy" type="button" class="fs-btn" :disabled="acting || busy"
+              <button v-if="row.choice || row.dormant_policy" type="button" class="ui-card-btn" :disabled="acting || busy"
                 :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">Stop following</button>
-              <button v-if="row.user_set && !row.locked" type="button" class="fs-btn" :disabled="acting || busy"
+              <button v-if="row.user_set && !row.locked" type="button" class="ui-card-btn" :disabled="acting || busy"
                 :data-testid="`field-reset-${row.field}`" @click="emit('reset', fieldOf(row))">Reset</button>
             </div>
           </div>
@@ -265,11 +265,11 @@ const toggleCompare = (row: FieldExplanation) => {
                 <p v-if="freshness(item)" class="text-xs" style="color: var(--text-muted)">{{ freshness(item) }}</p>
               </div>
               <div class="field-sources-actions">
-                <button type="button" class="fs-btn" :disabled="acting || busy || row.locked || isFollowed(row, item)"
+                <button type="button" class="ui-card-btn" :disabled="acting || busy || row.locked || isFollowed(row, item)"
                   :title="row.locked ? 'Unlock this field first.' : undefined"
                   :aria-label="`Follow ${item.display_name} for ${label(row)}`"
                   :data-testid="`field-follow-${row.field}-${item.site}`" @click="follow(row, item)">Follow</button>
-                <button v-if="canCopy(row)" type="button" class="fs-btn" :disabled="acting || busy"
+                <button v-if="canCopy(row)" type="button" class="ui-card-btn" :disabled="acting || busy"
                   :aria-label="`Copy the ${item.display_name} ${label(row).toLowerCase()} as your value`"
                   :data-testid="`field-copy-${row.field}-${item.site}`" @click="copy(row, item)">Copy</button>
               </div>
@@ -329,7 +329,7 @@ const toggleCompare = (row: FieldExplanation) => {
   border-radius: 0.25rem;
   background: var(--bg-raised);
   color: var(--text-muted);
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   text-align: center;
 }
 .field-sources-thumb img {
@@ -347,39 +347,6 @@ const toggleCompare = (row: FieldExplanation) => {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 0.375rem;
-}
-.fs-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: var(--detail-target, 2.25rem);
-  padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
-}
-.fs-btn:hover:not(:disabled) {
-  color: var(--brand-text);
-  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
-  background: var(--bg-overlay);
-}
-.fs-btn:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-.fs-btn:disabled {
-  color: var(--text-muted);
-  border-style: dashed;
-  cursor: not-allowed;
-}
-@media (prefers-reduced-motion: reduce) {
-  .fs-btn {
-    transition: none;
-  }
 }
 .field-sources-badge {
   margin-inline-start: 0.375rem;

@@ -91,17 +91,17 @@ const fields = computed(() => [
       <p class="text-sm font-medium" style="color: var(--text-primary)">These commands came from a backup</p>
       <p class="text-xs" style="color: var(--text-secondary)">They do not run, and the game does not start, until you allow them. Read them first: they run on this computer.</p>
       <div class="flex flex-wrap gap-2 pt-1">
-        <button type="button" class="modal-btn ui-action-btn" :disabled="reviewBusy" data-testid="launch-commands-allow" @click="review('allow')">Allow</button>
-        <button type="button" class="modal-btn" :disabled="reviewBusy" data-testid="launch-commands-clear" @click="review('clear')">Clear</button>
+        <button type="button" class="ui-card-btn" :disabled="reviewBusy" data-testid="launch-commands-allow" @click="review('allow')">Allow</button>
+        <button type="button" class="ui-card-btn" :disabled="reviewBusy" data-testid="launch-commands-clear" @click="review('clear')">Clear</button>
       </div>
     </div>
     <div v-for="field in fields" :key="field.key">
-      <label :for="`${id}-${field.key}`" class="modal-label">{{ field.label }}</label>
+      <label :for="`${id}-${field.key}`" class="settings-field-label mb-1">{{ field.label }}</label>
       <input
         :id="`${id}-${field.key}`"
         v-model="field.model.value"
         type="text"
-        class="modal-input w-full font-mono"
+        class="settings-input w-full font-mono"
         :maxlength="LAUNCH_COMMAND_MAX + 100"
         :placeholder="field.placeholder"
         autocomplete="off"

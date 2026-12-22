@@ -165,7 +165,7 @@ async (page) => {
     await minSize(dialog.getByRole("menu", { name: "Game actions" }).getByRole("menuitem"), "More menu items", target);
     await page.keyboard.press("Escape");
     await dialog.getByRole("tab", { name: /^Saves/ }).click();
-    await minSize(dialog.locator("button.saves-btn"), "Saves buttons", { width: 24, height: 36 });
+    await minSize(dialog.locator(".saves-section .ui-card-btn"), "Saves buttons", { width: 24, height: 36 });
     await dialog.getByRole("tab", { name: /^Mods/ }).click();
     await dialog.locator(".mod-row").first().waitFor();
     await minSize(dialog.locator(".mod-icon-btn"), "Mod move and remove buttons", target);
@@ -186,7 +186,7 @@ async (page) => {
     await minSize(dialog.getByRole("radio", { name: /^Rate / }), "TV rating stars", { width: 44, height: 44 });
     await minSize(dialog.locator(".detail-toolbar button"), "TV toolbar buttons", { width: 44, height: 44 });
     await dialog.getByRole("button", { name: "+ Collection", exact: true }).click();
-    await minSize(dialog.locator(".collection-popover").locator(".modal-btn, .modal-input"), "TV collection field and Add", { width: 44, height: 44 });
+    await minSize(dialog.locator(".collection-popover").locator(".ui-card-btn, .settings-input"), "TV collection field and Add", { width: 44, height: 44 });
     await page.keyboard.press("Escape");
     await scrollBody(600);
     g = await geometry();

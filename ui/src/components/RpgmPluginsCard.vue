@@ -161,11 +161,11 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
 
     <p v-if="loading && !state" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Reading the plugin list...
+      Reading the plugin list…
     </p>
     <div v-else-if="loadError" class="space-y-2">
       <p role="alert" class="text-xs" style="color: var(--danger-text)">{{ loadError }}</p>
-      <button type="button" class="plugins-btn" @click="load(gameId)">Try again</button>
+      <button type="button" class="ui-card-btn" @click="load(gameId)">Try again</button>
     </div>
 
     <template v-else-if="state">
@@ -178,8 +178,8 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
         <button
           v-if="restore?.visible"
           type="button"
-          class="plugins-btn"
-          :class="{ 'plugins-btn--danger': restore.confirm }"
+          class="ui-card-btn"
+          :class="{ 'ui-card-btn--danger': restore.confirm }"
           :aria-disabled="!restore.enabled"
           @click="restoreList"
         >
@@ -197,7 +197,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
           <input
             v-model="search"
             type="search"
-            class="plugins-search"
+            class="settings-input w-full"
             placeholder="Search plugins"
             aria-label="Search plugins by name or description"
           />
@@ -246,7 +246,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
                   <li
                     v-for="(issue, i) in entry.issues"
                     :key="i"
-                    class="text-xs"
+                    class="detail-prose text-xs"
                     :style="{ color: issue.level === 'warning' ? 'var(--warning-text)' : 'var(--text-muted)' }"
                   >
                     <strong>{{ issueLabel(issue) }}:</strong> {{ issueText(issue) }}
@@ -275,40 +275,6 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
   padding: 1rem;
 }
 
-.plugins-btn {
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  transition: all 0.15s ease;
-}
-
-.plugins-btn:hover:not([aria-disabled="true"]) {
-  background: var(--border-hover);
-}
-
-.plugins-btn[aria-disabled="true"] {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-.plugins-btn--danger {
-  color: var(--danger-text);
-}
-
-.plugins-search {
-  width: 100%;
-  background: var(--bg-inset);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  font-size: 0.75rem;
-}
-
 .plugins-list {
   max-height: 24rem;
   overflow-y: auto;
@@ -329,7 +295,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
 
 .plugins-index {
   min-width: 1.75rem;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -340,7 +306,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
 
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
 }
 </style>

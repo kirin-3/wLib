@@ -97,7 +97,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
 
 <template>
   <div class="cover-picker" data-testid="cover-picker">
-    <button type="button" class="modal-btn" :aria-expanded="open" aria-controls="cover-picker-body"
+    <button type="button" class="ui-card-btn" :aria-expanded="open" aria-controls="cover-picker-body"
       data-testid="cover-picker-toggle" @click="open = !open">
       {{ open ? "Hide source covers" : "Choose from sources…" }}
     </button>
@@ -140,7 +140,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
               <p v-if="item.current || item.chosen" class="cover-picker-detail">
                 {{ item.chosen ? "Your choice" : "" }}{{ item.chosen && item.current ? " · " : "" }}{{ item.current ? "Shown now" : "" }}
               </p>
-              <button type="button" class="modal-btn" :disabled="disabled || item.chosen"
+              <button type="button" class="ui-card-btn" :disabled="disabled || item.chosen"
                 :aria-label="`Use the ${item.display_name} ${item.role_label.toLowerCase()} as the cover`"
                 :data-testid="`cover-use-${item.choice}`" @click="use(item)">
                 Use this cover
@@ -151,7 +151,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
         <p v-if="actionError" class="text-xs" role="alert" style="color: var(--danger-text)" data-testid="cover-picker-error">
           {{ actionError }}
         </p>
-        <button v-if="data.choice" type="button" class="modal-btn" :disabled="disabled" data-testid="cover-picker-inherit"
+        <button v-if="data.choice" type="button" class="ui-card-btn" :disabled="disabled" data-testid="cover-picker-inherit"
           @click="inherit">Use the source order</button>
       </template>
     </div>
@@ -205,7 +205,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
 }
 .cover-picker-missing {
   color: var(--text-muted);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   text-align: center;
 }
 .cover-picker-name {
@@ -224,6 +224,6 @@ const inherit = () => void run("", "The cover uses the source order again.");
   border-radius: 999px;
   padding: 0 0.375rem;
   color: var(--text-secondary);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
 }
 </style>

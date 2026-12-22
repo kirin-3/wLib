@@ -123,7 +123,7 @@ const choose = async (role: TrackingRole, value: string) => {
         <div v-for="role in TRACKING_ROLES" :key="role" class="tracking-role space-y-2" :data-testid="`tracking-role-${role}`">
           <template v-if="roleOf(role)">
             <label :for="`game-tracking-${role}`" class="tracking-label">{{ TRACKING_ROLE_LABELS[role] }}</label>
-            <select :id="`game-tracking-${role}`" class="modal-input w-full" :disabled="disabled"
+            <select :id="`game-tracking-${role}`" class="settings-input w-full" :disabled="disabled"
               :aria-describedby="`game-tracking-${role}-result`" :data-testid="`game-tracking-${role}-select`"
               :value="trackingOptionValue(role, roleOf(role)?.game_policy, roleOf(role)?.global_policy)"
               @change="void choose(role, ($event.target as HTMLSelectElement).value)">

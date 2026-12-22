@@ -152,7 +152,7 @@ const confirm = () => {
           <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
           <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading" @click="plan()">Check again</button>
           <button class="files-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="close">Cancel</button>
-          <button class="files-danger ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason" :title="footerNote" @click="confirm">{{ confirmLabel("uninstall", goingCount, hasInUseWarning(entries)) }}</button>
+          <button class="ui-danger-btn ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason" :title="footerNote" @click="confirm">{{ confirmLabel("uninstall", goingCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>
     </div>
@@ -167,14 +167,10 @@ const confirm = () => {
 .files-title { color: var(--text-primary); }
 .files-row--skipped { background: transparent; border-style: dashed; }
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
-.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }
 .files-cancel:hover { color: var(--text-primary); background: var(--bg-overlay); }
-.files-danger { background: #dc2626; color: #fff; box-shadow: 0 4px 14px rgba(220, 38, 38, 0.3); }
-.files-danger:hover:not(:disabled) { background: #b91c1c; }
-.files-danger:disabled { opacity: 0.5; cursor: not-allowed; }
-.files-btn:focus-visible, .files-cancel:focus-visible, .files-danger:focus-visible, input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
 input[type="checkbox"] { accent-color: var(--brand); }
 </style>

@@ -384,7 +384,7 @@ async function copyArchivePassword() {
 }
 </script>
 <template>
-  <div v-if="game" class="fixed inset-0 z-[100] flex items-center justify-center p-4">
+  <div v-if="game" class="picker-layer fixed inset-0 z-[100] flex items-center justify-center p-4">
     <div class="absolute inset-0 bg-black/85" @click="close"></div>
     <section
       ref="modal"
@@ -392,7 +392,7 @@ async function copyArchivePassword() {
       aria-modal="true"
       aria-labelledby="download-title"
       tabindex="-1"
-      class="modal-content w-full max-w-2xl rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none"
+      class="modal-content w-full max-w-2xl rounded-2xl relative overflow-hidden flex flex-col max-h-[min(calc(var(--app-vh)*0.9),100%)] outline-none"
     >
       <header class="px-6 py-5 flex items-start justify-between gap-4" style="border-bottom: 1px solid var(--border)">
         <div class="min-w-0">
@@ -700,7 +700,8 @@ async function copyArchivePassword() {
             :disabled="!canDownload || busy || exporting"
             @click="start()"
             type="button"
-            class="ui-card-btn ui-card-btn--primary modal-btn modal-btn-primary footer-wide"
+            class="ui-card-btn modal-btn modal-btn-primary footer-wide"
+            :class="modMode ? 'ui-card-btn--primary modal-btn-glow' : 'ui-card-btn--play'"
           >
             <IconLoader2 v-if="busy || (exporting && primaryAction === 'send')" class="w-4 h-4 animate-spin" aria-hidden="true" />
             <IconSend v-else-if="primaryAction === 'send'" class="w-4 h-4" aria-hidden="true" />
@@ -714,6 +715,11 @@ async function copyArchivePassword() {
 </template>
 
 <style scoped>
+/* The controller hints bar takes the bottom 2.5rem of the window (style.css, .app-shell). */
+html[data-input="controller"] .picker-layer,
+html.tv-mode .picker-layer {
+  padding-bottom: 3.5rem;
+}
 .site-option {
   gap: 0.5rem;
   width: auto;
@@ -846,7 +852,9 @@ async function copyArchivePassword() {
   line-height: 1.25rem;
   font-weight: 500;
 }
-.modal-btn-primary { padding-inline: 1.5rem; font-weight: 700; box-shadow: var(--shadow-brand); }
+.modal-btn-primary { padding-inline: 1.5rem; font-weight: 700; }
+/* A mod is no launch action, so it keeps the accent; a game or an update has the Play green. */
+.modal-btn-glow { box-shadow: var(--shadow-brand); }
 /* Close: the same shape as the other footer buttons, without the fill. */
 .modal-btn-quiet { background: transparent; border-color: var(--border); color: var(--text-secondary); }
 .modal-btn-quiet:hover:not(:disabled) { background: var(--bg-overlay); color: var(--text-primary); }

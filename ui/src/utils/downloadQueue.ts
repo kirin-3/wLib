@@ -12,6 +12,7 @@ import type {
   UpdateDownloadJob,
 } from "../services/api";
 import { formatEta, formatSize, formatSpeed } from "./torrentDownloads.ts";
+import { sameVersion } from "./versionOrder.ts";
 
 export type SectionId = "needs" | "downloading" | "upnext" | "paused" | "browser" | "ready" | "seeding";
 
@@ -472,6 +473,12 @@ export function installRequestForJob(job: DownloadQueueJob): {
     ...(source.archivePassword ? { archivePassword: source.archivePassword } : {}),
     ...(version ? { version } : {}),
   };
+}
+
+/** The finished download holds this version, or does not say which one it holds. */
+export function jobHasVersion(job: DownloadQueueJob, version: string): boolean {
+  const saved = job.version?.trim() || "";
+  return NO_VERSION.has(saved.toLowerCase()) || sameVersion(saved, version);
 }
 
 /** Polyline points for the speed chart; the highest sample touches the top. */

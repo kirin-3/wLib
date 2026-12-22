@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type FooterActionInput, type MoreMenuInput } from "./detailActions.ts";
+import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, updateKind, type FooterActionInput, type MoreMenuInput } from "./detailActions.ts";
 import { integrationsSummary } from "./launchIntegrations.ts";
 
 const f95 = { url: "https://f95zone.to/threads/1/", site: "f95", label: "F95 thread" };
@@ -40,8 +40,16 @@ test("an update that can start comes first and takes the first focus", () => {
   assert.deepEqual(items.slice(0, 2).map((item) => item.label), ["Download update 0.9.1", "Check for updates"]);
   assert.deepEqual(initialMoreMenuItem(items)?.action, { kind: "update" });
   assert.equal(moreMenuItems({ ...base, update: { kind: "install", version: "2.0" } })[0]?.label, "Install update 2.0 from archive…");
+  assert.equal(moreMenuItems({ ...base, update: { kind: "install-ready", version: "2.0" } })[0]?.label, "Install update 2.0");
   // Nothing else in the menu changes.
   assert.deepEqual(items.slice(1), moreMenuItems(base));
+});
+
+test("a finished download of the update is installed, not downloaded again", () => {
+  assert.equal(updateKind({ canDownload: true, downloadReady: true }), "install-ready");
+  assert.equal(updateKind({ canDownload: false, downloadReady: true }), "install-ready");
+  assert.equal(updateKind({ canDownload: true, downloadReady: false }), "download");
+  assert.equal(updateKind({ canDownload: false, downloadReady: false }), "install");
 });
 
 test("Alt+U is the update shortcut; AltGr and Ctrl+Alt type letters", () => {

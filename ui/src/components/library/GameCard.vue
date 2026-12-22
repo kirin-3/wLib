@@ -774,10 +774,8 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   padding: 0.25rem;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
-/* The marker sits on the dark scrim in both themes, so it keeps the bright yellow
-   (the light theme darkens the yellow-400 utility for white surfaces). */
 .favorite-marker {
-  color: #facc15;
+  color: var(--favorite-on-cover);
 }
 .game-card {
   background: var(--bg-surface);

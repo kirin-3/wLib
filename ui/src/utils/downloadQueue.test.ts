@@ -8,6 +8,7 @@ import {
   installLabel,
   isModJob,
   installRequestForJob,
+  jobHasVersion,
   installSource,
   addedNotice,
   chartPoints,
@@ -468,4 +469,11 @@ test("a mod browser row asks with the mod's name", () => {
     details: { stage: "ask", candidate: "u.7z" },
   });
   assert.equal(stateText(row), "Is u.7z the mod Uncensor Patch for Wanted?");
+});
+
+test("a finished download holds the new version, or does not say which one it holds", () => {
+  assert.equal(jobHasVersion(job({ version: "0.9.1" }), "v0.9.1"), true);
+  assert.equal(jobHasVersion(job({ version: "0.8" }), "0.9.1"), false);
+  assert.equal(jobHasVersion(job({ version: "Unknown" }), "0.9.1"), true);
+  assert.equal(jobHasVersion(job({ version: "" }), "0.9.1"), true);
 });

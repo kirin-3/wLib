@@ -9,8 +9,9 @@ export const unityActions = (state: UnityToolsState, selected: BepInExBuild | nu
   else if (!selected) reason = "Choose a BepInEx version.";
   return {
     install: { enabled: !busy && !reason, message: reason },
-    uninstall: { enabled: !busy && state.platform === "windows" && !!state.installed, message: state.installed ? "" : "BepInEx is not installed." },
-    restore: { enabled: !busy && state.platform === "windows" && state.has_backup, message: state.has_backup ? "" : "There is no BepInEx backup to restore." },
+    // The card shows these two only when there is something to uninstall or restore.
+    uninstall: !busy && state.platform === "windows" && !!state.installed,
+    restore: !busy && state.platform === "windows" && state.has_backup,
   };
 };
 
