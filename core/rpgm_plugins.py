@@ -12,20 +12,25 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
+from core import rpgm_plugin_shelf as plugin_shelf
+from core.drive_names import WINDOWS_RESERVED_NAMES
 from core.game_tools import (
     GameToolError,
     create_temp_file,
     is_inside,
     safe_relative_parts,
 )
+
+_log = logging.getLogger("wlib.rpgm_plugins")
 
 LIST_LIMIT = 4 * 1024 * 1024
 SCRIPT_LIMIT = 8 * 1024 * 1024
@@ -54,7 +59,19 @@ _JS_LINE_END = re.compile("[\n\r  ]")
 _JSON_SPACE = frozenset(" \t\n\r")
 _IDENTIFIER_CHAR = re.compile(r"[\w$]")
 _TAG = re.compile(r"^[ \t]*\*?[ \t]*@(base|orderAfter|orderBefore)[ \t]+(.*)$", re.M)
+_HEADER_LANG = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)(?=[ \t\r\n]|$)")
+_HEADER_TAG = re.compile(r"^[ \t]*\*?[ \t]*@([A-Za-z_][A-Za-z0-9_]*)(?:[ \t]+(.*))?$")
+_FIXED_NAME_SCAN = re.compile(
+    r"//[^\r\n]*"
+    + r"|/\*[\s\S]*?\*/"
+    + r'|"(?:\\.|[^"\\\r\n])*"'
+    + r"|'(?:\\.|[^'\\\r\n])*'"
+    + r"|PluginManager\s*\.\s*(?:parameters|registerCommand)\s*\(\s*"
+    + r"""(?:"([^"\\\r\n]+)"|'([^'\\\r\n]+)'|`([^`\\$\r\n]+)`)"""
+)
 _SURROGATE = re.compile("[\ud800-\udfff]")
+_FORBIDDEN_NAME_CHARS = frozenset('/\\:*?"<>|#%')
+NAME_MAX_LENGTH = 100
 
 
 class PluginListError(GameToolError):
@@ -65,6 +82,22 @@ class StalePluginList(GameToolError):
     """The file changed after the list that a request refers to was loaded."""
 
 
+class PluginFileChangedError(PluginListError):
+    """The picked plugin file changed between preview and add."""
+
+
+_WRITE_EXCL_FLAGS = (
+    os.O_WRONLY
+    | os.O_CREAT
+    | os.O_EXCL
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_BINARY", 0)
+)
+_PICKED_READ_FLAGS = (
+    os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+)
+
+
 @dataclass(frozen=True)
 class PluginEntry:
     index: int
@@ -73,12 +106,27 @@ class PluginEntry:
     enabled: bool
     status_start: int
     status_end: int
+    start: int = 0
+    end: int = 0
 
 
 @dataclass(frozen=True)
 class PluginList:
     text: str
     entries: tuple[PluginEntry, ...]
+    array_start: int = 0
+    array_end: int = 0
+
+
+@dataclass(frozen=True)
+class PluginInfo:
+    has_header: bool
+    utf8_valid: bool
+    targets: tuple[str, ...]
+    description: str
+    bases: tuple[str, ...]
+    parameters: dict[str, str]
+    fixed_names: tuple[str, ...]
 
 
 # ── Strict reader ──
@@ -133,6 +181,7 @@ def _invalid(text: str, pos: int, expected: str) -> PluginListError:
 
 def _parse_entry(text: str, pos: int, index: int) -> tuple[PluginEntry, int]:
     label = f"Entry {index + 1}"
+    obj_start = pos
     pos = _skip_json_space(text, pos + 1)
     names: list[object] = []
     statuses: list[tuple[object, int, int]] = []
@@ -180,16 +229,18 @@ def _parse_entry(text: str, pos: int, index: int) -> tuple[PluginEntry, int]:
             status,
             start,
             end,
+            obj_start,
+            pos,
         ),
         pos,
     )
 
 
-def _parse_array(text: str, pos: int) -> tuple[list[PluginEntry], int]:
+def _parse_array(text: str, pos: int) -> tuple[list[PluginEntry], int, int]:
     entries: list[PluginEntry] = []
     pos = _skip_json_space(text, pos + 1)
     if pos < len(text) and text[pos] == "]":
-        return entries, pos + 1
+        return entries, pos + 1, pos
     while True:
         if pos >= len(text) or text[pos] != "{":
             _value, _end = _decode(text, pos)
@@ -201,7 +252,7 @@ def _parse_array(text: str, pos: int) -> tuple[list[PluginEntry], int]:
             pos = _skip_json_space(text, pos + 1)
             continue
         if pos < len(text) and text[pos] == "]":
-            return entries, pos + 1
+            return entries, pos + 1, pos
         raise _invalid(text, pos, "',' or ']'")
 
 
@@ -228,8 +279,9 @@ def parse_text(text: str) -> PluginList:
     pos = _skip_js_space(text, pos + 1)
     if not text.startswith("[", pos):
         raise PluginListError("$plugins is not set to an array")
+    array_start = pos
     try:
-        entries, pos = _parse_array(text, pos)
+        entries, pos, array_end = _parse_array(text, pos)
     except RecursionError as exc:
         raise PluginListError("The $plugins array is nested too deeply") from exc
     pos = _skip_js_space(text, pos)
@@ -237,7 +289,7 @@ def parse_text(text: str) -> PluginList:
         pos = _skip_js_space(text, pos + 1)
     if pos != len(text):
         raise PluginListError("The plugin list has code after the $plugins array")
-    return PluginList(text, tuple(entries))
+    return PluginList(text, tuple(entries), array_start, array_end)
 
 
 def parse_bytes(data: bytes) -> PluginList:
@@ -265,6 +317,249 @@ def switched_text(plugins: PluginList, index: int, enabled: bool) -> str:
     entry = plugins.entries[index]
     token = "true" if enabled else "false"
     return plugins.text[: entry.status_start] + token + plugins.text[entry.status_end :]
+
+
+def entry_object(plugins: PluginList, entry: PluginEntry) -> dict[str, object]:
+    """The decoded JSON object of one entry, normalized to the four standard keys."""
+    raw, _ = _decode(plugins.text, entry.start)
+    params: dict[str, object] = {}
+    if isinstance(raw, dict):
+        raw_map = cast(dict[object, object], raw)
+        raw_params = raw_map.get("parameters")
+        if isinstance(raw_params, dict):
+            params_map = cast(dict[object, object], raw_params)
+            params = {str(k): v for k, v in params_map.items()}
+    return {
+        "name": entry.name,
+        "status": entry.enabled,
+        "description": entry.description,
+        "parameters": params,
+    }
+
+
+def _line_ending(text: str) -> str:
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def format_entry(
+    name: str,
+    status: bool,
+    description: str,
+    parameters: Mapping[str, object],
+) -> str:
+    """Format one entry as compact JSON in RPG Maker's key order."""
+    payload = {
+        "name": name,
+        "status": bool(status),
+        "description": description,
+        "parameters": dict(parameters),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    raw = raw.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    # An unpaired surrogate cannot be written as UTF-8; keep it as an escape.
+    return _SURROGATE.sub(lambda match: f"\\u{ord(match.group()):04x}", raw)
+
+
+def inserted_text(plugins: PluginList, entry_json: str) -> str:
+    """Append `entry_json` as the last entry and verify every other entry is unchanged."""
+    nl = _line_ending(plugins.text)
+    if plugins.entries:
+        last = plugins.entries[-1]
+        new_text = (
+            plugins.text[: last.end] + "," + nl + entry_json + plugins.text[last.end :]
+        )
+    else:
+        new_text = (
+            plugins.text[: plugins.array_start + 1]
+            + nl
+            + entry_json
+            + nl
+            + plugins.text[plugins.array_end :]
+        )
+    check = parse_text(new_text)
+    if len(check.entries) != len(plugins.entries) + 1:
+        raise PluginListError("Adding the plugin changed the entry count unexpectedly")
+    for old, new in zip(plugins.entries, check.entries[:-1], strict=True):
+        if plugins.text[old.start : old.end] != new_text[new.start : new.end]:
+            raise PluginListError("Adding the plugin would change another entry")
+    added = check.entries[-1]
+    if new_text[added.start : added.end] != entry_json:
+        raise PluginListError("The added plugin entry did not parse as written")
+    return new_text
+
+
+def removed_text(plugins: PluginList, index: int) -> str:
+    """Remove entry `index` and verify every other entry is unchanged."""
+    count = len(plugins.entries)
+    if not 0 <= index < count:
+        raise PluginListError("The plugin entry does not exist")
+    entry = plugins.entries[index]
+    if count == 1:
+        end = entry.end
+        if plugins.text[: entry.start].endswith("\n"):
+            if plugins.text.startswith("\r\n", end):
+                end += 2
+            elif plugins.text.startswith("\n", end):
+                end += 1
+        new_text = plugins.text[: entry.start] + plugins.text[end:]
+    elif index == 0:
+        nxt = plugins.entries[1]
+        new_text = plugins.text[: entry.start] + plugins.text[nxt.start :]
+    else:
+        prev = plugins.entries[index - 1]
+        new_text = plugins.text[: prev.end] + plugins.text[entry.end :]
+    check = parse_text(new_text)
+    if len(check.entries) != count - 1:
+        raise PluginListError(
+            "Removing the plugin changed the entry count unexpectedly"
+        )
+    expected = [item for item in plugins.entries if item.index != index]
+    for old, new in zip(expected, check.entries, strict=True):
+        if plugins.text[old.start : old.end] != new_text[new.start : new.end]:
+            raise PluginListError("Removing the plugin would change another entry")
+    return new_text
+
+
+# ── Header reader and plugin names ──
+
+
+def _scan_fixed_names(text: str) -> tuple[str, ...]:
+    """Names in `PluginManager` calls outside comments and strings.
+
+    Text after the last `*/` is scanned apart: an unclosed `/*` there would make
+    the pattern search to the end of the file once per `/*`.
+    """
+    split = text.rfind("*/") + 2 if "*/" in text else 0
+    names: list[str] = []
+    for part in (text[:split], text[split:].replace("/*", "  ")):
+        for match in _FIXED_NAME_SCAN.finditer(part):
+            found = match.group(1) or match.group(2) or match.group(3)
+            if found and found not in names:
+                names.append(found)
+    return tuple(names)
+
+
+def read_plugin_info(data: bytes) -> PluginInfo:
+    """Read header metadata, default settings and fixed names from plugin bytes."""
+    try:
+        text = data.decode("utf-8")
+        utf8_valid = True
+    except UnicodeDecodeError:
+        text = data.decode("utf-8", errors="replace")
+        utf8_valid = False
+
+    blocks: list[tuple[str, str]] = []
+    pos = 0
+    while True:
+        start = text.find("/*", pos)
+        if start < 0:
+            break
+        end = text.find("*/", start + 2)
+        if end < 0:
+            end = len(text)
+        if text.startswith("/*:", start):
+            raw_body = text[start + 3 : end]
+            if not raw_body or raw_body[0] in " \t\r\n":
+                blocks.append(("", raw_body))
+            else:
+                lang_match = _HEADER_LANG.match(raw_body)
+                if lang_match is not None:
+                    blocks.append((lang_match.group(1), raw_body[lang_match.end() :]))
+        pos = end + 2
+
+    chosen: str | None = None
+    if blocks:
+        for lang, body in blocks:
+            if lang == "":
+                chosen = body
+                break
+        if chosen is None:
+            for lang, body in blocks:
+                if lang.lower() == "en":
+                    chosen = body
+                    break
+        if chosen is None:
+            chosen = blocks[0][1]
+
+    targets: list[str] = []
+    description = ""
+    bases: list[str] = []
+    parameters: dict[str, str] = {}
+    if chosen is not None:
+        current_param: str | None = None
+        for line in chosen.splitlines():
+            match = _HEADER_TAG.match(line)
+            if match is None:
+                continue
+            tag = match.group(1)
+            value = (match.group(2) or "").strip()
+            if tag == "target":
+                for token in re.split(r"[\s,]+", value):
+                    if token.startswith("@"):
+                        break
+                    up = token.strip().upper()
+                    if up in ("MV", "MZ") and up not in targets:
+                        targets.append(up)
+            elif tag == "plugindesc":
+                if value and not description:
+                    description = value
+            elif tag == "base":
+                if value and value not in bases:
+                    bases.append(value)
+            elif tag in ("command", "arg", "help"):
+                current_param = None
+            elif tag == "param":
+                if value:
+                    current_param = value
+                    if value not in parameters:
+                        parameters[value] = ""
+                else:
+                    current_param = None
+            elif tag == "default" and current_param is not None:
+                parameters[current_param] = value
+
+    return PluginInfo(
+        has_header=chosen is not None,
+        utf8_valid=utf8_valid,
+        targets=tuple(targets),
+        description=description,
+        bases=tuple(bases),
+        parameters=parameters,
+        fixed_names=_scan_fixed_names(text),
+    )
+
+
+def validate_plugin_name(name: str) -> str | None:
+    """Return an error message when `name` is not a safe plugin name, else None."""
+    if not name:
+        return "Enter a plugin name"
+    if len(name) > NAME_MAX_LENGTH:
+        return f"Plugin name is longer than {NAME_MAX_LENGTH} characters"
+    if name[0] in (" ", ".") or name[-1] in (" ", "."):
+        return "Plugin name cannot start or end with a space or dot"
+    if _SURROGATE.search(name):
+        return "Plugin name contains an invalid character"
+    for ch in name:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
+            return "Plugin name cannot contain control characters"
+        if ch in _FORBIDDEN_NAME_CHARS:
+            return f"Plugin name cannot contain '{ch}'"
+    base = name.split(".", 1)[0].rstrip(" ").upper()
+    if base in WINDOWS_RESERVED_NAMES:
+        return f"'{name}' is a reserved Windows name"
+    return None
+
+
+def suggest_plugin_name(filename: str, fixed_names: Sequence[str]) -> tuple[str, bool]:
+    """Return `(suggested_name, from_fixed_name)` from the file name and fixed names."""
+    base = os.path.basename(filename)
+    stem = base[:-3] if base.lower().endswith(".js") else base
+    if len(fixed_names) == 1:
+        fixed = fixed_names[0]
+        if fixed != stem and validate_plugin_name(fixed) is None:
+            return fixed, True
+    return stem, False
 
 
 # ── Safe file access ──
@@ -314,6 +609,105 @@ def js_folder(root: str) -> str:
     if not os.path.isdir(js):
         raise PluginListError("The js folder was not found")
     return js
+
+
+def plugins_folder(root: str, js: str) -> str:
+    """`<root>/js/plugins`, refused when it resolves outside the data root."""
+    root_real = os.path.realpath(root)
+    folder = os.path.join(js, "plugins")
+    if not is_inside(root_real, os.path.realpath(folder)):
+        raise PluginListError("The js/plugins folder is outside the game's data folder")
+    if os.path.lexists(folder) and not os.path.isdir(folder):
+        raise PluginListError("js/plugins is not a folder")
+    return folder
+
+
+def _read_picked_file(path: str) -> bytes:
+    """Read a user-picked `.js` file (non-empty, regular, <= 8 MiB)."""
+    if not path:
+        raise PluginListError("Choose a plugin file")
+    try:
+        info = os.stat(path)
+    except FileNotFoundError as exc:
+        raise PluginListError("The chosen plugin file was not found") from exc
+    except OSError as exc:
+        raise PluginListError(
+            f"The plugin file cannot be read: {exc.strerror or exc}"
+        ) from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise PluginListError("The chosen plugin file is not a regular file")
+    if info.st_size == 0:
+        raise PluginListError("The plugin file is empty")
+    if info.st_size > SCRIPT_LIMIT:
+        raise PluginListError("The plugin file is larger than 8 MiB")
+    try:
+        fd = os.open(path, _PICKED_READ_FLAGS)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise PluginListError("The chosen plugin file is not a regular file")
+            data = handle.read(SCRIPT_LIMIT + 1)
+    except FileNotFoundError as exc:
+        raise PluginListError("The chosen plugin file was not found") from exc
+    except OSError as exc:
+        raise PluginListError(
+            f"The plugin file cannot be read: {exc.strerror or exc}"
+        ) from exc
+    if len(data) == 0:
+        raise PluginListError("The plugin file is empty")
+    if len(data) > SCRIPT_LIMIT:
+        raise PluginListError("The plugin file is larger than 8 MiB")
+    return data
+
+
+def _find_plugin_file_ci(plugins_dir: str, name: str) -> tuple[str | None, str | None]:
+    """Find an existing file matching `<name>.js` in `plugins_dir` (case-insensitive)."""
+    if not os.path.isdir(plugins_dir):
+        return None, None
+    target = (name + ".js").casefold()
+    try:
+        names = sorted(os.listdir(plugins_dir))
+    except OSError as exc:
+        raise PluginListError(
+            f"js/plugins cannot be read: {exc.strerror or exc}"
+        ) from exc
+    exact = name + ".js"
+    if exact in names:
+        return exact, os.path.join(plugins_dir, exact)
+    for listed in names:
+        if listed.casefold() == target:
+            return listed, os.path.join(plugins_dir, listed)
+    return None, None
+
+
+def _write_new_plugin_file(root: str, plugins_dir: str, name: str, data: bytes) -> str:
+    """Exclusively create `js/plugins/<name>.js` and fsync; never overwrites."""
+    os.makedirs(plugins_dir, exist_ok=True)
+    root_real = os.path.realpath(root)
+    if not is_inside(root_real, os.path.realpath(plugins_dir)):
+        raise PluginListError("The js/plugins folder is outside the game's data folder")
+    destination = os.path.join(plugins_dir, name + ".js")
+    if not is_inside(root_real, os.path.realpath(os.path.dirname(destination))):
+        raise PluginListError("The plugin path is outside the game's data folder")
+    try:
+        fd = os.open(destination, _WRITE_EXCL_FLAGS, 0o666)
+    except FileExistsError as exc:
+        raise PluginListError(f"js/plugins/{name}.js already exists") from exc
+    except OSError as exc:
+        raise PluginListError(
+            f"Could not write js/plugins/{name}.js: {exc.strerror or exc}"
+        ) from exc
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            _ = handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except Exception:
+        try:
+            os.remove(destination)
+        except OSError:
+            pass
+        raise
+    return destination
 
 
 def list_path(js: str) -> str:
@@ -594,8 +988,109 @@ def backup_state(js: str, current: bytes | None) -> dict[str, str]:
 # ── Load ──
 
 
-def load_plugins(root: str) -> dict[str, object]:
-    """The card state: engine, readable, reason, revision, entries and backup."""
+def _added_map(
+    root: str,
+    js: str,
+    entries: tuple[PluginEntry, ...],
+    records: Sequence[plugin_shelf.GamePluginRecord],
+) -> set[int]:
+    """Entry indices that match a recorded wLib add and still have the recorded hash."""
+    if not records or not entries:
+        return set()
+    by_name = {rec.name.casefold(): rec for rec in records}
+    lookup = _FileLookup(root, js)
+    added: set[int] = set()
+    for entry in entries:
+        rec = by_name.get(entry.name.casefold())
+        if rec is None:
+            continue
+        _status, path = lookup.find(entry.name)
+        if path is None:
+            continue
+        raw = _read_quiet(path, SCRIPT_LIMIT)
+        if raw is not None and hashlib.sha256(raw).hexdigest() == rec.sha256:
+            added.add(entry.index)
+    return added
+
+
+def _add_again_list(
+    entries: tuple[PluginEntry, ...],
+    strip: bool,
+    records: Sequence[plugin_shelf.GamePluginRecord],
+    shelf_plugins: Sequence[plugin_shelf.ShelfPlugin],
+    shelf_dir: str | None,
+) -> list[dict[str, object]]:
+    if not records:
+        return []
+    present = {load_key(entry.name, strip).casefold() for entry in entries}
+    by_name = {plugin.name.casefold(): plugin for plugin in shelf_plugins}
+    offers: list[dict[str, object]] = []
+    for rec in records:
+        if load_key(rec.name, strip).casefold() in present:
+            continue
+        shelf_plugin = by_name.get(rec.name.casefold())
+        if shelf_plugin is None:
+            continue
+        if plugin_shelf.read_shelf_file_by_hash(shelf_plugin.sha256, shelf_dir) is None:
+            continue
+        offers.append(
+            {
+                "name": safe_text(rec.name),
+                "description": safe_text(
+                    str(rec.entry.get("description") or shelf_plugin.description)
+                ),
+                "enabled": bool(rec.entry.get("status", True)),
+                "targets": list(shelf_plugin.targets),
+            }
+        )
+    return offers
+
+
+def _restore_removes_list(
+    js: str,
+    entries: Sequence[dict[str, object]],
+    strip: bool,
+    backup_kind: str,
+) -> list[str]:
+    """Names of wLib-added entries in the current list that Restore will take out."""
+    if backup_kind != BACKUP_CHANGED or not entries:
+        return []
+    added_entries = [item for item in entries if item.get("added")]
+    if not added_entries:
+        return []
+    backup_bytes = _read_quiet(backup_path(js), LIST_LIMIT)
+    if backup_bytes is None:
+        return []
+    try:
+        saved = parse_bytes(backup_bytes)
+    except PluginListError:
+        return []
+    saved_keys = {load_key(e.name, strip).casefold() for e in saved.entries}
+    return [
+        str(item["name"])
+        for item in added_entries
+        if load_key(str(item["name"]), strip).casefold() not in saved_keys
+    ]
+
+
+def load_plugins(
+    root: str, *, sync_uid: str = "", shelf_dir: str | None = None
+) -> dict[str, object]:
+    """The card state: engine, readable, reason, revision, entries, backup, add_again and shelf."""
+    try:
+        shelf_data = plugin_shelf.load_shelf(shelf_dir)
+        shelf_payload: dict[str, object] = {
+            "available": True,
+            "reason": "",
+            "plugins": [plugin.to_dict() for plugin in shelf_data.plugins],
+        }
+        records = list(shelf_data.games.get(sync_uid, ())) if sync_uid else []
+        shelf_plugins = shelf_data.plugins
+    except plugin_shelf.ShelfUnavailableError as exc:
+        shelf_payload = {"available": False, "reason": str(exc), "plugins": []}
+        records = []
+        shelf_plugins = []
+
     try:
         js = js_folder(root)
     except PluginListError as exc:
@@ -606,6 +1101,9 @@ def load_plugins(root: str) -> dict[str, object]:
             "revision": "",
             "entries": [],
             "backup": {"state": BACKUP_NONE, "reason": ""},
+            "restore_removes": [],
+            "add_again": [],
+            "shelf": shelf_payload,
         }
     engine, strip = detect_plugin_engine(js)
     state: dict[str, object] = {
@@ -614,6 +1112,9 @@ def load_plugins(root: str) -> dict[str, object]:
         "reason": "",
         "revision": "",
         "entries": [],
+        "restore_removes": [],
+        "add_again": [],
+        "shelf": shelf_payload,
     }
     try:
         data = _read_list(js)
@@ -623,7 +1124,8 @@ def load_plugins(root: str) -> dict[str, object]:
         state["backup"] = {"state": BACKUP_NONE, "reason": ""}
         return state
     state["revision"] = revision_of(data)
-    state["backup"] = backup_state(js, data)
+    bstate = backup_state(js, data)
+    state["backup"] = bstate
     if data is None:
         state["reason"] = "js/plugins.js was not found"
         return state
@@ -633,7 +1135,17 @@ def load_plugins(root: str) -> dict[str, object]:
         state["reason"] = str(exc)
         return state
     state["readable"] = True
-    state["entries"] = analyze(root, js, plugins.entries, engine, strip)
+    entries = analyze(root, js, plugins.entries, engine, strip)
+    added_indices = _added_map(root, js, plugins.entries, records)
+    for item in entries:
+        item["added"] = item["index"] in added_indices
+    state["entries"] = entries
+    state["restore_removes"] = _restore_removes_list(
+        js, entries, strip, bstate["state"]
+    )
+    state["add_again"] = _add_again_list(
+        plugins.entries, strip, records, shelf_plugins, shelf_dir
+    )
     return state
 
 
@@ -673,7 +1185,13 @@ def _check_revision(js: str, revision: str) -> bytes | None:
 
 
 def set_plugin_enabled(
-    root: str, index: int, enabled: bool, revision: str
+    root: str,
+    index: int,
+    enabled: bool,
+    revision: str,
+    *,
+    sync_uid: str = "",
+    shelf_dir: str | None = None,
 ) -> dict[str, object]:
     """Switch one entry and return the new state; raises GameToolError."""
     js = js_folder(root)
@@ -686,7 +1204,7 @@ def set_plugin_enabled(
         raise PluginListError("The plugin entry does not exist")
     entry = plugins.entries[index]
     if entry.enabled == enabled:
-        return load_plugins(root)
+        return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
     if enabled:
         engine, strip = detect_plugin_engine(js)
         payload = analyze(root, js, plugins.entries, engine, strip, headers=False)
@@ -725,11 +1243,16 @@ def set_plugin_enabled(
     if backup_info is None:
         _write_atomic(backup, data, path, still_current)
     _write_atomic(path, new_data, path, still_current)
-    return load_plugins(root)
+    return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
 
 
 def restore_plugins(
-    root: str, revision: str, replace_changed: bool
+    root: str,
+    revision: str,
+    replace_changed: bool,
+    *,
+    sync_uid: str = "",
+    shelf_dir: str | None = None,
 ) -> dict[str, object]:
     """Put the backup back and return the new state; raises GameToolError."""
     js = js_folder(root)
@@ -757,4 +1280,725 @@ def restore_plugins(
         _ = _check_revision(js, revision)
 
     _write_atomic(path, data, path if current is not None else backup, still_current)
-    return load_plugins(root)
+    return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
+
+
+# ── Inspect, add, remove and add again ──
+
+
+def _resolve_source(
+    source: Mapping[str, object], shelf_dir: str | None
+) -> tuple[bytes, str, bool]:
+    """Return `(bytes, filename_for_suggestion, from_shelf)` for a path or shelf source."""
+    raw_path = source.get("path")
+    raw_shelf = source.get("shelf")
+    has_path = isinstance(raw_path, str) and bool(raw_path.strip())
+    has_shelf = isinstance(raw_shelf, str) and bool(raw_shelf.strip())
+    if has_path == has_shelf:
+        raise PluginListError("Choose either a plugin file or a shelf plugin")
+    if has_path:
+        assert isinstance(raw_path, str)
+        content = _read_picked_file(raw_path)
+        return content, os.path.basename(raw_path), False
+    assert isinstance(raw_shelf, str)
+    shelf_plugin, content = plugin_shelf.read_shelf_file(raw_shelf, shelf_dir=shelf_dir)
+    if len(content) == 0:
+        raise PluginListError("The plugin file is empty")
+    if len(content) > SCRIPT_LIMIT:
+        raise PluginListError("The plugin file is larger than 8 MiB")
+    return content, shelf_plugin.name + ".js", True
+
+
+def inspect_plugin(
+    root: str,
+    source: Mapping[str, object],
+    name: str | None = None,
+    *,
+    shelf_dir: str | None = None,
+) -> dict[str, object]:
+    """Read-only preview with suggested name, info, warnings, blockers and shelf conflict."""
+    js = js_folder(root)
+    plugins_dir = plugins_folder(root, js)
+    list_bytes = _read_list(js)
+    if list_bytes is None:
+        raise PluginListError("js/plugins.js was not found")
+    plugins = parse_bytes(list_bytes)
+    engine, strip = detect_plugin_engine(js)
+
+    content, source_filename, from_shelf = _resolve_source(source, shelf_dir)
+    sha256 = hashlib.sha256(content).hexdigest()
+    info = read_plugin_info(content)
+
+    file_stem = (
+        source_filename[:-3]
+        if source_filename.lower().endswith(".js")
+        else source_filename
+    )
+    if from_shelf:
+        suggested, from_fixed = file_stem, False
+    else:
+        suggested, from_fixed = suggest_plugin_name(source_filename, info.fixed_names)
+    chosen_name = suggested if name is None else name
+
+    blockers: list[dict[str, str]] = []
+    warnings: list[dict[str, object]] = []
+    existing_identical = False
+    shelf_conflict: dict[str, object] | None = None
+
+    name_err = validate_plugin_name(chosen_name)
+    if name_err is not None:
+        blockers.append({"code": "invalid_name", "message": name_err})
+    else:
+        chosen_key = load_key(chosen_name, strip).casefold()
+        existing_entry = next(
+            (
+                e
+                for e in plugins.entries
+                if load_key(e.name, strip).casefold() == chosen_key
+            ),
+            None,
+        )
+        if existing_entry is not None:
+            blockers.append(
+                {
+                    "code": "already_in_list",
+                    "message": f'The plugin list already has "{safe_text(existing_entry.name)}"',
+                }
+            )
+        listed_name, existing_path = _find_plugin_file_ci(plugins_dir, chosen_name)
+        if listed_name is not None and existing_path is not None:
+            try:
+                if not is_inside(
+                    os.path.realpath(root), os.path.realpath(existing_path)
+                ):
+                    raise PluginListError(
+                        f"js/plugins/{listed_name} points outside the game's data folder"
+                    )
+                existing_bytes = _read_regular(
+                    existing_path, SCRIPT_LIMIT, f"js/plugins/{listed_name}"
+                )
+            except PluginListError as exc:
+                blockers.append({"code": "file_conflict", "message": str(exc)})
+            else:
+                if (
+                    existing_bytes is not None
+                    and hashlib.sha256(existing_bytes).hexdigest() == sha256
+                ):
+                    existing_identical = True
+                else:
+                    blockers.append(
+                        {
+                            "code": "file_conflict",
+                            "message": f"js/plugins/{listed_name} already exists with different content",
+                        }
+                    )
+
+    try:
+        shelf_data = plugin_shelf.load_shelf(shelf_dir)
+    except plugin_shelf.ShelfUnavailableError as exc:
+        blockers.append({"code": "shelf_unavailable", "message": str(exc)})
+    else:
+        if name_err is None:
+            folded = chosen_name.casefold()
+            existing_shelf = next(
+                (p for p in shelf_data.plugins if p.name.casefold() == folded), None
+            )
+            if existing_shelf is not None and existing_shelf.sha256 != sha256:
+                shelf_conflict = {
+                    "name": existing_shelf.name,
+                    "sha256": existing_shelf.sha256,
+                    "size": existing_shelf.size,
+                }
+
+    # Warnings (never block)
+    if info.targets:
+        if engine == ENGINE_MV and "MV" not in info.targets:
+            warnings.append({"code": "wrong_engine", "target": info.targets[0]})
+        elif engine == ENGINE_MZ and "MZ" not in info.targets:
+            warnings.append({"code": "wrong_engine", "target": info.targets[0]})
+    elif engine == ENGINE_MZ and info.has_header:
+        warnings.append({"code": "no_target_mz"})
+
+    if engine == ENGINE_MZ and info.bases:
+        loaded_keys = {
+            load_key(entry.name, strip) for entry in plugins.entries if entry.enabled
+        }
+        own_key = load_key(chosen_name, strip) if name_err is None else ""
+        missing_bases = [
+            safe_text(value)
+            for value, key in _unique_by_key(list(info.bases), strip, own_key)
+            if key not in loaded_keys
+        ]
+        if missing_bases:
+            warnings.append({"code": "missing_dependency", "names": missing_bases})
+
+    if not info.has_header:
+        warnings.append({"code": "no_header"})
+    if not info.utf8_valid:
+        warnings.append({"code": "not_utf8"})
+    if info.fixed_names and chosen_name not in info.fixed_names:
+        warnings.append(
+            {
+                "code": "fixed_name_mismatch",
+                "names": [safe_text(n) for n in info.fixed_names],
+            }
+        )
+
+    bstate = backup_state(js, list_bytes)
+    return {
+        "name": safe_text(chosen_name),
+        "suggested_name": safe_text(suggested),
+        "suggested_from_fixed": from_fixed,
+        "file_stem": safe_text(file_stem),
+        "sha256": sha256,
+        "size": len(content),
+        "description": safe_text(info.description),
+        "targets": list(info.targets),
+        "param_count": len(info.parameters),
+        "fixed_names": [safe_text(n) for n in info.fixed_names],
+        "engine": engine,
+        "revision": revision_of(list_bytes),
+        "has_backup": bstate["state"] != BACKUP_NONE,
+        "existing_identical": existing_identical,
+        "shelf_conflict": shelf_conflict,
+        "warnings": warnings,
+        "blockers": blockers,
+        "can_add": len(blockers) == 0,
+    }
+
+
+def _check_backup_target(backup: str) -> os.stat_result | None:
+    try:
+        info = os.lstat(backup)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise PluginListError(
+            "plugins.js.wlib-backup is not a regular file, so no backup can be made"
+        )
+    return info
+
+
+def _perform_add_writes(
+    root: str,
+    js: str,
+    plugins_dir: str,
+    list_bytes: bytes,
+    new_list_bytes: bytes,
+    revision: str,
+    *,
+    name: str,
+    content: bytes,
+    file_sha256: str,
+    need_write_file: bool,
+    wrote_file_flag: bool,
+    entry_dict: dict[str, object],
+    sync_uid: str,
+    shelf_dir: str | None,
+    live_sync_uids: Collection[str] | None,
+) -> None:
+    """Execute design 6 write steps 2..5 with undo of game file and game record."""
+    path = list_path(js)
+    backup = backup_path(js)
+    backup_info = _check_backup_target(backup)
+
+    previous_record: plugin_shelf.GamePluginRecord | None = None
+    if sync_uid:
+        for rec in plugin_shelf.get_game_records(sync_uid, shelf_dir=shelf_dir):
+            if rec.name.casefold() == name.casefold():
+                previous_record = rec
+                break
+
+    def still_current() -> None:
+        _ = _check_revision(js, revision)
+
+    created_game_file: str | None = None
+    saved_record = False
+    try:
+        if need_write_file:
+            created_game_file = _write_new_plugin_file(root, plugins_dir, name, content)
+        if backup_info is None:
+            _write_atomic(backup, list_bytes, path, still_current)
+        if sync_uid:
+            record = plugin_shelf.GamePluginRecord(
+                name=name,
+                sha256=file_sha256,
+                wrote_file=wrote_file_flag,
+                entry=entry_dict,
+            )
+            plugin_shelf.save_game_record(
+                sync_uid,
+                record,
+                shelf_dir=shelf_dir,
+                live_sync_uids=live_sync_uids,
+            )
+            saved_record = True
+        _write_atomic(path, new_list_bytes, path, still_current)
+    except Exception:
+        if created_game_file is not None:
+            try:
+                os.remove(created_game_file)
+            except OSError:
+                pass
+        if saved_record and sync_uid:
+            try:
+                if previous_record is not None:
+                    plugin_shelf.save_game_record(
+                        sync_uid,
+                        previous_record,
+                        shelf_dir=shelf_dir,
+                        live_sync_uids=live_sync_uids,
+                    )
+                else:
+                    _ = plugin_shelf.remove_game_record(
+                        sync_uid,
+                        name,
+                        shelf_dir=shelf_dir,
+                        live_sync_uids=live_sync_uids,
+                    )
+            except (OSError, plugin_shelf.ShelfError):
+                pass
+        raise
+
+
+def add_plugin(
+    root: str,
+    source: Mapping[str, object],
+    *,
+    name: str,
+    sha256: str,
+    revision: str,
+    replace_shelf: bool = False,
+    sync_uid: str = "",
+    shelf_dir: str | None = None,
+    live_sync_uids: Collection[str] | None = None,
+) -> dict[str, object]:
+    """Add one plugin file and list entry following design 6 write order and undo."""
+    js = js_folder(root)
+    plugins_dir = plugins_folder(root, js)
+    list_bytes = _check_revision(js, revision)
+    if list_bytes is None:
+        raise PluginListError("js/plugins.js was not found")
+    plugins = parse_bytes(list_bytes)
+
+    name_err = validate_plugin_name(name)
+    if name_err is not None:
+        raise PluginListError(name_err)
+
+    content, _filename, _from_shelf = _resolve_source(source, shelf_dir)
+    actual_sha = hashlib.sha256(content).hexdigest()
+    if actual_sha != sha256:
+        raise PluginFileChangedError(
+            "The plugin file changed after the preview. Check the preview again."
+        )
+
+    _engine, strip = detect_plugin_engine(js)
+    chosen_key = load_key(name, strip).casefold()
+    existing_entry = next(
+        (
+            e
+            for e in plugins.entries
+            if load_key(e.name, strip).casefold() == chosen_key
+        ),
+        None,
+    )
+    if existing_entry is not None:
+        raise PluginListError(
+            f'The plugin list already has "{safe_text(existing_entry.name)}"'
+        )
+
+    listed_name, existing_path = _find_plugin_file_ci(plugins_dir, name)
+    if listed_name is not None and existing_path is not None:
+        if not is_inside(os.path.realpath(root), os.path.realpath(existing_path)):
+            raise PluginListError(
+                f"js/plugins/{listed_name} points outside the game's data folder"
+            )
+        existing_bytes = _read_regular(
+            existing_path, SCRIPT_LIMIT, f"js/plugins/{listed_name}"
+        )
+        if (
+            existing_bytes is None
+            or hashlib.sha256(existing_bytes).hexdigest() != actual_sha
+        ):
+            raise PluginListError(
+                f"js/plugins/{listed_name} already exists with different content"
+            )
+        need_write_file = False
+        # After a list restore, the file that wLib wrote is still there.
+        wrote_file_flag = any(
+            rec.wrote_file
+            and rec.sha256 == actual_sha
+            and rec.name.casefold() == name.casefold()
+            for rec in plugin_shelf.get_game_records(sync_uid, shelf_dir=shelf_dir)
+        )
+    else:
+        need_write_file = True
+        wrote_file_flag = True
+
+    _ = _check_backup_target(backup_path(js))
+
+    info = read_plugin_info(content)
+    entry_dict: dict[str, object] = {
+        "name": name,
+        "status": True,
+        "description": info.description,
+        "parameters": dict(info.parameters),
+    }
+    entry_json = format_entry(name, True, info.description, info.parameters)
+    new_list_bytes = inserted_text(plugins, entry_json).encode("utf-8")
+
+    # Step 1: shelf copy (raises ShelfConflictError / ShelfUnavailableError before touching game)
+    _ = plugin_shelf.put_shelf_plugin(
+        name,
+        content,
+        description=info.description,
+        targets=info.targets,
+        replace=replace_shelf,
+        shelf_dir=shelf_dir,
+        live_sync_uids=live_sync_uids,
+    )
+
+    # Steps 2..5: game file -> backup -> game record -> plugins.js (with undo)
+    _perform_add_writes(
+        root,
+        js,
+        plugins_dir,
+        list_bytes,
+        new_list_bytes,
+        revision,
+        name=name,
+        content=content,
+        file_sha256=actual_sha,
+        need_write_file=need_write_file,
+        wrote_file_flag=wrote_file_flag,
+        entry_dict=entry_dict,
+        sync_uid=sync_uid,
+        shelf_dir=shelf_dir,
+        live_sync_uids=live_sync_uids,
+    )
+    return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
+
+
+def remove_plugin(
+    root: str,
+    index: int,
+    revision: str,
+    *,
+    sync_uid: str = "",
+    shelf_dir: str | None = None,
+    live_sync_uids: Collection[str] | None = None,
+) -> dict[str, object]:
+    """Remove one wLib-added plugin entry, its file if wLib wrote it, and its game record.
+
+    The record goes first and comes back when the list cannot be written. The
+    file and the record stay while another entry of the list has the same name.
+    """
+    js = js_folder(root)
+    _ = plugins_folder(root, js)
+    path = list_path(js)
+    list_bytes = _check_revision(js, revision)
+    if list_bytes is None:
+        raise PluginListError("js/plugins.js was not found")
+    plugins = parse_bytes(list_bytes)
+    if not 0 <= index < len(plugins.entries):
+        raise PluginListError("The plugin entry does not exist")
+    entry = plugins.entries[index]
+
+    records = plugin_shelf.get_game_records(sync_uid, shelf_dir=shelf_dir)
+    rec = next((r for r in records if r.name.casefold() == entry.name.casefold()), None)
+    if rec is None:
+        raise PluginListError("This plugin was not added by wLib")
+
+    lookup = _FileLookup(root, js)
+    _status, file_path = lookup.find(entry.name)
+    if file_path is None:
+        raise PluginListError("This plugin's file was not found")
+    file_bytes = _read_regular(file_path, SCRIPT_LIMIT, f"js/plugins/{entry.name}.js")
+    if file_bytes is None or hashlib.sha256(file_bytes).hexdigest() != rec.sha256:
+        raise PluginListError(
+            "This plugin's file does not match what wLib added and cannot be removed here"
+        )
+
+    new_list_bytes = removed_text(plugins, index).encode("utf-8")
+    backup = backup_path(js)
+    backup_info = _check_backup_target(backup)
+    still_listed = any(
+        other.index != index and other.name.casefold() == entry.name.casefold()
+        for other in plugins.entries
+    )
+
+    def still_current() -> None:
+        _ = _check_revision(js, revision)
+
+    if backup_info is None:
+        _write_atomic(backup, list_bytes, path, still_current)
+    if not still_listed:
+        _ = plugin_shelf.remove_game_record(
+            sync_uid,
+            rec.name,
+            shelf_dir=shelf_dir,
+            live_sync_uids=live_sync_uids,
+        )
+    try:
+        _write_atomic(path, new_list_bytes, path, still_current)
+    except Exception:
+        if not still_listed:
+            try:
+                plugin_shelf.save_game_record(
+                    sync_uid,
+                    rec,
+                    shelf_dir=shelf_dir,
+                    live_sync_uids=live_sync_uids,
+                )
+            except (OSError, plugin_shelf.ShelfError) as exc:
+                _log.warning("Could not restore an added plugin record: %s", exc)
+        raise
+
+    if rec.wrote_file and not still_listed:
+        try:
+            current_bytes = _read_regular(
+                file_path, SCRIPT_LIMIT, f"js/plugins/{entry.name}.js"
+            )
+            if (
+                current_bytes is not None
+                and hashlib.sha256(current_bytes).hexdigest() == rec.sha256
+                and is_inside(os.path.realpath(root), os.path.realpath(file_path))
+            ):
+                os.remove(file_path)
+        except (OSError, PluginListError) as exc:
+            _log.warning("Could not delete a removed plugin's file: %s", exc)
+    return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
+
+
+def add_plugins_again(
+    root: str,
+    revision: str,
+    *,
+    sync_uid: str = "",
+    shelf_dir: str | None = None,
+    live_sync_uids: Collection[str] | None = None,
+) -> dict[str, object]:
+    """Re-add recorded plugins missing from the list, one by one, reporting each result."""
+    js = js_folder(root)
+    plugins_dir = plugins_folder(root, js)
+    list_bytes = _check_revision(js, revision)
+    if list_bytes is None:
+        raise PluginListError("js/plugins.js was not found")
+    plugins = parse_bytes(list_bytes)
+    _engine, strip = detect_plugin_engine(js)
+
+    shelf_data = plugin_shelf.load_shelf(shelf_dir)
+    records = list(shelf_data.games.get(sync_uid, ())) if sync_uid else []
+    shelf_by_name = {p.name.casefold(): p for p in shelf_data.plugins}
+    present_keys = {load_key(e.name, strip).casefold() for e in plugins.entries}
+
+    candidates = [
+        rec
+        for rec in records
+        if load_key(rec.name, strip).casefold() not in present_keys
+        and rec.name.casefold() in shelf_by_name
+        and plugin_shelf.read_shelf_file_by_hash(
+            shelf_by_name[rec.name.casefold()].sha256, shelf_dir
+        )
+        is not None
+    ]
+    if not candidates:
+        return {
+            "results": [],
+            **load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir),
+        }
+
+    results: list[dict[str, object]] = []
+    current_revision = revision
+    for rec in candidates:
+        name = rec.name
+        name_err = validate_plugin_name(name)
+        if name_err is not None:
+            results.append({"name": safe_text(name), "added": False, "error": name_err})
+            continue
+
+        cur_bytes = _check_revision(js, current_revision)
+        if cur_bytes is None:
+            raise PluginListError("js/plugins.js was not found")
+        cur_plugins = parse_bytes(cur_bytes)
+        cur_keys = {load_key(e.name, strip).casefold() for e in cur_plugins.entries}
+        if load_key(name, strip).casefold() in cur_keys:
+            results.append(
+                {
+                    "name": safe_text(name),
+                    "added": False,
+                    "error": f'The plugin list already has "{safe_text(name)}"',
+                }
+            )
+            continue
+
+        shelf_plugin = shelf_by_name[name.casefold()]
+        shelf_bytes = plugin_shelf.read_shelf_file_by_hash(
+            shelf_plugin.sha256, shelf_dir
+        )
+        if shelf_bytes is None:
+            results.append(
+                {
+                    "name": safe_text(name),
+                    "added": False,
+                    "error": "The shelf copy is missing or damaged",
+                }
+            )
+            continue
+
+        try:
+            listed_name, existing_path = _find_plugin_file_ci(plugins_dir, name)
+            if listed_name is not None and existing_path is not None:
+                if not is_inside(
+                    os.path.realpath(root), os.path.realpath(existing_path)
+                ):
+                    raise PluginListError(
+                        f"js/plugins/{listed_name} points outside the game's data folder"
+                    )
+                existing_bytes = _read_regular(
+                    existing_path, SCRIPT_LIMIT, f"js/plugins/{listed_name}"
+                )
+                if existing_bytes is None:
+                    raise PluginListError(f"js/plugins/{listed_name} cannot be read")
+                existing_sha = hashlib.sha256(existing_bytes).hexdigest()
+                if existing_sha == rec.sha256:
+                    # Keep the recorded file in the game even if shelf has a newer copy.
+                    chosen_bytes = existing_bytes
+                    chosen_sha = existing_sha
+                    need_write_file = False
+                    wrote_file_flag = rec.wrote_file
+                elif existing_sha == shelf_plugin.sha256:
+                    chosen_bytes = existing_bytes
+                    chosen_sha = existing_sha
+                    need_write_file = False
+                    wrote_file_flag = False
+                else:
+                    raise PluginListError(
+                        f"js/plugins/{listed_name} already exists with different content"
+                    )
+            else:
+                chosen_bytes = shelf_bytes
+                chosen_sha = shelf_plugin.sha256
+                need_write_file = True
+                wrote_file_flag = True
+
+            file_info = read_plugin_info(chosen_bytes)
+            merged_params: dict[str, object] = dict(file_info.parameters)
+            saved_params = rec.entry.get("parameters")
+            if isinstance(saved_params, dict):
+                saved_map = cast(dict[object, object], saved_params)
+                for k, v in saved_map.items():
+                    merged_params[str(k)] = v
+            saved_status = bool(rec.entry.get("status", True))
+            saved_desc = str(rec.entry.get("description") or file_info.description)
+            entry_dict: dict[str, object] = {
+                "name": name,
+                "status": saved_status,
+                "description": saved_desc,
+                "parameters": merged_params,
+            }
+            entry_json = format_entry(name, saved_status, saved_desc, merged_params)
+            new_list_bytes = inserted_text(cur_plugins, entry_json).encode("utf-8")
+
+            _perform_add_writes(
+                root,
+                js,
+                plugins_dir,
+                cur_bytes,
+                new_list_bytes,
+                current_revision,
+                name=name,
+                content=chosen_bytes,
+                file_sha256=chosen_sha,
+                need_write_file=need_write_file,
+                wrote_file_flag=wrote_file_flag,
+                entry_dict=entry_dict,
+                sync_uid=sync_uid,
+                shelf_dir=shelf_dir,
+                live_sync_uids=live_sync_uids,
+            )
+        except StalePluginList:
+            raise
+        except (GameToolError, OSError) as exc:
+            results.append({"name": safe_text(name), "added": False, "error": str(exc)})
+            continue
+
+        current_revision = revision_of(new_list_bytes)
+        results.append({"name": safe_text(name), "added": True, "error": ""})
+
+    return {
+        "results": results,
+        **load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir),
+    }
+
+
+def dismiss_plugins(
+    root: str,
+    *,
+    sync_uid: str = "",
+    shelf_dir: str | None = None,
+    live_sync_uids: Collection[str] | None = None,
+) -> dict[str, object]:
+    """Dismiss the current Add again offer for this game without touching the shelf."""
+    js = js_folder(root)
+    list_bytes = _read_list(js)
+    if list_bytes is None:
+        raise PluginListError("js/plugins.js was not found")
+    plugins = parse_bytes(list_bytes)
+    _engine, strip = detect_plugin_engine(js)
+    present_keys = {load_key(e.name, strip).casefold() for e in plugins.entries}
+    records = plugin_shelf.get_game_records(sync_uid, shelf_dir=shelf_dir)
+    to_dismiss = [
+        rec.name
+        for rec in records
+        if load_key(rec.name, strip).casefold() not in present_keys
+    ]
+    if to_dismiss:
+        _ = plugin_shelf.dismiss_game_records(
+            sync_uid,
+            names=to_dismiss,
+            shelf_dir=shelf_dir,
+            live_sync_uids=live_sync_uids,
+        )
+    return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
+
+
+def save_added_entries(
+    game: Mapping[str, object] | str,
+    folder: str,
+    *,
+    shelf_dir: str | None = None,
+    live_sync_uids: Collection[str] | None = None,
+) -> int:
+    """Save current `plugins.js` entries for recorded wLib-added plugins (never raises)."""
+    from core.game_tools import rpgm_data_root
+
+    sync_uid = game if isinstance(game, str) else str(game.get("sync_uid") or "")
+    if not sync_uid or not folder:
+        return 0
+    try:
+        records = plugin_shelf.get_game_records(sync_uid, shelf_dir=shelf_dir)
+        if not records:
+            return 0
+        root = rpgm_data_root(folder)
+        if root is None:
+            return 0
+        js = js_folder(root)
+        data = _read_list(js)
+        if data is None:
+            return 0
+        plugins = parse_bytes(data)
+        entries_by_folded: dict[str, dict[str, object]] = {}
+        for entry in plugins.entries:
+            folded = entry.name.casefold()
+            if folded not in entries_by_folded:
+                entries_by_folded[folded] = entry_object(plugins, entry)
+        return plugin_shelf.update_game_entries(
+            sync_uid,
+            entries_by_folded,
+            shelf_dir=shelf_dir,
+            live_sync_uids=live_sync_uids,
+        )
+    except Exception as exc:
+        _log.warning("Could not save RPG Maker plugin entries before update: %s", exc)
+        return 0

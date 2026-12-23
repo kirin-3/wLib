@@ -5369,3 +5369,217 @@ def test_inspect_archive_returns_old_version_default_and_marks_open_trial_in_pru
     info_3 = api.inspect_archive(str(v091_zip), gid)
     assert info_3["old_version_default"] == "try"
     assert info_3["prune_versions"] == []
+
+
+def _make_rpgm_folder(folder: Path, plugins_entries: list[dict[str, object]]) -> None:
+    (folder / "data").mkdir(parents=True, exist_ok=True)
+    (folder / "data" / "System.json").write_text("{}", encoding="utf-8")
+    (folder / "js" / "plugins").mkdir(parents=True, exist_ok=True)
+    (folder / "js" / "rmmz_managers.js").write_text(
+        "Utils.extractFileName(plugin.name);\n", encoding="utf-8"
+    )
+    rows = [
+        json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+        for item in plugins_entries
+    ]
+    (folder / "js" / "plugins.js").write_text(
+        "var $plugins =\n[\n" + ",\n".join(rows) + "\n];\n", encoding="utf-8"
+    )
+    (folder / "Game.exe").write_bytes(b"mz")
+
+
+def test_update_saves_added_rpgm_plugin_entries_and_never_fails(
+    tmp_path, monkeypatch, caplog
+):
+    from core import host_platform, rpgm_plugin_shelf, rpgm_plugins
+    from core.archive_install import install_archive
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+    db.update_setting("library_folder_pattern", "{title}/{version}")
+
+    # 1. Hand-changed setting + off state saved on update
+    v1 = lib / "RpgmGame" / "1.0"
+    _make_rpgm_folder(
+        v1, [{"name": "Base", "status": True, "description": "", "parameters": {}}]
+    )
+    (v1 / "js" / "plugins" / "Base.js").write_text("// base\n", encoding="utf-8")
+    gid = db.add_game("RpgmGame", str(v1 / "Game.exe"), version="1.0")
+    assert gid is not None
+    game = db.get_game(gid)
+    assert game is not None
+    uid = str(game["sync_uid"])
+
+    src = tmp_path / "FpsLimit.js"
+    src.write_text(
+        "/*:\n * @target MZ\n * @plugindesc FPS\n * @param Limit\n * @default 60\n */\n",
+        encoding="utf-8",
+    )
+    prev = rpgm_plugins.inspect_plugin(str(v1), {"path": str(src)})
+    _ = rpgm_plugins.add_plugin(
+        str(v1),
+        {"path": str(src)},
+        name="FpsLimit",
+        sha256=str(prev["sha256"]),
+        revision=str(prev["revision"]),
+        sync_uid=uid,
+    )
+    # User edits Limit to 30 and sets status false by hand in js/plugins.js
+    list_path = v1 / "js" / "plugins.js"
+    list_path.write_text(
+        list_path.read_text(encoding="utf-8")
+        .replace('"Limit":"60"', '"Limit":"30"')
+        .replace('"name":"FpsLimit","status":true', '"name":"FpsLimit","status":false'),
+        encoding="utf-8",
+    )
+
+    upd_zip = tmp_path / "RpgmGame-2.0.zip"
+    _make_zip(
+        upd_zip,
+        {
+            "Game.exe": b"mz2",
+            "data/System.json": b"{}",
+            "js/rmmz_managers.js": b"Utils.extractFileName(plugin.name);\n",
+            "js/plugins.js": b'var $plugins = [\n{"name":"Base","status":true,"description":"","parameters":{}}\n];\n',
+            "js/plugins/Base.js": b"// base v2\n",
+        },
+    )
+    res = install_archive(
+        str(upd_zip),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="RpgmGame",
+        version="2.0",
+        game_id=gid,
+    )
+    assert res["game_id"] == gid
+    recs = rpgm_plugin_shelf.get_game_records(uid)
+    assert len(recs) == 1
+    assert recs[0].entry["status"] is False
+    assert recs[0].entry["parameters"] == {"Limit": "30"}
+
+    # 2. Unreadable list on next update: update still succeeds and keeps saved entry
+    v2 = lib / "RpgmGame" / "2.0"
+    (v2 / "js" / "plugins.js").write_text("var $plugins = [broken", encoding="utf-8")
+    upd3_zip = tmp_path / "RpgmGame-3.0.zip"
+    _make_zip(
+        upd3_zip,
+        {
+            "Game.exe": b"mz3",
+            "data/System.json": b"{}",
+            "js/rmmz_managers.js": b"Utils.extractFileName(plugin.name);\n",
+            "js/plugins.js": b'var $plugins = [\n{"name":"Base","status":true,"description":"","parameters":{}}\n];\n',
+        },
+    )
+    res3 = install_archive(
+        str(upd3_zip),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="RpgmGame",
+        version="3.0",
+        game_id=gid,
+    )
+    assert res3["game_id"] == gid
+    recs_after = rpgm_plugin_shelf.get_game_records(uid)
+    assert recs_after[0].entry["parameters"] == {"Limit": "30"}
+
+    # 3. Failing shelf write logs warning and never stops update
+    v3 = lib / "RpgmGame" / "3.0"
+    state3 = rpgm_plugins.load_plugins(str(v3), sync_uid=uid)
+    _ = rpgm_plugins.add_plugins_again(str(v3), str(state3["revision"]), sync_uid=uid)
+    with monkeypatch.context() as mp:
+
+        def boom(*_a: object, **_k: object) -> int:
+            raise OSError(28, "No space left")
+
+        mp.setattr(rpgm_plugin_shelf, "update_game_entries", boom)
+        upd4_zip = tmp_path / "RpgmGame-4.0.zip"
+        _make_zip(
+            upd4_zip,
+            {
+                "Game.exe": b"mz4",
+                "data/System.json": b"{}",
+                "js/rmmz_managers.js": b"Utils.extractFileName(plugin.name);\n",
+                "js/plugins.js": b'var $plugins = [\n{"name":"Base","status":true,"description":"","parameters":{}}\n];\n',
+            },
+        )
+        with caplog.at_level("WARNING", logger="wlib.rpgm_plugins"):
+            res4 = install_archive(
+                str(upd4_zip),
+                library_folder=str(lib),
+                pattern="{title}/{version}",
+                title="RpgmGame",
+                version="4.0",
+                game_id=gid,
+            )
+        assert res4["game_id"] == gid
+        assert any(
+            "Could not save RPG Maker plugin entries" in r.message
+            for r in caplog.records
+        )
+
+    # 4. Adding another version (mode="version") reads from default version's folder
+    v4 = lib / "RpgmGame" / "4.0"
+    state4 = rpgm_plugins.load_plugins(str(v4), sync_uid=uid)
+    _ = rpgm_plugins.add_plugins_again(str(v4), str(state4["revision"]), sync_uid=uid)
+    v4_list = v4 / "js" / "plugins.js"
+    v4_list.write_text(
+        v4_list.read_text(encoding="utf-8").replace('"Limit":"30"', '"Limit":"45"'),
+        encoding="utf-8",
+    )
+    alt_zip = tmp_path / "RpgmGame-alt.zip"
+    _make_zip(
+        alt_zip,
+        {
+            "Game.exe": b"mz-alt",
+            "data/System.json": b"{}",
+            "js/rmmz_managers.js": b"Utils.extractFileName(plugin.name);\n",
+            "js/plugins.js": b"var $plugins = [];\n",
+        },
+    )
+    res_ver = install_archive(
+        str(alt_zip),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="RpgmGame",
+        version="4.1",
+        game_id=gid,
+        mode="version",
+        version_name="Alt",
+    )
+    assert res_ver["installed_target"] is not None
+    assert rpgm_plugin_shelf.get_game_records(uid)[0].entry["parameters"] == {
+        "Limit": "45"
+    }
+
+    # 5. Game without records saves no plugin entry (and does not touch shelf.json)
+    shelf_path = Path(host_platform.get_rpgm_plugins_dir()) / "shelf.json"
+    shelf_before = shelf_path.read_bytes()
+    plain_v1 = lib / "PlainRpgm" / "1.0"
+    _make_rpgm_folder(
+        plain_v1,
+        [{"name": "Base", "status": True, "description": "", "parameters": {}}],
+    )
+    plain_gid = db.add_game("PlainRpgm", str(plain_v1 / "Game.exe"), version="1.0")
+    assert plain_gid is not None
+    plain_zip = tmp_path / "PlainRpgm-2.0.zip"
+    _make_zip(
+        plain_zip,
+        {
+            "Game.exe": b"mz2",
+            "data/System.json": b"{}",
+            "js/plugins.js": b"var $plugins = [];\n",
+        },
+    )
+    _ = install_archive(
+        str(plain_zip),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="PlainRpgm",
+        version="2.0",
+        game_id=plain_gid,
+    )
+    assert shelf_path.read_bytes() == shelf_before

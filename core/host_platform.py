@@ -174,6 +174,11 @@ def get_easyrpg_dir() -> str:
     return get_data_subdir("easyrpg")
 
 
+def get_rpgm_plugins_dir() -> str:
+    """RPG Maker plugin shelf and per-game added plugin records (core/rpgm_plugin_shelf.py). Device-local."""
+    return get_data_subdir("rpgm-plugins")
+
+
 def get_platform_capabilities(platform: str | None = None) -> PlatformCapabilities:
     from core import steam_env
 

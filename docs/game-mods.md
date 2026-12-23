@@ -108,11 +108,12 @@ The Recipes section of the Mods tab applies, makes, imports, exports and deletes
 
 See [backend.md](backend.md), "`core/archive_install.py` (Install From Archive)", for where these steps sit in the install. When an update replaces the folder of the default executable:
 
-1. After extraction, `turn_off_for_update()` turns all mods off in the previous install (journaled), so save carry-over and the new version see the game's own files. Its state already keeps the mods that were on as `restore_set`.
-2. `changed_mod_files()`: for each mod that was on, the game files it replaced are compared with the new version (size, then SHA-256). A different or missing file goes into the mod's note as `changed`.
-3. After the library row is updated, `move_mods_folder()` moves `.wlib-mods` into the folder of the new default executable: a rename on the same drive, else a copy to `.wlib-mods-partial`, a rename and a delete. For an in-place update it moves out of the `<destination>.wlib-old-*` backup.
-4. `finish_update()` writes the new state: all mods off, `restore_set` = the mods that were on, a note on each of them and `badge` set.
-5. If a step fails or is cancelled before the library row is updated, `undo_update()` turns the earlier set on again in the previous install. If the move fails, the update stays, the earlier set is turned on in the previous folder and that folder is kept.
+1. After extraction and before turning mods off, `rpgm_plugins.save_added_entries()` saves the current `js/plugins.js` entries of any RPG Maker plugins wLib added (so settings changed by hand, including in a `plugins.js` provided by an enabled mod, come back with **Add again**). Any error is logged and never stops the update.
+2. `turn_off_for_update()` turns all mods off in the previous install (journaled), so save carry-over and the new version see the game's own files. Its state already keeps the mods that were on as `restore_set`.
+3. `changed_mod_files()`: for each mod that was on, the game files it replaced are compared with the new version (size, then SHA-256). A different or missing file goes into the mod's note as `changed`.
+4. After the library row is updated, `move_mods_folder()` moves `.wlib-mods` into the folder of the new default executable: a rename on the same drive, else a copy to `.wlib-mods-partial`, a rename and a delete. For an in-place update it moves out of the `<destination>.wlib-old-*` backup.
+5. `finish_update()` writes the new state: all mods off, `restore_set` = the mods that were on, a note on each of them and `badge` set.
+6. If a step fails or is cancelled before the library row is updated, `undo_update()` turns the earlier set on again in the previous install. If the move fails, the update stays, the earlier set is turned on in the previous folder and that folder is kept.
 
 `core/game_mods_staging.py` holds `stage_archive()` and `stage_folder()`, apart from `core/game_mods.py`, because they use the archive-install extractor and the archive install uses `core/game_mods.py`.
 

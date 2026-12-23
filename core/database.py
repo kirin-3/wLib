@@ -3498,6 +3498,18 @@ def get_all_games() -> list[dict[str, object]]:
     return _read_game_records(None)
 
 
+def get_all_game_sync_uids() -> set[str]:
+    """Return every non-empty `sync_uid` currently present in the `games` table."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[object]],
+            conn.execute(
+                "SELECT sync_uid FROM games WHERE sync_uid IS NOT NULL AND sync_uid != ''"
+            ).fetchall(),
+        )
+    return {str(row[0]) for row in rows if row[0]}
+
+
 # get_games_by_ids() reads at most this many games in one call.
 GAMES_BY_IDS_MAX = 500
 

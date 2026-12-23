@@ -20,6 +20,8 @@ wLib is a desktop app that runs on your computer. The wLib project does not coll
 
 **Install recipes.** Recipes you make or import are stored in the `recipes` folder of wLib's data folder and stay on this device: they are not in backups, sync files or diagnostics. When you export a recipe, the file holds the mod file names, sizes and checksums, where the files go, and the game's title, site identities and version. It holds no game or mod files.
 
+**RPG Maker plugin shelf.** Plugins you add to RPG Maker MV/MZ games are copied into the `rpgm-plugins` folder of wLib's data folder (`shelf.json` and `files/<sha256>.js`), together with the per-game records used for **Remove** and **Add again**. The plugin files, the shelf list and these records stay on this device and are never included in logs of file content, diagnostics, backups, exports or sync.
+
 **Launch commands.** Commands you set to run before a game starts or after it closes run on your computer only. Backups carry them; when a backup brings in a changed command, wLib does not run it until you allow it.
 
 **Library sync (optional).** If you turn on sync, wLib writes one library file, `wlib-library.json`, to the place you choose:

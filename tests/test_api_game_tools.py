@@ -769,13 +769,207 @@ def test_launch_refused_during_plugin_write(tmp_path, monkeypatch):
     seen: list[str | None] = []
     real = rpgm_plugins.set_plugin_enabled
 
-    def spy(*args):
+    def spy(*args, **kwargs):
         with api._status_lock:
             seen.append(api._game_busy_reason(game_id))
-        return real(*args)
+        return real(*args, **kwargs)
 
     monkeypatch.setattr(rpgm_plugins, "set_plugin_enabled", spy)
     assert api.set_rpgm_plugin_enabled(game_id, 0, False, revision)["success"] is True
     assert seen and "mod tool" in str(seen[0])
     with api._status_lock:
         assert api._game_busy_reason(game_id) is None
+
+
+def test_rpgm_plugin_install_bridge_validation_running_stale_target_and_damaged_shelf(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from core import database as db
+    from core import host_platform
+
+    api = Api()
+    root, game_id = plugin_game(tmp_path / "main")
+    state = api.get_rpgm_plugins(game_id)
+    assert state["success"] is True
+    assert state["shelf"]["available"] is True
+    assert state["add_again"] == []
+    assert all(e["added"] is False for e in state["entries"])
+
+    src = tmp_path / "FpsLimit.js"
+    src.write_text(
+        "/*:\n * @target MZ\n * @plugindesc Limit FPS\n * @param Limit\n * @default 60\n */\n",
+        encoding="utf-8",
+    )
+
+    # Wrong argument types on every new bridge method
+    assert api.inspect_rpgm_plugin(game_id, "not-a-dict")["success"] is False
+    assert api.inspect_rpgm_plugin(game_id, {"path": str(src)}, 123)["success"] is False
+    assert api.add_rpgm_plugin(game_id, "bad", {})["success"] is False
+    assert api.add_rpgm_plugin(game_id, {"path": str(src)}, "bad")["success"] is False
+    assert (
+        api.add_rpgm_plugin(
+            game_id,
+            {"path": str(src)},
+            {"name": 1, "sha256": "x", "revision": "r"},
+        )["success"]
+        is False
+    )
+    assert (
+        api.add_rpgm_plugin(
+            game_id,
+            {"path": str(src)},
+            {
+                "name": "FpsLimit",
+                "sha256": "x",
+                "revision": "r",
+                "replace_shelf": "yes",
+            },
+        )["success"]
+        is False
+    )
+    assert api.add_rpgm_plugins_again(game_id, 123)["success"] is False
+    assert api.remove_rpgm_plugin(game_id, True, "rev")["success"] is False
+    assert api.remove_rpgm_plugin(game_id, 0, 123)["success"] is False
+    assert api.delete_shelf_rpgm_plugin(123)["success"] is False
+    assert api.delete_shelf_rpgm_plugin("   ")["success"] is False
+
+    # Inspect and add
+    preview = api.inspect_rpgm_plugin(game_id, {"path": str(src)})
+    assert preview["success"] is True
+    assert preview["can_add"] is True
+
+    # Running game refuses add, add_again, remove, dismiss
+    with monkeypatch.context() as mp:
+        mp.setattr(api, "get_running_games", lambda: [game_id])
+        for res in (
+            api.add_rpgm_plugin(
+                game_id,
+                {"path": str(src)},
+                {
+                    "name": "FpsLimit",
+                    "sha256": preview["sha256"],
+                    "revision": preview["revision"],
+                },
+            ),
+            api.add_rpgm_plugins_again(game_id, preview["revision"]),
+            api.remove_rpgm_plugin(game_id, 0, preview["revision"]),
+            api.dismiss_rpgm_plugins(game_id),
+        ):
+            assert res["success"] is False
+            assert "Close the game" in str(res["error"])
+
+    # Stale revision returns code == "stale"
+    stale_add = api.add_rpgm_plugin(
+        game_id,
+        {"path": str(src)},
+        {
+            "name": "FpsLimit",
+            "sha256": preview["sha256"],
+            "revision": "0" * 64,
+        },
+    )
+    assert stale_add["success"] is False
+    assert stale_add["code"] == "stale"
+
+    # Real add succeeds
+    added = api.add_rpgm_plugin(
+        game_id,
+        {"path": str(src)},
+        {
+            "name": "FpsLimit",
+            "sha256": preview["sha256"],
+            "revision": preview["revision"],
+        },
+    )
+    assert added["success"] is True
+    assert any(e["name"] == "FpsLimit" and e["added"] is True for e in added["entries"])
+    assert len(added["shelf"]["plugins"]) == 1
+
+    # Shelf conflict requires replace_shelf=True
+    alt_root, alt_game_id = plugin_game(tmp_path / "alt")
+    src2 = tmp_path / "FpsLimit_v2.js"
+    src2.write_text("/*:\n * @target MZ\n */\n// v2\n", encoding="utf-8")
+    p2 = api.inspect_rpgm_plugin(alt_game_id, {"path": str(src2)}, "FpsLimit")
+    assert p2["shelf_conflict"] is not None
+    conflict = api.add_rpgm_plugin(
+        alt_game_id,
+        {"path": str(src2)},
+        {"name": "FpsLimit", "sha256": p2["sha256"], "revision": p2["revision"]},
+    )
+    assert conflict["success"] is False
+    assert conflict["code"] == "shelf_conflict"
+    replaced = api.add_rpgm_plugin(
+        alt_game_id,
+        {"path": str(src2)},
+        {
+            "name": "FpsLimit",
+            "sha256": p2["sha256"],
+            "revision": p2["revision"],
+            "replace_shelf": True,
+        },
+    )
+    assert replaced["success"] is True
+
+    # target_id works for an alternate version of the same game
+    from test_rpgm_plugins import entry, make_game
+
+    v2_root = make_game(tmp_path / "v2", [entry("Base")], engine="mz")
+    v2_exe = v2_root / "Game.exe"
+    v2_exe.write_bytes(b"")
+    v2_target = db.add_game_launch_target(
+        game_id, "v2", str(v2_exe), version_kind="installed", version="2.0"
+    )
+    assert v2_target is not None
+    v2_target_id = v2_target["id"]
+    v2_state = api.get_rpgm_plugins(game_id, target_id=v2_target_id)
+    assert v2_state["success"] is True
+    assert [a["name"] for a in v2_state["add_again"]] == ["FpsLimit"]
+    v2_again = api.add_rpgm_plugins_again(
+        game_id, v2_state["revision"], target_id=v2_target_id
+    )
+    assert v2_again["success"] is True
+    assert any(
+        e["name"] == "FpsLimit" and e["added"] is True for e in v2_again["entries"]
+    )
+
+    # Remove (with target_id and on default version) and delete shelf plugin
+    v2_fps_idx = next(
+        e["index"] for e in v2_again["entries"] if e["name"] == "FpsLimit"
+    )
+    v2_removed = api.remove_rpgm_plugin(
+        game_id, v2_fps_idx, v2_again["revision"], target_id=v2_target_id
+    )
+    assert v2_removed["success"] is True
+    assert all(e["name"] != "FpsLimit" for e in v2_removed["entries"])
+
+    alt_fps_idx = next(
+        e["index"] for e in replaced["entries"] if e["name"] == "FpsLimit"
+    )
+    removed = api.remove_rpgm_plugin(alt_game_id, alt_fps_idx, replaced["revision"])
+    assert removed["success"] is True
+    assert all(e["name"] != "FpsLimit" for e in removed["entries"])
+    deleted = api.delete_shelf_rpgm_plugin("FpsLimit")
+    assert deleted["success"] is True
+    assert deleted["deleted"] is True
+    assert deleted["shelf"]["plugins"] == []
+
+    # Damaged shelf leaves listing, switching and restoring working
+    shelf_dir = host_platform.get_rpgm_plugins_dir()
+    os.makedirs(shelf_dir, exist_ok=True)
+    shelf_file = os.path.join(shelf_dir, "shelf.json")
+    with open(shelf_file, "w", encoding="utf-8") as handle:
+        handle.write("{damaged")
+    dmg_state = api.get_rpgm_plugins(game_id)
+    assert dmg_state["success"] is True
+    assert dmg_state["readable"] is True
+    assert dmg_state["shelf"]["available"] is False
+    toggled = api.set_rpgm_plugin_enabled(game_id, 0, False, dmg_state["revision"])
+    assert toggled["success"] is True
+    assert toggled["shelf"]["available"] is False
+    restored = api.restore_rpgm_plugins(game_id, toggled["revision"], True)
+    assert restored["success"] is True
+    assert restored["shelf"]["available"] is False
+    assert (root / "js" / "plugins.js").exists()
+    assert (alt_root / "js" / "plugins.js").exists()

@@ -4134,6 +4134,31 @@ def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> str:
         return str(exc) or "Could not restore mods"
 
 
+def _save_added_rpgm_plugins(
+    game: Mapping[str, object],
+    old_root: str,
+    default_exe: str,
+    adding_version: bool,
+) -> None:
+    """Save the entries of added RPG Maker plugins from the folder in use now."""
+    if not game:
+        return
+    plugin_folder = (
+        os.path.dirname(os.path.abspath(default_exe))
+        if adding_version and default_exe
+        else old_root
+    )
+    if plugin_folder and os.path.isdir(plugin_folder):
+        # A plain import would close an import cycle (rpgm_plugins -> game_tools
+        # -> unity_tools -> archive_install).
+        plugins_mod = importlib.import_module("core.rpgm_plugins")
+        save_fn = cast(
+            Callable[[Mapping[str, object], str], int],
+            getattr(plugins_mod, "save_added_entries"),
+        )
+        _ = save_fn(game, plugin_folder)
+
+
 def install_archive(
     archive_path: str,
     *,
@@ -4679,6 +4704,8 @@ def install_archive(
             if not engine and picked_exe:
                 engine = detect_engine(os.path.dirname(picked_exe), picked_exe)
             destination, dest_real, guard = _resolve_destination(engine)
+
+        _save_added_rpgm_plugins(old_game, old_root, default_exe, adding_version)
 
         if (
             game_id is not None

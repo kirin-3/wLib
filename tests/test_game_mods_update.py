@@ -657,3 +657,95 @@ def test_update_preview_returns_empty_list_when_no_mods_are_on(tmp_path, library
     plain_inspected = api.inspect_archive(archive, plain_id)
     assert plain_inspected["success"] is True
     assert plain_inspected["mismatched_mods"] == []
+
+
+def test_update_saves_plugin_entries_from_mod_plugins_js_before_turning_mods_off(
+    tmp_path, library
+):
+    from core import rpgm_plugin_shelf, rpgm_plugins
+
+    old = str(library / "RpgmModGame" / "0.5")
+    base_list = 'var $plugins =\n[\n{"name":"Base","status":true,"description":"","parameters":{}}\n];\n'
+    for rel, text in {
+        "Game.exe": "mz",
+        "data/System.json": "{}",
+        "js/rmmz_managers.js": "Utils.extractFileName(plugin.name);\n",
+        "js/plugins.js": base_list,
+        "js/plugins/Base.js": "// base\n",
+    }.items():
+        _write(old, rel, text)
+    game_id = add_game("RpgmModGame", os.path.join(old, "Game.exe"), version="0.5")
+    assert game_id is not None
+    game = get_game(int(game_id))
+    assert game is not None
+    uid = str(game["sync_uid"])
+
+    # An enabled mod replaces js/plugins.js
+    mod_list = (
+        "var $plugins =\n[\n"
+        '{"name":"Base","status":true,"description":"","parameters":{}},\n'
+        '{"name":"ModExtra","status":true,"description":"","parameters":{}}\n];\n'
+    )
+    mod_id = _add_mod(
+        tmp_path,
+        old,
+        int(game_id),
+        {"js/plugins.js": mod_list, "js/plugins/ModExtra.js": "// mod\n"},
+        name="PluginMod",
+    )
+
+    # User adds FpsLimit via wLib (writes into the mod's js/plugins.js) and edits Limit to 24
+    src = tmp_path / "FpsLimit.js"
+    src.write_text(
+        "/*:\n * @target MZ\n * @plugindesc FPS\n * @param Limit\n * @default 60\n */\n",
+        encoding="utf-8",
+    )
+    preview = rpgm_plugins.inspect_plugin(old, {"path": str(src)})
+    _ = rpgm_plugins.add_plugin(
+        old,
+        {"path": str(src)},
+        name="FpsLimit",
+        sha256=str(preview["sha256"]),
+        revision=str(preview["revision"]),
+        sync_uid=uid,
+    )
+    pjs = os.path.join(old, "js", "plugins.js")
+    with open(pjs, encoding="utf-8") as handle:
+        edited = handle.read().replace('"Limit":"60"', '"Limit":"24"')
+    with open(pjs, "w", encoding="utf-8") as handle:
+        handle.write(edited)
+
+    archive = _zip(
+        tmp_path / "RpgmModGame-0.6.zip",
+        {
+            "Game.exe": "mz 0.6",
+            "data/System.json": "{}",
+            "js/rmmz_managers.js": "Utils.extractFileName(plugin.name);\n",
+            "js/plugins.js": base_list,
+            "js/plugins/Base.js": "// base 0.6\n",
+        },
+    )
+    result = ai.install_archive(
+        archive,
+        library_folder=str(library),
+        pattern="RpgmModGame/{version}",
+        title="RpgmModGame",
+        version="0.6",
+        game_id=int(game_id),
+    )
+    assert result["mods_moved"] == 1
+    assert result["mods_turned_off"] == 1
+
+    # Saved FpsLimit entry came from the mod's js/plugins.js (Limit == 24)
+    recs = rpgm_plugin_shelf.get_game_records(uid)
+    assert len(recs) == 1
+    assert recs[0].entry["parameters"] == {"Limit": "24"}
+
+    # Mods end in the exact same state as before this change
+    new_root = str(library / "RpgmModGame" / "0.6")
+    mod_state = gm.read_state(new_root)
+    assert mod_state.badge is True
+    assert mod_state.restore_set == [mod_id]
+    assert len(mod_state.mods) == 1
+    assert mod_state.mods[0].enabled is False
+    assert mod_state.mods[0].id == mod_id

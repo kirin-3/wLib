@@ -753,3 +753,894 @@ def test_restore_refuses_invalid_backup_and_stale(tmp_path):
     with pytest.raises(StalePluginList):
         _ = rp.restore_plugins(str(root), "0" * 64, True)
     assert sha(js / "plugins.js") == state["revision"]
+
+
+# ── 3.1 Header reader (read_plugin_info) ──
+
+
+def test_read_plugin_info_language_block_choice():
+    data = (
+        "/*:ja\n"
+        " * @target MZ\n"
+        " * @plugindesc 日本語の説明\n"
+        " * @param Limit\n"
+        " * @default 30\n"
+        " */\n"
+        "/*:\n"
+        " * @target MV MZ\n"
+        " * @plugindesc English default\n"
+        " * @base CoreEngine\n"
+        " * @param Limit\n"
+        " * @default 60\n"
+        " * @param Label\n"
+        " */\n"
+    ).encode()
+    info = rp.read_plugin_info(data)
+    assert info.has_header is True
+    assert info.utf8_valid is True
+    assert info.targets == ("MV", "MZ")
+    assert info.description == "English default"
+    assert info.bases == ("CoreEngine",)
+    assert info.parameters == {"Limit": "60", "Label": ""}
+
+    # No language-less block -> picks /*:en over /*:ja
+    en_data = (
+        "/*:ja\n * @plugindesc 日本語\n * @param X\n * @default 1\n */\n"
+        "/*:en\n * @plugindesc From EN\n * @param X\n * @default 2\n */\n"
+    ).encode()
+    en_info = rp.read_plugin_info(en_data)
+    assert en_info.description == "From EN"
+    assert en_info.parameters == {"X": "2"}
+
+    # Only /*:ja -> picks first language block
+    ja_data = (
+        "/*:ja\n * @plugindesc 日本語だけ\n * @param X\n * @default 9\n */\n".encode()
+    )
+    ja_info = rp.read_plugin_info(ja_data)
+    assert ja_info.description == "日本語だけ"
+    assert ja_info.parameters == {"X": "9"}
+
+
+def test_read_plugin_info_skips_struct_banners_and_command_args():
+    data = (
+        b"/*:------------------------------------\n"
+        b" * Decorative banner, not a plugin header\n"
+        b" */\n"
+        b"/*~struct~Item:\n"
+        b" * @param StructField\n"
+        b" * @default struct_val\n"
+        b" */\n"
+        b"/*:\n"
+        b" * @target MZ\n"
+        b" * @plugindesc Command plugin\n"
+        b" * @param Limit\n"
+        b" * @default 60\n"
+        b" * @param EmptyDefault\n"
+        b" * @command setSpeed\n"
+        b" * @arg speed\n"
+        b" * @default 99\n"
+        b" * @help\n"
+        b" * Example docs\n"
+        b" */\n"
+        b"PluginManager.parameters('FpsLimit');\n"
+        b'PluginManager.registerCommand("FpsLimit", "setSpeed", () => {});\n'
+        b'// PluginManager.parameters("CommentedOut");\n'
+        b'/* PluginManager.parameters("BlockComment"); */\n'
+    )
+    info = rp.read_plugin_info(data)
+    assert info.has_header is True
+    assert info.description == "Command plugin"
+    assert info.parameters == {"Limit": "60", "EmptyDefault": ""}
+    assert "speed" not in info.parameters
+    assert "StructField" not in info.parameters
+    assert info.fixed_names == ("FpsLimit",)
+
+
+def test_read_plugin_info_no_header_and_shift_jis():
+    plain = rp.read_plugin_info(b"console.log('hi');\n")
+    assert plain.has_header is False
+    assert plain.utf8_valid is True
+    assert plain.parameters == {}
+    assert plain.targets == ()
+
+    sjis = "/*:\n * @plugindesc 日本語テスト\n * @param A\n * @default 1\n */\n".encode(
+        "shift_jis"
+    )
+    info = rp.read_plugin_info(sjis)
+    assert info.has_header is True
+    assert info.utf8_valid is False
+    assert "\ufffd" in info.description
+    assert info.parameters == {"A": "1"}
+
+
+# ── 3.2 Name rules and suggested name ──
+
+
+def test_suggest_plugin_name():
+    assert rp.suggest_plugin_name("FpsLimit (1).js", ("FpsLimit",)) == (
+        "FpsLimit",
+        True,
+    )
+    assert rp.suggest_plugin_name("FpsLimit.js", ("FpsLimit",)) == ("FpsLimit", False)
+    assert rp.suggest_plugin_name("Multi.js", ("CoreEngine", "Other")) == (
+        "Multi",
+        False,
+    )
+    assert rp.suggest_plugin_name("dir/MyPlugin.JS", ()) == ("MyPlugin", False)
+    # Unsafe fixed name is not suggested
+    assert rp.suggest_plugin_name("Good.js", ("../Bad",)) == ("Good", False)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "../Core",
+        "a/b",
+        "a\\b",
+        "CON",
+        "con",
+        "CON.extra",
+        "NUL",
+        "COM1",
+        "LPT9",
+        "Bad#Name",
+        "Bad%Name",
+        "Bad:Name",
+        "Bad*Name",
+        "Bad?Name",
+        'Bad"Name',
+        "Bad<Name",
+        "Bad>Name",
+        "Bad|Name",
+        "Trailing.",
+        ".Leading",
+        " Leading",
+        "Trailing ",
+        "Ctrl\nName",
+        "Ctrl\x00Name",
+        "A" * 101,
+    ],
+)
+def test_validate_plugin_name_rejects_unsafe(name: str):
+    assert rp.validate_plugin_name(name) is not None
+
+
+@pytest.mark.parametrize(
+    "name", ["FpsLimit", "Fps_Limit-1.2", "日本語プラグイン", "A" * 100]
+)
+def test_validate_plugin_name_accepts_safe(name: str):
+    assert rp.validate_plugin_name(name) is None
+
+
+# ── 3.3 Object spans, insert and remove edits ──
+
+
+def test_insert_and_remove_preserve_other_bytes_bom_crlf_japanese():
+    original = "\ufeff" + plugins_text(
+        [
+            entry("Alpha", description="最初のプラグイン"),
+            entry("Beta", False, parameters={"k": "値"}),
+        ]
+    ).replace("\n", "\r\n")
+    parsed = rp.parse_text(original)
+    assert original[parsed.entries[0].start : parsed.entries[0].end].startswith(
+        '{"name":"Alpha"'
+    )
+    added_json = rp.format_entry(
+        "FpsLimit", True, "Limit FPS", {"Limit": "60", "Note": "a\u2028b\u2029c"}
+    )
+    assert "\u2028" not in added_json
+    assert "\u2029" not in added_json
+    assert "\\u2028" in added_json
+    assert "\\u2029" in added_json
+
+    after_add = rp.inserted_text(parsed, added_json)
+    assert after_add.startswith("\ufeff")
+    assert ',"Limit":"60"' in after_add or '"Limit":"60"' in after_add
+    assert ",\r\n" + added_json + "\r\n];\r\n" in after_add
+
+    parsed_after_add = rp.parse_text(after_add)
+    assert [e.name for e in parsed_after_add.entries] == ["Alpha", "Beta", "FpsLimit"]
+    # Other entries are byte-identical
+    for i in (0, 1):
+        old_e = parsed.entries[i]
+        new_e = parsed_after_add.entries[i]
+        assert original[old_e.start : old_e.end] == after_add[new_e.start : new_e.end]
+
+    # Removing the added entry yields exact original bytes
+    after_remove = rp.removed_text(parsed_after_add, 2)
+    assert after_remove == original
+
+
+def test_insert_empty_list_and_remove_positions():
+    for empty_text in ("var $plugins = [];", "var $plugins =\r\n[\r\n];\r\n"):
+        parsed = rp.parse_text(empty_text)
+        added = rp.format_entry("Solo", True, "", {})
+        with_one = rp.inserted_text(parsed, added)
+        parsed_one = rp.parse_text(with_one)
+        assert [e.name for e in parsed_one.entries] == ["Solo"]
+        if "\r\n" in empty_text:
+            assert "\r\n" + added + "\r\n" in with_one
+        back_empty = rp.removed_text(parsed_one, 0)
+        assert rp.parse_text(back_empty).entries == ()
+
+    three = plugins_text([entry("First"), entry("Middle"), entry("Last")])
+    parsed3 = rp.parse_text(three)
+
+    no_first = rp.removed_text(parsed3, 0)
+    assert [e.name for e in rp.parse_text(no_first).entries] == ["Middle", "Last"]
+
+    no_middle = rp.removed_text(parsed3, 1)
+    assert [e.name for e in rp.parse_text(no_middle).entries] == ["First", "Last"]
+
+    no_last = rp.removed_text(parsed3, 2)
+    assert [e.name for e in rp.parse_text(no_last).entries] == ["First", "Middle"]
+
+    # Bad entry JSON is caught by re-parse check
+    with pytest.raises(PluginListError):
+        _ = rp.inserted_text(parsed3, '{"name":"Broken"')
+
+
+# ── 3.4 Inspect (read-only preview) ──
+
+
+def _write_src(tmp_path: Path, filename: str, content: str | bytes) -> Path:
+    src = tmp_path / "src" / filename
+    src.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(content, bytes):
+        src.write_bytes(content)
+    else:
+        src.write_text(content, encoding="utf-8")
+    return src
+
+
+def test_inspect_warnings_and_readonly(tmp_path: Path):
+    sdir = str(tmp_path / "shelf")
+    mv_root = make_game(tmp_path / "mv", [entry("Core")], engine="mv", www=True)
+    mz_root = make_game(tmp_path / "mz", [entry("Core", False)], engine="mz")
+
+    # MZ plugin in MV game + single fixed name suggestion
+    p1 = _write_src(
+        tmp_path,
+        "FpsLimit (1).js",
+        "/*:\n"
+        " * @target MZ\n"
+        " * @plugindesc Limit FPS\n"
+        " * @param Limit\n"
+        " * @default 60\n"
+        " * @param Show\n"
+        " */\n"
+        'PluginManager.parameters("FpsLimit");\n',
+    )
+    before_mv = sorted(p.relative_to(mv_root) for p in mv_root.rglob("*"))
+    preview = rp.inspect_plugin(str(mv_root), {"path": str(p1)}, shelf_dir=sdir)
+    assert preview["name"] == "FpsLimit"
+    assert preview["suggested_name"] == "FpsLimit"
+    assert preview["suggested_from_fixed"] is True
+    assert preview["param_count"] == 2
+    assert preview["can_add"] is True
+    assert preview["has_backup"] is False
+    assert preview["warnings"] == [{"code": "wrong_engine", "target": "MZ"}]
+    assert preview["blockers"] == []
+    # Read-only: game folder and shelf untouched
+    assert sorted(p.relative_to(mv_root) for p in mv_root.rglob("*")) == before_mv
+    assert not Path(sdir).exists()
+
+    # Overriding name so it differs from fixed name warns fixed_name_mismatch
+    preview_renamed = rp.inspect_plugin(
+        str(mv_root), {"path": str(p1)}, "CustomName", shelf_dir=sdir
+    )
+    assert any(w["code"] == "fixed_name_mismatch" for w in preview_renamed["warnings"])  # pyright: ignore[reportGeneralTypeIssues]
+
+    # MZ game: no @target, missing @base dependency, multiple fixed names with no match
+    p2 = _write_src(
+        tmp_path,
+        "Combo.js",
+        "/*:\n * @plugindesc No target\n * @base Core\n */\n"
+        'PluginManager.parameters("One");\nPluginManager.parameters("Two");\n',
+    )
+    prev_mz = rp.inspect_plugin(str(mz_root), {"path": str(p2)}, shelf_dir=sdir)
+    warn_codes = [w["code"] for w in prev_mz["warnings"]]  # pyright: ignore[reportGeneralTypeIssues]
+    assert set(warn_codes) == {
+        "no_target_mz",
+        "missing_dependency",
+        "fixed_name_mismatch",
+    }
+
+    # No header + Shift-JIS (not UTF-8)
+    p3 = _write_src(tmp_path, "Raw.js", "console.log('日本語');\n".encode("shift_jis"))
+    prev_raw = rp.inspect_plugin(str(mz_root), {"path": str(p3)}, shelf_dir=sdir)
+    assert {w["code"] for w in prev_raw["warnings"]} == {"no_header", "not_utf8"}  # pyright: ignore[reportGeneralTypeIssues]
+
+
+def test_inspect_refusals_and_identical_file(tmp_path: Path):
+    from core import rpgm_plugin_shelf as shelf
+
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "g", [entry("Author/CoreEngine", False)], engine="mz")
+
+    # Empty, too large, directory
+    empty_file = _write_src(tmp_path, "Empty.js", b"")
+    with pytest.raises(PluginListError, match="empty"):
+        _ = rp.inspect_plugin(str(root), {"path": str(empty_file)}, shelf_dir=sdir)
+
+    big_file = _write_src(tmp_path, "Big.js", b"a" * (rp.SCRIPT_LIMIT + 1))
+    with pytest.raises(PluginListError, match="8 MiB"):
+        _ = rp.inspect_plugin(str(root), {"path": str(big_file)}, shelf_dir=sdir)
+
+    with pytest.raises(PluginListError, match="not a regular file"):
+        _ = rp.inspect_plugin(str(root), {"path": str(tmp_path)}, shelf_dir=sdir)
+
+    # Already in list (case-insensitive, MZ folder-strip load key)
+    good = _write_src(tmp_path, "coreengine.js", "/*:\n * @target MZ\n */\n")
+    prev_dup = rp.inspect_plugin(str(root), {"path": str(good)}, shelf_dir=sdir)
+    assert prev_dup["can_add"] is False
+    assert prev_dup["blockers"][0]["code"] == "already_in_list"  # pyright: ignore[reportIndexIssue]
+
+    # Unsafe name
+    prev_bad = rp.inspect_plugin(
+        str(root), {"path": str(good)}, "../Bad", shelf_dir=sdir
+    )
+    assert prev_bad["can_add"] is False
+    assert prev_bad["blockers"][0]["code"] == "invalid_name"  # pyright: ignore[reportIndexIssue]
+
+    # Different unlisted file in js/plugins/ blocks; identical file allowed
+    unlisted_content = b"/*:\n * @target MZ\n */\n// v1\n"
+    (root / "js" / "plugins" / "FpsLimit.js").write_bytes(unlisted_content)
+    diff_src = _write_src(tmp_path, "fpslimit.js", b"/*:\n * @target MZ\n */\n// v2\n")
+    prev_diff = rp.inspect_plugin(str(root), {"path": str(diff_src)}, shelf_dir=sdir)
+    assert prev_diff["can_add"] is False
+    assert prev_diff["blockers"][0]["code"] == "file_conflict"  # pyright: ignore[reportIndexIssue]
+
+    same_src = _write_src(tmp_path, "FpsLimit.js", unlisted_content)
+    prev_same = rp.inspect_plugin(str(root), {"path": str(same_src)}, shelf_dir=sdir)
+    assert prev_same["can_add"] is True
+    assert prev_same["existing_identical"] is True
+
+    # Shelf conflict is reported (not a blocker)
+    _ = shelf.put_shelf_plugin("FpsLimit", b"// older\n", shelf_dir=sdir)
+    prev_sc = rp.inspect_plugin(str(root), {"path": str(same_src)}, shelf_dir=sdir)
+    assert prev_sc["can_add"] is True
+    assert prev_sc["shelf_conflict"] is not None
+
+    # Damaged shelf becomes a blocker
+    (Path(sdir) / "shelf.json").write_text("{broken", encoding="utf-8")
+    prev_dmg = rp.inspect_plugin(str(root), {"path": str(same_src)}, shelf_dir=sdir)
+    assert prev_dmg["can_add"] is False
+    assert any(b["code"] == "shelf_unavailable" for b in prev_dmg["blockers"])  # pyright: ignore[reportGeneralTypeIssues]
+
+    # Unreadable list refuses inspect
+    (root / "js" / "plugins.js").write_text(
+        "var $plugins = []; bad();", encoding="utf-8"
+    )
+    with pytest.raises(PluginListError, match="code after"):
+        _ = rp.inspect_plugin(str(root), {"path": str(same_src)}, shelf_dir=sdir)
+
+
+# ── 3.5 Add step, write order and undo ──
+
+
+@pytest.mark.parametrize(
+    "fail_at", ["shelf", "game_file", "backup", "record", "list_replace"]
+)
+def test_add_plugin_write_order_and_undo(tmp_path: Path, monkeypatch, fail_at: str):
+    from core import rpgm_plugin_shelf as shelf
+
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    js = root / "js"
+    list_file = js / "plugins.js"
+    original_list = list_file.read_bytes()
+    src = _write_src(
+        tmp_path,
+        "FpsLimit.js",
+        "/*:\n * @target MZ\n * @param Limit\n * @default 60\n */\n",
+    )
+    preview = rp.inspect_plugin(str(root), {"path": str(src)}, shelf_dir=sdir)
+
+    real_put = shelf.put_shelf_plugin
+    real_write_file = rp._write_new_plugin_file  # pyright: ignore[reportPrivateUsage]
+    real_save_record = shelf.save_game_record
+    real_replace = os.replace
+
+    if fail_at == "shelf":
+
+        def boom_shelf(*_a: object, **_k: object) -> object:
+            raise OSError(28, "No space on shelf")
+
+        monkeypatch.setattr(shelf, "put_shelf_plugin", boom_shelf)
+    elif fail_at == "game_file":
+
+        def boom_file(*_a: object, **_k: object) -> str:
+            raise OSError(28, "No space on game drive")
+
+        monkeypatch.setattr(rp, "_write_new_plugin_file", boom_file)
+    elif fail_at == "backup":
+
+        def boom_backup(src_p: str, dst_p: str) -> None:
+            if dst_p.endswith(".wlib-backup"):
+                raise OSError(28, "Backup replace failed")
+            real_replace(src_p, dst_p)
+
+        monkeypatch.setattr(os, "replace", boom_backup)
+    elif fail_at == "record":
+
+        def boom_record(*_a: object, **_k: object) -> None:
+            raise OSError(28, "Record write failed")
+
+        monkeypatch.setattr(shelf, "save_game_record", boom_record)
+    elif fail_at == "list_replace":
+
+        def boom_list(src_p: str, dst_p: str) -> None:
+            if dst_p.endswith("plugins.js"):
+                raise PermissionError(13, "File in use")
+            real_replace(src_p, dst_p)
+
+        monkeypatch.setattr(os, "replace", boom_list)
+
+    with pytest.raises(OSError):
+        _ = rp.add_plugin(
+            str(root),
+            {"path": str(src)},
+            name=str(preview["name"]),
+            sha256=str(preview["sha256"]),
+            revision=str(preview["revision"]),
+            sync_uid="uid-1",
+            shelf_dir=sdir,
+        )
+    monkeypatch.undo()
+    _ = (real_put, real_write_file, real_save_record)
+
+    # In EVERY failure case: list unchanged, no game file left, no record left, no temp files
+    assert list_file.read_bytes() == original_list
+    assert not (js / "plugins" / "FpsLimit.js").exists()
+    assert shelf.get_game_records("uid-1", sdir) == []
+    assert [p.name for p in js.iterdir() if p.name.startswith(".wlib-")] == []
+    if fail_at in ("record", "list_replace"):
+        # Backup and shelf copy stay, both valid on their own
+        assert (js / "plugins.js.wlib-backup").read_bytes() == original_list
+        assert shelf.get_shelf_plugin("FpsLimit", sdir) is not None
+
+
+def test_add_plugin_refuses_file_changed_and_escaping_plugins_dir(tmp_path: Path):
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    src = _write_src(tmp_path, "FpsLimit.js", "/*:\n * @target MZ\n */\n// v1\n")
+    preview = rp.inspect_plugin(str(root), {"path": str(src)}, shelf_dir=sdir)
+    src.write_text("/*:\n * @target MZ\n */\n// v2 changed!\n", encoding="utf-8")
+    with pytest.raises(rp.PluginFileChangedError, match="changed"):
+        _ = rp.add_plugin(
+            str(root),
+            {"path": str(src)},
+            name=str(preview["name"]),
+            sha256=str(preview["sha256"]),
+            revision=str(preview["revision"]),
+            sync_uid="uid-1",
+            shelf_dir=sdir,
+        )
+    assert not (root / "js" / "plugins" / "FpsLimit.js").exists()
+
+    if hasattr(os, "symlink"):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        root2 = make_game(tmp_path / "g2", [entry("Base")], engine="mz")
+        for f in (root2 / "js" / "plugins").iterdir():
+            f.unlink()
+        (root2 / "js" / "plugins").rmdir()
+        os.symlink(outside, root2 / "js" / "plugins")
+        with pytest.raises(PluginListError, match="outside"):
+            _ = rp.inspect_plugin(str(root2), {"path": str(src)}, shelf_dir=sdir)
+        with pytest.raises(PluginListError, match="outside"):
+            _ = rp.add_plugin(
+                str(root2),
+                {"path": str(src)},
+                name="FpsLimit",
+                sha256=sha(src),
+                revision=sha(root2 / "js" / "plugins.js"),
+                sync_uid="uid-2",
+                shelf_dir=sdir,
+            )
+        assert list(outside.iterdir()) == []
+
+
+# ── 3.6 Added rule, remove, and add again ──
+
+
+def test_added_rule_remove_and_add_again_scenarios(tmp_path: Path):
+    from core import rpgm_plugin_shelf as shelf
+
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz", www=True)
+    js = root / "js"
+    original_list = (js / "plugins.js").read_bytes()
+
+    p_fps_v1 = (
+        b"/*:\n * @target MZ\n * @plugindesc FPS v1\n"
+        b" * @param Limit\n * @default 60\n */\n"
+    )
+    src_fps = _write_src(tmp_path, "FpsLimit.js", p_fps_v1)
+
+    # 1. Normal add -> wrote_file=True -> Remove restores exact list bytes & deletes file
+    prev = rp.inspect_plugin(str(root), {"path": str(src_fps)}, shelf_dir=sdir)
+    state = rp.add_plugin(
+        str(root),
+        {"path": str(src_fps)},
+        name="FpsLimit",
+        sha256=str(prev["sha256"]),
+        revision=str(prev["revision"]),
+        sync_uid="uid-g",
+        shelf_dir=sdir,
+    )
+    items = by_name(state)
+    assert items["Base"]["added"] is False
+    assert items["FpsLimit"]["added"] is True
+    assert state["restore_removes"] == ["FpsLimit"]
+    assert (js / "plugins" / "FpsLimit.js").read_bytes() == p_fps_v1
+
+    # Cannot remove game's own plugin
+    with pytest.raises(PluginListError, match="not added"):
+        _ = rp.remove_plugin(
+            str(root), 0, str(state["revision"]), sync_uid="uid-g", shelf_dir=sdir
+        )
+
+    # Remove added plugin
+    after_rm = rp.remove_plugin(
+        str(root), 1, str(state["revision"]), sync_uid="uid-g", shelf_dir=sdir
+    )
+    assert (js / "plugins.js").read_bytes() == original_list
+    assert not (js / "plugins" / "FpsLimit.js").exists()
+    assert after_rm["add_again"] == []
+    assert shelf.get_shelf_plugin("FpsLimit", sdir) is not None
+
+    # 2. Identical file already present -> wrote_file=False -> Remove keeps file
+    (js / "plugins" / "FpsLimit.js").write_bytes(p_fps_v1)
+    prev2 = rp.inspect_plugin(str(root), {"shelf": "FpsLimit"}, shelf_dir=sdir)
+    assert prev2["existing_identical"] is True
+    state2 = rp.add_plugin(
+        str(root),
+        {"shelf": "FpsLimit"},
+        name="FpsLimit",
+        sha256=str(prev2["sha256"]),
+        revision=str(prev2["revision"]),
+        sync_uid="uid-g",
+        shelf_dir=sdir,
+    )
+    assert by_name(state2)["FpsLimit"]["added"] is True
+    _ = rp.remove_plugin(
+        str(root), 1, str(state2["revision"]), sync_uid="uid-g", shelf_dir=sdir
+    )
+    assert (js / "plugins" / "FpsLimit.js").exists()
+
+    # 3. Changed file after add -> added becomes False, Remove refused
+    (js / "plugins" / "FpsLimit.js").unlink()
+    prev3 = rp.inspect_plugin(str(root), {"shelf": "FpsLimit"}, shelf_dir=sdir)
+    _ = rp.add_plugin(
+        str(root),
+        {"shelf": "FpsLimit"},
+        name="FpsLimit",
+        sha256=str(prev3["sha256"]),
+        revision=str(prev3["revision"]),
+        sync_uid="uid-g",
+        shelf_dir=sdir,
+    )
+    (js / "plugins" / "FpsLimit.js").write_bytes(b"// edited by hand\n")
+    reloaded = rp.load_plugins(str(root), sync_uid="uid-g", shelf_dir=sdir)
+    assert by_name(reloaded)["FpsLimit"]["added"] is False
+    with pytest.raises(PluginListError, match="does not match"):
+        _ = rp.remove_plugin(
+            str(root), 1, str(reloaded["revision"]), sync_uid="uid-g", shelf_dir=sdir
+        )
+
+    # 4. List restore takes out FpsLimit -> file is still original -> Add again keeps file even if shelf is newer
+    (js / "plugins" / "FpsLimit.js").write_bytes(p_fps_v1)
+    reloaded = rp.load_plugins(str(root), sync_uid="uid-g", shelf_dir=sdir)
+    restored = rp.restore_plugins(
+        str(root), str(reloaded["revision"]), True, sync_uid="uid-g", shelf_dir=sdir
+    )
+    assert [a["name"] for a in restored["add_again"]] == ["FpsLimit"]  # pyright: ignore[reportGeneralTypeIssues]
+    p_fps_v2 = (
+        b"/*:\n * @target MZ\n * @plugindesc FPS v2\n"
+        b" * @param Limit\n * @default 120\n"
+        b" * @param VSync\n * @default true\n */\n"
+    )
+    _ = shelf.put_shelf_plugin(
+        "FpsLimit",
+        p_fps_v2,
+        description="FPS v2",
+        targets=("MZ",),
+        replace=True,
+        shelf_dir=sdir,
+    )
+    again_restore = rp.add_plugins_again(
+        str(root), str(restored["revision"]), sync_uid="uid-g", shelf_dir=sdir
+    )
+    assert again_restore["results"] == [
+        {"name": "FpsLimit", "added": True, "error": ""}
+    ]
+    # Kept the game's recorded v1 file instead of overwriting with v2
+    assert (js / "plugins" / "FpsLimit.js").read_bytes() == p_fps_v1
+
+    # 5. Update replaces game (removes file and list entry), saved settings + off state + new shelf param + one conflict among two plugins
+    src_b = _write_src(tmp_path, "ScaleFix.js", "/*:\n * @target MZ\n */\n")
+    prev_b = rp.inspect_plugin(str(root), {"path": str(src_b)}, shelf_dir=sdir)
+    state_both = rp.add_plugin(
+        str(root),
+        {"path": str(src_b)},
+        name="ScaleFix",
+        sha256=str(prev_b["sha256"]),
+        revision=str(again_restore["revision"]),
+        sync_uid="uid-g",
+        shelf_dir=sdir,
+    )
+    # Save hand-changed Limit=30 and status=False on FpsLimit
+    _ = shelf.update_game_entries(
+        "uid-g",
+        {
+            "fpslimit": {
+                "name": "FpsLimit",
+                "status": False,
+                "description": "FPS v1",
+                "parameters": {"Limit": "30"},
+            }
+        },
+        shelf_dir=sdir,
+    )
+    # Simulate game update: fresh list with only Base, no FpsLimit.js, and a conflicting ScaleFix.js
+    (js / "plugins.js").write_bytes(original_list)
+    (js / "plugins" / "FpsLimit.js").unlink()
+    (js / "plugins" / "ScaleFix.js").write_bytes(b"// game's own different ScaleFix\n")
+
+    after_upd = rp.load_plugins(str(root), sync_uid="uid-g", shelf_dir=sdir)
+    assert [a["name"] for a in after_upd["add_again"]] == ["FpsLimit", "ScaleFix"]  # pyright: ignore[reportGeneralTypeIssues]
+    res_again = rp.add_plugins_again(
+        str(root), str(after_upd["revision"]), sync_uid="uid-g", shelf_dir=sdir
+    )
+    by_res = {r["name"]: r for r in res_again["results"]}  # pyright: ignore[reportGeneralTypeIssues]
+    assert by_res["FpsLimit"] == {"name": "FpsLimit", "added": True, "error": ""}
+    assert by_res["ScaleFix"]["added"] is False
+    assert "different content" in str(by_res["ScaleFix"]["error"])
+
+    # FpsLimit got newer shelf file v2, kept saved Limit=30 & status=False, AND got new VSync="true" default
+    assert (js / "plugins" / "FpsLimit.js").read_bytes() == p_fps_v2
+    parsed_now = rp.parse_bytes((js / "plugins.js").read_bytes())
+    fps_obj = rp.entry_object(parsed_now, parsed_now.entries[1])
+    assert fps_obj["status"] is False
+    assert fps_obj["parameters"] == {"Limit": "30", "VSync": "true"}
+
+    # Update that ships its own FpsLimit entry: not offered in add_again and not marked added
+    (js / "plugins" / "FpsLimit.js").write_bytes(b"// shipped by dev\n")
+    shipped = rp.load_plugins(str(root), sync_uid="uid-g", shelf_dir=sdir)
+    assert by_name(shipped)["FpsLimit"]["added"] is False
+    assert all(a["name"] != "FpsLimit" for a in shipped["add_again"])  # pyright: ignore[reportGeneralTypeIssues]
+
+    # Dismiss removes only the un-listed offer (ScaleFix), keeps shelf
+    dismissed = rp.dismiss_plugins(str(root), sync_uid="uid-g", shelf_dir=sdir)
+    assert dismissed["add_again"] == []
+    assert shelf.get_shelf_plugin("ScaleFix", sdir) is not None
+    _ = state_both
+
+
+def test_add_and_remove_crlf_list_round_trip(tmp_path: Path):
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "crlf", [entry("Base")], engine="mz")
+    list_file = root / "js" / "plugins.js"
+    crlf_bytes = (
+        plugins_text([entry("Base", description="行")])
+        .replace("\n", "\r\n")
+        .encode("utf-8")
+    )
+    list_file.write_bytes(crlf_bytes)
+
+    src = _write_src(
+        tmp_path,
+        "FpsLimit.js",
+        b"/*:\n * @target MZ\n * @param Limit\n * @default 60\n */\n",
+    )
+    prev = rp.inspect_plugin(str(root), {"path": str(src)}, shelf_dir=sdir)
+    added = rp.add_plugin(
+        str(root),
+        {"path": str(src)},
+        name="FpsLimit",
+        sha256=str(prev["sha256"]),
+        revision=str(prev["revision"]),
+        sync_uid="uid-crlf",
+        shelf_dir=sdir,
+    )
+    after_add = list_file.read_bytes()
+    assert b"\r\n" in after_add
+    assert b"\n" not in after_add.replace(b"\r\n", b"")
+
+    _ = rp.remove_plugin(
+        str(root), 1, str(added["revision"]), sync_uid="uid-crlf", shelf_dir=sdir
+    )
+    assert list_file.read_bytes() == crlf_bytes
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file lock semantics")
+def test_windows_list_held_open_undoes_add_and_keeps_remove_intact(tmp_path: Path):
+    from core import rpgm_plugin_shelf as shelf
+
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "winlock", [entry("Base")], engine="mz")
+    js = root / "js"
+    list_file = js / "plugins.js"
+    original = list_file.read_bytes()
+    src = _write_src(tmp_path, "FpsLimit.js", b"/*:\n * @target MZ\n */\n")
+    prev = rp.inspect_plugin(str(root), {"path": str(src)}, shelf_dir=sdir)
+
+    # Hold plugins.js open while adding -> os.replace fails with PermissionError,
+    # and add_plugin undoes the game file and record cleanly.
+    with open(list_file, "rb"):
+        with pytest.raises(PermissionError):
+            _ = rp.add_plugin(
+                str(root),
+                {"path": str(src)},
+                name="FpsLimit",
+                sha256=str(prev["sha256"]),
+                revision=str(prev["revision"]),
+                sync_uid="uid-win",
+                shelf_dir=sdir,
+            )
+    assert list_file.read_bytes() == original
+    assert not (js / "plugins" / "FpsLimit.js").exists()
+    assert shelf.get_game_records("uid-win", sdir) == []
+    assert [p.name for p in js.iterdir() if p.name.startswith(".wlib-")] == []
+
+    # Add cleanly after handle closes, then hold open while removing -> nothing lost.
+    added = rp.add_plugin(
+        str(root),
+        {"path": str(src)},
+        name="FpsLimit",
+        sha256=str(prev["sha256"]),
+        revision=str(prev["revision"]),
+        sync_uid="uid-win",
+        shelf_dir=sdir,
+    )
+    after_add = list_file.read_bytes()
+    with open(list_file, "rb"):
+        with pytest.raises(PermissionError):
+            _ = rp.remove_plugin(
+                str(root), 1, str(added["revision"]), sync_uid="uid-win", shelf_dir=sdir
+            )
+    assert list_file.read_bytes() == after_add
+    assert (js / "plugins" / "FpsLimit.js").exists()
+    assert len(shelf.get_game_records("uid-win", sdir)) == 1
+    assert [p.name for p in js.iterdir() if p.name.startswith(".wlib-")] == []
+
+
+FPS_PLUGIN = (
+    b"/*:\n * @target MZ\n * @plugindesc FPS\n"
+    b" * @param Limit\n * @default 60\n */\n"
+    b'PluginManager.parameters("FpsLimit");\n'
+)
+
+
+def _add_fps(tmp_path: Path, root: Path, source: dict[str, object] | None = None):
+    """Add FpsLimit from a picked file, or from `source`, and return the state."""
+    if source is None:
+        source = {"path": str(_write_src(tmp_path, "FpsLimit.js", FPS_PLUGIN))}
+    loaded = rp.load_plugins(str(root), sync_uid="u", shelf_dir=str(tmp_path / "shelf"))
+    return rp.add_plugin(
+        str(root),
+        source,
+        name="FpsLimit",
+        sha256=hashlib.sha256(FPS_PLUGIN).hexdigest(),
+        revision=str(loaded["revision"]),
+        sync_uid="u",
+        shelf_dir=str(tmp_path / "shelf"),
+    )
+
+
+def _remove_fps(tmp_path: Path, root: Path, state: dict[str, object], index: int = 1):
+    return rp.remove_plugin(
+        str(root),
+        index,
+        str(state["revision"]),
+        sync_uid="u",
+        shelf_dir=str(tmp_path / "shelf"),
+    )
+
+
+def test_file_that_wlib_wrote_is_removed_after_restore_and_add(tmp_path: Path):
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    state = _add_fps(tmp_path, root)
+    _ = rp.restore_plugins(
+        str(root),
+        str(state["revision"]),
+        True,
+        sync_uid="u",
+        shelf_dir=str(tmp_path / "shelf"),
+    )
+    state = _add_fps(tmp_path, root, {"shelf": "FpsLimit"})
+    _ = _remove_fps(tmp_path, root, state)
+    assert not (root / "js" / "plugins" / "FpsLimit.js").exists()
+
+
+def test_removing_one_of_two_same_entries_keeps_the_file(tmp_path: Path):
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    _ = _add_fps(tmp_path, root)
+    path = root / "js" / "plugins.js"
+    plugins = rp.parse_bytes(path.read_bytes())
+    added = plugins.text[plugins.entries[1].start : plugins.entries[1].end]
+    _ = path.write_bytes(rp.inserted_text(plugins, added).encode("utf-8"))
+    state = rp.load_plugins(str(root), sync_uid="u", shelf_dir=str(tmp_path / "shelf"))
+
+    state = _remove_fps(tmp_path, root, state, index=2)
+    assert (root / "js" / "plugins" / "FpsLimit.js").exists()
+    assert by_name(state)["FpsLimit"]["added"] is True
+    state = _remove_fps(tmp_path, root, state)
+    assert not (root / "js" / "plugins" / "FpsLimit.js").exists()
+    assert state["add_again"] == []
+
+
+@pytest.mark.parametrize("fail_at", ["shelf", "list"])
+def test_failed_remove_changes_nothing(tmp_path: Path, monkeypatch, fail_at: str):
+    from core import rpgm_plugin_shelf as shelf
+
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    state = _add_fps(tmp_path, root)
+    path = root / "js" / "plugins.js"
+    before = path.read_bytes()
+    real_write = rp._write_atomic
+
+    def fail_shelf(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    def fail_list(target: str, *args: object) -> None:
+        if target == str(path):
+            raise OSError("disk full")
+        real_write(target, *args)
+
+    with monkeypatch.context() as patch:
+        if fail_at == "shelf":
+            patch.setattr(shelf, "_write_shelf_unlocked", fail_shelf)
+        else:
+            patch.setattr(rp, "_write_atomic", fail_list)
+        with pytest.raises(OSError, match="disk full"):
+            _ = _remove_fps(tmp_path, root, state)
+
+    assert path.read_bytes() == before
+    assert (root / "js" / "plugins" / "FpsLimit.js").exists()
+    after = rp.load_plugins(str(root), sync_uid="u", shelf_dir=str(tmp_path / "shelf"))
+    assert by_name(after)["FpsLimit"]["added"] is True
+
+
+def test_remove_makes_a_missing_backup(tmp_path: Path):
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    state = _add_fps(tmp_path, root)
+    before = (root / "js" / "plugins.js").read_bytes()
+    backup = root / "js" / "plugins.js.wlib-backup"
+    backup.unlink()
+    _ = _remove_fps(tmp_path, root, state)
+    assert backup.read_bytes() == before
+
+
+def test_unpaired_surrogate_in_a_setting_survives_save_and_add_again(tmp_path: Path):
+    sdir = str(tmp_path / "shelf")
+    root = make_game(tmp_path / "g", [entry("Base")], engine="mz")
+    (root / "data").mkdir(exist_ok=True)
+    _ = (root / "data" / "System.json").write_text("{}", encoding="utf-8")
+    _ = _add_fps(tmp_path, root)
+    path = root / "js" / "plugins.js"
+    text = path.read_text(encoding="utf-8").replace('"60"', '"\\ud83d"')
+    _ = path.write_text(text, encoding="utf-8")
+    assert rp.save_added_entries("u", str(root), shelf_dir=sdir) == 1
+
+    _ = path.write_text(plugins_text([entry("Base")]), encoding="utf-8")
+    state = rp.load_plugins(str(root), sync_uid="u", shelf_dir=sdir)
+    result = rp.add_plugins_again(
+        str(root), str(state["revision"]), sync_uid="u", shelf_dir=sdir
+    )
+    assert result["results"] == [{"name": "FpsLimit", "added": True, "error": ""}]
+    assert '"Limit":"\\ud83d"' in path.read_text(encoding="utf-8")
+
+
+def test_fixed_names_with_unclosed_comments_stay_fast():
+    import time
+
+    data = b'/* a */ PluginManager.parameters("One");\n' + b"/* " * 200_000
+    data += b'\nPluginManager.parameters("Two");\n'
+    started = time.monotonic()
+    assert rp.read_plugin_info(data).fixed_names == ("One", "Two")
+    assert time.monotonic() - started < 5

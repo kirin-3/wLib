@@ -1449,8 +1449,24 @@ export class MockBackend {
         }
         return this._mockRpgmPlugins.get(id);
       }
+      case "browse_rpgm_plugin_file":
+        return this._mockRpgmPlugins.browse();
+      case "inspect_rpgm_plugin": {
+        const id = Number(args[0]);
+        if (!readMockGames().some((game) => game.id === id)) return { success: false, mock: true, error: "Game not found" };
+        if (this._mockToolEngine(id) !== "rpgm") {
+          return { success: false, mock: true, error: "This game is not a RPG Maker MV/MZ game" };
+        }
+        return this._mockRpgmPlugins.inspect(id, args[1], args[2]);
+      }
+      case "delete_shelf_rpgm_plugin":
+        return this._mockRpgmPlugins.deleteShelf(args[0]);
       case "set_rpgm_plugin_enabled":
-      case "restore_rpgm_plugins": return (async () => {
+      case "restore_rpgm_plugins":
+      case "add_rpgm_plugin":
+      case "add_rpgm_plugins_again":
+      case "remove_rpgm_plugin":
+      case "dismiss_rpgm_plugins": return (async () => {
         const id = Number(args[0]);
         const error = this._mockToolGuard(id, "rpgm");
         if (error) return { success: false, mock: true, error };
@@ -1459,9 +1475,22 @@ export class MockBackend {
         this._mockToolRuns.set(id, run);
         try {
           await new Promise((resolve) => setTimeout(resolve, Math.min(this._mockToolStepMs, 150)));
-          return method === "restore_rpgm_plugins"
-            ? this._mockRpgmPlugins.restore(id, args[1], args[2])
-            : this._mockRpgmPlugins.setEnabled(id, args[1], args[2], args[3]);
+          if (method === "restore_rpgm_plugins") {
+            return this._mockRpgmPlugins.restore(id, args[1], args[2]);
+          }
+          if (method === "add_rpgm_plugin") {
+            return this._mockRpgmPlugins.add(id, args[1], args[2]);
+          }
+          if (method === "add_rpgm_plugins_again") {
+            return this._mockRpgmPlugins.addAgain(id, args[1]);
+          }
+          if (method === "remove_rpgm_plugin") {
+            return this._mockRpgmPlugins.remove(id, args[1], args[2]);
+          }
+          if (method === "dismiss_rpgm_plugins") {
+            return this._mockRpgmPlugins.dismiss(id);
+          }
+          return this._mockRpgmPlugins.setEnabled(id, args[1], args[2], args[3]);
         } finally {
           this._mockToolRuns.delete(id);
         }

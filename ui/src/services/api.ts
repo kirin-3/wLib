@@ -2617,6 +2617,8 @@ export interface RpgmPluginEntry {
   // true when the engine loads this entry (on, and not a duplicate)
   loaded: boolean;
   can_enable: boolean;
+  // true when wLib added this plugin to this game and its file still matches
+  added?: boolean;
   // loaded MZ plugins that declare this one with @base
   needed_by: string[];
   issues: RpgmPluginIssue[];
@@ -2629,6 +2631,95 @@ export interface RpgmPluginsBackup {
   reason: string;
 }
 
+export interface RpgmShelfPlugin {
+  name: string;
+  sha256: string;
+  size: number;
+  description: string;
+  targets: string[];
+  added_at: string;
+}
+
+export interface RpgmPluginsShelf {
+  available: boolean;
+  reason: string;
+  plugins: RpgmShelfPlugin[];
+}
+
+export interface RpgmPluginAddAgainItem {
+  name: string;
+  description: string;
+  enabled: boolean;
+  targets: string[];
+}
+
+export type RpgmPluginSource = { path: string } | { shelf: string };
+
+export type RpgmPluginPreviewWarningCode =
+  | "wrong_engine"
+  | "no_target_mz"
+  | "missing_dependency"
+  | "no_header"
+  | "not_utf8"
+  | "fixed_name_mismatch";
+
+export interface RpgmPluginPreviewWarning {
+  code: RpgmPluginPreviewWarningCode;
+  target?: string;
+  names?: string[];
+}
+
+export type RpgmPluginBlockerCode =
+  | "invalid_name"
+  | "already_in_list"
+  | "file_conflict"
+  | "shelf_unavailable";
+
+export interface RpgmPluginBlocker {
+  code: RpgmPluginBlockerCode;
+  message: string;
+}
+
+export interface RpgmPluginShelfConflict {
+  name: string;
+  sha256: string;
+  size: number;
+}
+
+export interface RpgmPluginInspectResponse extends ApiBasicResponse {
+  name?: string;
+  suggested_name?: string;
+  suggested_from_fixed?: boolean;
+  file_stem?: string;
+  sha256?: string;
+  size?: number;
+  description?: string;
+  targets?: string[];
+  param_count?: number;
+  fixed_names?: string[];
+  engine?: RpgmPluginEngine;
+  revision?: string;
+  has_backup?: boolean;
+  existing_identical?: boolean;
+  shelf_conflict?: RpgmPluginShelfConflict | null;
+  warnings?: RpgmPluginPreviewWarning[];
+  blockers?: RpgmPluginBlocker[];
+  can_add?: boolean;
+}
+
+export interface RpgmPluginAddOptions {
+  name: string;
+  sha256: string;
+  revision: string;
+  replace_shelf?: boolean;
+}
+
+export interface RpgmPluginAddAgainResultItem {
+  name: string;
+  added: boolean;
+  error: string;
+}
+
 export interface RpgmPluginsState extends ApiBasicResponse {
   engine?: RpgmPluginEngine;
   readable?: boolean;
@@ -2637,6 +2728,18 @@ export interface RpgmPluginsState extends ApiBasicResponse {
   revision?: string;
   entries?: RpgmPluginEntry[];
   backup?: RpgmPluginsBackup;
+  restore_removes?: string[];
+  add_again?: RpgmPluginAddAgainItem[];
+  shelf?: RpgmPluginsShelf;
+}
+
+export interface RpgmPluginsAddAgainResponse extends RpgmPluginsState {
+  results?: RpgmPluginAddAgainResultItem[];
+}
+
+export interface RpgmPluginShelfDeleteResponse extends ApiBasicResponse {
+  deleted?: boolean;
+  shelf?: RpgmPluginsShelf;
 }
 
 export interface GameToolsResponse extends ApiBasicResponse {
@@ -4778,6 +4881,49 @@ class ApiService {
 
   async restoreRpgmPlugins(gameId: number, revision: string, replaceChanged: boolean, targetId?: number): Promise<RpgmPluginsState> {
     return this.invoke<RpgmPluginsState>("restore_rpgm_plugins", gameId, revision, replaceChanged, targetId ?? null);
+  }
+
+  async browseRpgmPluginFile(startPath?: string): Promise<string> {
+    return this.invoke<string>("browse_rpgm_plugin_file", startPath ?? "");
+  }
+
+  async inspectRpgmPlugin(
+    gameId: number,
+    source: RpgmPluginSource,
+    name?: string | null,
+    targetId?: number,
+  ): Promise<RpgmPluginInspectResponse> {
+    return this.invoke<RpgmPluginInspectResponse>("inspect_rpgm_plugin", gameId, source, name ?? null, targetId ?? null);
+  }
+
+  async addRpgmPlugin(
+    gameId: number,
+    source: RpgmPluginSource,
+    options: RpgmPluginAddOptions,
+    targetId?: number,
+  ): Promise<RpgmPluginsState> {
+    return this.invoke<RpgmPluginsState>("add_rpgm_plugin", gameId, source, options, targetId ?? null);
+  }
+
+  async addRpgmPluginsAgain(gameId: number, revision: string, targetId?: number): Promise<RpgmPluginsAddAgainResponse> {
+    return this.invoke<RpgmPluginsAddAgainResponse>("add_rpgm_plugins_again", gameId, revision, targetId ?? null);
+  }
+
+  async removeRpgmPlugin(
+    gameId: number,
+    index: number,
+    revision: string,
+    targetId?: number,
+  ): Promise<RpgmPluginsState> {
+    return this.invoke<RpgmPluginsState>("remove_rpgm_plugin", gameId, index, revision, targetId ?? null);
+  }
+
+  async dismissRpgmPlugins(gameId: number, targetId?: number): Promise<RpgmPluginsState> {
+    return this.invoke<RpgmPluginsState>("dismiss_rpgm_plugins", gameId, targetId ?? null);
+  }
+
+  async deleteShelfRpgmPlugin(name: string): Promise<RpgmPluginShelfDeleteResponse> {
+    return this.invoke<RpgmPluginShelfDeleteResponse>("delete_shelf_rpgm_plugin", name);
   }
 
   async getGameToolStatus(gameId: number, targetId?: number): Promise<GameToolStatus> {

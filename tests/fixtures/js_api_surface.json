@@ -49,6 +49,17 @@
     "options",
     "target_id"
   ],
+  "add_rpgm_plugin": [
+    "game_id",
+    "source",
+    "options",
+    "target_id"
+  ],
+  "add_rpgm_plugins_again": [
+    "game_id",
+    "revision",
+    "target_id"
+  ],
   "add_wlib_to_steam": [],
   "allow_launch_commands": [
     "game_id"
@@ -114,6 +125,9 @@
     "start_path"
   ],
   "browse_recipe_file": [
+    "start_path"
+  ],
+  "browse_rpgm_plugin_file": [
     "start_path"
   ],
   "browse_runner_file": [
@@ -255,6 +269,9 @@
   "delete_recipe": [
     "recipe_id"
   ],
+  "delete_shelf_rpgm_plugin": [
+    "name"
+  ],
   "detect_external_library": [
     "source"
   ],
@@ -287,6 +304,10 @@
   ],
   "dismiss_onboarding_intro": [],
   "dismiss_ownership_review": [],
+  "dismiss_rpgm_plugins": [
+    "game_id",
+    "target_id"
+  ],
   "download_cheat_engine": [],
   "download_proton_ge": [],
   "download_umu": [],
@@ -567,6 +588,12 @@
     "options",
     "target_id"
   ],
+  "inspect_rpgm_plugin": [
+    "game_id",
+    "source",
+    "name",
+    "target_id"
+  ],
   "install_archive": [
     "options"
   ],
@@ -769,6 +796,12 @@
   "remove_game_mod": [
     "game_id",
     "mod_id",
+    "target_id"
+  ],
+  "remove_rpgm_plugin": [
+    "game_id",
+    "index",
+    "revision",
     "target_id"
   ],
   "remove_unity_decensor": [

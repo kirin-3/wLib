@@ -3,13 +3,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RpgmPluginEntry, RpgmPluginsState } from "../services/api.ts";
 import {
+  addAgainResultMessage,
+  addAgainSummary,
   filterPlugins,
   issueLabel,
   issueText,
   pluginCounts,
   pluginRestoreState,
   pluginSwitchState,
+  previewBlockerText,
+  previewSettingsText,
+  previewTargetLabel,
+  previewWarningText,
+  removeConfirmation,
   restoreConfirmation,
+  shelfReplaceMessage,
   switchConfirmation,
 } from "./rpgmPlugins.ts";
 
@@ -20,6 +28,7 @@ const entry = (index: number, name: string, extra: Partial<RpgmPluginEntry> = {}
   enabled: true,
   loaded: true,
   can_enable: true,
+  added: false,
   needed_by: [],
   issues: [],
   ...extra,
@@ -100,10 +109,92 @@ test("switch confirmation: save warning, needed by, both and none", () => {
   assert.equal(switchConfirmation(state("same"), entry(2, "Dup", { loaded: false, needed_by: ["A"] }), false), null);
 });
 
-test("restore confirmation only for a changed list", () => {
+test("restore confirmation names added plugins that restore takes out", () => {
   assert.equal(restoreConfirmation(state("toggles")), null);
   const confirm = restoreConfirmation(state("changed"));
   assert.ok(confirm);
   assert.equal(confirm.danger, true);
   assert.match(confirm.message, /will be lost/);
+  assert.doesNotMatch(confirm.message, /wLib added/);
+
+  const withAdded = restoreConfirmation(state("changed", { restore_removes: ["FpsLimit", "ScaleFix"] }));
+  assert.ok(withAdded);
+  assert.match(withAdded.message, /wLib added: FpsLimit, ScaleFix/);
+});
+
+test("remove confirmation warns when loaded MZ plugins declare @base", () => {
+  const plain = removeConfirmation(state("changed"), entry(1, "FpsLimit", { added: true }));
+  assert.equal(plain.danger, false);
+  assert.match(plain.message, /shelf stays/);
+
+  const needed = removeConfirmation(
+    state("changed"),
+    entry(1, "CoreFix", { added: true, needed_by: ["AddonA"] }),
+  );
+  assert.equal(needed.danger, true);
+  assert.match(needed.message, /AddonA/);
+  assert.match(needed.message, /CoreFix/);
+
+  // MV ignores MZ @base warnings
+  const mvNeeded = removeConfirmation(
+    state("changed", { engine: "mv" }),
+    entry(1, "CoreFix", { added: true, needed_by: ["AddonA"] }),
+  );
+  assert.equal(mvNeeded.danger, false);
+});
+
+test("preview warnings, blockers, settings, targets and shelf replace text", () => {
+  assert.match(previewWarningText({ code: "wrong_engine", target: "MZ" }), /RPG Maker MZ/);
+  assert.match(previewWarningText({ code: "no_target_mz" }), /MV/);
+  assert.match(previewWarningText({ code: "missing_dependency", names: ["Core"] }), /Needs Core, which does not load/);
+  assert.match(previewWarningText({ code: "no_header" }), /No RPG Maker plugin header/);
+  assert.match(previewWarningText({ code: "not_utf8" }), /not UTF-8/);
+  assert.match(previewWarningText({ code: "fixed_name_mismatch", names: ["FpsLimit"] }), /FpsLimit/);
+
+  assert.equal(previewBlockerText({ code: "invalid_name", message: "'CON' is a reserved Windows name" }), "'CON' is a reserved Windows name");
+  assert.match(previewBlockerText({ code: "already_in_list", message: "" }), /already has/);
+  assert.match(previewBlockerText({ code: "file_conflict", message: "" }), /different file/);
+  assert.match(previewBlockerText({ code: "shelf_unavailable", message: "" }), /shelf/);
+
+  assert.equal(previewSettingsText(0), "No settings declared.");
+  assert.equal(previewSettingsText(1), "1 setting. wLib uses its default value.");
+  assert.equal(previewSettingsText(4), "4 settings. wLib uses their default values.");
+
+  assert.equal(previewTargetLabel([]), "Not declared");
+  assert.equal(previewTargetLabel(["MZ"]), "RPG Maker MZ");
+  assert.equal(previewTargetLabel(["MV", "MZ"]), "RPG Maker MV / RPG Maker MZ");
+
+  assert.match(
+    shelfReplaceMessage({ name: "FpsLimit", sha256: "a".repeat(64), size: 100 }),
+    /earlier file keep it/,
+  );
+});
+
+test("add again summary and per-plugin result messages", () => {
+  assert.equal(addAgainSummary([]), "");
+  assert.match(
+    addAgainSummary([{ name: "FpsLimit", description: "", enabled: true, targets: ["MZ"] }]),
+    /FpsLimit/,
+  );
+
+  const allOk = addAgainResultMessage([
+    { name: "FpsLimit", added: true, error: "" },
+    { name: "ScaleFix", added: true, error: "" },
+  ]);
+  assert.equal(allOk.tone, "success");
+  assert.match(allOk.text, /FpsLimit, ScaleFix/);
+
+  const partial = addAgainResultMessage([
+    { name: "FpsLimit", added: true, error: "" },
+    { name: "ScaleFix", added: false, error: "different content" },
+  ]);
+  assert.equal(partial.tone, "warning");
+  assert.match(partial.text, /Added FpsLimit/);
+  assert.match(partial.text, /ScaleFix \(different content\)/);
+
+  const allFail = addAgainResultMessage([
+    { name: "ScaleFix", added: false, error: "different content" },
+  ]);
+  assert.equal(allFail.tone, "error");
+  assert.match(allFail.text, /Could not add ScaleFix/);
 });

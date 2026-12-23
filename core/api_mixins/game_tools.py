@@ -1033,6 +1033,14 @@ class GameToolsMixin(ApiBase):
 
         return self._run_game_tool(game_id, "rpgm", "switch", body, target_id=target_id)
 
+    def _plugin_game_sync_uid(self, game_id: int) -> str:
+        from core import database
+
+        row = database.get_game(game_id)
+        if row is None:
+            return ""
+        return str(row.get("sync_uid") or "")
+
     def get_rpgm_plugins(
         self, game_id: object = None, target_id: object = None
     ) -> dict[str, object]:
@@ -1043,7 +1051,7 @@ class GameToolsMixin(ApiBase):
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
-        _coerced_id, folder, exe_path = game
+        coerced_id, folder, exe_path = game
         root = (
             rpgm_data_root(folder)
             if detect_engine(folder, exe_path) == ENGINE_RPGM
@@ -1055,38 +1063,57 @@ class GameToolsMixin(ApiBase):
                 "error": "This game is not a RPG Maker MV/MZ game",
             }
         try:
-            return {"success": True, **rpgm_plugins.load_plugins(root)}
+            sync_uid = self._plugin_game_sync_uid(coerced_id)
+            return {
+                "success": True,
+                **rpgm_plugins.load_plugins(root, sync_uid=sync_uid),
+            }
         except (OSError, ValueError) as exc:
             return {"success": False, "error": str(exc)}
 
     def _run_plugin_write(
         self,
         game_id: object,
-        write: Callable[[str], dict[str, object]],
+        write: Callable[[str, str], dict[str, object]],
         target_id: object = None,
     ) -> dict[str, object]:
-        """Run a plugin list write under the tool guard; a stale list gets a code."""
+        """Run a plugin list write under the tool guard; typed errors get a code."""
         from core.game_tools import GameToolError, rpgm_data_root
-        from core.rpgm_plugins import StalePluginList
+        from core.rpgm_plugin_shelf import ShelfConflictError, ShelfUnavailableError
+        from core.rpgm_plugins import PluginFileChangedError, StalePluginList
 
-        stale = False
+        error_code = ""
+        coerced_id = self._coerce_db_id(game_id)
 
         def body(folder: str, _p: ProgressFn, _c: CancelFn) -> dict[str, object]:
-            nonlocal stale
+            nonlocal error_code
             root = rpgm_data_root(folder)
             if root is None:
                 raise GameToolError("System.json was not found")
+            sync_uid = (
+                self._plugin_game_sync_uid(coerced_id) if coerced_id is not None else ""
+            )
             try:
-                return write(root)
+                return write(root, sync_uid)
             except StalePluginList:
-                stale = True
+                error_code = "stale"
+                raise
+            except ShelfConflictError:
+                error_code = "shelf_conflict"
+                raise
+            except PluginFileChangedError:
+                error_code = "file_changed"
+                raise
+            except ShelfUnavailableError:
+                error_code = "shelf_unavailable"
                 raise
 
         result = self._run_game_tool(
             game_id, "rpgm", "plugins", body, target_id=target_id
         )
-        if stale:
-            result["code"] = "stale"
+        if error_code:
+            result["code"] = error_code
+            result["error_code"] = error_code
         return result
 
     def set_rpgm_plugin_enabled(
@@ -1107,8 +1134,8 @@ class GameToolsMixin(ApiBase):
             return {"success": False, "error": "Revision must be a string"}
         return self._run_plugin_write(
             game_id,
-            lambda root: rpgm_plugins.set_plugin_enabled(
-                root, index, enabled, revision
+            lambda root, sync_uid: rpgm_plugins.set_plugin_enabled(
+                root, index, enabled, revision, sync_uid=sync_uid
             ),
             target_id=target_id,
         )
@@ -1128,9 +1155,203 @@ class GameToolsMixin(ApiBase):
             return {"success": False, "error": "Replace changed must be a boolean"}
         return self._run_plugin_write(
             game_id,
-            lambda root: rpgm_plugins.restore_plugins(root, revision, replace_changed),
+            lambda root, sync_uid: rpgm_plugins.restore_plugins(
+                root, revision, replace_changed, sync_uid=sync_uid
+            ),
             target_id=target_id,
         )
+
+    def browse_rpgm_plugin_file(self, start_path: object = "") -> str:
+        path = start_path if isinstance(start_path, str) else ""
+        file_types = ("JavaScript Plugins (*.js)",)
+        if sys.platform.startswith("linux"):
+            return self._browse_linux_dialog(
+                "file", directory=path, file_types=file_types
+            )
+        return self._browse_qt_dialog("file", directory=path, file_types=file_types)
+
+    def inspect_rpgm_plugin(
+        self,
+        game_id: object = None,
+        source: object = None,
+        name: object = None,
+        target_id: object = None,
+    ) -> dict[str, object]:
+        """Read-only preview of a plugin file or shelf copy against a game."""
+        from core import rpgm_plugins
+        from core.game_tools import (
+            ENGINE_RPGM,
+            GameToolError,
+            detect_engine,
+            rpgm_data_root,
+        )
+        from core.rpgm_plugin_shelf import ShelfUnavailableError
+
+        if not isinstance(source, dict):
+            return {"success": False, "error": "Source must be an object"}
+        if name is not None and not isinstance(name, str):
+            return {"success": False, "error": "Name must be a string"}
+        game = self._tool_game(game_id, target_id=target_id)
+        if game is None:
+            return {"success": False, "error": "Game not found"}
+        _coerced_id, folder, exe_path = game
+        root = (
+            rpgm_data_root(folder)
+            if detect_engine(folder, exe_path) == ENGINE_RPGM
+            else None
+        )
+        if root is None:
+            return {
+                "success": False,
+                "error": "This game is not a RPG Maker MV/MZ game",
+            }
+        source_map = cast(dict[str, object], source)
+        try:
+            return {
+                "success": True,
+                **rpgm_plugins.inspect_plugin(root, source_map, name),
+            }
+        except ShelfUnavailableError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "code": "shelf_unavailable",
+                "error_code": "shelf_unavailable",
+            }
+        except (GameToolError, OSError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
+
+    def add_rpgm_plugin(
+        self,
+        game_id: object = None,
+        source: object = None,
+        options: object = None,
+        target_id: object = None,
+    ) -> dict[str, object]:
+        from core import database, rpgm_plugins
+
+        if not isinstance(source, dict):
+            return {"success": False, "error": "Source must be an object"}
+        if not isinstance(options, dict):
+            return {"success": False, "error": "Options must be an object"}
+        source_map = cast(dict[str, object], source)
+        opts = cast(dict[str, object], options)
+        name = opts.get("name")
+        sha256 = opts.get("sha256")
+        revision = opts.get("revision")
+        replace_shelf = opts.get("replace_shelf", False)
+        if not isinstance(name, str):
+            return {"success": False, "error": "Name must be a string"}
+        if not isinstance(sha256, str):
+            return {"success": False, "error": "SHA-256 must be a string"}
+        if not isinstance(revision, str):
+            return {"success": False, "error": "Revision must be a string"}
+        if not isinstance(replace_shelf, bool):
+            return {"success": False, "error": "Replace shelf must be a boolean"}
+        return self._run_plugin_write(
+            game_id,
+            lambda root, sync_uid: rpgm_plugins.add_plugin(
+                root,
+                source_map,
+                name=name,
+                sha256=sha256,
+                revision=revision,
+                replace_shelf=replace_shelf,
+                sync_uid=sync_uid,
+                live_sync_uids=database.get_all_game_sync_uids(),
+            ),
+            target_id=target_id,
+        )
+
+    def add_rpgm_plugins_again(
+        self,
+        game_id: object = None,
+        revision: object = None,
+        target_id: object = None,
+    ) -> dict[str, object]:
+        from core import database, rpgm_plugins
+
+        if not isinstance(revision, str):
+            return {"success": False, "error": "Revision must be a string"}
+        return self._run_plugin_write(
+            game_id,
+            lambda root, sync_uid: rpgm_plugins.add_plugins_again(
+                root,
+                revision,
+                sync_uid=sync_uid,
+                live_sync_uids=database.get_all_game_sync_uids(),
+            ),
+            target_id=target_id,
+        )
+
+    def remove_rpgm_plugin(
+        self,
+        game_id: object = None,
+        index: object = None,
+        revision: object = None,
+        target_id: object = None,
+    ) -> dict[str, object]:
+        from core import database, rpgm_plugins
+
+        if not isinstance(index, int) or isinstance(index, bool):
+            return {"success": False, "error": "Index must be an integer"}
+        if not isinstance(revision, str):
+            return {"success": False, "error": "Revision must be a string"}
+        return self._run_plugin_write(
+            game_id,
+            lambda root, sync_uid: rpgm_plugins.remove_plugin(
+                root,
+                index,
+                revision,
+                sync_uid=sync_uid,
+                live_sync_uids=database.get_all_game_sync_uids(),
+            ),
+            target_id=target_id,
+        )
+
+    def dismiss_rpgm_plugins(
+        self,
+        game_id: object = None,
+        target_id: object = None,
+    ) -> dict[str, object]:
+        from core import database, rpgm_plugins
+
+        return self._run_plugin_write(
+            game_id,
+            lambda root, sync_uid: rpgm_plugins.dismiss_plugins(
+                root,
+                sync_uid=sync_uid,
+                live_sync_uids=database.get_all_game_sync_uids(),
+            ),
+            target_id=target_id,
+        )
+
+    def delete_shelf_rpgm_plugin(self, name: object = None) -> dict[str, object]:
+        import sqlite3
+
+        from core import database, rpgm_plugin_shelf
+        from core.rpgm_plugin_shelf import ShelfError, ShelfUnavailableError
+
+        if not isinstance(name, str) or not name.strip():
+            return {"success": False, "error": "Name must be a non-empty string"}
+        try:
+            deleted = rpgm_plugin_shelf.delete_shelf_plugin(
+                name, live_sync_uids=database.get_all_game_sync_uids()
+            )
+            return {
+                "success": True,
+                "deleted": deleted,
+                "shelf": rpgm_plugin_shelf.shelf_status(),
+            }
+        except ShelfUnavailableError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "code": "shelf_unavailable",
+                "error_code": "shelf_unavailable",
+            }
+        except (ShelfError, OSError, sqlite3.Error) as exc:
+            return {"success": False, "error": str(exc)}
 
     def extract_rgss_archives(
         self, game_id: object = None, options: object = None, target_id: object = None
