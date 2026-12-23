@@ -195,7 +195,15 @@ def test_drive_limits_names_probe_success_cleans_up_file(tmp_path, monkeypatch):
     created_paths: list[str] = []
     real_open = os.open
 
-    def _recording_open(path: str, flags: int, mode: int = 0o777) -> int:
+    # os.open is patched for the whole process: leave other callers alone.
+    def _is_probe(path: object) -> bool:
+        return os.path.dirname(str(path)) == str(tmp_path)
+
+    def _recording_open(
+        path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        if not _is_probe(path):
+            return real_open(path, flags, mode, dir_fd=dir_fd)
         created_paths.append(path)
         if os.name == "nt":
             # Windows cannot create <>:"|?* on disk; create a stand-in file to test cleanup.
@@ -206,11 +214,11 @@ def test_drive_limits_names_probe_success_cleans_up_file(tmp_path, monkeypatch):
 
     real_unlink = os.unlink
 
-    def _recording_unlink(path: str) -> None:
-        if os.name == "nt":
+    def _recording_unlink(path: str, *, dir_fd: int | None = None) -> None:
+        if os.name == "nt" and _is_probe(path):
             real_unlink(created_paths[-1])
         else:
-            real_unlink(path)
+            real_unlink(path, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", _recording_open)
     monkeypatch.setattr(os, "unlink", _recording_unlink)

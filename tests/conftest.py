@@ -117,6 +117,33 @@ def _stop_match_review_workers(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stop_download_queues(monkeypatch):
+    """Stop each test's download queue threads before the next test.
+
+    A queue with an unfinished job ticks until it is closed. Each tick reads a
+    setting, so it would open (or create) the next test's database.
+    """
+    from core.downloads.queue import DownloadQueue
+
+    created: list[DownloadQueue] = []
+    real_init = DownloadQueue.__init__
+
+    def tracking_init(self: DownloadQueue, *args: object, **kwargs: object):
+        real_init(self, *args, **kwargs)  # pyright: ignore[reportArgumentType]
+        created.append(self)
+
+    monkeypatch.setattr(DownloadQueue, "__init__", tracking_init)
+    yield
+    # Read before close(): the loop clears it when it ends.
+    threads = [queue._thread for queue in created]  # pyright: ignore[reportPrivateUsage]
+    for queue in created:
+        queue.close()
+    for thread in threads:
+        if thread is not None:
+            thread.join(timeout=10)
+
+
+@pytest.fixture(autouse=True)
 def _no_catalog_startup_check(monkeypatch):
     """Api() would otherwise start a real catalog download on every construction."""
     from core.catalog import CatalogClient
