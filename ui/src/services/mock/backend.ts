@@ -33,6 +33,7 @@ import { MockGameFiles } from "./gameFiles";
 import { MockDiscover, validateMockAddMatch } from "./discover";
 import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
+import { mockSaveBackupFolder } from "./saveBackupFolder";
 import { mockDiagnosticsSourceStatus, mockMarkSourceHealthSeen, mockSourceHealthResponse, mockUpdateStatusForSourceHealth } from "./sourceHealth";
 import { isRecord, readMockGames } from "./games";
 import { recordMockUpdateChecks } from "./updateCheckTimes";
@@ -1335,6 +1336,15 @@ export class MockBackend {
         this._mockCompanionWine.delete(gameId);
         for (const key of this._mockCompanionRuns) if (key.startsWith(`${gameId}:`)) this._mockCompanionRuns.delete(key);
         window.dispatchEvent(new CustomEvent("wlib-playtime-tick", { detail: { gameId, delta: 0, isFinal: true } }));
+        if (readMockSettings().auto_backup_saves) {
+          // The automatic backup, or its failure (`wlib-mock-auto-backup-fail`).
+          const failure = localStorage.getItem("wlib-mock-auto-backup-fail") || "";
+          const made = failure ? null : mockGameSaves("backup_game_saves", [gameId, "session"]);
+          const error = failure || (isRecord(made) && made.success === false ? String(made.error) : "");
+          window.setTimeout(() => window.dispatchEvent(new CustomEvent("wlib-save-backup", {
+            detail: { gameId, success: !error, error },
+          })), 50);
+        }
         if (mockAfterCommandFails(readMockGames().find((game) => game.id === gameId))) {
           window.setTimeout(() => window.dispatchEvent(new CustomEvent("wlib-launch-command-warning", {
             detail: { gameId, error: "After exit command failed (exit code 1)" },
@@ -2043,6 +2053,9 @@ export class MockBackend {
         }
         if (Object.prototype.hasOwnProperty.call(payload, "save_backup_keep") && !isSaveBackupKeep(payload.save_backup_keep)) {
           return { success: false, error: "Save backups to keep must be 'all' or 1–99" };
+        }
+        if (Object.prototype.hasOwnProperty.call(payload, "auto_save_backup_keep") && !isSaveBackupKeep(payload.auto_save_backup_keep)) {
+          return { success: false, error: "Automatic backups to keep must be 'all' or 1–99" };
         }
         if (Object.prototype.hasOwnProperty.call(payload, "previous_versions_keep") && !isSaveBackupKeep(payload.previous_versions_keep)) {
           return { success: false, error: "Previous versions to keep must be 'all' or 1–99" };
@@ -4084,6 +4097,11 @@ export class MockBackend {
       case "restore_game_saves_backup":
       case "open_game_save_backup":
         return mockGameSaves(method, args);
+      case "plan_save_backup_move":
+      case "start_save_backup_move":
+      case "get_save_backup_move_status":
+      case "cancel_save_backup_move":
+        return mockSaveBackupFolder(method, args);
       case "list_game_attachments": {
         const gameId = Number(args[0]);
         if (!Number.isInteger(gameId) || gameId < 1 || !readMockGames().some((game) => game.id === gameId)) {

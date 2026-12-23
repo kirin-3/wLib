@@ -344,9 +344,14 @@ def launch_check(payload: dict[str, object]) -> str | None:
     return str(checked.get("error") or "This game cannot start right now.")
 
 
-def report_warning(game_id: int, message: str, launch_id: str = "") -> None:
-    """An After exit command failed: a warning in the window, else a notification."""
-    print(f"[wLib] Launch command warning: {message}")
+def report_warning(
+    game_id: int, message: str, launch_id: str = "", *, save_backup: bool = False
+) -> None:
+    """Something after the game's exit failed: a warning in the window, else a
+    notification. A failed automatic save backup always sends the notification.
+    """
+    kind = "Automatic save backup" if save_backup else "After exit command"
+    print(f"[wLib] {kind} warning: {message}")
     response = _window_request(
         "/api/runner-event",
         {
@@ -354,13 +359,14 @@ def report_warning(game_id: int, message: str, launch_id: str = "") -> None:
             "state": "warning",
             "error": message,
             "launchId": launch_id,
+            "saveBackup": save_backup,
         },
     )
-    if response and response.get("success"):
+    if response and response.get("success") and not save_backup:
         return
     from core.desktop_notify import send_notification
 
-    send_notification("After exit command failed", message)
+    send_notification(f"{kind} failed", message)
 
 
 def report_error(game_id: int, message: str, launch_id: str = "") -> None:
@@ -462,15 +468,30 @@ def run(game_id: int) -> int:
 
     launcher.external_guard = ask_window
     done = threading.Event()
-    # Set once the After exit commands of the run ended (core/game_launch.py).
+    # Set once the automatic save backup and the After exit commands of the run
+    # ended (core/game_launch.py).
     after_done = threading.Event()
+    # Set once the save backup part ended, or when there is none.
+    backup_done = threading.Event()
+    title = str(game.get("title") or "Game")
+
+    def on_save_backup(error: str) -> None:
+        if error:
+            report_warning(game_id, f"{title}: {error}", launch_id, save_backup=True)
+
     game_started = False
     after_commands: list[tuple[str, str]] = []
     stop_requested = threading.Event()
+    stop_waiting = False
     previous = [(sig, signal.getsignal(sig)) for sig in (signal.SIGTERM, signal.SIGINT)]
     try:
 
         def stop(_signum: int, _frame: object) -> None:
+            nonlocal stop_waiting
+            if done.is_set():
+                # The game ended: only the save backup or a command is left.
+                stop_waiting = True
+                return
             stop_requested.set()
             _ = launcher.stop(game_id)
 
@@ -493,6 +514,8 @@ def run(game_id: int) -> int:
             lambda tick: done.set() if tick.get("isFinal") else None,
             on_warning=lambda message: report_warning(game_id, message, launch_id),
             after_commands_done=after_done,
+            exit_backup_done=backup_done,
+            on_save_backup=on_save_backup,
         )
         if not result.get("success") or result.get("tracks_playtime") is False:
             remove_record(game_id)
@@ -537,8 +560,18 @@ def run(game_id: int) -> int:
             "/api/runner-event",
             {"gameId": game_id, "state": "ended", "launchId": launch_id},
         )
-        if game_started and after_commands:
-            # The game is shown as stopped; the After exit commands may still run.
+        if game_started and done.is_set():
+            # The game is shown as stopped; the automatic save backup may still
+            # copy. It has no time limit, but a stop signal ends the wait: a
+            # network drive that went away can keep the copy for ever.
+            while not backup_done.wait(0.5) and not stop_waiting:
+                pass
+            if not backup_done.is_set():
+                print(
+                    "[wLib] Stopped before the automatic save backup ended. The next launch makes it."
+                )
+        if game_started and after_commands and backup_done.is_set():
+            # The After exit commands may still run.
             _ = after_done.wait(len(after_commands) * (TIMEOUT_SECONDS + 10) + 30)
         for sig, handler in previous:
             _ = signal.signal(sig, handler)

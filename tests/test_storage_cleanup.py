@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import os
 import threading
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from core import storage_usage
 from core.storage_cleanup import (
@@ -249,6 +250,113 @@ def test_save_backups_keep_3_and_keep_all(tmp_path: Path):
     assert remaining == stamps[2:]
 
 
+def _backups(saves: Path, root: str, kinds: list[str], game_id: int = 7) -> list[str]:
+    """One backup per day, oldest first. "" means without a note."""
+    from core.game_saves import BackupReason, backup_saves
+
+    saves.mkdir(exist_ok=True)
+    _ = (saves / "slot1.save").write_bytes(b"s" * 4096)
+    return [
+        backup_saves(
+            str(saves),
+            root,
+            game_id,
+            None,
+            now=datetime(2026, 1, 1) + timedelta(days=day),
+            reason=BackupReason(cast(Any, kind)) if kind else None,
+            title="Game",
+        ).name
+        for day, kind in enumerate(kinds)
+    ]
+
+
+def test_save_backup_limits_for_automatic_and_other_backups(tmp_path: Path):
+    from core.game_saves import game_backup_dir, list_backups
+
+    data_dir = tmp_path / "data"
+    root = str(data_dir / "save-backups")
+    kinds = ["session", "manual", ""] * 2 + ["session"] * 4 + ["manual"] * 3
+    names = _backups(tmp_path / "saves", root, kinds)
+    limits: dict[str, int | None] = {"own": None, "auto": None}
+    ctx = CleanupContext(
+        data_dir=lambda: str(data_dir),
+        save_backup_keep=lambda: limits["own"],
+        auto_save_backup_keep=lambda: limits["auto"],
+    )
+    _scan, cleanup = _make_services(tmp_path, lambda: ctx)
+
+    both = cleanup.preview("save_backups")
+    assert both["success"] is False
+    assert "Keep all" in str(both["error"])
+
+    # Only automatic backups have a limit: nothing else is a target.
+    limits["auto"] = 5
+    preview = cleanup.preview("save_backups")
+    assert preview["success"] is True
+    assert preview["count"] == 1
+    assert cleanup.run(str(preview["preview_id"]))["removed"] == 1
+    left = list_backups(game_backup_dir(root, 7))
+    assert left == [name for name in reversed(names) if name != names[0]]
+
+    limits["own"] = 4
+    preview = cleanup.preview("save_backups")
+    assert preview["count"] == 3
+    assert cleanup.run(str(preview["preview_id"]))["removed"] == 3
+    left = list_backups(game_backup_dir(root, 7))
+    expected = [
+        name
+        for index, name in enumerate(names)
+        if index != 0 and index not in (1, 2, 4)
+    ]
+    assert left == expected[::-1]
+
+
+def test_save_backup_cleanup_stays_in_the_folder_of_this_device(tmp_path: Path):
+    from core.game_saves import game_backup_dir, list_backups
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    shared = tmp_path / "sync" / "wLib save backups"
+    root = shared / "desktop-1"
+    root.mkdir(parents=True)
+    other = shared / "laptop-2"
+    other.mkdir()
+    default = data_dir / "save-backups"
+    for folder in (root, other, default):
+        _ = _backups(tmp_path / "saves", str(folder), ["manual"] * 3)
+    state = {"moving": False}
+    ctx = CleanupContext(
+        data_dir=lambda: str(data_dir),
+        save_backup_keep=lambda: 1,
+        auto_save_backup_keep=lambda: 1,
+        save_backups_root=lambda: str(root),
+        save_backups_moving=lambda: state["moving"],
+    )
+    _scan, cleanup = _make_services(tmp_path, lambda: ctx)
+
+    preview = cleanup.preview("save_backups")
+    assert preview["count"] == 2
+    # A move that starts between the preview and the click stops the action.
+    state["moving"] = True
+    refused = cleanup.run(str(preview["preview_id"]))
+    assert refused["success"] is False or refused["removed"] == 0
+    assert "being moved" in str(cleanup.preview("save_backups")["error"])
+    state["moving"] = False
+    preview = cleanup.preview("save_backups")
+    assert cleanup.run(str(preview["preview_id"]))["removed"] == 2
+    assert (root / "7 - Game").is_dir()
+    assert len(list_backups(game_backup_dir(str(root), 7))) == 1
+    for folder in (other, default):
+        assert len(list_backups(game_backup_dir(str(folder), 7))) == 3
+
+    # The drive is gone: the action says so and touches nothing.
+    shared.rename(tmp_path / "away")
+    gone = cleanup.preview("save_backups")
+    assert gone["success"] is False
+    assert "not available" in str(gone["error"])
+    assert len(list_backups(game_backup_dir(str(default), 7))) == 3
+
+
 def test_proton_cover_cache_and_bepinex_actions(tmp_path: Path):
     data_dir = tmp_path / "data"
 
@@ -460,10 +568,10 @@ def test_save_backup_copy_uses_real_plurals(tmp_path: Path):
         return {str(s["id"]): s for s in cleanup.action_statuses(None)}
 
     assert statuses_for(1)["save_backups"]["what_stays"] == (
-        "The newest backup for each game stays."
+        "For each game, all automatic backups and the newest other backup stay."
     )
     assert statuses_for(3)["save_backups"]["what_stays"] == (
-        "The newest 3 backups for each game stay."
+        "For each game, all automatic backups and the newest 3 other backups stay."
     )
     assert statuses_for(None)["save_backups"]["what_stays"] == "All save backups stay."
     assert statuses_for(3)["unpack_leftovers"]["label"] == "Temporary install files"

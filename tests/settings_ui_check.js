@@ -48,6 +48,38 @@ async page => {
     }
     await custom.press('Escape');
     if (await custom.inputValue() !== '17') throw Error('Cancel lost the saved limit');
+    step = 'automatic backups';
+    const auto = page.getByRole('switch', {name: 'Back up saves after playing', exact: true});
+    const autoKeep = page.locator('#auto-save-backup-keep');
+    const autoCustom = page.getByLabel('Number of automatic backups to keep');
+    if (await auto.isChecked()) throw Error('Automatic backups must be off by default');
+    if (await autoKeep.inputValue() !== '5') throw Error('The automatic limit must be 5 by default');
+    await auto.focus(); await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__data.auto_backup_saves === true);
+    await autoKeep.selectOption('all');
+    await page.waitForFunction(() => window.__data.auto_save_backup_keep === 'all');
+    await page.waitForFunction(() => !document.querySelector('#auto-save-backup-keep').disabled);
+    await autoKeep.selectOption('custom');
+    for (const draft of ['', '0', '1.5', '100']) {
+      await autoCustom.fill(draft); await autoCustom.press('Tab');
+      await page.locator('#auto-keep-error').waitFor();
+    }
+    await page.getByRole('button', {name: 'Cancel: Automatic backups to keep per game', exact: true}).click();
+    if (await autoKeep.inputValue() !== 'all') throw Error('Cancel lost the automatic limit');
+    await autoKeep.selectOption('custom');
+    await autoCustom.fill('7'); await autoCustom.press('Enter');
+    await page.waitForFunction(() => window.__data.auto_save_backup_keep === 7);
+    await page.evaluate(() => { window.__fail = true; });
+    await auto.focus(); await page.keyboard.press('Space');
+    await page.locator('[data-settings-row="general-auto-backup-saves"]').getByText('Not saved', {exact: false}).waitFor();
+    if (!(await auto.isChecked())) throw Error('A failed save must put the switch back');
+    await auto.focus(); await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__data.auto_backup_saves === false);
+    if (await page.evaluate(() => window.__data.save_backup_keep) !== 17) throw Error('The other limit changed');
+    const finder = page.getByRole('searchbox').first();
+    await finder.fill('after exit');
+    await page.locator('[data-settings-row="general-auto-backup-saves"]').waitFor({state: 'visible'});
+    await finder.fill('');
     step = 'first save';
     await proton.fill('/new-proton'); await proton.blur();
     await page.getByText('Saving…', {exact:true}).first().waitFor();

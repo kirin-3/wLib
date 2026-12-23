@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameSaveBackup, GameSavesResponse, SaveLocation } from "../api";
 import { isRecord, readMockGames } from "./games";
+import { mockSaveBackupsAvailable } from "./saveBackupsAvailable";
 import { readMockSettings } from "./settings";
+import { mockBackupsMoving } from "./saveBackupFolder";
 
 const MOCK_GAME_SAVES_STORAGE_KEY = "wlib-mock-game-saves";
 const MOCK_SAVE_DETECTED: SaveLocation[] = [
@@ -49,7 +51,11 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
     }
   };
   const backups = (): GameSaveBackup[] => [...state.backups].sort().reverse().map((name) => ({ name, ...state.reasons?.[name] }));
-  const eligible = MOCK_SAVE_DETECTED.filter((entry) => entry.eligible);
+  // `wlib-mock-saves-several` = "1": two folders were found, so none is in use.
+  const detected = localStorage.getItem("wlib-mock-saves-several") === "1"
+    ? [...MOCK_SAVE_DETECTED, { path: "~/.config/MockGame", type: "Linux Profile", description: "Linux save folder", eligible: true }]
+    : MOCK_SAVE_DETECTED;
+  const eligible = detected.filter((entry) => entry.eligible);
   const effective = state.override || (eligible.length === 1 ? (eligible[0]?.path ?? "") : "");
   const takeBackup = (kind: string): string => {
     const name = mockBackupName(state.backups);
@@ -60,6 +66,11 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
     return name;
   };
 
+  if (["backup_game_saves", "import_game_saves", "restore_game_saves_backup"].includes(method)) {
+    if (mockBackupsMoving()) return { success: false, mock: true, error: "Save backups are being moved" };
+    if (!mockSaveBackupsAvailable()) return { success: false, mock: true, error: "Save backup folder not available" };
+  }
+
   switch (method) {
     case "get_game_saves":
       return {
@@ -67,11 +78,14 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
         mock: true,
         override: state.override,
         override_exists: !!state.override,
-        detected: state.override ? [] : MOCK_SAVE_DETECTED,
+        detected: state.override ? [] : detected,
         effective,
         effective_exists: !!effective,
-        backups: backups(),
+        backups: mockSaveBackupsAvailable() ? backups() : [],
+        backups_available: mockSaveBackupsAvailable(),
         keep: readMockSettings().save_backup_keep,
+        auto_keep: readMockSettings().auto_save_backup_keep,
+        auto_backup: readMockSettings().auto_backup_saves,
       } satisfies GameSavesResponse;
     case "set_game_save_folder": {
       const path = String(args[1] ?? "").trim();
@@ -84,7 +98,7 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
     }
     case "backup_game_saves": {
       if (!effective) return { success: false, mock: true, error: "Choose a saves folder first" };
-      const name = takeBackup(args[1] === "save_edit" ? "save_edit" : "manual");
+      const name = takeBackup(args[1] === "save_edit" || args[1] === "session" ? args[1] : "manual");
       return { success: true, mock: true, message: "Backed up 2 file(s) (1.0 KB)", backup: name, backups: backups() };
     }
     case "import_game_saves":

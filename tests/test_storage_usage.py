@@ -1184,3 +1184,61 @@ def test_version_that_holds_another_version_is_counted(tmp_path):
     assert by_label["old"]["bytes"] == measure(old).bytes
     assert by_label["sub"]["bytes"] == 0 and by_label["sub"]["nested"]
     assert row["total_bytes"] == measure(old).bytes + measure(current).bytes
+
+
+def test_save_backups_are_counted_in_the_folder_that_is_in_use(tmp_path: Path):
+    from core.storage_usage import PlanInput, StorageScanService
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    exe = tmp_path / "Library" / "Alpha" / "alpha.exe"
+    exe.parent.mkdir(parents=True)
+    _ = exe.write_bytes(b"a" * 4096)
+    shared = tmp_path / "sync" / "wLib save backups"
+    root = shared / "desktop-1"
+    sizes = {
+        root / "1 - Alpha" / "2026-01-01_10-00-00": 40960,
+        root / "removed" / "9_2026" / "2026-01-01_10-00-00": 8192,
+        shared / "laptop-2" / "1 - Other" / "2026-01-01_10-00-00": 409600,
+    }
+    for folder, size in sizes.items():
+        folder.mkdir(parents=True)
+        _ = (folder / "slot1.save").write_bytes(b"s" * size)
+
+    service = StorageScanService(
+        load_plan_input=lambda: PlanInput(
+            games=[{"id": 1, "title": "Alpha", "exe_path": str(exe)}],
+            library_folders=[str(tmp_path / "Library")],
+            pattern="{creator}/{title}/{version}",
+            wine_prefix_path="",
+            data_dir=str(data_dir),
+            picked_roots={},
+            home_dir=str(tmp_path / "Home"),
+            save_backups_root=str(root),
+        ),
+        recount_enabled=lambda: False,
+        data_dir=lambda: str(data_dir),
+    )
+
+    def scan() -> tuple[dict[str, object], int]:
+        assert service.start_scan()["success"] is True
+        assert service.wait_idle(timeout=5.0)
+        report = service.get_report()
+        assert report is not None
+        row = next(c for c in report["categories"] if c["id"] == "save_backups")
+        parts = cast(dict[str, int], report["games"]["1"]["parts"])
+        return cast(dict[str, object], row), parts.get("saves", 0)
+
+    row, saves = scan()
+    # This device's games and removed games, without the laptop's 400 KB.
+    assert 49152 <= cast(int, row["bytes"]) < 409600
+    assert not row.get("unavailable")
+    assert 40960 <= saves < 49152 + 8192
+
+    shared.rename(tmp_path / "away")
+    row, _saves = scan()
+    assert row["unavailable"] is True
+    (tmp_path / "away").rename(shared)
+    row, _saves = scan()
+    assert not row.get("unavailable")
+    assert cast(int, row["bytes"]) >= 49152

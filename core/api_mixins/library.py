@@ -1999,6 +1999,24 @@ class LibraryMixin(ApiBase):
             return {"success": False, "error": str(exc) or "Could not delete game"}
         return {"success": True, "changed_game_ids": [coerced_id]}
 
+    def _retire_save_backups(self, game_id: int) -> None:
+        """Save backups outlive the library entry: they move aside, out of
+        reach of a later game that gets the same ID."""
+        from datetime import datetime
+
+        from core.game_saves import game_backup_dir
+        from core.save_backup_folder import REMOVED_FOLDER
+
+        _ = self._wait_for_auto_backup(game_id)
+        root = self._save_backups_root()
+        backup_dir = game_backup_dir(root, game_id)
+        if not os.path.isdir(backup_dir) or os.path.islink(backup_dir):
+            return
+        removed_root = os.path.join(root, REMOVED_FOLDER)
+        os.makedirs(removed_root, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        os.replace(backup_dir, os.path.join(removed_root, f"{game_id}_{stamp}"))
+
     def _remove_game_entry(
         self, coerced_id: int, previous_game: Mapping[str, object] | None
     ) -> None:
@@ -2023,20 +2041,11 @@ class LibraryMixin(ApiBase):
         except Exception as exc:
             print(f"[wLib] Failed to remove cover for game {coerced_id}: {exc}")
         try:
-            from datetime import datetime
-
-            from core.game_saves import game_backup_dir
-
-            # Save backups outlive the library entry: they move aside, out of
-            # reach of a later game that gets the same ID.
-            backup_dir = game_backup_dir(self._save_backups_root(), coerced_id)
-            if os.path.isdir(backup_dir) and not os.path.islink(backup_dir):
-                removed_root = os.path.join(self._save_backups_root(), "removed")
-                os.makedirs(removed_root, exist_ok=True)
-                stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-                os.replace(
-                    backup_dir, os.path.join(removed_root, f"{coerced_id}_{stamp}")
-                )
+            # A running move reads these folders: then this waits for its end.
+            if not self._save_backup_mover.run_after(
+                lambda: self._retire_save_backups(coerced_id)
+            ):
+                self._retire_save_backups(coerced_id)
         except Exception as exc:
             print(f"[wLib] Failed to keep save backups for game {coerced_id}: {exc}")
         try:
@@ -2161,6 +2170,7 @@ class LibraryMixin(ApiBase):
         effective = self._effective_saves_folder(game_id)
         if not effective:
             return None
+        game = get_game(game_id) or {}
         try:
             with self._save_operation(game_id):
                 _ = backup_saves(
@@ -2169,9 +2179,9 @@ class LibraryMixin(ApiBase):
                     game_id,
                     get_save_backup_keep(),
                     reason=BackupReason(
-                        "uninstall",
-                        str((get_game(game_id) or {}).get("version") or "").strip(),
+                        "uninstall", str(game.get("version") or "").strip()
                     ),
+                    title=str(game.get("title") or ""),
                 )
         except NothingToBackUpError:
             return None
@@ -2182,7 +2192,7 @@ class LibraryMixin(ApiBase):
     def _backup_save_files_before_uninstall(
         self, game_id: int, folder: str, files: Sequence[str] | None = None
     ) -> str | None:
-        from core.database import get_save_backup_keep
+        from core.database import get_game, get_save_backup_keep
         from core.game_saves import (
             BackupReason,
             GameSavesError,
@@ -2190,6 +2200,7 @@ class LibraryMixin(ApiBase):
             backup_saves,
         )
 
+        title = str((get_game(game_id) or {}).get("title") or "")
         try:
             with self._save_operation(game_id):
                 _ = backup_saves(
@@ -2200,6 +2211,7 @@ class LibraryMixin(ApiBase):
                     files=files,
                     # The folder can be the default or a kept version: no version.
                     reason=BackupReason("uninstall"),
+                    title=title,
                 )
         except NothingToBackUpError:
             return None
@@ -2485,7 +2497,7 @@ class LibraryMixin(ApiBase):
                 return {"success": False, "error": "The saves folder must be a path"}
             try:
                 updated_fields["save_path_override"] = validate_save_override(
-                    raw_override, self._save_backups_root()
+                    raw_override, self._save_backup_protected_folders()
                 )
             except GameSavesError as exc:
                 return {"success": False, "error": str(exc)}

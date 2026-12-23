@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { backupReasonText, formatBackupLabel, getSaveActionState, parseBackupLimit } from "./gameSaves.ts";
+import { autoBackupNote, backupReasonText, formatBackupLabel, getSaveActionState, keepText, parseBackupLimit } from "./gameSaves.ts";
 
 const base = { effective: "/saves", effectiveExists: true, eligibleDetected: 1, detected: 1, busy: false };
 
@@ -68,4 +68,22 @@ test("only a whole backup limit from 1 through 99 can replace the saved policy",
     assert.equal(parseBackupLimit(draft), null, draft);
   }
   for (const draft of ["1", " 17 ", "99"]) assert.equal(parseBackupLimit(draft), Number(draft));
+});
+
+test("an automatic backup is named as one", () => {
+  assert.equal(backupReasonText({ kind: "session", version: "v0.9" }), "After playing · version 0.9");
+});
+
+test("the limit text names both limits only when automatic backups matter", () => {
+  assert.equal(keepText("all", 5, false), "All backups are kept.");
+  assert.equal(keepText(3, 5, false), "Keeping the newest 3 backups.");
+  assert.equal(keepText("all", 5, true), "Keeping the newest 5 automatic backups and all other backups.");
+  assert.equal(keepText(1, 1, true), "Keeping the newest 1 automatic backup and the newest 1 other backup.");
+  assert.equal(keepText(3, "all", true), "Keeping all automatic backups and the newest 3 other backups.");
+});
+
+test("a game without a saves folder says that automatic backups do not run", () => {
+  assert.match(autoBackupNote(true, ""), /do not run for this game until you choose a saves folder/);
+  assert.equal(autoBackupNote(true, "/saves"), "");
+  assert.equal(autoBackupNote(false, ""), "");
 });

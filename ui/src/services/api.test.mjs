@@ -332,7 +332,7 @@ test("browser mock game saves keep the desktop payload shape", async () => {
     const saves = await api.getGameSaves(gameId);
     assert.equal(saves.success, true);
     assert.deepEqual(Object.keys(saves).filter((key) => key !== "mock").sort(), [
-      "backups", "detected", "effective", "effective_exists", "keep", "override", "override_exists", "success",
+      "auto_backup", "auto_keep", "backups", "backups_available", "detected", "effective", "effective_exists", "keep", "override", "override_exists", "success",
     ]);
     assert.equal(saves.override, "");
     assert.equal(saves.keep, "all");

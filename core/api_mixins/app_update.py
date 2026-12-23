@@ -115,10 +115,12 @@ class AppUpdateMixin(SettingsMixin):
         with self._tool_lock:
             files_busy = files_busy or bool(self._tool_status)
         with self._saves_busy_lock:
-            files_busy = files_busy or bool(self._saves_writing)
+            files_busy = files_busy or bool(self._saves_writing or self._auto_backups)
         if self._archive_install_status.get("running") is True:
             files_busy = True
         if self._game_moves.status().get("running") is True:
+            files_busy = True
+        if self._save_backup_mover.moving():
             files_busy = True
         if files_busy:
             return "files", "wLib is changing game files. It restarts when that ends."

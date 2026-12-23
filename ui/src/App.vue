@@ -59,6 +59,7 @@ import { gamesStore } from "./composables/useGamesStore";
 import { useOpenGameMods } from "./composables/useOpenGameMods";
 import { answerPairingRequests, EXTENSION_PAIRING_EVENT } from "./utils/extensionPairing";
 import { dismissToast, notify, notifyError, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
+import { backupMoveToast, backupMoveView, type SaveBackupMoveEnd } from "./utils/saveBackupFolder";
 import { isPendingRemoval } from "./utils/pendingRemovals";
 import { hasAvailableUpdate } from "./utils/libraryGames";
 import { changedInfoOfFinishedRefresh, libraryRefreshAfterPoll, shouldScanDownloadsAfterCheck } from "./utils/updateCheck";
@@ -697,6 +698,21 @@ const handleLaunchCommandWarning = (event: Event) => {
   notify(detail.error, "error", title ? `${title}: After exit command` : "After exit command");
 };
 
+// The automatic save backup after a session, or before a launch, failed.
+const handleSaveBackup = (event: Event) => {
+  const detail = (event as CustomEvent<{ gameId?: number | null; success?: boolean; error?: string }>).detail;
+  if (!detail || detail.success !== false || !detail.error) return;
+  const title = gamesStore.games.value.find((game) => game.id === detail.gameId)?.title;
+  notify(detail.error, "error", title ? `${title}: saves not backed up` : "Saves not backed up");
+};
+
+// A move of the save backups ended; it goes on when the user leaves Settings.
+const handleSaveBackupMove = (event: Event) => {
+  const end = (event as CustomEvent<SaveBackupMoveEnd>).detail;
+  const toast = end && backupMoveToast(end, backupMoveView.rowVisible());
+  if (toast) notify(toast.message, toast.type, toast.title);
+};
+
 const handleUpdateTrialPlaytimeTick = (event: Event) => {
   const detail = (
     event as CustomEvent<{
@@ -864,6 +880,8 @@ onMounted(() => {
 });
 useEventListener(window, "wlib-launch-error", handleLaunchError);
 useEventListener(window, "wlib-launch-command-warning", handleLaunchCommandWarning);
+useEventListener(window, "wlib-save-backup", handleSaveBackup);
+useEventListener(window, "wlib-save-backup-move", handleSaveBackupMove);
 useEventListener(window, "wlib-playtime-tick", handleUpdateTrialPlaytimeTick);
 useEventListener(window, "wlib-steam-covers", handleSteamCovers);
 useEventListener(window, "keydown", handleGlobalShortcut);

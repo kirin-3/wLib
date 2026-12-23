@@ -190,6 +190,11 @@ GENERAL_SETTINGS_KEYS = (
     "tag_colors",
     "save_backup_keep",
     "backup_saves_on_version_switch",
+    # Automatic save backups after a play session, off by default, and their own
+    # limit. An older wLib ignores both. The folder of the backups is
+    # device-local (core/save_backup_folder.py).
+    "auto_backup_saves",
+    "auto_save_backup_keep",
     "sandbox_new_games",
     "gamemode_enabled",
     "mangohud_enabled",
@@ -247,6 +252,9 @@ LEGACY_ONBOARDING_STEPS: dict[str, str] = {
 ONBOARDING_INTRO_SETTING = "onboarding_intro"
 SAVE_BACKUP_KEEP_MAX = 99
 BACKUP_SAVES_ON_VERSION_SWITCH_SETTING = "backup_saves_on_version_switch"
+AUTO_BACKUP_SAVES_SETTING = "auto_backup_saves"
+AUTO_SAVE_BACKUP_KEEP_SETTING = "auto_save_backup_keep"
+AUTO_SAVE_BACKUP_KEEP_DEFAULT = 5
 # Device-local: how many kept previous versions to retain per game ("all" or
 # "1"-"99", default 1). Never exported or synced (not in GENERAL_SETTINGS_KEYS).
 PREVIOUS_VERSIONS_KEEP_SETTING = "previous_versions_keep"
@@ -6124,6 +6132,17 @@ def get_latest_play_session_version(game_id: int) -> str:
         return str(row[0] or "") if row else ""
 
 
+def has_play_session(game_id: int) -> bool:
+    with closing(get_connection()) as conn:
+        row = cast(
+            object,
+            conn.execute(
+                "SELECT 1 FROM play_sessions WHERE game_id = ? LIMIT 1", (game_id,)
+            ).fetchone(),
+        )
+    return row is not None
+
+
 def add_version_event(
     game_id: int,
     version: str,
@@ -6484,9 +6503,8 @@ def modify_setting(
     return before, after
 
 
-def get_save_backup_keep() -> int | None:
-    """How many save backups to keep per game; None keeps all of them."""
-    raw = str(get_setting("save_backup_keep") or "").strip()
+def _backup_limit(raw: str) -> int | None:
+    """1 to 99, or None for any other stored text."""
     if not raw.isascii() or not raw.isdigit():
         return None
     try:
@@ -6495,6 +6513,28 @@ def get_save_backup_keep() -> int | None:
         # Imported/synced settings can hold an arbitrarily long digit string.
         return None
     return keep if 1 <= keep <= SAVE_BACKUP_KEEP_MAX else None
+
+
+def get_save_backup_keep() -> int | None:
+    """How many save backups that are not automatic to keep per game; None
+    keeps all of them."""
+    return _backup_limit(str(get_setting("save_backup_keep") or "").strip())
+
+
+def auto_backup_saves_enabled() -> bool:
+    """The "Back up saves after playing" setting; absent reads as off."""
+    return get_setting(AUTO_BACKUP_SAVES_SETTING) == "true"
+
+
+def get_auto_save_backup_keep() -> int | None:
+    """How many automatic save backups to keep per game; None keeps all.
+
+    A missing or invalid value reads as the default.
+    """
+    raw = str(get_setting(AUTO_SAVE_BACKUP_KEEP_SETTING) or "").strip()
+    if raw == "all":
+        return None
+    return _backup_limit(raw) or AUTO_SAVE_BACKUP_KEEP_DEFAULT
 
 
 def backup_saves_on_version_switch_enabled() -> bool:

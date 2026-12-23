@@ -79,7 +79,7 @@ flowchart TD
 |------|---------|
 | App shell and bridge | `main.py`, `core/api.py`, `core/api_mixins/`, `core/database.py`, `core/host_platform.py`, `core/ui_events.py`, `core/native_drop.py` (desktop drops) |
 | Library migration and sync | `core/library_backup.py`, `core/library_sync.py`, `core/external_import.py`, `core/litedb.py`, `core/backup_format.py` |
-| Game files and library tools | `core/archive_install.py`, `core/unpack_memory.py`, `core/game_scan.py`, `core/game_saves.py`, `core/game_attachments.py`, `core/game_covers.py` |
+| Game files and library tools | `core/archive_install.py`, `core/unpack_memory.py`, `core/game_scan.py`, `core/game_saves.py`, `core/save_backup_folder.py`, `core/save_backup_move.py`, `core/game_attachments.py`, `core/game_covers.py` |
 | Game artwork and tags | `core/image_validation.py` (shared file type and size checks), `core/artwork.py` (gallery choice, content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `core/api_mixins/artwork.py` (gallery choice and cover picker), `core/source_tags.py` and `core/api_mixins/tag_policy.py` (tag policy and edits) |
 | Mod tools and save editors | `core/game_tools.py`, `core/renpy_tools.py`, `core/rpgm_tools.py`, `core/rpgm_plugins.py`, `core/rgss_tools.py`, `core/unity_tools.py`, `core/rpgm_saves.py`, `core/rgss_saves.py`, `core/ruby_marshal.py`, `core/_save_io.py`, `core/lzstring.py` |
 | Launching and updates | `core/launcher.py`, `core/game_sandbox.py`, `core/umu.py`, `core/umu_launch_wrapper.py`, `core/host_jobs.py` (installers that can be cancelled), `core/desktop_notify.py` |
@@ -127,6 +127,7 @@ F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing a
 | Generated animated-cover card copies | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |
 | Sandbox storage | `~/.local/share/wLib/sandbox/<game id>/` | `%LOCALAPPDATA%\wLib\sandbox\<game id>\` |
 | Save backups, with hidden `.<name>.info.json` / `.<name>.source.json` notes | `~/.local/share/wLib/save-backups/<game id>/` | `%LOCALAPPDATA%\wLib\save-backups\<game id>\` |
+| Save backups in a chosen folder (setting "Save backup folder", device-local) | `<chosen folder>/wLib save backups/<computer name>-<8 hex digits>/<game id> - <title>/` | The same below the chosen folder |
 | PDF, TXT and MD attachments | `~/.local/share/wLib/attachments/<game id>/` | `%LOCALAPPDATA%\wLib\attachments\<game id>\` |
 | Downloaded umu-launcher | `~/.local/share/wLib/umu/umu-run` | Unavailable (Linux only) |
 | BepInEx builds, Unity base libraries and Unity decensor pack archives (device-local download cache) | `~/.local/share/wLib/bepinex-cache/` | `%LOCALAPPDATA%\wLib\bepinex-cache\` |

@@ -41,6 +41,24 @@
      "backup_saves_on_version_switch"
     ]
    },
+   "general-auto-backup-saves": {
+    "scope": "synced",
+    "keys": [
+     "auto_backup_saves"
+    ]
+   },
+   "general-auto-save-backup-keep": {
+    "scope": "synced",
+    "keys": [
+     "auto_save_backup_keep"
+    ]
+   },
+   "save-backup-folder": {
+    "scope": "device",
+    "keys": [
+     "save_backup_folder"
+    ]
+   },
    "general-update-old-version": {
     "scope": "device",
     "keys": [

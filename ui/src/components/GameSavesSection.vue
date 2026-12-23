@@ -4,8 +4,9 @@ import { computed, ref, useId, watch } from "vue";
 import { IconFolderOpenFilled, IconLoader2, IconRefresh } from "@tabler/icons-vue";
 import { api, type GameSavesResponse } from "../services/api";
 import VersionText from "./VersionText.vue";
-import { backupReasonText, formatBackupLabel, getSaveActionState } from "../utils/gameSaves";
+import { autoBackupNote, backupReasonText, formatBackupLabel, getSaveActionState, keepText } from "../utils/gameSaves";
 import { notify, notifyError } from "../utils/toast";
+import { useEventListener } from "../composables/useEventListener";
 import PathStatus from "./PathStatus.vue";
 
 const props = defineProps<{
@@ -88,8 +89,19 @@ const messageId = useId();
 const blockedReason = computed(() => (!busyText.value && actions.value.message ? messageId : undefined));
 
 const keepLabel = computed(() => {
-  const keep = saves.value?.keep ?? "all";
-  return keep === "all" ? "All backups are kept." : `Keeping the newest ${keep} backups.`;
+  const current = saves.value;
+  if (!current) return "";
+  // The second limit matters once a game can have automatic backups.
+  const automatic = current.auto_backup || current.backups.some((item) => item.kind === "session");
+  return keepText(current.keep, current.auto_keep, automatic);
+});
+const autoNote = computed(() => autoBackupNote(saves.value?.auto_backup === true, saves.value?.effective ?? ""));
+
+// The automatic backup of this game ended (core/api_mixins/launch.py).
+useEventListener(window, "wlib-save-backup", (event: Event) => {
+  const detail = (event as CustomEvent<{ gameId?: number | null }>).detail;
+  if (detail?.gameId !== props.gameId || loadedFor !== props.gameId || busy.value) return;
+  void load(props.gameId, true);
 });
 
 const open = async (path: string) => {
@@ -342,9 +354,16 @@ const busyText = computed(() => {
         {{ actions.message }}
       </p>
 
+      <p v-if="autoNote" role="status" class="text-xs" style="color: var(--warning-text)" data-testid="auto-backup-note">
+        {{ autoNote }}
+      </p>
+
       <div>
         <h4 class="saves-label">Backups</h4>
-        <p v-if="!saves.backups.length" class="text-xs" style="color: var(--text-muted)">No backups yet.</p>
+        <p v-if="!saves.backups_available" role="status" class="text-xs" style="color: var(--warning-text)" data-testid="save-backups-unavailable">
+          The save backup folder is not available. Connect its drive, or choose another folder in Settings. New backups fail until then.
+        </p>
+        <p v-else-if="!saves.backups.length" class="text-xs" style="color: var(--text-muted)">No backups yet.</p>
         <ul v-else class="space-y-2">
           <li
             v-for="item in saves.backups"

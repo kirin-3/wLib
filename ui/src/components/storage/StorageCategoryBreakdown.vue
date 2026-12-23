@@ -55,6 +55,8 @@ const CATEGORY_FAMILY: Record<string, ChartFamily> = {
 // The largest categories get their own row and bar segment; small and empty
 // ones fold into one "Other" row so the bar and the list stay readable.
 const grouped = computed(() => groupStorageCategories(props.categories));
+// The row can be folded into "Other", so a line above the list says it too.
+const unavailable = computed(() => props.categories.filter((cat) => cat.unavailable));
 const OTHER_ID = "other";
 const otherOpen = ref(false);
 const otherListId = useId();
@@ -183,6 +185,10 @@ const barColor = (id: string): string => {
       </div>
     </div>
 
+    <p v-for="cat in unavailable" :key="cat.id" class="text-xs mb-3" style="color: var(--warning-text)" data-category-unavailable>
+      {{ cat.label }}: the folder was not available during the scan, so its size is not known. Connect its drive and scan again.
+    </p>
+
     <!-- A report where nothing was counted has no parts worth listing. -->
     <p v-if="totalBytes <= 0" class="text-sm" style="color: var(--text-muted)" data-categories-empty>
       The scan found no files to count. Check that your library folders are connected, then scan again.
@@ -211,10 +217,10 @@ const barColor = (id: string): string => {
             {{ cat.label }}
           </span>
           <span class="storage-percent tabular-nums text-xs">
-            {{ cat.percent.toFixed(1) }}%
+            {{ cat.unavailable ? "" : `${cat.percent.toFixed(1)}%` }}
           </span>
           <span class="storage-size tabular-nums font-semibold text-right shrink-0">
-            {{ formatStorageBytes(cat.bytes) }}
+            {{ cat.unavailable ? "Not available" : formatStorageBytes(cat.bytes) }}
           </span>
         </span>
         <button
@@ -281,10 +287,10 @@ const barColor = (id: string): string => {
                 {{ cat.label }}
               </span>
               <span class="storage-percent tabular-nums text-xs">
-                {{ cat.percent.toFixed(1) }}%
+                {{ cat.unavailable ? "" : `${cat.percent.toFixed(1)}%` }}
               </span>
               <span class="storage-size tabular-nums text-right shrink-0" style="font-weight: 500">
-                {{ formatStorageBytes(cat.bytes) }}
+                {{ cat.unavailable ? "Not available" : formatStorageBytes(cat.bytes) }}
               </span>
             </span>
             <button

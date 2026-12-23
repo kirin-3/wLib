@@ -1181,14 +1181,18 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                         {"error": str(payload.get("error") or "Launch failed")},
                     )
                 elif payload.get("state") == "warning":
-                    # An After exit command of a runner launch failed.
-                    ui_events.post_event(
-                        "wlib-launch-command-warning",
-                        {
-                            "gameId": ended_id if isinstance(ended_id, int) else None,
-                            "error": str(payload.get("error") or ""),
-                        },
-                    )
+                    # An After exit command or the automatic save backup of a
+                    # runner launch failed.
+                    warning: dict[str, object] = {
+                        "gameId": ended_id if isinstance(ended_id, int) else None,
+                        "error": str(payload.get("error") or ""),
+                    }
+                    if payload.get("saveBackup") is True:
+                        ui_events.post_event(
+                            "wlib-save-backup", {**warning, "success": False}
+                        )
+                    else:
+                        ui_events.post_event("wlib-launch-command-warning", warning)
                 runner_ok = True
                 runner_status = 200
             except (ValueError, TypeError, OSError):

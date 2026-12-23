@@ -167,8 +167,13 @@ class SettingsMixin(ApiBase):
         return {**self.get_catalog_status(), "started": started}
 
     def get_settings(self) -> dict[str, object]:
+        from core import save_backup_folder
         from core.database import (
+            AUTO_BACKUP_SAVES_SETTING,
+            AUTO_SAVE_BACKUP_KEEP_SETTING,
             DEFAULT_LIBRARY_FOLDER_PATTERN,
+            auto_backup_saves_enabled,
+            get_auto_save_backup_keep,
             get_collections,
             get_custom_play_statuses,
             get_library_filter_presets,
@@ -197,6 +202,7 @@ class SettingsMixin(ApiBase):
             )
 
             previous_versions_keep = get_previous_versions_keep()
+            backup_folder = save_backup_folder.configured_folder()
             return {
                 "proton_path": str(get_setting_fn("proton_path") or ""),
                 "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
@@ -208,6 +214,13 @@ class SettingsMixin(ApiBase):
                 "save_backup_keep": get_save_backup_keep() or "all",
                 "backup_saves_on_version_switch": (
                     get_setting_fn("backup_saves_on_version_switch") != "false"
+                ),
+                AUTO_BACKUP_SAVES_SETTING: auto_backup_saves_enabled(),
+                AUTO_SAVE_BACKUP_KEEP_SETTING: get_auto_save_backup_keep() or "all",
+                # Device-local; changed only by a move (core/save_backup_move.py).
+                "save_backup_folder": backup_folder,
+                "save_backup_folder_available": save_backup_folder.is_available(
+                    save_backup_folder.root_for_folder(backup_folder)
                 ),
                 "previous_versions_keep": (
                     "all" if previous_versions_keep is None else previous_versions_keep
@@ -508,6 +521,8 @@ class SettingsMixin(ApiBase):
             PREVIOUS_VERSIONS_KEEP_SETTING,
             UPDATE_OLD_VERSION_CHOICES,
             UPDATE_OLD_VERSION_SETTING,
+            AUTO_BACKUP_SAVES_SETTING,
+            AUTO_SAVE_BACKUP_KEEP_SETTING,
             SAVE_BACKUP_KEEP_MAX,
             get_collections,
             get_setting,
@@ -814,29 +829,20 @@ class SettingsMixin(ApiBase):
                 seen.add(name.casefold())
                 custom_statuses.append(name)
 
-        save_backup_keep: str | None = None
-        if "save_backup_keep" in settings_map:
-            raw_keep = settings_map["save_backup_keep"]
-            if isinstance(raw_keep, bool):
-                raw_keep = None
-            if isinstance(raw_keep, (int, str)):
-                candidate = str(raw_keep).strip()
-                if candidate == "all":
-                    save_backup_keep = candidate
-                elif candidate.isascii() and candidate.isdigit():
-                    try:
-                        parsed_keep = int(candidate)
-                    except (ValueError, OverflowError):
-                        # A bridge payload can contain more digits than Python
-                        # will convert; treat it like any other invalid value.
-                        parsed_keep = 0
-                    if 1 <= parsed_keep <= SAVE_BACKUP_KEEP_MAX:
-                        save_backup_keep = candidate
-            if save_backup_keep is None:
+        backup_limits: dict[str, str] = {}
+        for limit_key, limit_label in (
+            ("save_backup_keep", "Save backups to keep"),
+            (AUTO_SAVE_BACKUP_KEEP_SETTING, "Automatic backups to keep"),
+        ):
+            if limit_key not in settings_map:
+                continue
+            limit = self._backup_limit_text(settings_map[limit_key])
+            if limit is None:
                 return {
                     "success": False,
-                    "error": f"Save backups to keep must be 'all' or 1–{SAVE_BACKUP_KEEP_MAX}",
+                    "error": f"{limit_label} must be 'all' or 1–{SAVE_BACKUP_KEEP_MAX}",
                 }
+            backup_limits[limit_key] = limit
 
         previous_versions_keep: str | None = None
         if PREVIOUS_VERSIONS_KEEP_SETTING in settings_map:
@@ -986,6 +992,7 @@ class SettingsMixin(ApiBase):
                 "html_builtin_player",
                 "web_player_devtools",
                 "backup_saves_on_version_switch",
+                AUTO_BACKUP_SAVES_SETTING,
             ):
                 if tool_key in settings_map:
                     update_setting_fn(
@@ -1110,8 +1117,8 @@ class SettingsMixin(ApiBase):
                 now_on = settings_map[source_tags.SETTING] is not False
                 update_setting_fn(source_tags.SETTING, "true" if now_on else "false")
                 source_tags_changed = now_on != was_on
-            if save_backup_keep is not None:
-                update_setting_fn("save_backup_keep", save_backup_keep)
+            for limit_key, limit in backup_limits.items():
+                update_setting_fn(limit_key, limit)
             if previous_versions_keep is not None:
                 update_setting_fn(
                     PREVIOUS_VERSIONS_KEEP_SETTING, previous_versions_keep
@@ -1227,6 +1234,26 @@ class SettingsMixin(ApiBase):
             print(f"[wLib] Could not save settings: {type(exc).__name__}: {exc}")
             return {"success": False, "error": str(exc) or "Could not save settings"}
         return {"success": True}
+
+    @staticmethod
+    def _backup_limit_text(value: object) -> str | None:
+        """'all' or '1' to '99' as stored, or None for an invalid value."""
+        from core.database import SAVE_BACKUP_KEEP_MAX
+
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            return None
+        text = str(value).strip()
+        if text == "all":
+            return text
+        if not text.isascii() or not text.isdigit():
+            return None
+        try:
+            number = int(text)
+        except (ValueError, OverflowError):
+            # A bridge payload can contain more digits than Python will
+            # convert; treat it like any other invalid value.
+            return None
+        return text if 1 <= number <= SAVE_BACKUP_KEEP_MAX else None
 
     @staticmethod
     def _gamescope_settings_payload(

@@ -2,6 +2,7 @@ import json
 import os
 import signal
 import sys
+import threading
 import time
 import pytest
 
@@ -86,6 +87,7 @@ def test_runner_exit_codes_and_signal(monkeypatch):
         assert os.environ["SteamAppId"] == "42"
         signal.raise_signal(signal.SIGTERM)
         callback({"isFinal": True})
+        kwargs["exit_backup_done"].set()
         kwargs["after_commands_done"].set()
         return {"success": True}
 
@@ -153,17 +155,21 @@ def test_runner_waits_for_each_after_command(
     done = threading.Event()
     after_done = Mock(spec=threading.Event)
     stop_requested = threading.Event()
-    events = iter([done, after_done, stop_requested])
+    backup_done = Mock(spec=threading.Event)
+    events = iter([done, after_done, backup_done, stop_requested])
     monkeypatch.setattr(threading, "Event", lambda: next(events))
 
     def launch(_launcher, _game_id, _request, callback, **kwargs):
         assert kwargs["after_commands_done"] is after_done
+        assert kwargs["exit_backup_done"] is backup_done
         callback({"isFinal": True})
         return {"success": True}
 
     monkeypatch.setattr(game_launch, "launch_tracked", launch)
 
     assert steam_runner.run(game_id) == 0
+    # The automatic save backup has no time limit.
+    backup_done.wait.assert_called_once_with(0.5)
     if command_count:
         after_done.wait.assert_called_once_with(
             command_count * (launch_commands.TIMEOUT_SECONDS + 10) + 30
@@ -354,3 +360,129 @@ def test_steam_runner_counts_update_trial_playtime(monkeypatch, tmp_path):
     refreshed = database.get_game_launch_target(kept["id"])
     assert refreshed is not None
     assert refreshed["trial_seconds"] == 320
+
+
+@pytest.mark.parametrize("command", ["", "after-command"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_steam_runner_makes_the_automatic_save_backup(
+    monkeypatch, tmp_path, command, fails
+):
+    from core import database, desktop_notify, game_saves, launch_commands, launcher
+    from core.save_backup_folder import current_root, game_backup_dir
+
+    exe = tmp_path / "game.sh"
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    saves = tmp_path / "saves"
+    saves.mkdir()
+    game_id = database.add_game("Steam game", str(exe), version="1.0")
+    assert game_id is not None
+    database.update_game(
+        game_id,
+        {"save_path_override": str(saves), "post_exit_command": command},
+        allow_launch_commands=True,
+    )
+    database.update_setting("auto_backup_saves", "true")
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+    backup_dir = game_backup_dir(current_root(), game_id)
+    order: list[str] = []
+
+    class FakeLauncher:
+        def launch(self, *args, **kwargs):
+            (saves / "slot1.save").write_text("played", encoding="utf-8")
+            kwargs["on_exit_callback"](30, True)
+            return {"success": True}
+
+    real = game_saves.backup_saves
+
+    def slow_backup(*args, **kwargs):
+        time.sleep(0.3)
+        if fails:
+            raise game_saves.GameSavesError("Backup failed: disk full")
+        info = real(*args, **kwargs)
+        order.append("backup")
+        return info
+
+    def run_command(*_args, **_kwargs):
+        order.append("command")
+        return launch_commands.CommandResult(True)
+
+    notifications: list[tuple[str, str]] = []
+    monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
+    monkeypatch.setattr(game_saves, "backup_saves", slow_backup)
+    monkeypatch.setattr(launch_commands, "run_command", run_command)
+    monkeypatch.setattr(
+        desktop_notify,
+        "send_notification",
+        lambda title, body: notifications.append((title, body)),
+    )
+    # The process ends after run(), so the backup must be complete by then.
+    assert steam_runner.run(game_id) == 0
+    assert order == ([] if fails else ["backup"]) + (["command"] if command else [])
+    assert len(game_saves.list_backups(backup_dir)) == (0 if fails else 1)
+    assert notifications == (
+        [
+            (
+                "Automatic save backup failed",
+                "Steam game: Backup failed: disk full",
+            )
+        ]
+        if fails
+        else []
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.parametrize("when", ["game runs", "game ended"])
+def test_a_stop_signal_ends_a_hanging_backup_only_after_the_game(
+    monkeypatch, capsys, when
+):
+    """A backup on a dead network drive must not keep the runner for ever."""
+    from core import database, game_launch, launcher
+
+    game_id = database.add_game("Game", "/game")
+    database.update_game(
+        game_id, {"post_exit_command": "after"}, allow_launch_commands=True
+    )
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+    monkeypatch.setattr(steam_runner, "create_record", lambda _: True)
+    monkeypatch.setattr(steam_runner, "remove_record", lambda _: None)
+
+    class FakeLauncher:
+        def stop(self, _game_id):
+            return {"success": True}
+
+    monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
+    made: list[str] = []
+    give_up = threading.Event()
+
+    def launch(_launcher, _game_id, _request, callback, **kwargs):
+        def backup():
+            if when == "game ended":
+                time.sleep(0.2)
+                signal.raise_signal(signal.SIGTERM)
+                if give_up.wait(20):
+                    return
+            time.sleep(0.8)
+            made.append("backup")
+            kwargs["exit_backup_done"].set()
+            kwargs["after_commands_done"].set()
+
+        if when == "game runs":
+            signal.raise_signal(signal.SIGTERM)
+        callback({"isFinal": True})
+        threading.Thread(target=backup, daemon=True).start()
+        return {"success": True}
+
+    monkeypatch.setattr(game_launch, "launch_tracked", launch)
+    started = time.monotonic()
+    assert steam_runner.run(game_id) == 0
+    took = time.monotonic() - started
+    out = capsys.readouterr().out
+    if when == "game runs":
+        assert made == ["backup"]
+    else:
+        assert made == []
+        assert took < 5
+        assert "automatic save backup" in out and "next launch" in out
+    give_up.set()

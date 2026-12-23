@@ -6212,3 +6212,111 @@ def test_update_trial_columns_stay_device_local_and_survive_same_machine_import(
     assert fresh_targets[0]["trial_root"] == ""
     assert fresh_targets[0]["trial_seconds"] == 0
     assert fresh_game["update_trial"] is None
+
+
+def test_automatic_save_backup_settings_default_validation_export_and_sync():
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import (
+        auto_backup_saves_enabled,
+        get_auto_save_backup_keep,
+        get_setting,
+        update_setting,
+    )
+    from core.library_backup import (
+        SECTION_SETTINGS_GENERAL,
+        SYNC_SECTIONS,
+        apply_library_backup,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    def general(payload: object) -> dict[str, object]:
+        settings = cast(dict[str, object], cast(dict[str, object], payload)["settings"])
+        return cast(dict[str, object], settings["general"])
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    sections = {"sections": [SECTION_SETTINGS_GENERAL]}
+
+    # Off, and 5, when nothing was ever stored.
+    assert auto_backup_saves_enabled() is False
+    assert get_auto_save_backup_keep() == 5
+    assert api.get_settings()["auto_backup_saves"] is False
+    assert api.get_settings()["auto_save_backup_keep"] == 5
+    blank = build_library_backup(sections)
+    assert general(blank)["auto_backup_saves"] == ""
+    assert general(blank)["auto_save_backup_keep"] == ""
+
+    for bad in ("0", 0, 100, -1, "x", 2.5, True, None, [5]):
+        result = api.save_settings({"auto_save_backup_keep": bad})
+        assert result["success"] is False, bad
+        assert "Automatic backups to keep" in str(result["error"])
+    assert get_setting("auto_save_backup_keep") is None
+    # A value that another program stored is read as the default.
+    for bad in ("0", "100", "x"):
+        update_setting("auto_save_backup_keep", bad)
+        assert get_auto_save_backup_keep() == 5
+
+    assert api.save_settings({"auto_save_backup_keep": "all"})["success"] is True
+    assert get_auto_save_backup_keep() is None
+    assert api.get_settings()["auto_save_backup_keep"] == "all"
+    assert api.save_settings({"auto_save_backup_keep": 7})["success"] is True
+    assert api.get_settings()["auto_save_backup_keep"] == 7
+    assert api.save_settings({"auto_backup_saves": True})["success"] is True
+    assert auto_backup_saves_enabled() is True
+    # Saving one field leaves the other limit alone.
+    assert api.get_settings()["save_backup_keep"] == "all"
+
+    # A blank value in a backup keeps the values of this device.
+    _ = apply_library_backup(blank, sections)
+    assert auto_backup_saves_enabled() is True
+    assert get_auto_save_backup_keep() == 7
+
+    exported = build_library_backup(sections)
+    synced = build_sync_backup("2026-12-23T00:00:00Z", "dev-a")
+    for payload in (exported, synced):
+        assert general(payload)["auto_backup_saves"] == "true"
+        assert general(payload)["auto_save_backup_keep"] == "7"
+
+    update_setting("auto_backup_saves", "false")
+    update_setting("auto_save_backup_keep", "2")
+    _ = apply_library_backup(exported, sections)
+    assert auto_backup_saves_enabled() is True
+    assert get_auto_save_backup_keep() == 7
+
+    # The switch must not come back as "false" from a blank mirrored value.
+    general(synced)["auto_backup_saves"] = ""
+    general(synced)["auto_save_backup_keep"] = ""
+    _ = apply_library_backup(
+        synced, {"sections": SYNC_SECTIONS}, mirror=True, sync=True
+    )
+    assert get_setting("auto_backup_saves") == ""
+    assert get_auto_save_backup_keep() == 5
+
+
+def test_the_save_backup_folder_never_leaves_the_device(tmp_path: Path):
+    from core.database import update_setting
+    from core.library_backup import (
+        SUPPORTED_SECTIONS,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    for key, value in {
+        "save_backup_folder": str(tmp_path / "secret-folder"),
+        "save_backup_device_folder": "secret-host-1234abcd",
+        "save_backup_move": '{"from": "secret-old"}',
+    }.items():
+        update_setting(key, value)
+    for payload in (
+        build_library_backup({"sections": list(SUPPORTED_SECTIONS)}),
+        build_sync_backup("2026-12-23T00:00:00Z", "dev-a"),
+    ):
+        text = json.dumps(payload)
+        assert "secret" not in text
+        assert "save_backup_folder" not in text

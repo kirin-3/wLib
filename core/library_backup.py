@@ -291,6 +291,7 @@ BOOLEAN_SETTINGS_KEYS = frozenset(
         "f95_list_tag_colors_seeded",
         "source_tags_enabled",
         "backup_saves_on_version_switch",
+        "auto_backup_saves",
     }
 )
 # Exported with the path settings but not filesystem paths, so never host-checked.
@@ -2039,11 +2040,11 @@ def _import_fields_for_game(
         if isinstance(override, str) and override.strip():
             # Same rules as set_game_save_folder; an unusable path keeps the local value.
             from core.game_saves import GameSavesError, validate_save_override
-            from core.host_platform import get_data_subdir
+            from core.save_backup_folder import protected_folders
 
             try:
                 fields["save_path_override"] = validate_save_override(
-                    override, get_data_subdir("save-backups")
+                    override, protected_folders()
                 )
             except GameSavesError:
                 _ = fields.pop("save_path_override")

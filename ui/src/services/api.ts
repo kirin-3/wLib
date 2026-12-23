@@ -1841,7 +1841,47 @@ export interface GameSavesResponse extends ApiBasicResponse {
   effective: string;
   effective_exists: boolean;
   backups: GameSaveBackup[];
+  /** False when the chosen save backup folder is missing: `backups` is empty then. */
+  backups_available: boolean;
   keep: SaveBackupKeep;
+  /** The limit for automatic backups (kind "session"). */
+  auto_keep: SaveBackupKeep;
+  /** "Back up saves after playing" is on. */
+  auto_backup: boolean;
+}
+
+/** What a change of the save backup folder means; `count` backups move. */
+export interface SaveBackupMovePlan extends ApiBasicResponse {
+  /** The checked folder; empty means the data folder. */
+  folder: string;
+  /** The folder is already in use. */
+  same: boolean;
+  /** False: the folder in use is missing, so its backups cannot be moved. */
+  available: boolean;
+  count: number;
+  bytes: number;
+}
+
+export interface SaveBackupMoveStatus extends ApiBasicResponse {
+  running: boolean;
+  /** "checking", "copying", "cleaning", "undoing" or "recovering"; "" when idle. */
+  phase: string;
+  /** Bytes. */
+  done: number;
+  total: number;
+  can_cancel: boolean;
+  /** How the last move of this session ended; "" when none ran. */
+  result: "" | "done" | "cancelled" | "failed";
+  error: string;
+  /** Some old copies are still there; the next start deletes them. */
+  pending: boolean;
+  /** Counts the moves of this session; 0 when none ran. */
+  number: number;
+  /** The folder that the last move was asked to use. */
+  wanted: string;
+  /** The folder in use now; empty means the data folder. */
+  folder: string;
+  available: boolean;
 }
 
 export interface GameSaveFolderResponse extends ApiBasicResponse {
@@ -2412,6 +2452,10 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   download_detection_enabled?: boolean;
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
+  /** Back up saves when a game closes (off by default). In backups and sync. */
+  auto_backup_saves?: boolean;
+  /** How many automatic save backups to keep per game ("all" or 1-99, default 5). In backups and sync. */
+  auto_save_backup_keep?: SaveBackupKeep;
   /** Back up saves before launching a different version of a game. In backups and sync. */
   backup_saves_on_version_switch?: boolean;
   /** Device-local: how many kept previous versions to retain per game ("all" or 1-99). */
@@ -2866,6 +2910,13 @@ export interface SettingsResponse extends GamescopeSettings {
   download_detection_enabled: boolean;
   storage_recount_after_changes: boolean;
   save_backup_keep: SaveBackupKeep;
+  /** Back up saves when a game closes (off by default). In backups and sync. */
+  auto_backup_saves: boolean;
+  /** How many automatic save backups to keep per game ("all" or 1-99, default 5). In backups and sync. */
+  auto_save_backup_keep: SaveBackupKeep;
+  /** Device-local, read-only here: startSaveBackupMove() changes it. Empty means the data folder. */
+  save_backup_folder: string;
+  save_backup_folder_available: boolean;
   /** Back up saves before launching a different version of a game (on by default). In backups and sync. */
   backup_saves_on_version_switch: boolean;
   /** Device-local: how many kept previous versions to retain per game ("all" or 1-99, default 1). */
@@ -2935,6 +2986,8 @@ export interface StorageCategoryReport {
   bytes: number;
   files: number;
   percent: number;
+  /** The folder was not available during the scan: the size is unknown, not 0. */
+  unavailable?: boolean;
 }
 
 export interface StorageGameParts {
@@ -5988,6 +6041,24 @@ class ApiService {
     revision: string,
   ): Promise<RpgmSaveWriteResponse | ApiErrorResult> {
     return this.invoke<RpgmSaveWriteResponse | ApiErrorResult>("write_rpgm_save", gameId, file, patches, size, mtimeNs, revision);
+  }
+
+  /** Checks a new save backup folder and counts the backups that would move. Changes nothing. */
+  async planSaveBackupMove(folder: string): Promise<SaveBackupMovePlan | ApiErrorResult> {
+    return this.invoke<SaveBackupMovePlan | ApiErrorResult>("plan_save_backup_move", folder);
+  }
+
+  /** Changes the save backup folder and moves the backups in the background; poll the status. */
+  async startSaveBackupMove(folder: string, withoutMoving = false): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("start_save_backup_move", folder, withoutMoving);
+  }
+
+  async getSaveBackupMoveStatus(): Promise<SaveBackupMoveStatus | ApiErrorResult> {
+    return this.invoke<SaveBackupMoveStatus | ApiErrorResult>("get_save_backup_move_status");
+  }
+
+  async cancelSaveBackupMove(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_save_backup_move");
   }
 
   async openGameSaveBackup(gameId: number, backupName: string): Promise<ApiBasicResponse> {

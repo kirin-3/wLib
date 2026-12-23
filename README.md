@@ -251,7 +251,7 @@ Screenshots: [RPG Maker tools](docs/screenshots/game-tools.png)
 
 [Export your library](https://github.com/kirin-3/wLib/wiki/Sync-and-Backup) to one JSON file or sync through a shared folder, Dropbox or Google Drive. Both support optional encryption. If you make changes on two computers, wLib asks how to handle them and keeps the last five local copies for recovery.
 
-**Collections, notes, ratings and playtime** follow you between computers. Game files, save backups, mods and per-game launch options stay on each device.
+**Collections, notes, ratings and playtime** follow you between computers. Game files, save backups, mods and per-game launch options stay on each device. You can also choose the folder for save backups, for example one that your own sync tool copies.
 
 Screenshots: [sync settings](docs/screenshots/sync.png)
 

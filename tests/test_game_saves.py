@@ -1011,3 +1011,274 @@ def test_resolve_game_saves_folder_prefers_override_without_detection(
         1,
     )
     assert effective_multi == ""
+
+
+# ── Automatic backups ────────────────────────────────────────────────────
+
+
+def _made(root: Path, saves: Path, day: int, kind: str | None) -> str:
+    reason = None if kind is None else BackupReason(kind, "1.0")  # type: ignore[arg-type]
+    return backup_saves(
+        str(saves), str(root), 7, None, now=datetime(2026, 10, day), reason=reason
+    ).name
+
+
+def test_each_kind_is_pruned_against_its_own_limit(tmp_path):
+    root = tmp_path / "save-backups"
+    saves = tmp_path / "saves"
+    _write(saves / "slot1.save")
+    backup_dir = game_backup_dir(str(root), 7)
+    no_note = _made(root, saves, 1, None)
+    manual = [_made(root, saves, day, "manual") for day in (2, 3)]
+    auto = [_made(root, saves, day, "session") for day in (4, 5, 6)]
+
+    # An automatic backup prunes only automatic ones.
+    info = backup_saves(
+        str(saves),
+        str(root),
+        7,
+        2,
+        now=datetime(2026, 10, 7),
+        reason=BackupReason("session", "1.0"),
+    )
+    assert info.pruned == [auto[1], auto[0]]
+    assert list_backups(backup_dir) == [
+        info.name,
+        auto[2],
+        manual[1],
+        manual[0],
+        no_note,
+    ]
+
+    # A manual one prunes only the others; one without a note counts there.
+    own = backup_saves(
+        str(saves),
+        str(root),
+        7,
+        2,
+        now=datetime(2026, 10, 8),
+        reason=BackupReason("manual"),
+    )
+    assert own.pruned == [manual[0], no_note]
+    assert list_backups(backup_dir) == [own.name, info.name, auto[2], manual[1]]
+
+
+def test_keep_all_works_for_each_kind(tmp_path):
+    root = tmp_path / "save-backups"
+    saves = tmp_path / "saves"
+    _write(saves / "slot1.save")
+    for day in range(1, 5):
+        _ = _made(root, saves, day, "session" if day % 2 else "manual")
+    backup_dir = game_backup_dir(str(root), 7)
+    for automatic in (True, False):
+        assert prune_backups(backup_dir, None, automatic=automatic) == []
+    assert len(prune_backups(backup_dir, 1, automatic=True)) == 1
+    assert len(prune_backups(backup_dir, 1)) == 1
+    assert len(list_backups(backup_dir)) == 2
+
+
+def test_a_lost_note_makes_a_backup_count_as_not_automatic(tmp_path):
+    root = tmp_path / "save-backups"
+    saves = tmp_path / "saves"
+    _write(saves / "slot1.save")
+    names = [_made(root, saves, day, "session") for day in (1, 2)]
+    backup_dir = game_backup_dir(str(root), 7)
+    os.remove(os.path.join(backup_dir, f".{names[0]}{INFO_NOTE_SUFFIX}"))
+    assert prune_backups(backup_dir, 1, automatic=True) == []
+
+
+def test_notes_stay_valid_after_a_copy_but_not_for_other_files(tmp_path):
+    """A sync tool or a new mount changes the identity, not the files."""
+    root = tmp_path / "save-backups"
+    saves = tmp_path / "saves"
+    _write(saves / "deep" / "slot1.save")
+    name = _made(root, saves, 1, "session")
+    backup_dir = game_backup_dir(str(root), 7)
+    backup = os.path.join(backup_dir, name)
+    shutil.copytree(backup, backup + ".new")
+    shutil.rmtree(backup)
+    os.rename(backup + ".new", backup)
+    assert read_backup_reason(backup_dir, name) == {"kind": "session", "version": "1.0"}
+
+    # Another backup that reused the name never takes over the note.
+    shutil.rmtree(backup)
+    _write(Path(backup) / "deep" / "slot1.save", "longer text")
+    assert read_backup_reason(backup_dir, name) == {}
+
+
+def test_saves_match_backup(tmp_path):
+    saves, backup = tmp_path / "saves", tmp_path / "backup"
+    _write(saves / "slot1.save", "one")
+    _write(saves / "deep" / "slot2.save", "two")
+    shutil.copytree(saves, backup)
+    match = game_saves.saves_match_backup
+    assert match(str(saves), str(backup))
+
+    slot = saves / "slot1.save"
+    stamp = (backup / "slot1.save").stat().st_mtime
+    # exFAT and some network drives round to 2 seconds.
+    os.utime(slot, (stamp + 1.9, stamp + 1.9))
+    assert match(str(saves), str(backup))
+    os.utime(slot, (stamp + 3, stamp + 3))
+    assert not match(str(saves), str(backup))
+    os.utime(slot, (stamp, stamp))
+    assert match(str(saves), str(backup))
+
+    slot.write_text("other size", encoding="utf-8")
+    os.utime(slot, (stamp, stamp))
+    assert not match(str(saves), str(backup))
+    slot.write_text("one", encoding="utf-8")
+    os.utime(slot, (stamp, stamp))
+
+    _write(saves / "slot3.save")
+    assert not match(str(saves), str(backup))
+    (saves / "slot3.save").unlink()
+    assert match(str(saves), str(backup))
+    (saves / "deep" / "slot2.save").unlink()
+    assert not match(str(saves), str(backup))
+    assert not match(str(saves), str(tmp_path / "nothing"))
+
+
+def test_only_old_partial_folders_of_the_game_are_removed(tmp_path):
+    root = tmp_path / "save-backups"
+    saves = tmp_path / "saves"
+    _write(saves / "slot1.save")
+    backup_dir = Path(game_backup_dir(str(root), 7))
+    old = backup_dir / ".2026-01-01_10-00-00.partial"
+    fresh = backup_dir / ".2026-01-02_10-00-00.partial"
+    users = backup_dir / ".mine.partial"
+    other = root / "8" / ".2026-01-01_10-00-00.partial"
+    for folder in (old, fresh, users, other):
+        _write(folder / "slot1.save")
+        if folder is not fresh:
+            os.utime(folder, (1_600_000_000, 1_600_000_000))
+    _ = backup_saves(str(saves), str(root), 7, None, now=NOW)
+    assert not old.exists()
+    assert fresh.is_dir() and users.is_dir() and other.is_dir()
+
+
+# ── Two writers at the same time ─────────────────────────────────────────
+# The app and the Steam runner are two processes: no lock keeps them apart.
+
+
+def _saves_with(folder: Path, text: str) -> Path:
+    for name in ("slot1.save", "deep/slot2.save", "slot3.save"):
+        _write(folder / name, text)
+    return folder
+
+
+@pytest.mark.parametrize("when", ["before the copy", "after the copy"])
+def test_two_writers_in_one_second_both_make_a_complete_backup(
+    tmp_path, monkeypatch, when
+):
+    root = tmp_path / "save-backups"
+    first = _saves_with(tmp_path / "first", "first")
+    second = _saves_with(tmp_path / "second", "second")
+    real = game_saves._copy_tree
+    inner = []
+
+    def other_writer():
+        monkeypatch.setattr(game_saves, "_copy_tree", real)
+        inner.append(
+            backup_saves(
+                str(second),
+                str(root),
+                7,
+                None,
+                now=NOW,
+                reason=BackupReason("session", "2.0"),
+            )
+        )
+
+    def copy_tree(*args, **kwargs):
+        if when == "before the copy":
+            other_writer()
+        real(*args, **kwargs)
+        if when == "after the copy":
+            other_writer()
+
+    monkeypatch.setattr(game_saves, "_copy_tree", copy_tree)
+    outer = backup_saves(
+        str(first), str(root), 7, None, now=NOW, reason=BackupReason("manual", "1.0")
+    )
+    backup_dir = game_backup_dir(str(root), 7)
+    assert {inner[0].name, outer.name} == set(list_backups(backup_dir))
+    assert inner[0].name != outer.name
+    assert set(_tree(Path(outer.path)).values()) == {"first"}
+    assert set(_tree(Path(inner[0].path)).values()) == {"second"}
+    assert len(_tree(Path(outer.path))) == len(_tree(Path(inner[0].path))) == 3
+    # Each keeps its own reason, so its own limit.
+    assert read_backup_reason(backup_dir, outer.name)["kind"] == "manual"
+    assert read_backup_reason(backup_dir, inner[0].name)["kind"] == "session"
+    assert not [name for name in os.listdir(backup_dir) if "partial" in name]
+
+
+def test_a_name_that_is_taken_at_the_rename_gets_the_next_suffix(tmp_path, monkeypatch):
+    """rename() onto an empty folder works on POSIX: that name is taken too."""
+    root = tmp_path / "save-backups"
+    saves = _saves_with(tmp_path / "saves", "mine")
+    backup_dir = Path(game_backup_dir(str(root), 7))
+    real = game_saves._copy_tree
+
+    def copy_tree(*args, **kwargs):
+        real(*args, **kwargs)
+        (backup_dir / "2026-10-23_12-00-00").mkdir()
+
+    monkeypatch.setattr(game_saves, "_copy_tree", copy_tree)
+    info = backup_saves(str(saves), str(root), 7, None, now=NOW)
+    assert info.name == "2026-10-23_12-00-00-1"
+    assert list((backup_dir / "2026-10-23_12-00-00").iterdir()) == []
+
+
+def test_a_rename_that_loses_the_race_takes_the_next_name(tmp_path):
+    """The other writer comes between the check and the rename."""
+    mine = tmp_path / ".2026-10-23_12-00-00.0123456789abcdef.partial"
+    _write(mine / "slot1.save", "mine")
+    left = [1]
+    names: list[str] = []
+
+    def rename(old: str, new: str) -> None:
+        if left[0]:
+            left[0] = 0
+            _write(Path(new) / "slot1.save", "other")
+        os.rename(old, new)
+
+    name = game_saves.publish_backup(
+        str(mine),
+        str(tmp_path),
+        "2026-10-23_12-00-00",
+        rename=rename,
+        on_new_name=names.append,
+    )
+    assert name == "2026-10-23_12-00-00-1" and names == [name]
+    assert _tree(tmp_path) == {
+        "2026-10-23_12-00-00/slot1.save": "other",
+        "2026-10-23_12-00-00-1/slot1.save": "mine",
+    }
+
+
+def test_a_failed_backup_removes_only_its_own_partial(tmp_path, monkeypatch):
+    root = tmp_path / "save-backups"
+    saves = _saves_with(tmp_path / "saves", "mine")
+    backup_dir = Path(game_backup_dir(str(root), 7))
+    others = [
+        backup_dir / ".2026-10-23_12-00-00.partial",
+        backup_dir / ".2026-10-23_12-00-00.0123456789abcdef.partial",
+    ]
+    for other in others:
+        _write(other / "slot1.save", "other")
+
+    def fail(*_args, **_kwargs):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(game_saves, "_copy_tree", fail)
+        with pytest.raises(GameSavesError):
+            _ = backup_saves(str(saves), str(root), 7, None, now=NOW)
+    assert sorted(backup_dir.iterdir()) == sorted(others)
+
+    # Both name patterns go once they are old.
+    for other in others:
+        os.utime(other, (1_600_000_000, 1_600_000_000))
+    _ = backup_saves(str(saves), str(root), 7, None, now=NOW)
+    assert not any(other.exists() for other in others)

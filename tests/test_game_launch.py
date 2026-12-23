@@ -1,4 +1,7 @@
 import os
+import sys
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -883,3 +886,559 @@ def test_update_trial_playtime_counting_threshold_and_error_isolation(
     assert ev_err[0]["isFinal"] is True
     assert ev_err[0]["delta"] == 45
     assert int(str(database.get_game(gid)["playtime_seconds"])) == playtime_before + 45
+
+
+# ── Automatic save backups ───────────────────────────────────────────────
+
+
+class _Auto:
+    """A game with a saves folder, and a launcher whose exit the test controls."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        from core import database, launch_commands
+        from core.save_backup_folder import current_root, game_backup_dir
+
+        self.exe = tmp_path / "0.9" / "Game.sh"
+        self.exe.parent.mkdir()
+        self.exe.write_text("#!/bin/sh\n", encoding="utf-8")
+        self.saves = tmp_path / "saves"
+        self.saves.mkdir()
+        game_id = database.add_game("Auto", str(self.exe), version="0.9")
+        assert game_id is not None
+        self.game_id = game_id
+        database.update_game(game_id, {"save_path_override": str(self.saves)})
+        database.update_setting("auto_backup_saves", "true")
+        self.backup_dir = game_backup_dir(current_root(), game_id)
+        self.launcher = MagicMock()
+        self.launcher.shutting_down = False
+        self.launcher.launch.return_value = {"success": True}
+        self.reports: list[str] = []
+        self.stages: list[str] = []
+        self.commands: list[str] = []
+
+        def run_command(line, *_args, **_kwargs):
+            self.commands.append(line)
+            return launch_commands.CommandResult(True)
+
+        monkeypatch.setattr(launch_commands, "run_command", run_command)
+
+    def save(self, text: str) -> None:
+        (self.saves / "slot1.save").write_text(text, encoding="utf-8")
+
+    def start(self, exe=None, **kwargs):
+        """Launch; returns (result, exit function, event of the end)."""
+        ended = threading.Event()
+        result = launch_tracked(
+            self.launcher,
+            self.game_id,
+            {"exe_path": str(exe or self.exe), **kwargs.pop("request", {})},
+            after_commands_done=ended,
+            on_save_backup=self.reports.append,
+            on_stage=self.stages.append,
+            **kwargs,
+        )
+        call = self.launcher.launch.call_args
+        return result, call and call.kwargs["on_exit_callback"], ended
+
+    def play(self, text: str = "", **kwargs) -> None:
+        result, on_exit, ended = self.start(**kwargs)
+        assert result["success"] is True
+        if text:
+            self.save(text)
+        on_exit(30, True)
+        assert ended.wait(10)
+
+    def reasons(self) -> list[dict[str, str]]:
+        from core.game_saves import list_backups, read_backup_reason
+
+        return [
+            read_backup_reason(self.backup_dir, name)
+            for name in list_backups(self.backup_dir)
+        ]
+
+
+@pytest.fixture
+def auto(tmp_path, monkeypatch):
+    yield _Auto(tmp_path, monkeypatch)
+    # A thread that outlives its test would use the next test's database.
+    for thread in threading.enumerate():
+        if thread.name == "wlib-after-exit":
+            thread.join(10)
+            assert not thread.is_alive()
+
+
+SESSION = {"kind": "session", "version": "0.9"}
+
+
+def test_a_session_ends_with_a_backup_before_the_after_command(auto, monkeypatch):
+    from core import database, game_saves
+
+    database.update_game(
+        auto.game_id, {"post_exit_command": "sync"}, allow_launch_commands=True
+    )
+    real = game_saves.backup_saves
+    seen: list[list[str]] = []
+
+    def backup(*args, **kwargs):
+        seen.append(list(auto.commands))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(game_saves, "backup_saves", backup)
+    auto.play("one")
+    assert auto.reasons() == [SESSION]
+    assert seen == [[]]
+    assert auto.commands == ["sync"]
+    assert auto.reports == [""]
+
+    # Nothing changed: no backup, and the command still runs.
+    auto.play()
+    assert auto.reasons() == [SESSION]
+    assert auto.commands == ["sync", "sync"]
+    assert auto.reports == [""]
+    assert auto.stages == []
+
+
+def test_a_failed_exit_backup_is_reported_and_the_command_runs(auto, monkeypatch):
+    from core import database, game_saves
+
+    database.update_game(
+        auto.game_id, {"post_exit_command": "sync"}, allow_launch_commands=True
+    )
+    monkeypatch.setattr(
+        game_saves,
+        "backup_saves",
+        MagicMock(side_effect=game_saves.GameSavesError("Backup failed: disk full")),
+    )
+    auto.play("one")
+    assert auto.reports == ["Backup failed: disk full"]
+    assert auto.commands == ["sync"]
+
+
+def test_no_automatic_backup_when_off_untracked_or_shutting_down(auto):
+    from core.database import update_setting
+
+    update_setting("auto_backup_saves", "false")
+    auto.play("one")
+    update_setting("auto_backup_saves", "")
+    auto.play("two")
+    assert auto.reasons() == []
+
+    update_setting("auto_backup_saves", "true")
+    # A tracked exit while wLib closes: the game can still run.
+    auto.saves.joinpath("slot1.save").unlink()
+    result, on_exit, ended = auto.start()
+    auto.save("three")
+    auto.launcher.shutting_down = True
+    on_exit(30, True)
+    assert result["success"] is True
+    assert ended.wait(10)
+    assert auto.reasons() == []
+
+    auto.launcher.shutting_down = False
+    auto.saves.joinpath("slot1.save").unlink()
+    auto.launcher.launch.return_value = {"success": True, "tracks_playtime": False}
+    auto.play("four")
+    assert auto.reasons() == []
+    assert auto.reports == []
+
+
+def test_no_backup_and_no_warning_without_saves(auto):
+    auto.play()
+    auto.saves.rmdir()
+    auto.play()
+    assert auto.reasons() == []
+    assert auto.reports == []
+
+
+def test_the_exit_backup_detects_from_the_executable_that_ran(auto, monkeypatch):
+    from core import database, game_saves
+
+    database.update_game(auto.game_id, {"save_path_override": ""})
+    other = auto.exe.parent.parent / "0.8" / "Game.sh"
+    (other.parent / "save").mkdir(parents=True)
+    (other.parent / "save" / "file1.rpgsave").write_text("x", encoding="utf-8")
+    other.write_text("#!/bin/sh\n", encoding="utf-8")
+    database.add_game_launch_target(
+        auto.game_id, "v0.8", str(other), version="0.8", version_kind="kept"
+    )
+    seen: list[str] = []
+
+    def detect(exe_path: str, *_args: object, **_kwargs: object):
+        seen.append(exe_path)
+        folder = os.path.join(os.path.dirname(exe_path), "save")
+        return [{"path": folder, "type": "game", "description": "", "eligible": True}]
+
+    monkeypatch.setattr(game_saves, "detect_save_locations", detect)
+    auto.play(exe=other)
+    assert set(seen) == {str(other)}
+    assert auto.reasons() == [{"kind": "session", "version": "0.8"}]
+
+
+def test_the_final_tick_does_not_wait_for_the_backup(auto, monkeypatch):
+    from core import game_saves
+    from core.database import get_all_games
+
+    reached, go_on = threading.Event(), threading.Event()
+    real = game_saves.backup_saves
+
+    def slow(*args, **kwargs):
+        reached.set()
+        assert go_on.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(game_saves, "backup_saves", slow)
+    ticks: list[bool] = []
+    _result, on_exit, ended = auto.start(
+        on_tick=lambda tick: ticks.append(tick["isFinal"])
+    )
+    auto.save("one")
+    on_exit(60, True)
+    assert ticks == [True]
+    assert get_all_games()[0]["playtime_seconds"] == 60
+    assert reached.wait(10)
+    assert not ended.is_set()
+    go_on.set()
+    assert ended.wait(10)
+    assert auto.reasons() == [SESSION]
+
+
+def test_a_missed_session_is_backed_up_at_the_next_launch(auto):
+    auto.launcher.shutting_down = True
+    auto.play("missed")
+    auto.launcher.shutting_down = False
+    assert auto.reasons() == []
+
+    seen: list[list[dict[str, str]]] = []
+
+    def launch(*_args, **_kwargs):
+        seen.append(auto.reasons())
+        return {"success": True}
+
+    auto.launcher.launch.side_effect = launch
+    result, on_exit, ended = auto.start()
+    assert result["success"] is True
+    on_exit(30, True)
+    assert ended.wait(10)
+    # Before the game started, with the stage on screen.
+    assert seen == [[SESSION]]
+    assert auto.stages == ["backing_up_saves", ""]
+    assert auto.reports == [""]
+
+    # Nothing missed now: no backup and no stage.
+    auto.stages.clear()
+    assert auto.start()[0]["success"] is True
+    assert auto.reasons() == [SESSION]
+    assert auto.stages == []
+
+
+def test_no_catch_up_without_a_session_or_with_the_setting_off(auto):
+    from core.database import start_play_session, update_setting
+
+    from core.database import has_play_session
+
+    auto.save("from another launcher")
+    assert not has_play_session(auto.game_id)
+    result, on_exit, _ended = auto.start()
+    assert result["success"] is True
+    assert auto.reasons() == []
+    auto.launcher.shutting_down = True
+    on_exit(0, True)
+    auto.launcher.shutting_down = False
+
+    start_play_session(auto.game_id, "0.9")
+    update_setting("auto_backup_saves", "false")
+    assert auto.start()[0]["success"] is True
+    assert auto.reasons() == []
+
+
+def test_a_switch_backup_replaces_the_catch_up(auto):
+    from core.database import start_play_session
+
+    auto.save("one")
+    start_play_session(auto.game_id, "0.8")
+    assert auto.start()[0]["success"] is True
+    assert [reason["kind"] for reason in auto.reasons()] == ["version_switch"]
+    assert auto.stages == ["backing_up_saves", ""]
+    assert auto.reports == []
+
+
+def test_a_failed_catch_up_still_starts_the_game(auto, monkeypatch):
+    from core import game_saves
+    from core.database import start_play_session
+
+    auto.save("one")
+    start_play_session(auto.game_id, "0.9")
+    monkeypatch.setattr(
+        game_saves,
+        "backup_saves",
+        MagicMock(side_effect=game_saves.GameSavesError("Backup failed: disk full")),
+    )
+    assert auto.start()[0]["success"] is True
+    auto.launcher.launch.assert_called_once()
+    assert auto.reports == ["Backup failed: disk full"]
+    assert auto.stages == ["backing_up_saves", ""]
+
+
+def test_automatic_backups_keep_their_limit_and_the_users_backups(auto):
+    from core.database import get_auto_save_backup_keep, update_setting
+    from core.game_saves import BackupReason, backup_saves
+    from core.save_backup_folder import current_root
+
+    assert get_auto_save_backup_keep() == 5
+    update_setting("auto_save_backup_keep", "2")
+    auto.save("mine")
+    _ = backup_saves(
+        str(auto.saves),
+        current_root(),
+        auto.game_id,
+        None,
+        reason=BackupReason("manual"),
+    )
+    for text in ("a", "bb", "ccc", "dddd"):
+        auto.play(text)
+    kinds = [reason["kind"] for reason in auto.reasons()]
+    assert kinds == ["session", "session", "manual"]
+
+
+def test_an_exit_backup_in_a_missing_folder_fails_and_writes_nothing(auto, tmp_path):
+    from core import save_backup_folder as folders
+    from core.database import update_setting
+
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    update_setting(folders.FOLDER_SETTING, str(mount))
+    auto.play("one")
+    assert auto.reports == ["Save backup folder not available"]
+    # The catch-up at the next launch warns too, and the game starts.
+    assert auto.start()[0]["success"] is True
+    assert auto.reports == ["Save backup folder not available"] * 2
+    assert list(mount.iterdir()) == []
+    assert auto.reasons() == []
+
+
+def test_a_backup_follows_a_folder_that_changed_meanwhile(auto, tmp_path):
+    """The Steam runner copies while the app moves the backups."""
+    from core.game_saves import list_backups
+
+    roots = [str(tmp_path / "old"), str(tmp_path / "new")]
+    for root in roots:
+        os.mkdir(root)
+    calls = [0]
+
+    def root_now() -> str:
+        calls[0] += 1
+        return roots[0] if calls[0] == 1 else roots[1]
+
+    _result, on_exit, ended = auto.start(backups_root=root_now)
+    calls[0] = 0
+    auto.save("one")
+    on_exit(30, True)
+    assert ended.wait(10)
+    assert len(list_backups(os.path.join(roots[1], str(auto.game_id)))) == 1
+    assert auto.reports == [""]
+
+
+@pytest.fixture
+def auto_api(auto, monkeypatch):
+    """`Api` with a fake launcher whose exit the test calls."""
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import update_setting
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    api.window = MagicMock()
+    exits: list = []
+
+    def launch(*_args, **kwargs):
+        exits.append(kwargs["on_exit_callback"])
+        return {"success": True}
+
+    monkeypatch.setattr(api.launcher, "launch", launch)
+    return api, exits
+
+
+def test_a_launch_waits_for_the_running_automatic_backup(
+    auto, auto_api, monkeypatch, posted_events
+):
+    from core import game_saves
+
+    api, exits = auto_api
+    reached, go_on = threading.Event(), threading.Event()
+    real = game_saves.backup_saves
+
+    def slow(*args, **kwargs):
+        reached.set()
+        assert go_on.wait(10)
+        return real(*args, **kwargs)
+
+    assert api.launch_game(auto.game_id, str(auto.exe))["success"] is True
+    auto.save("one")
+    monkeypatch.setattr(game_saves, "backup_saves", slow)
+    exits[0](30, True)
+    assert reached.wait(10)
+    # The user's own operation is refused at once.
+    assert api.backup_game_saves(auto.game_id)["success"] is False
+
+    results: list[dict[str, object]] = []
+    second = threading.Thread(
+        target=lambda: results.append(api.launch_game(auto.game_id, str(auto.exe)))
+    )
+    second.start()
+    second.join(0.5)
+    assert second.is_alive()
+    assert len(exits) == 1
+
+    def events(name: str) -> list[dict[str, object]]:
+        return [detail for event, detail in posted_events if event == name]
+
+    assert [detail["stage"] for detail in events("wlib-launch-stage")] == [
+        "backing_up_saves"
+    ]
+    go_on.set()
+    second.join(10)
+    assert results[0]["success"] is True
+    assert len(exits) == 2
+    assert [detail["stage"] for detail in events("wlib-launch-stage")] == [
+        "backing_up_saves",
+        "",
+    ]
+    assert auto.reasons() == [SESSION]
+    assert events("wlib-save-backup") == [
+        {"gameId": auto.game_id, "success": True, "error": ""}
+    ]
+
+
+def test_during_a_move_exits_wait_launches_start_and_switches_are_refused(
+    auto, auto_api, tmp_path, posted_events
+):
+    from core import database
+    from core.game_saves import list_backups
+
+    api, exits = auto_api
+    assert api.launch_game(auto.game_id, str(auto.exe))["success"] is True
+    auto.save("one")
+    assert api._save_backup_mover.reserve()
+    exits[0](30, True)
+    time.sleep(0.4)
+    assert auto.reasons() == []
+    assert not [name for name, _detail in posted_events if name == "wlib-save-backup"]
+
+    # A normal launch starts at once.
+    assert api.launch_game(auto.game_id, str(auto.exe))["success"] is True
+    assert len(exits) == 2
+
+    exits[1](30, True)
+
+    # One that needs a switch backup does not.
+    database.update_game(auto.game_id, {"version": "1.0"})
+    refused = api.launch_game(auto.game_id, str(auto.exe))
+    assert refused["success"] is False
+    assert "Save backups are being moved" in str(refused["error"])
+    assert len(exits) == 2
+
+    # The waiting backup goes to the new folder.
+    target = tmp_path / "sync"
+    target.mkdir()
+    api._save_backup_mover.start(str(target))
+    assert api._save_backup_mover.wait_idle(10)
+    from core.save_backup_folder import current_root, game_backup_dir
+
+    assert current_root().startswith(str(target))
+    folder = game_backup_dir(current_root(), auto.game_id, "Auto")
+    for _ in range(100):
+        if list_backups(folder):
+            break
+        time.sleep(0.05)
+    assert len(list_backups(folder)) == 1
+    assert auto.reasons() == []
+
+
+def _during_move(api, auto, exits) -> None:
+    """Play once; the game ends while save backups are being moved."""
+    assert api.launch_game(auto.game_id, str(auto.exe))["success"] is True
+    auto.save("one")
+    assert api._save_backup_mover.reserve()
+    exits[-1](30, True)
+    time.sleep(0.3)
+    assert auto.reasons() == []
+
+
+def test_a_waiting_backup_is_dropped_when_the_game_runs_again(
+    auto, auto_api, monkeypatch, posted_events
+):
+    """A backup of saves that a running game writes can be half old, half new."""
+    api, exits = auto_api
+    _during_move(api, auto, exits)
+    running = [auto.game_id]
+    monkeypatch.setattr(api.launcher, "get_running_games", lambda: list(running))
+    assert api.launch_game(auto.game_id, str(auto.exe))["success"] is True
+    api._save_backup_mover.release()
+    time.sleep(0.8)
+    assert auto.reasons() == []
+    assert not [name for name, _detail in posted_events if name == "wlib-save-backup"]
+    assert not api._saves_busy
+
+    # The end of this session covers both.
+    auto.save("two")
+    running.clear()
+    exits[-1](30, True)
+    for _ in range(100):
+        if auto.reasons():
+            break
+        time.sleep(0.05)
+    assert auto.reasons() == [SESSION]
+
+
+def test_a_waiting_backup_is_made_when_the_game_stays_closed(auto, auto_api):
+    api, exits = auto_api
+    _during_move(api, auto, exits)
+    api._save_backup_mover.release()
+    for _ in range(100):
+        if auto.reasons():
+            break
+        time.sleep(0.05)
+    assert auto.reasons() == [SESSION]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="starts a shell script")
+def test_stop_in_wlib_makes_the_automatic_backup(auto, monkeypatch, posted_events):
+    """Scenario "Game stopped from wLib", with a real process."""
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import update_setting
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    save = auto.saves / "slot1.save"
+    auto.exe.write_text(
+        f"#!/bin/sh\necho played > '{save}'\nexec sleep 60\n", encoding="utf-8"
+    )
+    auto.exe.chmod(0o755)
+    api = Api()
+    api.window = MagicMock()
+    result = api.launch_game(auto.game_id, str(auto.exe), launch_mode="native")
+    assert result["success"] is True, result
+    for _ in range(100):
+        if save.exists() and save.read_text(encoding="utf-8"):
+            break
+        time.sleep(0.05)
+    assert api.launcher.get_running_games() == [auto.game_id]
+    assert auto.reasons() == []
+
+    assert api.stop_game(auto.game_id)["success"] is True
+    for _ in range(200):
+        if any(name == "wlib-save-backup" for name, _detail in posted_events):
+            break
+        time.sleep(0.05)
+    assert auto.reasons() == [SESSION]
+    assert [detail for name, detail in posted_events if name == "wlib-save-backup"] == [
+        {"gameId": auto.game_id, "success": True, "error": ""}
+    ]

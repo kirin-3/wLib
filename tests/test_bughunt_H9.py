@@ -115,9 +115,10 @@ def test_steam_runner_marks_prefix_owner_uncertain(monkeypatch, tmp_path):
     monkeypatch.setattr(steam_runner, "remove_record", lambda _: None)
     seen: list[bool] = []
 
-    def launch(runner_launcher, _game_id, _request, callback, **_kwargs):
+    def launch(runner_launcher, _game_id, _request, callback, **kwargs):
         seen.append(runner_launcher.prefix_owner_uncertain)
         callback({"isFinal": True})
+        kwargs["exit_backup_done"].set()
         return {"success": True}
 
     monkeypatch.setattr(game_launch, "launch_tracked", launch)

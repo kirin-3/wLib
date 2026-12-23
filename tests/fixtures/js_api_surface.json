@@ -155,6 +155,7 @@
   "cancel_runtime_install": [
     "job"
   ],
+  "cancel_save_backup_move": [],
   "cancel_umu_runtime_prepare": [],
   "cancel_update_check": [],
   "cancel_web_media_conversion": [
@@ -508,6 +509,7 @@
   "get_sandbox_install_info": [],
   "get_sandbox_install_status": [],
   "get_sandbox_status": [],
+  "get_save_backup_move_status": [],
   "get_series_names": [],
   "get_settings": [],
   "get_source_health": [],
@@ -760,6 +762,9 @@
     "game_ids",
     "root_overrides",
     "target_id"
+  ],
+  "plan_save_backup_move": [
+    "folder"
   ],
   "prepare_umu_runtime": [],
   "preview_install_destination": [
@@ -1117,6 +1122,10 @@
     "version",
     "replaces",
     "allow_network_once"
+  ],
+  "start_save_backup_move": [
+    "folder",
+    "without_moving"
   ],
   "start_storage_scan": [],
   "start_update_download": [

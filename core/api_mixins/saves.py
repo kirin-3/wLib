@@ -48,6 +48,10 @@ def _row_version(row: Mapping[str, object]) -> str:
     return str(row.get("version") or "").strip()
 
 
+def _row_title(row: Mapping[str, object]) -> str:
+    return str(row.get("title") or "")
+
+
 def _same_folder(a: str, b: str) -> bool:
     return bool(a) and bool(b) and os.path.realpath(a) == os.path.realpath(b)
 
@@ -264,7 +268,12 @@ class SavesMixin(ApiBase):
 
     def get_game_saves(self, game_id: object = None) -> dict[str, object]:
         """Override, detected folders, effective folder and backups for a game."""
-        from core.database import get_save_backup_keep
+        from core.database import (
+            auto_backup_saves_enabled,
+            get_auto_save_backup_keep,
+            get_save_backup_keep,
+        )
+        from core.save_backup_folder import is_available
 
         state = self._saves_game_state(game_id)
         if state is None:
@@ -279,7 +288,11 @@ class SavesMixin(ApiBase):
             "effective": effective,
             "effective_exists": bool(effective) and os.path.isdir(effective),
             "backups": self._saves_summary(coerced_id),
+            # False: the chosen folder is missing, so `backups` says nothing.
+            "backups_available": is_available(self._save_backups_root()),
             "keep": get_save_backup_keep() or "all",
+            "auto_keep": get_auto_save_backup_keep() or "all",
+            "auto_backup": auto_backup_saves_enabled(),
         }
 
     def set_game_save_folder(
@@ -297,7 +310,9 @@ class SavesMixin(ApiBase):
         if path is not None and not isinstance(path, str):
             return {"success": False, "error": "The saves folder must be a path"}
         try:
-            override = validate_save_override(path or "", self._save_backups_root())
+            override = validate_save_override(
+                path or "", self._save_backup_protected_folders()
+            )
             _ = update_game(coerced_id, {"save_path_override": override})
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
@@ -327,6 +342,7 @@ class SavesMixin(ApiBase):
                     coerced_id,
                     get_save_backup_keep(),
                     reason=BackupReason("manual", _row_version(row)),
+                    title=_row_title(row),
                 )
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
@@ -371,12 +387,12 @@ class SavesMixin(ApiBase):
             return {"success": False, "error": "Choose a saves folder first"}
         elsewhere = bool(game_save_folder) and not _same_folder(target, effective)
         note_to_write = source_note or (_GAME_SAVE_SOURCE if elsewhere else "")
-        backup_dir = game_backup_dir(self._save_backups_root(), coerced_id)
 
         def note_safety_backup(name: str) -> None:
             # The safety backup holds the game's save folder too. The note is
             # written before the first merge write, so a merge that fails
             # part way leaves a backup that restores into the right folder.
+            backup_dir = game_backup_dir(self._save_backups_root(), coerced_id)
             _write_source_note(backup_dir, name, note_to_write)
 
         try:
@@ -390,6 +406,7 @@ class SavesMixin(ApiBase):
                     backup_files=backup_files,
                     on_backup=note_safety_backup if note_to_write else None,
                     backup_reason=BackupReason(kind, _row_version(row)),
+                    title=_row_title(row),
                 )
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
@@ -663,6 +680,7 @@ class SavesMixin(ApiBase):
                                 get_save_backup_keep(),
                                 files=files_only,
                                 reason=reason,
+                                title=_row_title(row),
                             )
                         except GameSavesError as exc:
                             raise BackupFailed(str(exc)) from exc
@@ -701,6 +719,7 @@ class SavesMixin(ApiBase):
                                 coerced_id,
                                 get_save_backup_keep(),
                                 reason=reason,
+                                title=_row_title(row),
                             )
                         except GameSavesError as exc:
                             raise BackupFailed(str(exc)) from exc
@@ -761,6 +780,96 @@ class SavesMixin(ApiBase):
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
         return dict(self._open_path_with_system_handler(path))
+
+    # ── The save backup folder ──
+
+    def plan_save_backup_move(self, folder: object = "") -> dict[str, object]:
+        """Number and size of the backups that a change to `folder` moves, or
+        why the folder cannot be used. Changes nothing."""
+        import sqlite3
+
+        from core.save_backup_move import plan_move
+
+        try:
+            return plan_move(folder)
+        except (OSError, sqlite3.Error) as exc:
+            return {"success": False, "error": str(exc) or "Could not check the folder"}
+
+    def start_save_backup_move(
+        self, folder: object = "", without_moving: object = False
+    ) -> dict[str, object]:
+        """Use another save backup folder ("" is the default) and move the
+        backups there; poll get_save_backup_move_status()."""
+        import sqlite3
+
+        from core import save_backup_folder as folders
+        from core.save_backup_move import validate_folder
+
+        try:
+            clean, error = validate_folder(folder)
+            available = folders.is_available(folders.current_root())
+        except (OSError, sqlite3.Error) as exc:
+            return {"success": False, "error": str(exc) or "Could not check the folder"}
+        if error:
+            return {"success": False, "error": error}
+        if not available and without_moving is not True:
+            return {
+                "success": False,
+                "error": f"{folders.MSG_UNAVAILABLE}. Its backups cannot be moved.",
+                "error_code": "folder_unavailable",
+            }
+        if available and without_moving is True:
+            return {
+                "success": False,
+                "error": "The save backup folder is available again. Choose the new folder again to move the backups.",
+                "error_code": "folder_available",
+            }
+        with self._status_lock, self._saves_busy_lock:
+            if self._saves_busy:
+                return {
+                    "success": False,
+                    "error": "A save backup or restore is running. Try again when it ends.",
+                    "error_code": "busy",
+                }
+            if not self._save_backup_mover.reserve():
+                return {
+                    "success": False,
+                    "error": folders.MSG_MOVING,
+                    "error_code": "busy",
+                }
+        # A cleanup looks at `moving()` after it starts, so one side always
+        # sees the other.
+        if self._storage.current_task() == "cleanup":
+            self._save_backup_mover.release()
+            return {
+                "success": False,
+                "error": "A storage cleanup is running. Try again when it ends.",
+                "error_code": "busy",
+            }
+        self._save_backup_mover.start(clean, without_moving=without_moving is True)
+        return {"success": True}
+
+    def get_save_backup_move_status(self) -> dict[str, object]:
+        import sqlite3
+
+        from core import save_backup_folder as folders
+
+        try:
+            folder = folders.configured_folder()
+            available = folders.is_available(folders.root_for_folder(folder))
+        except sqlite3.Error as exc:
+            return {"success": False, "error": str(exc) or "Could not read the folder"}
+        return {
+            "success": True,
+            **self._save_backup_mover.status(),
+            "folder": folder,
+            "available": available,
+        }
+
+    def cancel_save_backup_move(self) -> dict[str, object]:
+        if self._save_backup_mover.cancel():
+            return {"success": True}
+        return {"success": False, "error": "The move cannot be cancelled now"}
 
     def find_save_files(
         self,

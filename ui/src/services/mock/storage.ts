@@ -11,6 +11,7 @@ import type {
   StorageReport,
   StorageStateResponse,
 } from "../api";
+import { mockSaveBackupsAvailable } from "./saveBackupsAvailable.ts";
 
 const GB = 1024 * 1024 * 1024;
 const MB = 1024 * 1024;
@@ -40,7 +41,7 @@ const MOCK_ACTION_META: Record<
   save_backups: {
     label: "Old save backups",
     tier: "risky",
-    what_stays: "The newest 3 backups for each game stay.",
+    what_stays: "For each game, the newest 5 automatic backups and the newest 3 other backups stay.",
     warning: "",
   },
   proton_builds: {
@@ -192,7 +193,9 @@ export function buildMockStorageReport(optionalBytes = 0, targets: LaunchTarget[
     { id: "proton_builds", label: "Proton builds", bytes: Math.round(2.4 * GB), files: 9120, percent: 0 },
     { id: "wine_prefixes", label: "Wine prefixes", bytes: Math.round(0.5 * GB), files: 2340, percent: 0 },
     { id: "shared_wine_prefix", label: "Shared Wine prefix", bytes: Math.round(1.2 * GB), files: 4820, percent: 0 },
-    { id: "save_backups", label: "Save backups", bytes: Math.round(0.92 * GB), files: 620, percent: 0 },
+    mockSaveBackupsAvailable()
+      ? { id: "save_backups", label: "Save backups", bytes: Math.round(0.92 * GB), files: 620, percent: 0 }
+      : { id: "save_backups", label: "Save backups", bytes: 0, files: 0, percent: 0, unavailable: true },
     { id: "web_player", label: "Built-in player data", bytes: Math.round(45 * MB), files: 185, percent: 0 },
     { id: "sandboxes", label: "Sandboxes", bytes: Math.round(0.2 * GB), files: 910, percent: 0 },
     { id: "removed_game_data", label: "Data of removed games", bytes: Math.round(380 * MB), files: 1140, percent: 0 },

@@ -7,6 +7,7 @@ import type { LibraryFilterPreset } from "../../utils/libraryViewState";
 import { parseOwnership } from "../../utils/ownership";
 import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, normalizeSourceIssueFilters, type FilterInstallState, type FilterMinRating, type FilterOwnership } from "../../utils/libraryViewState";
 import { isRecord } from "./games";
+import { mockSaveBackupsAvailable } from "./saveBackupsAvailable";
 import { normalizeDisplayServer } from "../../utils/displayServer";
 
 const MOCK_SETTINGS_STORAGE_KEY = "wlib-mock-settings";
@@ -78,6 +79,10 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   download_detection_enabled: true,
   storage_recount_after_changes: false,
   save_backup_keep: "all",
+  auto_backup_saves: false,
+  auto_save_backup_keep: 5,
+  save_backup_folder: "",
+  save_backup_folder_available: true,
   backup_saves_on_version_switch: true,
   previous_versions_keep: 1,
   update_old_version: "remove",
@@ -303,6 +308,10 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
         ? source.storage_recount_after_changes
         : DEFAULT_MOCK_SETTINGS.storage_recount_after_changes,
     save_backup_keep: isSaveBackupKeep(source.save_backup_keep) ? source.save_backup_keep : "all",
+    auto_backup_saves: source.auto_backup_saves === true,
+    auto_save_backup_keep: isSaveBackupKeep(source.auto_save_backup_keep) ? source.auto_save_backup_keep : 5,
+    save_backup_folder: typeof source.save_backup_folder === "string" ? source.save_backup_folder : "",
+    save_backup_folder_available: mockSaveBackupsAvailable(),
     backup_saves_on_version_switch: source.backup_saves_on_version_switch !== false,
     previous_versions_keep: isSaveBackupKeep(source.previous_versions_keep) ? source.previous_versions_keep : 1,
     update_old_version:

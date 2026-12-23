@@ -9,7 +9,9 @@ import json
 import os
 import subprocess
 import sys
+import sqlite3
 import threading
+import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
@@ -516,6 +518,24 @@ class ApiBase:
         # Library game an archive install is updating, if any.
         self._archive_install_game_id: int | None = None
         self._saves_busy_lock: threading.Lock = threading.Lock()
+        # Set when the automatic backup of a game ends; a launch waits for it.
+        # Guarded by _saves_busy_lock.
+        self._auto_backups: dict[int, threading.Event] = {}
+        from core.save_backup_move import SaveBackupMover, load_records
+
+        # Moves save backups to another folder (Settings, Save backup folder).
+        self._save_backup_mover: SaveBackupMover = hide_from_js(
+            SaveBackupMover(
+                on_end=lambda detail: self._post_ui_event(
+                    "wlib-save-backup-move", detail
+                )
+            )
+        )
+        try:
+            if load_records() and self._save_backup_mover.reserve("recovering"):
+                self._save_backup_mover.recover()
+        except sqlite3.Error as exc:
+            print(f"[wLib] Could not check for a stopped save backup move: {exc}")
         self._deps_install_status: ProgressStatus = new_progress_status()
         self._deps_install_cancel: threading.Event = threading.Event()
         self._rtp_install_status: ProgressStatus = new_progress_status()
@@ -2833,9 +2853,16 @@ class ApiBase:
         the restored saves when it quits. _status_lock serializes this with
         the launcher's reservation, which refuses launching meanwhile.
         """
-        from core.game_saves import GameSavesError, SaveOperationBusyError
+        from core.game_saves import (
+            GameSavesError,
+            SaveBackupsMovingError,
+            SaveOperationBusyError,
+        )
+        from core.save_backup_folder import MSG_MOVING
 
         with self._status_lock, self._saves_busy_lock:
+            if self._save_backup_mover.moving():
+                raise SaveBackupsMovingError(MSG_MOVING)
             if game_id in self._saves_busy:
                 raise SaveOperationBusyError(
                     "A save operation is already running for this game"
@@ -2855,6 +2882,59 @@ class ApiBase:
             with self._saves_busy_lock:
                 self._saves_busy.discard(game_id)
                 self._saves_writing.discard(game_id)
+
+    def _wait_for_auto_backup(self, game_id: int) -> bool:
+        """Wait while the automatic backup of this game runs. False when none does."""
+        with self._saves_busy_lock:
+            running = self._auto_backups.get(game_id)
+        if running is None:
+            return False
+        _ = running.wait()
+        return True
+
+    @contextmanager
+    def _launch_save_operation(self, game_id: int) -> Generator[None]:
+        """`_save_operation` for a launch: an automatic backup ends first."""
+        while self._wait_for_auto_backup(game_id):
+            pass
+        with self._save_operation(game_id):
+            yield
+
+    @contextmanager
+    def _exit_save_operation(self, game_id: int) -> Generator[None]:
+        """`_save_operation` for the automatic backup after an exit.
+
+        It waits for a move and for the user's own operation on this game,
+        and a launch of the game waits for it. When the game runs again after
+        that wait, there is no backup: the game can be writing its saves.
+        """
+        from core.game_launch import is_starting
+        from core.game_saves import GameRunsAgainError
+
+        ended = threading.Event()
+        waited = False
+        while True:
+            waited = waited or self._save_backup_mover.moving()
+            _ = self._save_backup_mover.wait_idle()
+            if waited and (is_starting(game_id) or game_id in self.get_running_games()):
+                raise GameRunsAgainError("The game runs again")
+            with self._status_lock, self._saves_busy_lock:
+                if (
+                    not self._save_backup_mover.moving()
+                    and game_id not in self._saves_busy
+                ):
+                    self._saves_busy.add(game_id)
+                    self._auto_backups[game_id] = ended
+                    break
+            waited = True
+            time.sleep(0.2)
+        try:
+            yield
+        finally:
+            with self._saves_busy_lock:
+                self._saves_busy.discard(game_id)
+                _ = self._auto_backups.pop(game_id, None)
+            ended.set()
 
     def _saves_game_state(
         self, game_id: object, version_exe: str = ""
@@ -3195,6 +3275,7 @@ class ApiBase:
         from core.database import (
             get_all_games,
             get_game,
+            get_auto_save_backup_keep,
             get_save_backup_keep,
             get_setting,
         )
@@ -3272,6 +3353,9 @@ class ApiBase:
             rpgm_runner_preparing=rpgm_runner_preparing,
             bepinex_running=bepinex_running,
             save_backup_keep=get_save_backup_keep,
+            auto_save_backup_keep=get_auto_save_backup_keep,
+            save_backups_root=self._save_backups_root,
+            save_backups_moving=self._save_backup_mover.moving,
             saves_busy_games=saves_busy_games,
             default_proton_path=default_proton_path,
             game_proton_versions=game_proton_versions,
@@ -3280,11 +3364,18 @@ class ApiBase:
             game_title=game_title,
         )
 
+    def _save_backup_protected_folders(self) -> list[str]:
+        """Folders that no game may use as its saves folder."""
+        from core.save_backup_folder import protected_folders
+
+        return [self._save_backups_root(), *protected_folders()]
+
     @staticmethod
     def _save_backups_root() -> str:
-        from core.host_platform import get_data_subdir
+        """Where save backups live now; the user can change it at any time."""
+        from core.save_backup_folder import current_root
 
-        return get_data_subdir("save-backups")
+        return current_root()
 
     @python_only
     def wait_for_first_library_load(self, timeout: float) -> bool:

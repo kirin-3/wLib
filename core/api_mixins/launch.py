@@ -1077,9 +1077,23 @@ class LaunchMixin(ApiBase):
                     {"gameId": game_id, "stage": stage},
                 )
 
+        def on_save_backup(error: str) -> None:
+            if not self.launcher.shutting_down:
+                self._post_ui_event(
+                    "wlib-save-backup",
+                    {"gameId": game_id, "success": not error, "error": error},
+                )
+
         from core.storage_usage import notify_storage_game_starting
 
         notify_storage_game_starting(self)
+        if game_id is not None:
+            with self._saves_busy_lock:
+                waits = game_id in self._auto_backups
+            if waits:
+                on_stage("backing_up_saves")
+                _ = self._wait_for_auto_backup(game_id)
+                on_stage("")
         result = launch_tracked(
             self.launcher,
             game_id,
@@ -1102,9 +1116,11 @@ class LaunchMixin(ApiBase):
             },
             on_tick,
             on_warning=on_warning,
-            save_operation=self._save_operation,
-            backups_root=self._save_backups_root(),
+            save_operation=self._launch_save_operation,
+            exit_save_operation=self._exit_save_operation,
+            backups_root=self._save_backups_root,
             on_stage=on_stage,
+            on_save_backup=on_save_backup,
         )
         # A conversion that started after the check above is caught by the
         # launcher's reservation.

@@ -44,7 +44,7 @@ import type { LibraryFolder, SourceHealthRow } from "../services/api";
 import { computed, reactive, ref, useTemplateRef, onMounted, onUnmounted, watch, nextTick, provide } from "vue";
 import { onBeforeRouteLeave, useRoute } from "vue-router";
 import { settingsDisclosures, settingsVisibleRows } from "../utils/settingsVisibility";
-import { parseBackupLimit } from "../utils/gameSaves";
+import { KEEP_PRESETS, parseBackupLimit } from "../utils/gameSaves";
 import { matchPointers } from "../utils/settingsPointers";
 import { matchSettings, settingsSearchTerms, type SettingsSearchSection } from "../utils/settingsSearch";
 import { pickActiveSection } from "../utils/settingsNav";
@@ -123,6 +123,8 @@ import PathText from "../components/PathText.vue";
 import CompanionToolsSettings from "../components/CompanionToolsSettings.vue";
 import LaunchCommandSettings from "../components/settings/LaunchCommandSettings.vue";
 import EasyRpgSettings from "../components/settings/EasyRpgSettings.vue";
+import AutoSaveBackupSettings from "../components/settings/AutoSaveBackupSettings.vue";
+import SaveBackupFolderSetting from "../components/settings/SaveBackupFolderSetting.vue";
 import SandboxSettings from "../components/SandboxSettings.vue";
 import LocaleEmulatorSettings from "../components/LocaleEmulatorSettings.vue";
 import UmuSettings from "../components/UmuSettings.vue";
@@ -646,7 +648,6 @@ const openPrefixTool = async (tool: "winecfg" | "winetricks") => {
   } catch (error) { notifyError(errorReason(error), `Could not open ${tool === "winecfg" ? "Winecfg" : "Winetricks"}`); }
 };
 // Save backups to keep per game: a preset, or "custom" with its own number.
-const KEEP_PRESETS = [1, 3, 5, 10, 20];
 const keepChoice = ref("all");
 const savedKeep = ref<SaveBackupKeep>("all");
 const keepCustom = ref("");
@@ -2955,7 +2956,7 @@ const browseUrm = async () => {
 
         <SettingRow data-settings-row="general-static-1" data-settings-bound v-show="settingsRowVisible('general-static-1')"
           label="Save backups to keep per game" control-id="save-backup-keep"
-          help="After a new backup succeeds, wLib deletes older backups beyond this limit."
+          help="After a new backup succeeds, wLib deletes older backups beyond this limit. Automatic backups have their own limit below."
           :save-state="keepStatus.state.value" :save-error="keepStatus.error.value" :save-retry="keepStatus.retry.value">
           <select
             id="save-backup-keep" ref="keepSelect"
@@ -2996,6 +2997,8 @@ const browseUrm = async () => {
           </template>
         </SettingRow>
 
+        <AutoSaveBackupSettings />
+
         <SettingRow
           data-settings-row="general-backup-saves-version-switch"
           data-settings-bound
@@ -3020,6 +3023,8 @@ const browseUrm = async () => {
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
+
+        <SaveBackupFolderSetting />
 
         <SettingRow
           data-settings-row="general-update-old-version"

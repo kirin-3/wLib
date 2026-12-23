@@ -39,6 +39,12 @@ from core.archive_install import (
     is_within_real,
     real_path,
 )
+from core.save_backup_folder import (
+    current_root,
+    default_root,
+    game_id_from_backup_dir,
+    is_available,
+)
 from core.host_platform import (
     get_data_dir,
     get_default_wine_prefix,
@@ -765,6 +771,19 @@ def _guard_reason(
     return ""
 
 
+def unsafe_game_root(root: str, library_folders: Sequence[str]) -> bool:
+    """True when `root` is a shared folder (home, a drive, a library), not one game's."""
+    return bool(
+        _guard_reason(
+            root,
+            "",
+            [real_path(folder) for folder in library_folders if folder],
+            real_path(os.path.expanduser("~")),
+            (),
+        )
+    )
+
+
 def _game_id_of(game: Mapping[str, object]) -> int | None:
     raw = game.get("id")
     if isinstance(raw, bool):
@@ -1060,6 +1079,8 @@ class GamePlanEntry:
 class ScanPlan:
     units: list[ScanUnit]
     games: dict[int, GamePlanEntry]
+    # The chosen save backup folder could not be reached.
+    save_backups_missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -1073,6 +1094,8 @@ class PlanInput:
     torrent_folders: dict[str, int] = field(
         default_factory=dict
     )  # real_path -> game_id
+    # This device's folder for save backups; "": the default in `data_dir`.
+    save_backups_root: str = ""
     home_dir: str = field(default_factory=lambda: os.path.expanduser("~"))
 
 
@@ -1212,6 +1235,19 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
     # Track game-root units so we can populate `shared_with` on rows sharing a folder.
     game_root_units: dict[str, list[int]] = {}
 
+    # Folders of save backups by game, listed once for the whole library.
+    save_backups_root = plan_input.save_backups_root or default_root(data_dir)
+    save_folders: dict[int, str] = {}
+    try:
+        for name in sorted(os.listdir(save_backups_root)):
+            saves_id = game_id_from_backup_dir(name)
+            if saves_id is not None:
+                _ = save_folders.setdefault(
+                    saves_id, os.path.join(save_backups_root, name)
+                )
+    except OSError:
+        pass
+
     # 1. Per-game units: game folder, saves, player, sandbox, single-game custom prefix.
     for game in plan_input.games:
         gid = _game_id_of(game)
@@ -1280,8 +1316,8 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             _ = add_unit("games", folder, f"{title} ({label})", (gid, "game"))
             has_any_part = True
 
-        saves_dir = os.path.join(data_dir, "save-backups", str(gid))
-        if os.path.isdir(saves_dir) and not os.path.islink(saves_dir):
+        saves_dir = save_folders.get(gid, "")
+        if saves_dir and os.path.isdir(saves_dir) and not os.path.islink(saves_dir):
             _ = add_unit("save_backups", saves_dir, f"{title} (saves)", (gid, "saves"))
             has_any_part = True
 
@@ -1373,8 +1409,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
                 )
         _ = add_unit("torrent_data", folder, label, owner)
 
-    # 3. Orphan / removed save backup folders under `save-backups/`.
-    save_backups_root = os.path.join(data_dir, "save-backups")
+    # 3. Orphan / removed save backup folders beside the games' own.
     if os.path.isdir(save_backups_root):
         try:
             for entry in sorted(os.scandir(save_backups_root), key=lambda e: e.name):
@@ -1457,7 +1492,11 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         if os.path.isdir(folder) and not os.path.islink(folder):
             _ = add_unit("logs_and_backups", folder, "Logs and database backups")
 
-    return ScanPlan(units=units_order, games=game_entries)
+    return ScanPlan(
+        units=units_order,
+        games=game_entries,
+        save_backups_missing=not is_available(save_backups_root),
+    )
 
 
 # ── Report structure & helpers ───────────────────────────────────────────
@@ -1469,6 +1508,8 @@ class CategoryReport(TypedDict):
     bytes: int
     files: int
     percent: float
+    # The folder was not available during the scan, so the size is unknown.
+    unavailable: NotRequired[bool]
 
 
 class GamePartsReport(TypedDict):
@@ -1575,6 +1616,7 @@ def _default_load_plan_input() -> PlanInput:
         wine_prefix_path=wine_prefix,
         data_dir=data_dir,
         picked_roots=picked,
+        save_backups_root=current_root(data_dir),
     )
 
 
@@ -1895,6 +1937,10 @@ class StorageScanService:
             }
             for cid, label in CATEGORY_ORDER
         ]
+        if plan.save_backups_missing:
+            for category in categories:
+                if category["id"] == "save_backups":
+                    category["unavailable"] = True
         report: StorageReport = {
             "version": STORAGE_REPORT_VERSION,
             "scanned_at": datetime.fromtimestamp(now_epoch, tz=UTC).isoformat(),
@@ -2084,6 +2130,9 @@ class StorageScanService:
                             old_row["parts"]["game"]
                             - sum(v["bytes"] for v in old_row.get("versions", [])),
                         )
+
+                    if plan.save_backups_missing and old_row is not None:
+                        new_parts["saves"] = old_row["parts"]["saves"]
 
                     cat_map = {cat["id"]: cat for cat in report["categories"]}
                     if old_row is not None:

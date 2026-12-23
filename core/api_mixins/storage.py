@@ -212,7 +212,7 @@ class StorageMixin(ApiBase):
                         or get_default_wine_prefix()
                     )
                 ),
-                "save_backups": os.path.join(data_dir, "save-backups"),
+                "save_backups": self._save_backups_root(),
                 "web_player": os.path.join(data_dir, "web-player"),
                 "sandboxes": os.path.join(data_dir, "sandbox"),
                 "removed_game_data": os.path.join(data_dir, "sandbox", "removed"),

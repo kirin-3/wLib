@@ -1,11 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { GameSaveBackup } from "../services/api";
+import type { GameSaveBackup, SaveBackupKeep } from "../services/api";
 import { dayTimeText } from "./dateText.ts";
 
 /** Retention can delete older backups. Never round or clamp an edit into a policy. */
 export function parseBackupLimit(draft: string): number | null {
   return /^[1-9][0-9]?$/.test(draft.trim()) ? Number(draft) : null;
 }
+
+/** The numbers that Settings offers for a save backup limit; any other one is "Custom…". */
+export const KEEP_PRESETS = [1, 3, 5, 10, 20];
+/** How many automatic backups wLib keeps per game when nothing is set. */
+export const AUTO_KEEP_DEFAULT = 5;
+
+/** What the backup list says about the limits: "All backups are kept." and so on. */
+export const keepText = (keep: SaveBackupKeep, autoKeep: SaveBackupKeep, automatic: boolean): string => {
+  const own = keep === "all" ? "All backups are kept." : `Keeping the newest ${keep} backups.`;
+  if (!automatic) return own;
+  const auto = autoKeep === "all" ? "all automatic backups" : `the newest ${autoKeep} automatic backup${autoKeep === 1 ? "" : "s"}`;
+  const others = keep === "all" ? "all other backups" : `the newest ${keep} other${keep === 1 ? " backup" : " backups"}`;
+  return `Keeping ${auto} and ${others}.`;
+};
+
+/** Why "Back up saves after playing" does nothing for this game, or "". */
+export const autoBackupNote = (autoBackup: boolean, effective: string): string =>
+  autoBackup && !effective
+    ? "Automatic backups are on, but they do not run for this game until you choose a saves folder."
+    : "";
 
 export interface SaveActionInput {
   effective: string;
@@ -76,6 +96,7 @@ const BACKUP_REASONS: Record<string, string> = {
   version_switch: "Before a version switch",
   uninstall: "Before an uninstall",
   save_edit: "Before a save edit",
+  session: "After playing",
 };
 
 /**
