@@ -1358,6 +1358,15 @@ def test_during_a_move_exits_wait_launches_start_and_switches_are_refused(
     assert auto.reasons() == []
 
 
+def _wait_for_session_backup(auto) -> None:
+    """The backup is listed a moment before its reason is written."""
+    for _ in range(200):
+        if auto.reasons() == [SESSION]:
+            break
+        time.sleep(0.05)
+    assert auto.reasons() == [SESSION]
+
+
 def _during_move(api, auto, exits) -> None:
     """Play once; the game ends while save backups are being moved."""
     assert api.launch_game(auto.game_id, str(auto.exe))["success"] is True
@@ -1387,22 +1396,14 @@ def test_a_waiting_backup_is_dropped_when_the_game_runs_again(
     auto.save("two")
     running.clear()
     exits[-1](30, True)
-    for _ in range(100):
-        if auto.reasons():
-            break
-        time.sleep(0.05)
-    assert auto.reasons() == [SESSION]
+    _wait_for_session_backup(auto)
 
 
 def test_a_waiting_backup_is_made_when_the_game_stays_closed(auto, auto_api):
     api, exits = auto_api
     _during_move(api, auto, exits)
     api._save_backup_mover.release()
-    for _ in range(100):
-        if auto.reasons():
-            break
-        time.sleep(0.05)
-    assert auto.reasons() == [SESSION]
+    _wait_for_session_backup(auto)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="starts a shell script")
