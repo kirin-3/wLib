@@ -666,6 +666,11 @@ export class MockBackend {
       case "search_discover":
       case "get_discover_game":
       case "get_discover_screenshots":
+      case "get_discover_hidden":
+      case "hide_in_discover":
+      case "unhide_in_discover":
+      case "restore_discover_hidden":
+      case "search_discover_developers":
       case "add_discover_game":
       case "discard_discover_game":
       case "match_game_names":

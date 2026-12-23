@@ -947,6 +947,16 @@ SOURCE_RICH_SETTINGS: dict[str, str] = {
     "game_tracking_policy": '{"status":{"mode":"multiple","sources":["f95","vndb"]}}',
     "download_policy": '{"order":["f95","dlsite"]}',
     "sources_off": json.dumps(SOURCES_OFF),
+    # v2.0.0 and older ignore the Hidden list of Discover.
+    "discover_hidden": json.dumps(
+        {
+            "games": [
+                {"title": "Compat Hidden", "ids": ["f95:100299", "dlsite:RJ01000299"]}
+            ],
+            "developers": ["Compat Hidden Studio"],
+            "tags": ["compat hidden tag"],
+        }
+    ),
 }
 # Device-local account data. The marker must never reach a backup or sync
 # file, and must stay on this device after any round trip.

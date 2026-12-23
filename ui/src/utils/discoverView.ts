@@ -160,22 +160,25 @@ export const discoverSectionCounts = (state: DiscoverViewState): Record<Discover
  * tag never hides. Search text searches every tag and shows every match.
  * `total` is the number of tags that "Show all" shows; `foldable` is true
  * when the list is longer than the preview (no search text), so the
- * "Show all" / "Show fewer" button applies.
+ * "Show all" / "Show fewer" button applies. `hiddenTags` holds the keys of the
+ * tags on the Hidden list: they show only for a search or "Show all".
  */
 export const discoverTagList = (
   tags: readonly DiscoverTagOption[],
   state: DiscoverViewState,
   search: string,
   showAll: boolean,
+  hiddenTags: ReadonlySet<string> = new Set(),
   preview = DISCOVER_TAG_PREVIEW,
 ): { shown: DiscoverTagOption[]; total: number; foldable: boolean } => {
   const text = search.trim().toLowerCase();
   const chosen = (name: string) => tagState(state, name) !== "neutral";
   const matching = tags.filter((tag) => !text || tag.name.toLowerCase().includes(text));
   const byCount = matching.slice().sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  const foldable = !text && byCount.length > preview;
-  const top = new Set(byCount.slice(0, preview));
-  const kept = foldable && !showAll ? byCount.filter((tag) => top.has(tag) || chosen(tag.name)) : byCount;
+  const open = byCount.filter((tag) => !hiddenTags.has(discoverTagKey(tag.name)));
+  const foldable = !text && (byCount.length > preview || open.length < byCount.length);
+  const top = new Set(open.slice(0, preview));
+  const kept = foldable && !showAll ? open.filter((tag) => top.has(tag) || chosen(tag.name)) : byCount;
   const shown = kept.slice().sort((a, b) => Number(chosen(b.name)) - Number(chosen(a.name)));
   return { shown, total: matching.length, foldable };
 };
@@ -197,8 +200,11 @@ export const writeDiscoverView = (state: DiscoverViewState, storage: Storage | u
   }
 };
 
-/** The backend query for a view state, search text and page offset. */
-export const discoverQuery = (state: DiscoverViewState, search: string, offset = 0): DiscoverQuery => ({
+/**
+ * The backend query for a view state, search text and page offset.
+ * `showHidden` is not a filter: it lives in the session only.
+ */
+export const discoverQuery = (state: DiscoverViewState, search: string, offset = 0, showHidden = false): DiscoverQuery => ({
   search: search.trim(),
   include_sites: [...state.includeSites],
   exclude_sites: [...state.excludeSites],
@@ -209,6 +215,7 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
   engines: [...state.includeEngines],
   min_rating: state.minRating ? Number(state.minRating) : null,
   hide_library: state.hideLibrary,
+  show_hidden: showHidden,
   sort: state.sort,
   offset,
   limit: DISCOVER_PAGE_SIZE,
@@ -251,12 +258,18 @@ export const discoverTagKey = (name: string): string => name.toLowerCase().repla
 export const tagState = (state: DiscoverViewState, tag: string): FilterValueState =>
   filterValueState(state.includeTags, state.excludeTags, tag, discoverTagKey);
 
-export const includeTag = (state: DiscoverViewState, tag: string): DiscoverViewState => {
+/** The pill of a tag: a tag on the Hidden list (its key in `hiddenTags`) is no filter choice. */
+export const tagPillState = (state: DiscoverViewState, tag: string, hiddenTags: ReadonlySet<string>): FilterValueState | "hidden" =>
+  hiddenTags.has(discoverTagKey(tag)) ? "hidden" : tagState(state, tag);
+
+export const includeTag = (state: DiscoverViewState, tag: string, hiddenTags: ReadonlySet<string> = new Set()): DiscoverViewState => {
+  if (hiddenTags.has(discoverTagKey(tag))) return state;
   const next = toggleIncludedFilterValue(state.includeTags, state.excludeTags, tag, discoverTagKey);
   return { ...state, includeTags: next.included, excludeTags: next.excluded };
 };
 
-export const excludeTag = (state: DiscoverViewState, tag: string): DiscoverViewState => {
+export const excludeTag = (state: DiscoverViewState, tag: string, hiddenTags: ReadonlySet<string> = new Set()): DiscoverViewState => {
+  if (hiddenTags.has(discoverTagKey(tag))) return state;
   const next = toggleExcludedFilterValue(state.includeTags, state.excludeTags, tag, discoverTagKey);
   return { ...state, includeTags: next.included, excludeTags: next.excluded };
 };
@@ -343,19 +356,25 @@ export const removeDiscoverFilter = (state: DiscoverViewState, chip: DiscoverFil
 
 /**
  * The no-results text: what is active, so the user sees what to remove. A long
- * search text is cut; more than `limit` filters end with "and N more".
+ * search text is cut; more than `limit` filters end with "and N more". It
+ * also says how many hidden games match (`hiddenTotal`).
  */
 export const describeDiscoverNoResults = (
   search: string,
   chips: readonly DiscoverFilterChip[],
   limit = 6,
+  hiddenTotal = 0,
 ): { title: string; detail: string } => {
   const typed = search.trim();
   const shown = typed.length > 48 ? `${typed.slice(0, 47).trimEnd()}…` : typed;
   const names = chips.slice(0, limit).map((chip) => chip.label);
   const more = chips.length - names.length;
   const list = more > 0 ? `${names.join(", ")} and ${more} more` : names.join(", ");
-  const detail = chips.length ? `${chips.length === 1 ? "Filter" : "Filters"} on: ${list}.` : "";
+  const filters = chips.length ? `${chips.length === 1 ? "Filter" : "Filters"} on: ${list}.` : "";
+  const hidden = hiddenTotal > 0
+    ? `${hiddenTotal.toLocaleString("en-US")} hidden ${hiddenTotal === 1 ? "game matches" : "games match"}.`
+    : "";
+  const detail = [hidden, filters].filter(Boolean).join(" ");
   if (shown) {
     return {
       title: `No games match “${shown}”`,
@@ -371,15 +390,20 @@ export const describeDiscoverNoResults = (
  */
 export interface DiscoverSession {
   search: string;
+  /** "Show hidden": off after each start, and never cleared with the filters. */
+  showHidden: boolean;
   scrollTop: number;
   /** The query the results belong to (JSON), so a changed filter loads again. */
   queryKey: string;
   games: DiscoverCard[];
   total: number;
+  hiddenTotal: number;
   nextOffset: number | null;
 }
 
-export const discoverSession: DiscoverSession = { search: "", scrollTop: 0, queryKey: "", games: [], total: 0, nextOffset: null };
+export const discoverSession: DiscoverSession = {
+  search: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
+};
 
 /** A stable key for the parts of a query that decide the result list. */
 export const discoverQueryKey = (query: DiscoverQuery): string => JSON.stringify({ ...query, offset: 0, limit: 0 });
@@ -387,6 +411,10 @@ export const discoverQueryKey = (query: DiscoverQuery): string => JSON.stringify
 /** "1 game", "12,345 games". */
 export const discoverCountLabel = (total: number): string =>
   `${total.toLocaleString("en-US")} ${total === 1 ? "game" : "games"}`;
+
+/** "12 hidden" beside the count, or "" when no hidden game matches. */
+export const discoverHiddenLabel = (hiddenTotal: number): string =>
+  hiddenTotal > 0 ? `${hiddenTotal.toLocaleString("en-US")} hidden` : "";
 
 /**
  * The filter drawer's main button: "Show 1 game", "Show 12,345 games". While

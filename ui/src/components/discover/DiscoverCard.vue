@@ -7,12 +7,13 @@
 // activation, and on a menu request, so the parent can bind one handler for
 // every card.
 import { computed, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
-import { IconBookmarkFilled, IconCalendar, IconRefresh, IconStarFilled } from "@tabler/icons-vue";
+import { IconBookmarkFilled, IconCalendar, IconEyeOff, IconRefresh, IconStarFilled } from "@tabler/icons-vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { DiscoverCard, DiscoverSort } from "../../services/api";
 import { discoverCoverUrl, discoverSiteNames, discoverSourceSummary, discoverStatusLabel } from "../../utils/discoverView";
 import { DISCOVER_LIBRARY_LABELS } from "../../utils/discoverActions";
 import { discoverCardDate } from "../../utils/discoverFacts";
+import { hiddenReasonText } from "../../utils/discoverHidden";
 
 // `sort` is the order the cards are in: it picks the date the card shows.
 const props = defineProps<{ card: DiscoverCard; primary: boolean; sort: DiscoverSort }>();
@@ -72,9 +73,12 @@ const rating = computed(() => {
     : ", review count not known yet";
   return { text, title: text + how };
 });
+// "Show hidden" is on: why the Hidden list leaves this game out.
+const hiddenBy = computed(() => (props.card.hidden?.length ? hiddenReasonText(props.card.hidden) : ""));
 const label = computed(() =>
   [
     props.card.title,
+    hiddenBy.value && `Hidden: ${hiddenBy.value}`,
     props.card.developer && `by ${props.card.developer}`,
     status.value,
     date.value?.spoken,
@@ -99,6 +103,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   <button
     type="button"
     class="discover-card ui-cover-card text-left flex flex-col"
+    :class="{ 'discover-card--hidden': hiddenBy }"
     :data-discover-key="card.key"
     :data-controller-primary="primary ? '' : undefined"
     :aria-label="label"
@@ -107,7 +112,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
     @keydown="openMenu"
   >
     <div class="discover-card-cover ui-cover-frame w-full aspect-[16/9] overflow-hidden">
-      <CoverPlaceholder v-if="!covered || !cover" :title="card.title" class="absolute inset-0" />
+      <CoverPlaceholder v-if="!covered || !cover" :title="card.title" class="discover-card-placeholder absolute inset-0" />
       <img
         v-if="cover"
         :ref="checkCached"
@@ -132,6 +137,10 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
       >
         <IconStarFilled class="w-3 h-3" aria-hidden="true" />
         {{ card.score.toFixed(1) }}
+      </span>
+      <span v-if="hiddenBy" class="discover-hidden-label absolute bottom-2 left-2" :title="`Hidden: ${hiddenBy}`">
+        <IconEyeOff class="w-3 h-3 shrink-0" aria-hidden="true" />
+        <span class="truncate">Hidden: {{ hiddenBy }}</span>
       </span>
     </div>
     <div class="ui-cover-card-text w-full flex flex-col min-w-0 flex-1">
@@ -207,6 +216,27 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
 .discover-rating {
   color: #facc15;
   font-variant-numeric: tabular-nums;
+}
+/* A hidden game while "Show hidden" is on: only the cover is dimmed, so every
+   text keeps its contrast, and a label on the cover names the reason. */
+.discover-card--hidden .discover-card-placeholder,
+.discover-card--hidden .discover-card-image--loaded {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+.discover-hidden-label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: calc(100% - 1rem);
+  border: 1px solid var(--overlay-border);
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.375rem;
+  background: rgb(15 15 20 / 0.88);
+  color: var(--overlay-control-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
 }
 /* Room for two title lines and the meta line on every card, so the windowed
    grid measures one row height; a one-line title leaves the space below. */

@@ -26,9 +26,17 @@ from core.backup_format import (
     SQLITE_INTEGER_MAX,
     BackupValidationError,
 )
-from core import database, display_server, gamescope, lewdcorner, source_tags
+from core import (
+    database,
+    discover_hidden,
+    display_server,
+    gamescope,
+    lewdcorner,
+    source_tags,
+)
 from core.database import (
     DEFAULT_PLAY_STATUS,
+    DISCOVER_HIDDEN_SETTING,
     GENERAL_SETTINGS_KEYS,
     ONBOARDING_FINISHED_STATES,
     RPGMAKER_LINUX_RUNNER_SETTING,
@@ -2689,6 +2697,32 @@ def _import_setting_groups(
                 if decoded_download and download.empty:
                     continue
                 value = encode_global_download_policy(download)
+            if key == DISCOVER_HIDDEN_SETTING:
+                # Blank, malformed or unreadable: no intent, also in a mirror.
+                # An emptied list is an object with empty lists.
+                incoming_hidden = discover_hidden.parse(value)
+                if incoming_hidden is None:
+                    continue
+                if not mirror:
+                    # Keep this machine's entries and add the file's.
+                    row = cast(
+                        tuple[object] | None,
+                        cursor.execute(
+                            "SELECT value FROM settings WHERE key = ?", (key,)
+                        ).fetchone(),
+                    )
+                    local_hidden = discover_hidden.stored(row[0] if row else None)
+                    incoming_hidden = discover_hidden.merge(
+                        local_hidden, incoming_hidden
+                    )
+                    if incoming_hidden == local_hidden:
+                        continue
+                _ = cursor.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, discover_hidden.encode(incoming_hidden)),
+                )
+                updated += 1
+                continue
             if (
                 group_name == "paths"
                 and key not in NON_PATH_SETTINGS_KEYS

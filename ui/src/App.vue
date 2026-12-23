@@ -151,6 +151,7 @@ const mainRef = useTemplateRef<HTMLElement>("mainRef");
 let undoFocusReturn: { id: number; element: HTMLElement } | null = null;
 watch(() => [...toasts].reverse().find((toast) => toast.undo)?.id, (id, previous) => {
   if (id === undefined || (previous !== undefined && id <= previous) || inputModality.value !== "controller" || modalStack.length) return;
+  if (toasts.find((toast) => toast.id === id)?.keepFocus) return;
   const button = mainRef.value?.querySelector<HTMLButtonElement>(`[data-undo-id="${id}"]`);
   if (!button) return;
   const before = document.activeElement;

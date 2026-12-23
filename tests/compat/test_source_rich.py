@@ -27,7 +27,12 @@ if str(COMPAT_DIR) not in sys.path:
 
 import probe  # noqa: E402
 
-RICH_SETTINGS = ("metadata_field_order", "game_tracking_policy", "download_policy")
+RICH_SETTINGS = (
+    "metadata_field_order",
+    "game_tracking_policy",
+    "download_policy",
+    "discover_hidden",
+)
 # `latest_site` values the oldest supported release (v1.1.0) knows.
 LEGACY_LATEST_SITES = frozenset(
     {"", "both", "f95", "lc", "dlsite", "vndb", "ryuugames"}

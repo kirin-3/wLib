@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Text and tag keys shared by Discover and the tag merge.
+"""Text, developer and tag keys shared by Discover, its Hidden list and the tag merge.
 
 A key compares two spellings of the same text: no case, Latin accents,
 apostrophes or punctuation. `tag_key` also removes spaces, so the F95 tag
@@ -29,6 +29,15 @@ def normalize_text(value: object) -> str:
     )
     text = _APOSTROPHES_RE.sub("", text)
     return " ".join(_NON_WORD_RE.sub(" ", text).split())
+
+
+def developer_key(name: object) -> str:
+    """One key for the spellings of a developer name.
+
+    A name of symbols only has no normalized text, so its casefolded form is
+    the key. "" only for a blank name.
+    """
+    return normalize_text(name) or " ".join(str(name or "").casefold().split())
 
 
 def tag_key(name: object) -> str:

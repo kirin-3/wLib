@@ -11,10 +11,11 @@ export interface ContextMenuItem {
 
 <script setup lang="ts">
 // An actions menu at the pointer or under its trigger, used by the Discover
-// cards. The parent mounts it with v-if and unmounts it on `close`. It looks
+// cards and the Discover preview. The parent mounts it with v-if and unmounts it on `close`. It looks
 // like the Library game menu (.game-context-menu in style.css). Controller up,
 // down, A and B work through the `role="menu"` overlay handling in
-// spatialFocus.ts and controllerActions.ts.
+// spatialFocus.ts and controllerActions.ts. `data-controller-select` lets a
+// controller reach the menu while it is open above a dialog.
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { initialMenuIndex, menuKeyAction } from "../utils/menuKeyboard";
@@ -125,6 +126,7 @@ onBeforeUnmount(() => {
     <div
       ref="menu"
       role="menu"
+      data-controller-select
       :aria-label="`Actions for ${title}`"
       class="game-context-menu"
       :style="{ left: `${toCssPx(left)}px`, top: `${toCssPx(top)}px` }"

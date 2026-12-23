@@ -10,10 +10,12 @@ import {
   discoverCountLabel,
   discoverCoverUrl,
   discoverFilterChips,
+  discoverHiddenLabel,
   discoverQuery,
   discoverQueryKey,
   discoverResultsView,
   discoverSectionCounts,
+  discoverSession,
   discoverShowGamesLabel,
   DISCOVER_SITES,
   discoverSiteNames,
@@ -28,6 +30,7 @@ import {
   readDiscoverView,
   removeDiscoverFilter,
   siteState,
+  tagPillState,
   tagState,
   toggleDiscoverSection,
   toggleEngine,
@@ -62,6 +65,7 @@ test("the default view sorts by last update with no filters", () => {
     engines: [],
     min_rating: null,
     hide_library: false,
+    show_hidden: false,
     sort: "updated",
     offset: 0,
     limit: 120,
@@ -331,4 +335,55 @@ test("tagMatch persists in view state, sends tag_match in query, and resets on C
 
   // Clear all resets tagMatch back to "all".
   assert.equal(clearDiscoverFilters(anyState).tagMatch, "all");
+});
+
+test("the count and the no-results text name the hidden games", () => {
+  assert.equal(`${discoverCountLabel(88)} · ${discoverHiddenLabel(12)}`, "88 games · 12 hidden");
+  assert.equal(discoverHiddenLabel(1234), "1,234 hidden");
+  assert.equal(discoverHiddenLabel(0), "");
+  assert.deepEqual(describeDiscoverNoResults("echo", [], 6, 1), { title: "No games match “echo”", detail: "1 hidden game matches." });
+  const chips = discoverFilterChips(includeSite(defaultDiscoverView(), "vndb"));
+  assert.deepEqual(describeDiscoverNoResults("", chips, 6, 1234), {
+    title: "No games match your filters",
+    detail: "1,234 hidden games match. Filter on: VNDB.",
+  });
+});
+
+test("Show hidden is in the query, not in the stored view, and Clear filters leaves it", () => {
+  const storage = memoryStorage();
+  const view = excludeTag(defaultDiscoverView(), "ntr");
+  const off = discoverQuery(view, "echo");
+  const on = discoverQuery(view, "echo", 0, true);
+  assert.deepEqual([off.show_hidden, on.show_hidden], [false, true]);
+  assert.notEqual(discoverQueryKey(off), discoverQueryKey(on));
+  assert.equal(discoverSession.showHidden, false);
+  // The session holds it, so neither the stored view nor its reset can.
+  discoverSession.showHidden = true;
+  writeDiscoverView(view, storage);
+  assert.doesNotMatch(storage.getItem(DISCOVER_VIEW_STORAGE_KEY) ?? "", /hidden/i);
+  const cleared = clearDiscoverFilters(view);
+  assert.equal(activeDiscoverFilterCount(cleared), 0);
+  assert.ok(!("showHidden" in cleared));
+  assert.equal(discoverSession.showHidden, true);
+  discoverSession.showHidden = false;
+  assert.equal(discoverFilterChips(view).length, 1);
+});
+
+test("a hidden tag shows only for a search or Show all, and is no filter choice", () => {
+  const tags = Array.from({ length: 20 }, (_, index) => ({ key: `t${index}`, name: `Tag ${index}`, count: 100 - index }));
+  const hidden = new Set(["tag3"]);
+  const base = defaultDiscoverView();
+  const names = (search: string, all: boolean, list = tags) => discoverTagList(list, base, search, all, hidden).shown.map((tag) => tag.name);
+  assert.equal(names("", false).length, 12);
+  assert.ok(!names("", false).includes("Tag 3"));
+  assert.ok(names("", true).includes("Tag 3"));
+  assert.deepEqual(names("tag 3", false), ["Tag 3"]);
+  // A short list folds only because of its hidden tag.
+  const short = discoverTagList(tags.slice(0, 5), base, "", false, hidden);
+  assert.deepEqual([short.shown.length, short.total, short.foldable], [4, 5, true]);
+
+  assert.equal(tagPillState(base, "TAG 3", hidden), "hidden");
+  assert.equal(tagPillState(includeTag(base, "Tag 4"), "Tag 4", hidden), "include");
+  assert.equal(includeTag(base, "Tag 3", hidden), base);
+  assert.equal(excludeTag(base, "tag-3", hidden), base);
 });

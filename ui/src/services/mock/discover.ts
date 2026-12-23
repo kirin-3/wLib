@@ -5,7 +5,8 @@
 //
 // The mock catalog is generated: 240 games over the five sites, so paging,
 // filters and sorts can be tried. Set localStorage "wlib-mock-discover" to
-// "building" to see the loading state.
+// "building" to see the loading state. The Hidden list has its own mock
+// (discoverHidden.ts).
 import { isInstalled, isWishlisted } from "../../utils/ownership";
 import type {
   AppliedGameMatch,
@@ -34,6 +35,7 @@ import { readMockGames } from "./games.ts";
 import { classifyMockManualLink } from "./siteLinks.ts";
 import { readMockSettings } from "./settings.ts";
 import { mockDlsiteAccount } from "./dlsiteAccount.ts";
+import { MockDiscoverHidden } from "./discoverHidden.ts";
 
 const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"];
 const SITE_NAMES: Record<DiscoverSite, string> = {
@@ -725,6 +727,7 @@ const mockLookupAddGameInput = (raw: unknown, games: GameRecord[], catalogEnable
 
 export class MockDiscover {
   private readonly created = new Set<number>();
+  private readonly hiddenList = new MockDiscoverHidden(CATALOG);
   private undoSeq = 1;
   private readonly reviewUndo = new Map<string, { gameId: number; token: string }[]>();
   private readonly undoSnapshots = new Map<
@@ -858,6 +861,8 @@ export class MockDiscover {
     if (method === "lookup_add_game_input") {
       return mockLookupAddGameInput(args[0], readMockGames(), library.catalogEnabled, building);
     }
+    const hiddenResponse = this.hiddenList.respond(method, args, library.catalogEnabled && !building);
+    if (hiddenResponse !== undefined) return hiddenResponse;
     if (!library.catalogEnabled) {
       if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
       return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
@@ -884,7 +889,7 @@ export class MockDiscover {
         const words = normalize(query.search || "").split(" ").filter(Boolean);
         const include = new Set(query.include_tags?.map(keyTag));
         const exclude = new Set(query.exclude_tags?.map(keyTag));
-        const matches = CATALOG.filter((entry) => {
+        const found = CATALOG.filter((entry) => {
           const text = normalize(`${entry.title} ${entry.developer}`);
           const tags = new Set(entry.tags.map(keyTag));
           return words.every((word) => text.includes(word))
@@ -896,13 +901,18 @@ export class MockDiscover {
             && (!query.engines?.length || query.engines.includes(entry.engine))
             && (!query.min_rating || (entry.score ?? 0) >= query.min_rating)
             && (!query.hide_library || !shownMark(entry, games));
-        }).map((entry) => card(entry, games));
+        });
+        const reasonsOf = this.hiddenList.matcher();
+        const all = found.map((entry) => ({ ...card(entry, games), hidden: reasonsOf(entry) }));
+        const hiddenTotal = all.filter((entry) => entry.hidden.length).length;
+        const matches: DiscoverCard[] = (query.show_hidden ? all : all.filter((entry) => !entry.hidden.length))
+          .map(({ hidden, ...rest }) => (hidden.length ? { ...rest, hidden } : rest));
         const sort = SORTS[query.sort || "updated"] ?? SORTS.updated!;
         matches.sort((a, b) => sort(a, b) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
         const offset = Math.max(0, query.offset || 0);
         const page = matches.slice(offset, offset + Math.min(query.limit || PAGE, PAGE));
         const end = offset + page.length;
-        return { success: true, mock: true, games: page, total: matches.length, next_offset: end < matches.length ? end : null };
+        return { success: true, mock: true, games: page, total: matches.length, hidden_total: hiddenTotal, next_offset: end < matches.length ? end : null };
       }
       case "get_discover_game": {
         const entry = find(args[0]);
@@ -910,8 +920,10 @@ export class MockDiscover {
         const thread = entry.f95_id !== null || entry.lc_id !== null;
         const identities = discoverIdentities(entry);
         const summary = card(entry, games);
+        const hidden = this.hiddenList.matcher()(entry);
         const game: DiscoverGameDetails = {
           ...summary,
+          ...(hidden.length ? { hidden } : {}),
           identities,
           selected: identities[0]?.key ?? "",
           tags: entry.tags,

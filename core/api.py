@@ -11,6 +11,7 @@ from core.api_mixins.app_update import AppUpdateMixin
 from core.api_mixins.artwork import ArtworkMixin
 from core.api_mixins.download_policy import DownloadPolicyMixin
 from core.api_mixins.discover import DiscoverMixin
+from core.api_mixins.discover_hidden import DiscoverHiddenMixin
 from core.api_mixins.dlsite import DlsiteMixin
 from core.api_mixins.downloads import DownloadsMixin
 from core.api_mixins.extension import ExtensionMixin
@@ -40,8 +41,9 @@ from core.versions import normalize_version as normalize_version
 
 
 class Api(
-    # Before DiscoverMixin, which it extends.
+    # Before DiscoverMixin, which they extend.
     MatchReviewMixin,
+    DiscoverHiddenMixin,
     DiscoverMixin,
     # Before LibraryMixin, which they extend.
     NativeDropMixin,

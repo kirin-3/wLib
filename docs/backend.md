@@ -118,11 +118,19 @@ Discover search terms (`search_text`), which also include developers.
 Index format 6 indexes `entry_ids` and `hidden_ids` by group key: match
 previews, conflicts and rejections read every identity of one group, and a
 full scan made one candidate cost about 7 ms on the real catalog.
+Index format 9 adds the developers for the Hidden list. `developers` (`dev`,
+`key`) holds every developer name of every enabled listing of a group plus the
+name its card shows (a Steam or itch.io card joins several names in one text);
+`dev` is `tag_keys.developer_key()`: the normalized name, or the casefolded name
+when it has only symbols. `developer_names` holds the most frequent spelling and
+the number of games of each `dev`.
 `Api.discover_index` (`DiscoverIndex`) builds it first in
 `_on_catalog_installed`, on the catalog thread, when the file is missing, has an
 older layout (`meta.format`), was built from another snapshot
 (`meta.catalog_sha256`) or for another site selection (`meta.sites_off`). It writes a temp file next to the index and uses
-`os.replace`, so a failed build keeps the old index. Windows refuses to replace
+`os.replace`, so a failed build keeps the old index. `ready()` is false for a file in
+another layout, so after an update Discover shows its loading state until the
+rebuild ends. Windows refuses to replace
 or delete a file that a reader has open, so both wait up to 5 seconds for it
 (`replace_retrying()` and `remove_retrying()` in `core/catalog.py`), and
 `remove()` stops the match review pass first. Turning the catalog off
@@ -142,13 +150,20 @@ catalog is off or the index is not built.
   values are dropped; `tag_match` accepts `"all"` (default) or `"any"`, where
   `"any"` builds one `OR` clause over `include_tags` while `exclude_tags` stay
   required exclusions; pages hold at most 120 games) and returns `{games, total,
-  next_offset}`. Each query reads the library identities (F95 and LC thread
+  hidden_total, next_offset}`. Each query reads the library identities (F95 and LC thread
   IDs, `game_links`) and joins them with `entry_ids`. A store link can mark a
   card only if the library game and the card's own group members have no
   conflicting F95 or LC thread IDs. The `library` marker (`installed`,
   `in_library`, or `wishlisted`) and "Hide my games" follow the current library:
   `wishlisted` follows Wishlist ownership, while `installed` / `in_library`
   follow non-Wishlist ownership with or without a local executable.
+  The stored Hidden list (never one from the page) fills `temp.hidden_keys`
+  once per request, and `key NOT IN temp.hidden_keys` leaves those games out.
+  `total` counts the games to show and `hidden_total` the hidden ones that match
+  the query. With `show_hidden: true` the hidden games are in the page and in
+  `total`, each with `hidden: [{kind, value, label}]`, one item per entry that
+  hides it (`kind` and `value` are what `unhide_in_discover` takes). An empty
+  list skips all of this.
 - `get_discover_game(key)` adds the preview details from the catalog: the
   entries with their page URLs and LC tier, the overview (F95, else LC), the
   original title, aliases, languages, DLsite genres, and `download:
@@ -156,6 +171,7 @@ catalog is off or the index is not built.
   provider's `site` and the single `identity` to save. For an existing library
   game, `download_sites()` checks the saved sources and per-game choices.
   An inaccessible Premium thread can give the reason "Needs LC Plus".
+  A game on the Hidden list also has its `hidden` reasons.
 - `get_discover_screenshots(key)` returns the F95 catalog screenshots (preview
   and full-size hosts), else the LC ones as local `lc-images` addresses from
   `LcImageKeys` (LC images of a game that also has an F95 thread need "Use
@@ -185,6 +201,27 @@ catalog is off or the index is not built.
 - `discard_discover_game(game_id)` deletes a game only when Discover created
   it in this app session (`_discover_created`), it is still wishlisted and it
   has no download-queue job; otherwise it returns `{removed: false}`.
+
+`core/api_mixins/discover_hidden.py` (`DiscoverHiddenMixin`) changes the Hidden
+list, the synced setting `discover_hidden` (format, limits and merge rule in
+`core/discover_hidden.py`; import rule in [database.md](database.md)). `kind` is
+`game`, `developer` or `tag`. Every change is one `database.modify_setting()`
+call, so two quick hides cannot lose one another, and returns the new list as
+`hidden`.
+
+- `get_discover_hidden()` returns the list. It also works while the index is
+  not ready.
+- `hide_in_discover(kind, value)` adds one entry and returns it as `entry`, with
+  `matched` (the number of games it matches) and `added` (false when it was
+  already there). For a game, `value` is the card key and the backend stores
+  every own listing ID of that card. A full kind gives `list_full` and drops
+  nothing.
+- `unhide_in_discover(kind, value)` removes one entry; for a game, `value` is
+  one of its IDs.
+- `restore_discover_hidden(kind, entry)` is the Undo of a removal. It needs no
+  index.
+- `search_discover_developers(text)` returns at most 50 developer names with
+  their number of games, names that start with the text first.
 
 ### Offline game-thread matching
 

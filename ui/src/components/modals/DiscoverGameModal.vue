@@ -4,7 +4,7 @@
 // sites it is on, and the Add to wishlist, Download and Open in library actions.
 // It sends no request to F95 or LewdCorner; images load from the hosts the
 // backend hands out (LC screenshots through local addresses).
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   IconBookmarkFilled,
@@ -15,12 +15,14 @@ import {
   IconCopy,
   IconDownload,
   IconExternalLink,
+  IconEyeOff,
   IconLibrary,
   IconLoader2,
   IconRefresh,
   IconStarFilled,
   IconX,
 } from "@tabler/icons-vue";
+import ContextMenu from "../ContextMenu.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots } from "../../utils/screenshots";
@@ -28,7 +30,7 @@ import { api, type DiscoverGameDetails, type GameRecord } from "../../services/a
 import { gamesStore } from "../../composables/useGamesStore";
 import { useUpdateDownloads } from "../../composables/useUpdateDownloads";
 import { discardWhenPickerCloses } from "../../composables/useDiscoverDownload";
-import { useModalKeyboard } from "../../utils/modalKeyboard";
+import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import { libraryOpenQuery } from "../../utils/storeLinks";
 import { notify } from "../../utils/toast";
 import { copyLink } from "../../utils/copyLink";
@@ -44,8 +46,11 @@ import {
   discoverRatingNote,
   pickerRecord,
 } from "../../utils/discoverActions";
-import { DISCOVER_SITES, discoverCoverUrl } from "../../utils/discoverView";
+import { DISCOVER_SITES, discoverCoverUrl, discoverTagKey } from "../../utils/discoverView";
 import { discoverFactLine } from "../../utils/discoverFacts";
+import { discoverHideItems, hiddenReasonOf, hiddenReasonText } from "../../utils/discoverHidden";
+import { useDiscoverHidden } from "../../composables/useDiscoverHidden";
+import type { DiscoverHiddenKind } from "../../services/api";
 
 const props = defineProps<{ gameKey: string | null }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
@@ -109,6 +114,8 @@ async function load(key: string): Promise<void> {
   screenshots.value = shots.success ? (shots.screenshots ?? []) : [];
 }
 
+/** The open menu of the Hide… button or of a tag. */
+const hideMenu = shallowRef<{ title: string; items: { id: string; label: string }[]; trigger: HTMLElement; x: number; y: number } | null>(null);
 watch(() => props.gameKey, (key) => {
   game.value = null;
   screenshots.value = [];
@@ -119,6 +126,7 @@ watch(() => props.gameKey, (key) => {
   heroLoaded.value = "";
   lightboxIndex.value = null;
   announcement.value = "";
+  hideMenu.value = null;
   if (key) void load(key);
 }, { immediate: true });
 
@@ -220,6 +228,63 @@ const originalTitle = computed(() => {
   const value = game.value;
   return value?.original_title && value.original_title !== value.title ? value.original_title : "";
 });
+
+// --- Hide -------------------------------------------------------------------
+// The "Hide…" button and each thread tag open a menu above this dialog. The
+// menu is mounted on the page, so its own Esc and controller B close only it.
+const { hide, unhide } = useDiscoverHidden();
+const hiddenBy = computed(() => (game.value?.hidden?.length ? hiddenReasonText(game.value.hidden) : ""));
+const hiddenTag = (tag: string) =>
+  game.value?.hidden?.find((reason) => reason.kind === "tag" && discoverTagKey(reason.value) === discoverTagKey(tag));
+const openMenuAt = (event: MouseEvent, title: string, items: { id: string; label: string }[]) => {
+  const trigger = event.currentTarget as HTMLElement;
+  const rect = trigger.getBoundingClientRect();
+  hideMenu.value = { title, items, trigger, x: rect.left, y: rect.bottom };
+};
+const openHideMenu = (event: MouseEvent) => {
+  if (game.value) openMenuAt(event, game.value.title, discoverHideItems(game.value));
+};
+const openTagMenu = (event: MouseEvent, tag: string) => {
+  openMenuAt(event, tag, [hiddenTag(tag) ? { id: `unhide-tag:${tag}`, label: "Unhide tag" } : { id: `hide-tag:${tag}`, label: "Hide tag" }]);
+};
+let hiding = false;
+/** A hide closes the preview; an unhide keeps it and shows what is left. */
+async function changeHidden(run: () => Promise<boolean>, closes: boolean): Promise<void> {
+  const key = props.gameKey;
+  if (hiding || !key) return;
+  hiding = true;
+  const done = await run();
+  hiding = false;
+  if (!done || props.gameKey !== key) return;
+  if (closes) close();
+  else await load(key);
+}
+function chooseHideItem(id: string): void {
+  const value = game.value;
+  if (!value) return;
+  const hideAs = (kind: DiscoverHiddenKind, name: string) => void changeHidden(() => hide(kind, name), true);
+  const reason = hiddenReasonOf(value, id);
+  if (reason) void changeHidden(() => unhide(reason.kind, reason.value), false);
+  else if (id === "hide-game") hideAs("game", value.key);
+  else if (id === "hide-developer") hideAs("developer", value.developer);
+  else if (id.startsWith("hide-tag:")) hideAs("tag", id.slice("hide-tag:".length));
+  else if (id.startsWith("unhide-tag:")) {
+    const tag = hiddenTag(id.slice("unhide-tag:".length));
+    if (tag) void changeHidden(() => unhide("tag", tag.value), false);
+  }
+}
+// The tag list is one Tab stop: the arrow keys, Home and End move inside it.
+const activeTag = ref(0);
+watch(() => game.value?.key, () => { activeTag.value = 0; });
+const onTagKeydown = (event: KeyboardEvent, index: number) => {
+  const count = game.value?.tags.length ?? 0;
+  const key = event.key === "ArrowDown" ? "ArrowRight" : event.key === "ArrowUp" ? "ArrowLeft" : event.key;
+  const next = rovingIndex(key, index, count);
+  if (next === null) return;
+  event.preventDefault();
+  activeTag.value = next;
+  (event.currentTarget as HTMLElement).closest("ul")?.querySelectorAll<HTMLElement>("[data-discover-tag]")[next]?.focus();
+};
 
 const { addToWishlist, refreshLibrary } = useDiscoverWishlist({ onChange: () => emit("changed") });
 
@@ -443,6 +508,17 @@ const retryLoad = () => {
                 <IconLibrary class="ui-action-icon" aria-hidden="true" />
                 Open in library
               </button>
+              <button
+                type="button"
+                class="modal-toolbar-action ui-action-btn"
+                data-discover-action="hide"
+                aria-haspopup="menu"
+                :aria-expanded="hideMenu !== null && !hideMenu.trigger.hasAttribute('data-discover-tag') ? 'true' : 'false'"
+                @click="openHideMenu"
+              >
+                <IconEyeOff class="ui-action-icon" aria-hidden="true" />
+                {{ hiddenBy ? "Unhide…" : "Hide…" }}
+              </button>
             </div>
             <!-- An installed game: the versions, as in the Updates list and the
                  Library game dialog (old muted, new in the update green). -->
@@ -502,11 +578,15 @@ const retryLoad = () => {
             </div>
 
             <div class="discover-sections">
-              <div v-if="actions?.libraryLabel || game.score !== null" class="flex flex-wrap items-center gap-2">
+              <div v-if="actions?.libraryLabel || game.score !== null || hiddenBy" class="flex flex-wrap items-center gap-2">
                 <span v-if="actions?.libraryLabel" class="discover-pill discover-library-pill">
                   <IconBookmarkFilled v-if="game.library?.state === 'wishlisted'" class="w-3.5 h-3.5" aria-hidden="true" />
                   <IconCheck v-else class="w-3.5 h-3.5" aria-hidden="true" />
                   {{ actions.libraryLabel }}
+                </span>
+                <span v-if="hiddenBy" class="discover-pill discover-hidden-pill" data-testid="discover-hidden">
+                  <IconEyeOff class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  Hidden: {{ hiddenBy }}
                 </span>
                 <span v-if="game.score !== null" class="discover-pill discover-rating-pill">
                   <IconStarFilled class="w-3.5 h-3.5" aria-hidden="true" />
@@ -544,7 +624,21 @@ const retryLoad = () => {
               <section v-if="game.tags.length || game.dlsite_genres?.length" aria-labelledby="discover-tags-label">
                 <h3 id="discover-tags-label" class="discover-label">Tags</h3>
                 <ul v-if="game.tags.length" class="discover-chips" aria-label="Thread tags">
-                  <li v-for="tag in game.tags" :key="tag" class="discover-tag">{{ tag }}</li>
+                  <!-- One Tab stop for the list (roving tabindex); a tag opens its menu. -->
+                  <li v-for="(tag, index) in game.tags" :key="tag">
+                    <button
+                      type="button"
+                      class="discover-tag discover-tag--button"
+                      :class="{ 'discover-tag--hidden': hiddenTag(tag) }"
+                      data-discover-tag
+                      aria-haspopup="menu"
+                      :tabindex="index === activeTag ? 0 : -1"
+                      @focus="activeTag = index"
+                      @keydown="onTagKeydown($event, index)"
+                      @click="openTagMenu($event, tag)"
+                      @contextmenu.prevent="openTagMenu($event, tag)"
+                    ><IconEyeOff v-if="hiddenTag(tag)" class="w-3 h-3 shrink-0" aria-hidden="true" />{{ tag }}<span v-if="hiddenTag(tag)" class="sr-only">, hidden</span></button>
+                  </li>
                 </ul>
                 <div v-if="game.dlsite_genres?.length" :class="{ 'discover-genres--after': game.tags.length }">
                   <h4 id="discover-genres-label" class="discover-sublabel">DLsite genres</h4>
@@ -629,6 +723,16 @@ const retryLoad = () => {
         <p class="sr-only" aria-live="polite">{{ announcement }}</p>
       </section>
     </div>
+    <ContextMenu
+      v-if="hideMenu"
+      :title="hideMenu.title"
+      :items="hideMenu.items"
+      :x="hideMenu.x"
+      :y="hideMenu.y"
+      :trigger="hideMenu.trigger"
+      @select="chooseHideItem"
+      @close="hideMenu = null"
+    />
     <ScreenshotLightbox :images="shownShots.map((image) => image.full)" :start-index="lightboxIndex" @close="lightboxIndex = null" />
   </Teleport>
 </template>
@@ -999,6 +1103,10 @@ const retryLoad = () => {
 .discover-library-pill svg {
   color: var(--text-secondary);
 }
+.discover-hidden-pill {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .discover-rating-note {
   color: var(--text-secondary);
   font-weight: 500;
@@ -1099,6 +1207,32 @@ const retryLoad = () => {
   color: var(--text-secondary);
   font-size: 0.75rem;
   line-height: 1.2;
+}
+/* A thread tag opens a menu with Hide tag. */
+.discover-tag--button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  text-align: start;
+}
+.discover-tag--button:hover {
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+.discover-tag--button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.discover-tag--hidden {
+  border-style: dashed;
+  border-color: var(--border-control);
+}
+@media (pointer: coarse) {
+  .discover-tag--button {
+    min-height: 2.75rem;
+  }
 }
 /* DLsite's genres: the same chip without the fill, under their own label. */
 .discover-tag--dlsite {

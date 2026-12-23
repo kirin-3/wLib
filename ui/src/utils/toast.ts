@@ -19,6 +19,8 @@ export interface Toast {
   undo?: (() => Promise<void>) | undefined;
   /** The undo button's label; "Undo" when unset. */
   undoLabel?: string | undefined;
+  /** With a controller, a new Undo button takes the focus. True when the page places the focus itself. */
+  keepFocus?: boolean | undefined;
   onExpire?: (() => void | Promise<void>) | undefined;
   timeoutMs?: number | undefined;
   held?: boolean | undefined;
@@ -78,6 +80,8 @@ export const notifyUndo = (
     action?: ToastAction;
     /** Closes an open toast with the same key, for example "update-checks:12". */
     key?: string;
+    /** Leaves the focus of a controller user where the page puts it. */
+    keepFocus?: boolean;
   } = {},
 ): number => {
   closeToastsWithKey(options.key);
@@ -92,6 +96,7 @@ export const notifyUndo = (
     action: options.action,
     undo,
     undoLabel: options.undoLabel,
+    keepFocus: options.keepFocus,
     onExpire: options.onExpire,
     timeoutMs,
     held: false,

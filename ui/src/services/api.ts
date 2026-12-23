@@ -3786,6 +3786,56 @@ export interface GameSourceListingsResponse extends ApiBasicResponse {
   providers?: SourceListingProvider[];
 }
 
+export type DiscoverHiddenKind = "game" | "developer" | "tag";
+
+export interface DiscoverHiddenGame {
+  title: string;
+  /** `site:id` of each listing the card showed when it was hidden. */
+  ids: string[];
+}
+
+/** The Hidden list of Discover; the newest entries are last. */
+export interface DiscoverHiddenList {
+  games: DiscoverHiddenGame[];
+  developers: string[];
+  tags: string[];
+}
+
+export type DiscoverHiddenEntry = DiscoverHiddenGame | string;
+
+/** One entry that hides a game; `kind` and `value` are what `unhideInDiscover` takes. */
+export interface DiscoverHiddenReason {
+  kind: DiscoverHiddenKind;
+  value: string;
+  label: string;
+}
+
+export interface DiscoverHiddenResponse extends ApiBasicResponse {
+  hidden?: DiscoverHiddenList;
+}
+
+export interface DiscoverHideResponse extends DiscoverHiddenResponse {
+  /** The stored entry; the one already on the list when `added` is false. */
+  entry?: DiscoverHiddenEntry;
+  added?: boolean;
+  /** How many catalog games the entry matches. */
+  matched?: number;
+}
+
+export interface DiscoverUnhideResponse extends DiscoverHiddenResponse {
+  /** null when the entry was not on the list. */
+  removed?: DiscoverHiddenEntry | null;
+}
+
+export interface DiscoverDeveloperOption {
+  name: string;
+  count: number;
+}
+
+export interface DiscoverDevelopersResponse extends ApiBasicResponse {
+  developers?: DiscoverDeveloperOption[];
+}
+
 export interface DiscoverCard {
   key: string;
   title: string;
@@ -3817,6 +3867,8 @@ export interface DiscoverCard {
   /** Unix seconds; 0 when unknown. */
   updated_ts: number;
   library: DiscoverLibraryMark | null;
+  /** Why the Hidden list leaves this game out; only on a game it matches. */
+  hidden?: DiscoverHiddenReason[];
 }
 
 export interface DiscoverQuery {
@@ -3831,6 +3883,8 @@ export interface DiscoverQuery {
   /** One of the rating steps 3.5, 4.0 or 4.5. */
   min_rating?: number | null;
   hide_library?: boolean;
+  /** Include the games of the Hidden list, with their reasons. */
+  show_hidden?: boolean;
   sort?: DiscoverSort;
   offset?: number;
   limit?: number;
@@ -3858,7 +3912,10 @@ export interface DiscoverFiltersResponse extends ApiBasicResponse {
 
 export interface DiscoverSearchResponse extends ApiBasicResponse {
   games?: DiscoverCard[];
+  /** The games to show: without the hidden ones unless `show_hidden` is on. */
   total?: number;
+  /** How many matching games are on the Hidden list. */
+  hidden_total?: number;
   next_offset?: number | null;
 }
 
@@ -5404,6 +5461,29 @@ class ApiService {
 
   async searchDiscover(query: DiscoverQuery): Promise<DiscoverSearchResponse> {
     return this.invoke<DiscoverSearchResponse>("search_discover", query);
+  }
+
+  async getDiscoverHidden(): Promise<DiscoverHiddenResponse> {
+    return this.invoke<DiscoverHiddenResponse>("get_discover_hidden");
+  }
+
+  /** `value` is a card key, a developer name or a tag name. */
+  async hideInDiscover(kind: DiscoverHiddenKind, value: string): Promise<DiscoverHideResponse> {
+    return this.invoke<DiscoverHideResponse>("hide_in_discover", kind, value);
+  }
+
+  /** `value` is one of a game's listing IDs, a developer name or a tag name. */
+  async unhideInDiscover(kind: DiscoverHiddenKind, value: string): Promise<DiscoverUnhideResponse> {
+    return this.invoke<DiscoverUnhideResponse>("unhide_in_discover", kind, value);
+  }
+
+  /** Undo of a removal: puts the entry back as it was. */
+  async restoreDiscoverHidden(kind: DiscoverHiddenKind, entry: DiscoverHiddenEntry): Promise<DiscoverHideResponse> {
+    return this.invoke<DiscoverHideResponse>("restore_discover_hidden", kind, entry);
+  }
+
+  async searchDiscoverDevelopers(text: string): Promise<DiscoverDevelopersResponse> {
+    return this.invoke<DiscoverDevelopersResponse>("search_discover_developers", text);
   }
 
   async getDiscoverGame(key: string): Promise<DiscoverGameResponse> {

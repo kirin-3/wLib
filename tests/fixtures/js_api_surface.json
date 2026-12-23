@@ -375,6 +375,7 @@
   "get_discover_game": [
     "key"
   ],
+  "get_discover_hidden": [],
   "get_discover_screenshots": [
     "key"
   ],
@@ -542,6 +543,10 @@
   ],
   "get_web_player_exports": [
     "game_id"
+  ],
+  "hide_in_discover": [
+    "kind",
+    "value"
   ],
   "import_dlsite_purchases": [
     "read_id",
@@ -859,6 +864,10 @@
     "game_id",
     "target_id"
   ],
+  "restore_discover_hidden": [
+    "kind",
+    "entry"
+  ],
   "restore_game_saves_backup": [
     "game_id",
     "backup_name"
@@ -928,6 +937,9 @@
   ],
   "search_discover": [
     "params"
+  ],
+  "search_discover_developers": [
+    "text"
   ],
   "send_rpdl_torrent_to_watch_folder": [
     "torrent_id",
@@ -1164,6 +1176,10 @@
   ],
   "undo_metadata_field_order": [
     "token"
+  ],
+  "unhide_in_discover": [
+    "kind",
+    "value"
   ],
   "uninstall_bepinex": [
     "game_id",

@@ -47,7 +47,7 @@ network access, and checks:
    patch, and falls back to the full snapshot once when the patch is damaged
    or missing.
 9. source rich: a library with every per-game preference column of the
-   multisource milestone, protected blanks, two DLsite editions, an offline
+   multisource milestone, a filled Hidden list of Discover, protected blanks, two DLsite editions, an offline
    local game and device-local account data. The baseline reads new backup
    and sync files; its legacy edit comes back by file, database downgrade and
    re-upgrade and mixed folder sync without losing a newer choice; this tree
@@ -1883,7 +1883,12 @@ RICH_TITLES = tuple(
     str(game["title"])
     for game in cast(Sequence[Mapping[str, object]], _PROBE["SOURCE_RICH_GAMES"])
 )
-RICH_SETTINGS = ("metadata_field_order", "game_tracking_policy", "download_policy")
+RICH_SETTINGS = (
+    "metadata_field_order",
+    "game_tracking_policy",
+    "download_policy",
+    "discover_hidden",
+)
 RICH_GAME = "Compat Rich Choices"
 RICH_THREAD = "100201"
 ACCOUNT_MARKER = str(_PROBE["ACCOUNT_MARKER"])
@@ -1997,6 +2002,9 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
     for path in (backup, sync):
         if ACCOUNT_MARKER in path.read_text(encoding="utf-8"):
             problems.append(f"source rich: {path.name} holds device-local account data")
+        general = json.loads(path.read_text(encoding="utf-8"))["settings"]["general"]
+        if "Compat Hidden Studio" not in str(general.get("discover_hidden")):
+            problems.append(f"source rich: {path.name} lacks the Hidden list")
     problems += [
         f"source rich: {problem}"
         for problem in _latest_site_problems(scratch, baseline, (backup, sync))

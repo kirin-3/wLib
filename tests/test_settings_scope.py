@@ -22,6 +22,7 @@ SYNCED_ELSEWHERE = {
     "auto_update_check",  # Updates → Update settings
     "update_notifications",  # Updates → Update settings
     "tag_colors",  # Library filters and Game details
+    "discover_hidden",  # Discover → Hidden list
     "lc_plus",  # the old form of lc_plus_mode
     "f95_list_tag_colors_seeded",
     "onboarding",

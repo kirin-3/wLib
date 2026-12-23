@@ -12,7 +12,10 @@ of a real one, so two machines or two trees measure the same input.
 `--runs K` repeats the whole measurement K times and reports the median and
 range of each time (verify-multisource-metadata-integration).
 
-    python scripts/bench_discover.py [catalog.db] [--library wlib.db]
+`--hidden` measures every query with a Hidden list of 1,000 games, 200
+developers and the 20 most frequent tags, taken from the index.
+
+    python scripts/bench_discover.py [catalog.db] [--library wlib.db] [--hidden]
     python scripts/bench_discover.py --generate 1000 --runs 5 --json out.json
 """
 
@@ -32,7 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core import catalog_discover  # noqa: E402
+from core import catalog_discover, discover_hidden  # noqa: E402
 
 TARGET_MS = 500.0
 DEFAULT_CATALOG = Path.home() / ".local/share/wLib/catalog.db"
@@ -64,6 +67,7 @@ class Args(argparse.Namespace):
     generate: int = 0
     seed: int = 1
     runs: int = 1
+    hidden: bool = False
     json: str = ""
 
 
@@ -79,7 +83,36 @@ def generated_catalog(folder: Path, games: int, seed: int) -> Path:
     return target
 
 
-def measure(catalog: Path, library: str, folder: Path) -> tuple[dict[str, float], int]:
+def hidden_list(index: Path) -> discover_hidden.HiddenList:
+    """1,000 games spread over the index, 200 developers and 20 frequent tags."""
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM games ORDER BY key").fetchall()
+        developers = conn.execute(
+            "SELECT name FROM developer_names ORDER BY count DESC, dev LIMIT 200"
+        ).fetchall()
+        tags = conn.execute(
+            "SELECT name FROM tags ORDER BY count DESC, key LIMIT 20"
+        ).fetchall()
+    step = max(1, len(rows) // 1000)
+    return discover_hidden.normalize(
+        {
+            "games": [
+                {
+                    "title": row["title"],
+                    "ids": catalog_discover.own_listing_ids(dict(row)),
+                }
+                for row in rows[::step][:1000]
+            ],
+            "developers": [name for (name,) in developers],
+            "tags": [name for (name,) in tags],
+        }
+    )
+
+
+def measure(
+    catalog: Path, library: str, folder: Path, with_hidden: bool = False
+) -> tuple[dict[str, float], int]:
     """One pass: index build, every query and the filters, in ms; slow count."""
     index = folder / catalog_discover.INDEX_FILE
     if index.exists():
@@ -96,11 +129,23 @@ def measure(catalog: Path, library: str, folder: Path) -> tuple[dict[str, float]
         with closing(sqlite3.connect(uri, uri=True)) as conn:
             identities = catalog_discover.library_identities(conn)
     print(f"library identities: {len(identities)}")
+    hidden: discover_hidden.HiddenList | None = None
+    stored = ""
+    if with_hidden:
+        hidden = hidden_list(index)
+        stored = discover_hidden.encode(hidden)
+        print(
+            f"hidden: {len(hidden['games'])} games, {len(hidden['developers'])} "
+            + f"developers, {len(hidden['tags'])} tags match "
+            + f"{catalog_discover.hidden_match_count(index, hidden)} games"
+        )
     slow = 0
     for name, params in QUERIES:
         query = catalog_discover.parse_query(params)
         started = time.perf_counter()
-        page = catalog_discover.search(index, query, identities)
+        # The app reads the stored list for each query.
+        hidden = discover_hidden.stored(stored) if stored else None
+        page = catalog_discover.search(index, query, identities, hidden=hidden)
         elapsed = (time.perf_counter() - started) * 1000
         times[name] = elapsed
         slow += elapsed > TARGET_MS
@@ -128,6 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     _ = parser.add_argument("--seed", type=int, default=1)
     _ = parser.add_argument("--runs", type=int, default=1)
+    _ = parser.add_argument(
+        "--hidden", action="store_true", help="measure with a large Hidden list"
+    )
     _ = parser.add_argument("--json", default="")
     args = parser.parse_args(argv, namespace=Args())
     if args.runs < 1:
@@ -147,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         for run in range(args.runs):
             if args.runs > 1:
                 print(f"--- run {run + 1}/{args.runs}")
-            times, run_slow = measure(catalog, library, folder)
+            times, run_slow = measure(catalog, library, folder, args.hidden)
             passes.append(times)
             slow += run_slow
     summary = {

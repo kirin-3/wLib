@@ -3006,3 +3006,51 @@ def test_new_game_collection_syncs_between_data_directories(tmp_path, monkeypatc
     sync("b")
     assert database.get_setting("sync_last_device") == "older-device"
     assert database.get_new_game_collection() == "Inbox"
+
+
+def test_hidden_list_syncs_between_data_directories(tmp_path, monkeypatch):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    db_a, db_b = tmp_path / "a" / "wlib.db", tmp_path / "b" / "wlib.db"
+    db_a.parent.mkdir()
+    db_b.parent.mkdir()
+
+    def hidden(developers, tags=()):
+        return {"games": [], "developers": list(developers), "tags": list(tags)}
+
+    def save(value):
+        database.update_setting("discover_hidden", json.dumps(value))
+
+    def read():
+        return json.loads(database.get_setting("discover_hidden"))
+
+    monkeypatch.setattr(database, "DB_PATH", str(db_a))
+    database.init_db()
+    database.add_game("Alpha", "/a/alpha.exe")
+    save(hidden(["Studio A"], ["netorare"]))
+    a = SyncManager()
+    a.set_folder(str(folder))
+    a.run()
+
+    # A first sync that merges keeps the entries of both devices.
+    monkeypatch.setattr(database, "DB_PATH", str(db_b))
+    database.init_db()
+    database.add_game("Beta", "/b/beta.exe")
+    save(hidden(["Studio B"]))
+    b = SyncManager()
+    b.set_folder(str(folder))
+    assert b.run()["state"] == "needs_choice"
+    assert b.run("merge-once")["state"] == "idle"
+    assert read() == hidden(["Studio B", "Studio A"], ["netorare"])
+
+    # A newer file replaces the list: a removal and an emptied list arrive.
+    monkeypatch.setattr(database, "DB_PATH", str(db_a))
+    a.run()
+    assert read() == hidden(["Studio B", "Studio A"], ["netorare"])
+    for value in (hidden(["Studio B", "Studio A"]), hidden([])):
+        save(value)
+        a.run()
+        monkeypatch.setattr(database, "DB_PATH", str(db_b))
+        assert b.run()["state"] == "idle"
+        assert read() == value
+        monkeypatch.setattr(database, "DB_PATH", str(db_a))

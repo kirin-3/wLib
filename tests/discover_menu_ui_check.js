@@ -6,7 +6,7 @@
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const url = page.url();
-  const keys = ['wlib-mock-games', 'wlib-interface-scale'];
+  const keys = ['wlib-mock-games', 'wlib-interface-scale', 'wlib-mock-discover-hidden'];
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
   const stubs = await page.addInitScript(() => {
@@ -15,6 +15,9 @@ async page => {
   });
   const menu = page.getByRole('menu', { name: /^Actions for / });
   const itemsOf = () => menu.getByRole('menuitem').allInnerTexts().then(items => items.map(item => item.trim()));
+  // The hide items (discover_hidden_ui_check.js) come last for every card.
+  const hideItems = ['Hide this game', 'Hide developer'];
+  const plain = items => items.map(item => item.replace(/ “.*”$/, ''));
   const focusedItem = () => page.evaluate(() => document.activeElement?.getAttribute('role') === 'menuitem' ? document.activeElement.textContent.trim() : '');
   const dispatch = type => page.evaluate(async type => {
     const url = '/src/utils/controllerActions.ts'; // by URL: the resource timing buffer can be full in Vite dev
@@ -40,7 +43,7 @@ async page => {
   };
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.evaluate(() => { localStorage.setItem('wlib-mock-games', '[]'); localStorage.removeItem('wlib-interface-scale'); });
+    await page.evaluate(() => { localStorage.setItem('wlib-mock-games', '[]'); localStorage.removeItem('wlib-interface-scale'); localStorage.removeItem('wlib-mock-discover-hidden'); });
     await openDiscover();
 
     // F95 and LC game: right-click opens at the pointer with every item.
@@ -55,7 +58,7 @@ async page => {
     const expectX = Math.max(8, Math.min(bothBox.x + 30, width - menuBox.width - 8));
     const expectY = Math.max(8, Math.min(bothBox.y + 30, height - menuBox.height - 8));
     check(Math.abs(menuBox.x - expectX) < 2 && Math.abs(menuBox.y - expectY) < 2, `Menu opens at the pointer: ${JSON.stringify({ bothBox, menuBox })}`);
-    check(JSON.stringify(await itemsOf()) === JSON.stringify(['Preview', 'Add to wishlist', 'Open F95 thread', 'Copy F95 thread link', 'Open LC thread', 'Copy LC thread link']), `F95+LC items: ${await itemsOf()}`);
+    check(JSON.stringify(plain(await itemsOf())) === JSON.stringify(['Preview', 'Add to wishlist', 'Open F95 thread', 'Copy F95 thread link', 'Open LC thread', 'Copy LC thread link', ...hideItems]), `F95+LC items: ${await itemsOf()}`);
     check(await focusedItem() === 'Preview', 'Preview is focused on open');
     await menu.getByRole('menuitem', { name: 'Copy F95 thread link' }).click();
     await page.getByText('Link copied.', { exact: true }).last().waitFor();
@@ -86,8 +89,8 @@ async page => {
     const bare = await cardKey(`!/F95Zone|LewdCorner/.test(label) && !/Wishlist|In library|On your wishlist/.test(label)`);
     check(bare, 'No card without a thread on screen');
     await rightClick(bare);
-    check(JSON.stringify(await itemsOf()) === JSON.stringify(['Preview', 'Add to wishlist']), `No-thread items: ${await itemsOf()}`);
-    check(await menu.locator('[role="separator"]').count() === 1, 'No-thread menu has only the title separator');
+    check(JSON.stringify(plain(await itemsOf())) === JSON.stringify(['Preview', 'Add to wishlist', ...hideItems]), `No-thread items: ${await itemsOf()}`);
+    check(await menu.locator('[role="separator"]').count() === 2, 'No-thread menu has the title and the hide separator');
     await page.keyboard.press('Escape');
 
     // Add to wishlist, then Undo.

@@ -12,6 +12,7 @@ import {
   IconChevronDown,
   IconCircleCheck,
   IconCompass,
+  IconEyeOff,
   IconFilterFilled,
   IconLoader2,
   IconPlayerPause,
@@ -22,11 +23,14 @@ import {
 } from "@tabler/icons-vue";
 import FilterPill from "../components/FilterPill.vue";
 import DiscoverCardView from "../components/discover/DiscoverCard.vue";
+import HiddenListDialog from "../components/discover/HiddenListDialog.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
 import ContextMenu from "../components/ContextMenu.vue";
+import { useDiscoverHidden } from "../composables/useDiscoverHidden";
 import { useDiscoverWishlist } from "../composables/useDiscoverWishlist";
 import { copyLink } from "../utils/copyLink";
 import { discoverCardMenuItems, type DiscoverMenuAction } from "../utils/discoverCardMenu";
+import { focusIndexAfterHide, hiddenReasonOf, hiddenTagKeys, withoutHiddenTags } from "../utils/discoverHidden";
 import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
 import { notifyError } from "../utils/toast";
@@ -39,6 +43,7 @@ import {
   api,
   type DiscoverCard,
   type DiscoverFiltersResponse,
+  type DiscoverHiddenKind,
   type DiscoverSort,
   type DiscoverStatus,
   type DiscoverStatusResponse,
@@ -70,12 +75,14 @@ import {
   describeDiscoverNoResults,
   discoverCountLabel,
   discoverFilterChips,
+  discoverHiddenLabel,
   discoverQuery,
   discoverQueryKey,
   discoverResultsView,
   discoverSectionCounts,
   discoverSession,
   discoverShowGamesLabel,
+  discoverTagKey,
   discoverTagList,
   excludeSite,
   excludeTag,
@@ -84,7 +91,7 @@ import {
   readDiscoverView,
   removeDiscoverFilter,
   siteState,
-  tagState,
+  tagPillState,
   toggleDiscoverSection,
   toggleEngine,
   toggleStatus,
@@ -101,6 +108,13 @@ const view = ref<DiscoverViewState>(readDiscoverView());
 watch(view, (state) => writeDiscoverView(state), { deep: true });
 const search = ref(discoverSession.search);
 watch(search, (text) => { discoverSession.search = text; });
+// Not a filter: off after each start, and Clear filters leaves it alone.
+const showHidden = ref(discoverSession.showHidden);
+watch(showHidden, (on) => { discoverSession.showHidden = on; });
+const { hidden, revision: hiddenRevision, load: loadHidden, hide, unhide } = useDiscoverHidden();
+const hiddenTags = computed(() => hiddenTagKeys(hidden.value));
+// A tag that gets hidden is no filter any more.
+watch(hidden, (list) => { view.value = withoutHiddenTags(view.value, list); }, { immediate: true });
 
 const status = ref<DiscoverStatusResponse | null>(null);
 const filterOptions = ref<DiscoverFiltersResponse | null>(null);
@@ -109,6 +123,8 @@ const games = shallowRef<DiscoverCard[]>([]);
 // select, so the old cards keep their dates while a new sort loads.
 const cardsSort = ref<DiscoverSort>(view.value.sort);
 const total = ref(0);
+/** How many matching games are on the Hidden list. */
+const hiddenTotal = ref(0);
 const nextOffset = ref<number | null>(null);
 const loading = ref(false);
 /** The running request loads the first page of a new query. */
@@ -125,7 +141,8 @@ const notInstalled = computed(() => status.value !== null && status.value.enable
 const building = computed(() => status.value !== null && !!status.value.installed && !status.value.ready);
 const filterCount = computed(() => activeDiscoverFilterCount(view.value));
 const filterChips = computed(() => discoverFilterChips(view.value));
-const noResults = computed(() => describeDiscoverNoResults(search.value, filterChips.value));
+const noResults = computed(() => describeDiscoverNoResults(search.value, filterChips.value, undefined, hiddenTotal.value));
+const hiddenLabel = computed(() => discoverHiddenLabel(hiddenTotal.value));
 // The sites the catalog covers, and the date of the installed catalog.
 const subtitle = computed(() => {
   const names = DISCOVER_SITES.map((site) => site.label);
@@ -141,13 +158,13 @@ const searchPlaceholder = computed(() =>
   windowWidth.value < 480 || tvModeActive.value ? "Search title or developer…" : "Search by title, original title or developer…",
 );
 const filtersButtonLabel = computed(() => (filterCount.value > 0 ? `Filters, ${filterCount.value} active` : "Filters"));
-const query = computed(() => discoverQuery(view.value, search.value));
+const query = computed(() => discoverQuery(view.value, search.value, 0, showHidden.value));
 const queryKey = computed(() => discoverQueryKey(query.value));
 
 // The top tags, every chosen tag, and the rest after "Show all". The full
 // list is a few hundred pills at most, so it has no cap.
 const showAllTags = ref(false);
-const tagList = computed(() => discoverTagList(filterOptions.value?.tags ?? [], view.value, tagSearch.value, showAllTags.value));
+const tagList = computed(() => discoverTagList(filterOptions.value?.tags ?? [], view.value, tagSearch.value, showAllTags.value, hiddenTags.value));
 const sectionCounts = computed(() => discoverSectionCounts(view.value));
 const toggleSection = (section: DiscoverFilterSection) => { view.value = toggleDiscoverSection(view.value, section); };
 // Status and rating show as pills with the Library's icons, so both filter
@@ -197,7 +214,8 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   if (!keepError) loadError.value = "";
   const key = queryKey.value;
   const sort = view.value.sort;
-  const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset));
+  const revision = hiddenRevision.value;
+  const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset, showHidden.value));
   if (ticket !== request) return false;
   loading.value = false;
   loadingFirstPage.value = false;
@@ -209,15 +227,22 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
     loadError.value = known && result.error ? result.error : "Could not search the catalog";
     loadErrorOffset.value = offset;
     if (known) void refreshStatus();
+    // The Hidden list changed while this next page loaded: the cards above are
+    // out of date. After a failed first page, Try again loads them anyway.
+    else if (offset > 0 && shownRevision !== hiddenRevision.value) void refreshLoaded();
     return false;
   }
   loadError.value = "";
   const page = result.games ?? [];
+  const before = games.value;
   games.value = offset === 0 ? page : [...games.value.slice(0, offset), ...page];
   cardsSort.value = sort;
   total.value = result.total ?? games.value.length;
+  hiddenTotal.value = result.hidden_total ?? 0;
   nextOffset.value = result.next_offset ?? null;
-  Object.assign(discoverSession, { queryKey: key, games: games.value, total: total.value, nextOffset: nextOffset.value });
+  Object.assign(discoverSession, { queryKey: key, games: games.value, total: total.value, hiddenTotal: hiddenTotal.value, nextOffset: nextOffset.value });
+  if (offset === 0) hiddenListShown(revision, before);
+  if (shownRevision !== hiddenRevision.value) void refreshLoaded();
   return true;
 }
 
@@ -266,28 +291,85 @@ function loadFirstPage(): void {
   void loadPage(0);
 }
 
-/** Load the same range again after the library changed, so markers stay right. */
+// The revision of the Hidden list that the shown cards follow. A page request
+// that was on its way during a hide holds the old list, so the refresh runs
+// again after it.
+let shownRevision = hiddenRevision.value;
+watch(hiddenRevision, () => void refreshLoaded());
+/** The shown range now follows `revision`; a hide can have taken the focused card. */
+function hiddenListShown(revision: number, before: readonly DiscoverCard[]): void {
+  const changed = revision !== shownRevision;
+  shownRevision = revision;
+  if (changed) keepCardFocus(before);
+}
+
+/** Load the same range again after the library or the Hidden list changed. */
 async function refreshLoaded(): Promise<void> {
   if (!ready.value || loading.value) return;
   const count = Math.max(games.value.length, 1);
   const ticket = ++request;
   const sort = view.value.sort;
+  const revision = hiddenRevision.value;
   const fresh: DiscoverCard[] = [];
   let totalCount = total.value;
+  let hiddenCount = hiddenTotal.value;
   let next: number | null = null;
   for (let offset = 0; offset < count; offset += 120) {
-    const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset));
-    if (ticket !== request || !result.success) return;
+    const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset, showHidden.value));
+    if (ticket !== request) return;
+    if (!result.success) {
+      // Only markers can be old: keep the cards. A hidden game must not stay,
+      // so load from the start, which also shows the error and Try again.
+      if (shownRevision !== hiddenRevision.value) loadFirstPage();
+      return;
+    }
     fresh.push(...(result.games ?? []));
     totalCount = result.total ?? fresh.length;
+    hiddenCount = result.hidden_total ?? 0;
     next = result.next_offset ?? null;
     if (next === null) break;
   }
+  const before = games.value;
   games.value = fresh;
   cardsSort.value = sort;
   total.value = totalCount;
+  hiddenTotal.value = hiddenCount;
   nextOffset.value = next;
-  Object.assign(discoverSession, { queryKey: queryKey.value, games: fresh, total: totalCount, nextOffset: next });
+  Object.assign(discoverSession, { queryKey: queryKey.value, games: fresh, total: totalCount, hiddenTotal: hiddenCount, nextOffset: next });
+  hiddenListShown(revision, before);
+}
+
+// The place of the focused card that a hide took out of the results; null when
+// no focus has to move.
+let lostCardIndex: number | null = null;
+function keepCardFocus(before: readonly DiscoverCard[]): void {
+  const index = focusedKey === null ? -1 : before.findIndex((game) => game.key === focusedKey);
+  if (index < 0 || games.value.some((game) => game.key === focusedKey)) return;
+  lostCardIndex = index;
+  void restoreCardFocus();
+}
+/**
+ * Focus the card that took the place of the lost one, else the last card, else
+ * the search. Only when nothing else has focus and no dialog is open;
+ * closePreview tries again.
+ */
+async function restoreCardFocus(): Promise<void> {
+  await nextTick();
+  if (lostCardIndex === null || modalStack.length) return;
+  const index = focusIndexAfterHide(lostCardIndex, games.value.length);
+  const active = document.activeElement;
+  // Also when the hidden card still has focus: its element goes with the next render.
+  const activeKey = active?.closest<HTMLElement>("[data-discover-key]")?.dataset.discoverKey;
+  const lost = active === null || active === document.body || (activeKey !== undefined && !games.value.some((game) => game.key === activeKey));
+  lostCardIndex = null;
+  if (!lost) return;
+  const key = index === null ? undefined : games.value[index]?.key;
+  if (!key) { searchInput.value?.focus(); return; }
+  // The windowed grid keeps the row of the focused card in the page.
+  focusedKey = key;
+  updateWindow();
+  await nextTick();
+  (cardElement(null, key) ?? searchInput.value)?.focus();
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -321,6 +403,7 @@ async function onReady(): Promise<void> {
   if (discoverSession.queryKey === queryKey.value && discoverSession.games.length) {
     games.value = discoverSession.games;
     total.value = discoverSession.total;
+    hiddenTotal.value = discoverSession.hiddenTotal;
     nextOffset.value = discoverSession.nextOffset;
     await nextTick();
     measureWindow();
@@ -334,6 +417,19 @@ async function onReady(): Promise<void> {
 function clearSearch(): void {
   search.value = "";
   void nextTick(() => searchInput.value?.focus());
+}
+
+const showHiddenButton = useTemplateRef<HTMLButtonElement>("showHiddenButton");
+const hiddenListButton = useTemplateRef<HTMLButtonElement>("hiddenListButton");
+/** With no hidden match left, the toggle goes away when it is turned off. */
+function toggleShowHidden(): void {
+  showHidden.value = !showHidden.value;
+  if (!showHidden.value && !hiddenTotal.value) hiddenListButton.value?.focus();
+}
+/** Show hidden of the no-results card. That card goes away, so focus goes to the toggle. */
+function showHiddenResults(): void {
+  showHidden.value = true;
+  void nextTick(() => showHiddenButton.value?.focus());
 }
 
 const filtersButton = useTemplateRef<HTMLButtonElement>("filtersButton");
@@ -527,9 +623,15 @@ useControllerActions(filtersDrawerScope, {
 
 // A change to some library games does not change the catalog or the "in
 // library" set beyond what the games store already gives; only full ones reload.
-const onLibraryChanged = (event: Event) => { if (!refreshEventGameIds(event)) void refreshLoaded(); };
+// A sync or an import can also change the Hidden list.
+const onLibraryChanged = (event: Event) => {
+  if (refreshEventGameIds(event)) return;
+  void loadHidden();
+  void refreshLoaded();
+};
 onMounted(() => {
   window.addEventListener("wlib-refresh-library", onLibraryChanged);
+  void loadHidden();
   void refreshStatus();
 });
 onUnmounted(() => {
@@ -556,6 +658,7 @@ const closePreview = () => {
   previewKey.value = null;
   cardElement(previewOrigin, previewOrigin?.dataset.discoverKey)?.focus({ preventScroll: true });
   previewOrigin = null;
+  void restoreCardFocus();
 };
 
 // The card actions menu. It keeps a copy of the card: the card element can
@@ -593,6 +696,25 @@ const chooseCardMenuItem = async (id: string) => {
   else if (action === "copy-f95") await copyLink(f95ThreadUrl(card.f95_id));
   else if (action === "open-lc") await openThread(lcThreadUrl(card.lc_id));
   else if (action === "copy-lc") await copyLink(lcThreadUrl(card.lc_id));
+  else if (action === "hide-game") await hide("game", card.key);
+  else if (action === "hide-developer") await hide("developer", card.developer);
+  else {
+    const reason = hiddenReasonOf(card, action);
+    if (reason) await unhide(reason.kind, reason.value);
+  }
+};
+
+// The Hidden list window, opened from the count row or a hidden tag's pill.
+const hiddenListOpen = ref(false);
+const hiddenListTab = ref<DiscoverHiddenKind>("game");
+const openHiddenList = (tab: DiscoverHiddenKind = "game") => {
+  hiddenListTab.value = tab;
+  hiddenListOpen.value = true;
+};
+/** A tag pill: a hidden tag opens the Hidden list, any other tag filters. */
+const chooseTag = (name: string) => {
+  if (tagPillState(view.value, name, hiddenTags.value) === "hidden") openHiddenList("tag");
+  else view.value = includeTag(view.value, name, hiddenTags.value);
 };
 // Sites turned off in Settings are no filter choice (the search hides games
 // found only on them).
@@ -858,10 +980,11 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
                   :key="tag.key"
                   :label="tag.name"
                   :count="tag.count"
-                  :state="tagState(view, tag.name)"
+                  :state="tagPillState(view, tag.name, hiddenTags)"
+                  :title="hiddenTags.has(discoverTagKey(tag.name)) ? 'On your Hidden list. Click to open the list.' : undefined"
                   excludable
-                  @activate="view = includeTag(view, tag.name)"
-                  @exclude="view = excludeTag(view, tag.name)"
+                  @activate="chooseTag(tag.name)"
+                  @exclude="view = excludeTag(view, tag.name, hiddenTags)"
                 />
                 <p v-if="!tagList.shown.length" class="text-xs italic" style="color: var(--text-muted)">No matching tags</p>
               </div>
@@ -984,9 +1107,31 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
           <p class="discover-count text-sm" role="status" aria-live="polite">
             <template v-if="results.body === 'error'"></template>
             <template v-else-if="results.searching">Searching…</template>
-            <template v-else>{{ discoverCountLabel(total) }}</template>
+            <template v-else>{{ discoverCountLabel(total) }}<template v-if="hiddenLabel"> · {{ hiddenLabel }}</template></template>
           </p>
           <IconLoader2 v-if="refreshCue" class="discover-count-spinner" aria-hidden="true" />
+          <div class="discover-count-actions">
+            <button
+              v-if="hiddenTotal > 0 || showHidden"
+              ref="showHiddenButton"
+              type="button"
+              class="discover-count-btn ui-action-btn ui-hover-surface"
+              :aria-pressed="showHidden"
+              title="Show the hidden games that match, dimmed"
+              @click="toggleShowHidden"
+            >Show hidden</button>
+            <button
+              ref="hiddenListButton"
+              type="button"
+              class="discover-count-btn ui-action-btn ui-hover-surface"
+              aria-haspopup="dialog"
+              title="See and change what Discover leaves out"
+              @click="openHiddenList()"
+            >
+              <IconEyeOff class="ui-action-icon" aria-hidden="true" />
+              Hidden list
+            </button>
+          </div>
         </div>
 
         <div v-if="filterChips.length" ref="chipRow" class="discover-chips mb-4 shrink-0" role="group" aria-label="Active filters">
@@ -1032,7 +1177,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             <p class="font-semibold discover-state-title">{{ noResults.title }}</p>
             <p v-if="noResults.detail" class="text-sm mt-2 discover-state-detail">{{ noResults.detail }}</p>
           </div>
-          <div v-if="search.trim() || filterCount" class="discover-state-actions mt-4">
+          <div v-if="search.trim() || filterCount || hiddenTotal" class="discover-state-actions mt-4">
             <button
               v-if="search.trim()"
               type="button"
@@ -1052,6 +1197,16 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             >
               <IconFilterFilled class="ui-action-icon" aria-hidden="true" />
               Clear filters
+            </button>
+            <button
+              v-if="hiddenTotal && !showHidden"
+              type="button"
+              class="discover-toolbar-btn ui-action-btn ui-hover-surface"
+              :data-controller-primary="search.trim() || filterCount ? undefined : ''"
+              @click="showHiddenResults"
+            >
+              <IconEyeOff class="ui-action-icon" aria-hidden="true" />
+              Show hidden
             </button>
           </div>
         </div>
@@ -1097,6 +1252,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
       </template>
     </div>
     <DiscoverGameModal :game-key="previewKey" @close="closePreview" @changed="refreshLoaded" />
+    <HiddenListDialog :open="hiddenListOpen" :tab="hiddenListTab" :tags="filterOptions?.tags ?? []" @close="hiddenListOpen = false" />
     <ContextMenu
       v-if="cardMenu"
       :key="cardMenu.card.key"
@@ -1606,6 +1762,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 }
 .discover-count-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   min-height: 1.25rem;
@@ -1618,6 +1775,37 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 }
 .discover-count {
   color: var(--text-secondary);
+}
+/* The hidden games: the toggle and the list, at the end of the count row. */
+.discover-count-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+.discover-count-btn {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.discover-count-btn:hover {
+  color: var(--text-primary);
+}
+.discover-count-btn[aria-pressed="true"] {
+  background: var(--brand-glow);
+  border-color: var(--brand-mark);
+  color: var(--text-primary);
+}
+@media (pointer: coarse) {
+  .discover-count-btn {
+    min-height: 2.75rem;
+  }
 }
 .discover-count-spinner {
   width: 0.875rem;

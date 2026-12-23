@@ -357,3 +357,16 @@ def test_exact_title_wins_before_the_suggestion_limit(
         )
     found = api.lookup_add_game_input("CelSector")
     assert cast(list[dict[str, object]], found["results"])[0]["key"] == "g:celsector"
+
+
+def test_hidden_list_does_not_change_add_game_results(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = _api(monkeypatch)
+    queries = ("CelSector", "e", "RJ01111111", "devc")
+    before = [api.lookup_add_game_input(text) for text in queries]
+    assert cast(list[object], before[0]["results"])
+    assert api.hide_in_discover("game", "g:celsector")["success"]
+    assert api.hide_in_discover("developer", "Caribdis")["success"]
+    assert api.search_discover({"search": "CelSector"})["total"] == 0
+    assert [api.lookup_add_game_input(text) for text in queries] == before

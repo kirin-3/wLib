@@ -3935,3 +3935,15 @@ def test_new_games_join_the_chosen_collection():
     update_setting("new_game_collection", "")
     assert members(add_game("None", "")) == []
     assert sum(g["collections"] == ["Inbox"] for g in get_all_games()) == 3
+
+
+def test_hidden_list_change_marks_a_local_sync_change():
+    from core.database import DISCOVER_HIDDEN_SETTING, modify_setting
+
+    update_setting("sync_local_modified_at", "2000-01-01T00:00:00Z")
+    before, after = modify_setting(DISCOVER_HIDDEN_SETTING, lambda raw: raw)
+    assert before == after
+    assert get_setting("sync_local_modified_at") == "2000-01-01T00:00:00Z"
+    value = '{"games": [], "developers": ["Studio X"], "tags": []}'
+    _ = modify_setting(DISCOVER_HIDDEN_SETTING, lambda _raw: value)
+    assert get_setting("sync_local_modified_at") != "2000-01-01T00:00:00Z"

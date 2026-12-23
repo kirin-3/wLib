@@ -11,7 +11,7 @@ import pytest
 
 from discover_catalog import SHARED_ITCH_LINK_SQL, make_catalog
 from core import catalog as catalog_module
-from core import catalog_discover
+from core import catalog_discover, discover_hidden
 from core.catalog_discover import (
     INDEX_FORMAT,
     build_index,
@@ -21,6 +21,8 @@ from core.catalog_discover import (
     tag_key,
     weighted_rating,
 )
+from core.discover_hidden import HiddenList
+from core.tag_keys import developer_key
 
 
 def _games(index: Path) -> dict[str, dict[str, object]]:
@@ -1254,3 +1256,231 @@ def test_a_preferred_provider_turned_off_gives_the_fallback_only(
     assert b"VN Title" not in target.read_bytes()
     # The saved order is kept: turning VNDB on again uses it.
     assert index_is_current(target, "abc", ("vndb",), orders)
+
+
+# --- Hidden list ---------------------------------------------------------------
+
+# Two more groups with developer names in several spellings, and a game that
+# only states the DLsite work of another group.
+HIDDEN_SQL = """
+    INSERT INTO f95_threads (thread_id, title, creator, version, ts, prefixes, tags,
+      url, first_seen, last_seen) VALUES
+      (500, 'Bundle', 'Norn/Miel/Cybele', '1', 1500000000, '[]', '[11]', 'https://f95zone.to/threads/500/', '', ''),
+      (501, 'Miel Game', 'Miel', '1', 1500000001, '[]', '[]', 'https://f95zone.to/threads/501/', '', ''),
+      (502, 'Miel Two', 'MIEL', '1', 1500000002, '[]', '[]', 'https://f95zone.to/threads/502/', '', ''),
+      (503, 'Miel Three', 'Miel', '1', 1500000003, '[]', '[]', 'https://f95zone.to/threads/503/', '', '');
+    INSERT INTO steam_apps (app_id, title, developers, url, first_seen, last_seen) VALUES
+      (900, 'Steam Pair', '["Left Dev", "Right Dev"]', 'https://store.steampowered.com/app/900/', '', '');
+    INSERT INTO game_groups (src, id, group_key) VALUES
+      ('f95', '500', 'f95:500'), ('f95', '501', 'f95:501'), ('f95', '502', 'f95:502'),
+      ('f95', '503', 'f95:503'), ('steam', '900', 'steam:900');
+"""
+
+
+def _hidden_index(
+    tmp_path: Path, sql: str = HIDDEN_SQL, sites_off: tuple[str, ...] = ()
+) -> Path:
+    catalog = make_catalog(tmp_path)
+    with closing(sqlite3.connect(catalog)) as conn, conn:
+        _ = conn.executescript(sql)
+    index = tmp_path / "discover-index.db"
+    _ = build_index(catalog, index, catalog_sha256="abc", sites_off=sites_off)
+    return index
+
+
+def _hidden(
+    *games: str, developers: tuple[str, ...] = (), tags: tuple[str, ...] = ()
+) -> HiddenList:
+    return discover_hidden.normalize(
+        {
+            "games": [{"title": f"Hidden {i}", "ids": [i]} for i in games],
+            "developers": list(developers),
+            "tags": list(tags),
+        }
+    )
+
+
+def _search_hidden(
+    index: Path, hidden: HiddenList, **params: object
+) -> dict[str, object]:
+    return catalog_discover.search(
+        index, catalog_discover.parse_query(params), hidden=hidden
+    )
+
+
+def _hidden_by(index: Path, hidden: HiddenList) -> set[str]:
+    """The keys a list hides; the shown page and the counts must agree."""
+    shown = _search_hidden(index, hidden)
+    everything = _search_hidden(index, hidden, show_hidden=True)
+    keys = set(_keys(everything)) - set(_keys(shown))
+    games = cast(list[dict[str, object]], everything["games"])
+    assert {str(game["key"]) for game in games if game.get("hidden")} == keys
+    assert not any("hidden" in game for game in cast(list[dict], shown["games"]))
+    assert everything["hidden_total"] == shown["hidden_total"] == len(keys)
+    assert everything["total"] == len(games)
+    assert shown["total"] == len(games) - len(keys)
+    assert catalog_discover.hidden_match_count(index, hidden) == len(keys)
+    return keys
+
+
+def _developers(index: Path) -> dict[str, tuple[str, int]]:
+    with closing(sqlite3.connect(index)) as conn:
+        return {
+            str(dev): (str(name), int(count))
+            for dev, name, count in conn.execute(
+                "SELECT dev, name, count FROM developer_names"
+            ).fetchall()
+        }
+
+
+def test_developer_tables_hold_the_names_of_every_listing(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    names = _developers(index)
+    # Two DLsite names and one VNDB name of one group.
+    assert {"circle en", "サークル", "vn dev"} <= set(names)
+    # The most frequent spelling, and one count per game.
+    assert names["miel"] == ("Miel", 3)
+    # F95 and LC threads of one group name it once each: one game.
+    assert names["echodev"] == ("EchoDev", 1)
+    # Both names of the LC listing: the thread page's and the feed's.
+    assert {"lc studio", "lcdev"} <= set(names)
+    # A Steam entry shows its developers as one text; each is a name too.
+    assert {"left dev", "right dev", "left dev right dev"} <= set(names)
+    # Hiding the shown developer always matches the card itself.
+    with closing(sqlite3.connect(index)) as conn:
+        rows = conn.execute("SELECT key, developer FROM games").fetchall()
+        pairs = set(conn.execute("SELECT key, dev FROM developers").fetchall())
+    assert all((key, developer_key(name)) in pairs for key, name in rows if name)
+
+
+def test_developer_tables_leave_out_a_turned_off_site(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path, sites_off=("vndb", "lc"))
+    names = _developers(index)
+    assert "vn dev" not in names and "lcdev" not in names
+    assert "circle en" in names
+
+
+def test_an_index_of_the_layout_before_is_not_current(tmp_path: Path) -> None:
+    index = tmp_path / "discover-index.db"
+    lifecycle = catalog_discover.DiscoverIndex(str(tmp_path), enabled=lambda: True)
+    catalog = make_catalog(tmp_path)
+    _ = build_index(catalog, index, catalog_sha256="abc")
+    with closing(sqlite3.connect(index)) as conn, conn:
+        _ = conn.execute("UPDATE meta SET value = '8' WHERE key = 'format'")
+    assert not index_is_current(index, "abc")
+    # Until the rebuild, Discover is loading instead of failing on the file.
+    assert not lifecycle.ready()
+    assert lifecycle.ensure(catalog, "abc") is True
+    assert lifecycle.ready() and index_is_current(index, "abc")
+
+
+def test_a_hidden_game_matches_its_own_listings_only(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path, HIDDEN_SQL + SHARED_ITCH_LINK_SQL)
+    # Any own listing matches the card, in any letter case.
+    assert _hidden_by(index, _hidden("lc:300")) == {"f95:100"}
+    assert _hidden_by(index, _hidden("vndb:V77")) == {"dlsite:RJ01234567"}
+    # F95 thread 100 and the Ryuugames post only state this work.
+    assert _hidden_by(index, _hidden("dlsite:rj01234567")) == {"dlsite:RJ01234567"}
+    # Threads 100 and 200 only mention these store pages.
+    assert _hidden_by(index, _hidden("itch:dev/game-a", "steam:943700")) == set()
+    assert _hidden_by(index, _hidden("f95:999999", "other:1")) == set()
+
+
+def test_a_hidden_game_stays_hidden_when_its_group_changes(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path, "")
+    hidden = _hidden("dlsite:RJ01234567")
+    assert _hidden_by(index, hidden) == {"dlsite:RJ01234567"}
+    later = tmp_path / "later"
+    later.mkdir()
+    index = _hidden_index(
+        later,
+        "UPDATE game_groups SET group_key = 'f95:200' "
+        "WHERE group_key = 'dlsite:RJ01234567'",
+    )
+    assert _hidden_by(index, hidden) == {"f95:200"}
+
+
+def test_a_hidden_developer_matches_whole_names(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    assert _hidden_by(index, _hidden(developers=("Miel",))) == {
+        "f95:501",
+        "f95:502",
+        "f95:503",
+    }
+    # A name the card does not show, from its VNDB listing.
+    assert _hidden_by(index, _hidden(developers=("vn dev",))) == {"dlsite:RJ01234567"}
+    assert _hidden_by(index, _hidden(developers=("Left Dev, Right Dev",))) == {
+        "steam:900"
+    }
+
+
+def test_a_hidden_tag_matches_both_forum_spellings(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    for spelling in ("big tits", "big-tits"):
+        assert _hidden_by(index, _hidden(tags=(spelling,))) == {"f95:100", "lc:400"}
+    assert _hidden_by(index, _hidden(tags=("tits", "unknown tag"))) == set()
+
+
+def test_hidden_reasons_name_each_entry(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    hidden = _hidden("lc:300", developers=("ECHODEV",), tags=("Sandbox", "big-tits"))
+    found = _search_hidden(index, hidden, search="echo park", show_hidden=True)
+    reasons = cast(list[dict[str, object]], found["games"])[0]["hidden"]
+    assert reasons == [
+        {"kind": "game", "value": "lc:300", "label": "Hidden lc:300"},
+        {"kind": "developer", "value": "ECHODEV", "label": "ECHODEV"},
+        {"kind": "tag", "value": "Sandbox", "label": "Sandbox"},
+        {"kind": "tag", "value": "big-tits", "label": "big-tits"},
+    ]
+    card = catalog_discover.game_card(index, "f95:100", hidden=hidden)
+    assert card is not None and card["hidden"] == reasons
+    card = catalog_discover.game_card(index, "f95:200", hidden=hidden)
+    assert card is not None and "hidden" not in card
+
+
+def test_hidden_games_and_filters_and_paging(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    hidden = _hidden("f95:501", tags=("big tits",))
+    shown = _search_hidden(index, hidden, limit=3, sort="title")
+    total = cast(int, shown["total"])
+    assert (total, shown["hidden_total"], shown["next_offset"]) == (8, 3, 3)
+    keys: list[str] = []
+    offset: object = 0
+    while offset is not None:
+        page = _search_hidden(index, hidden, limit=3, sort="title", offset=offset)
+        keys += _keys(page)
+        offset = page["next_offset"]
+    assert len(keys) == len(set(keys)) == total
+    # The counts follow the filters of the query.
+    found = _search_hidden(index, hidden, include_tags=["big tits"])
+    assert (found["total"], found["hidden_total"], found["games"]) == (0, 2, [])
+    found = _search_hidden(index, hidden, search="miel game", show_hidden=True)
+    assert (found["total"], found["hidden_total"]) == (1, 1)
+    # Without a list, nothing is hidden and the marker is off.
+    found = _search_hidden(index, _hidden(), show_hidden=True)
+    assert (found["total"], found["hidden_total"]) == (11, 0)
+
+
+def test_a_full_hidden_list_works(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    hidden = _hidden(
+        *(f"f95:{i}" for i in range(500, 500 + discover_hidden.GAMES_MAX)),
+        developers=tuple(f"Dev {i}" for i in range(discover_hidden.DEVELOPERS_MAX)),
+        tags=tuple(f"tag {i}" for i in range(discover_hidden.TAGS_MAX)),
+    )
+    assert len(hidden["games"]) == 5000
+    assert _hidden_by(index, hidden) == {"f95:500", "f95:501", "f95:502", "f95:503"}
+
+
+def test_search_developers(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    assert catalog_discover.search_developers(index, "MIEL") == [
+        {"name": "Miel", "count": 3},
+        {"name": "Norn/Miel/Cybele", "count": 1},
+    ]
+    names = [
+        str(found["name"]) for found in catalog_discover.search_developers(index, "dev")
+    ]
+    assert "EchoDev" in names and "VN Dev" in names
+    assert catalog_discover.search_developers(index, "  ") == []
+    assert catalog_discover.search_developers(index, "%") == []

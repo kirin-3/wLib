@@ -13,6 +13,7 @@ from core.source_choices import sites_off
 from core import (
     catalog_discover,
     database,
+    discover_hidden,
     f95zone,
     game_lookup,
     game_match,
@@ -22,6 +23,7 @@ from core import (
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.types import MigrateUndoSnapshot
 from core.catalog_discover import LibraryIdentity
+from core.discover_hidden import HiddenList
 from core.match_review import game_revision, rejected_keys
 from core.sources.base import THREAD_COLUMNS, SourceRef
 from core.sources.identity import (
@@ -58,6 +60,13 @@ class DiscoverMixin(LibraryMixin):
                 return catalog_discover.library_identities(conn)
         except sqlite3.Error:
             return []
+
+    @staticmethod
+    def _discover_hidden_list() -> HiddenList:
+        """The stored Hidden list, never one from the page."""
+        return discover_hidden.stored(
+            database.get_setting(database.DISCOVER_HIDDEN_SETTING)
+        )
 
     def get_discover_status(self) -> dict[str, object]:
         enabled = self._catalog_enabled()
@@ -98,7 +107,10 @@ class DiscoverMixin(LibraryMixin):
             return {
                 "success": True,
                 **catalog_discover.search(
-                    self.discover_index.path, query, self._library_identities()
+                    self.discover_index.path,
+                    query,
+                    self._library_identities(),
+                    hidden=self._discover_hidden_list(),
                 ),
             }
         except (sqlite3.Error, OSError) as exc:
@@ -142,11 +154,13 @@ class DiscoverMixin(LibraryMixin):
                 "error_code": "catalog_error",
             }
 
-    def _discover_card(self, key: object) -> dict[str, object] | None:
+    def _discover_card(
+        self, key: object, hidden: HiddenList | None = None
+    ) -> dict[str, object] | None:
         if not isinstance(key, str) or not key or len(key) > 200:
             return None
         return catalog_discover.game_card(
-            self.discover_index.path, key, self._library_identities()
+            self.discover_index.path, key, self._library_identities(), hidden=hidden
         )
 
     @staticmethod
@@ -228,7 +242,7 @@ class DiscoverMixin(LibraryMixin):
         if problem := self._discover_unavailable():
             return problem
         try:
-            card = self._discover_card(key)
+            card = self._discover_card(key, self._discover_hidden_list())
             if card is None:
                 return {
                     "success": False,

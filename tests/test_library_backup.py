@@ -6320,3 +6320,85 @@ def test_the_save_backup_folder_never_leaves_the_device(tmp_path: Path):
         text = json.dumps(payload)
         assert "secret" not in text
         assert "save_backup_folder" not in text
+
+
+HIDDEN_LOCAL = {
+    "games": [{"title": "Local", "ids": ["f95:1"]}],
+    "developers": ["Studio X"],
+    "tags": [],
+}
+HIDDEN_INCOMING = {
+    "games": [
+        {"title": "Same game", "ids": ["f95:1", "lc:9"]},
+        {"title": "Theirs", "ids": ["dlsite:RJ01234567"]},
+    ],
+    "developers": ["studio-x"],
+    "tags": ["netorare"],
+}
+
+
+def _import_hidden(incoming: object, **options: object) -> object:
+    payload = base_backup([])
+    payload["settings"] = {"general": {"discover_hidden": incoming}, "paths": {}}
+    mirror = options.pop("mirror", False) is True
+    _ = apply_library_backup(
+        payload,
+        {"sections": ["settings_general"], **options},
+        mirror=mirror,
+        sync=mirror,
+    )
+    raw = get_setting("discover_hidden")
+    return json.loads(raw) if raw else raw
+
+
+@pytest.mark.parametrize("merge_mode", ["overwrite", "fill_missing"])
+@pytest.mark.parametrize("native", [False, True])
+def test_hidden_list_import_adds_and_removes_nothing(merge_mode, native):
+    update_setting("discover_hidden", json.dumps(HIDDEN_LOCAL))
+    incoming = HIDDEN_INCOMING if native else json.dumps(HIDDEN_INCOMING)
+    assert _import_hidden(incoming, merge_mode=merge_mode) == {
+        "games": [
+            {"title": "Local", "ids": ["f95:1", "lc:9"]},
+            HIDDEN_INCOMING["games"][1],
+        ],
+        "developers": ["Studio X"],
+        "tags": ["netorare"],
+    }
+
+
+def test_hidden_list_mirror_matches_the_file_and_can_empty_the_list():
+    update_setting("discover_hidden", json.dumps(HIDDEN_LOCAL))
+    assert _import_hidden(json.dumps(HIDDEN_INCOMING), mirror=True) == HIDDEN_INCOMING
+    empty = {"games": [], "developers": [], "tags": []}
+    assert _import_hidden(json.dumps(empty)) == HIDDEN_INCOMING
+    assert _import_hidden(json.dumps(empty), mirror=True) == empty
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize(
+    "incoming", ["", None, "not json", "[]", "{}", '{"tags": [1]}', 7, True]
+)
+def test_unreadable_hidden_list_keeps_the_local_one(mirror, incoming):
+    update_setting("discover_hidden", json.dumps(HIDDEN_LOCAL))
+    assert _import_hidden(incoming, mirror=mirror) == HIDDEN_LOCAL
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_file_without_a_hidden_list_keeps_the_local_one(mirror):
+    update_setting("discover_hidden", json.dumps(HIDDEN_LOCAL))
+    payload = base_backup([])
+    payload["settings"] = {"general": {"enable_logging": "true"}, "paths": {}}
+    _ = apply_library_backup(
+        payload, {"sections": ["settings_general"]}, mirror=mirror, sync=mirror
+    )
+    assert json.loads(get_setting("discover_hidden")) == HIDDEN_LOCAL
+
+
+def test_hidden_list_round_trip(tmp_path):
+    update_setting("discover_hidden", json.dumps(HIDDEN_LOCAL, ensure_ascii=False))
+    path = str(tmp_path / "hidden.json")
+    sections = {"sections": ["settings_general"]}
+    assert Api().export_library_backup(sections, path)["success"]
+    update_setting("discover_hidden", "")
+    assert Api().import_library_backup(path, sections)["success"]
+    assert json.loads(get_setting("discover_hidden")) == HIDDEN_LOCAL
