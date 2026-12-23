@@ -529,6 +529,8 @@ def test_rejection_while_a_site_is_off_holds_after_it_is_on_again(
         "dlsite:RJ01000001",
         "f95:1009",
     ]
+    # The rejection starts a pass; Windows cannot delete the index it reads.
+    _wait(api)
     # F95 on again; the catalog now splits the work: an F95-only group with
     # the same thread is still suppressed for this game.
     update_setting("sources_off", "[]")
