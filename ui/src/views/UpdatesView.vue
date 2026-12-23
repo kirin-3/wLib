@@ -231,7 +231,6 @@ const toggleProviderLine = (site: string) => {
 const lastCheckTime = ref("");
 const autoCheckFreq = ref("weekly");
 const desktopNotifications = ref(true);
-const notificationsAvailable = ref(false);
 const savingNotifications = ref(false);
 const notificationSettingLoaded = ref(false);
 const notificationSettingError = ref("");
@@ -1002,9 +1001,6 @@ onMounted(() => {
   onWebviewReady(() => void refreshRunningGames(() => api.getRunningGames()));
   onWebviewReady(async () => {
     if (disposed) return;
-    const capabilities = await loadPlatformCapabilities();
-    if (disposed) return;
-    notificationsAvailable.value = capabilities.platform === "linux";
     const settings = loadUpdateSettings();
     void loadAppUpdate();
     const loaded = await loadGames();
@@ -1119,7 +1115,6 @@ onUnmounted(() => {
     <UpdateSettingsDialog
       v-model="settingsOpen"
       :frequency="autoCheckFreq"
-      :notifications-available="notificationsAvailable"
       :desktop-notifications="desktopNotifications"
       :notifications-saving="savingNotifications"
       :notifications-loaded="notificationSettingLoaded"

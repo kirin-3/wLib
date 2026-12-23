@@ -6,6 +6,11 @@ sdk: org.freedesktop.Sdk
 command: wlib
 finish-args:
   - --talk-name=org.freedesktop.Notifications
+  # The tray icon (core/tray.py). Its menu needs no own name.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # "Keep the computer awake while downloading" (core/keep_awake.py).
+  - --talk-name=org.freedesktop.PowerManagement
+  - --talk-name=org.gnome.SessionManager
   - --share=network
   - --share=ipc
   - --socket=wayland

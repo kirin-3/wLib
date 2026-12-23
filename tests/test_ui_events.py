@@ -91,9 +91,9 @@ class FakeWindow:
 def qt_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtCore import QCoreApplication
-    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtWidgets import QApplication
 
-    app = QCoreApplication.instance() or QGuiApplication([])
+    app = QCoreApplication.instance() or QApplication([])
     yield app
 
 
@@ -330,6 +330,9 @@ def test_minimize_hides_the_page_and_restore_shows_it_again(
             self.state: Qt.WindowState = Qt.WindowState.WindowNoState
             self.handle: Handle = Handle()
 
+        def isVisible(self) -> bool:  # noqa: N802
+            return True
+
         def windowState(self) -> Qt.WindowState:  # noqa: N802
             return self.state
 
@@ -372,6 +375,9 @@ def test_a_window_that_shows_minimized_starts_with_a_hidden_page(
     from PyQt6.QtCore import QObject, Qt
 
     class MinimizedWindow(QObject):
+        def isVisible(self) -> bool:  # noqa: N802
+            return True
+
         def windowState(self) -> Qt.WindowState:  # noqa: N802
             return Qt.WindowState.WindowMinimized
 
@@ -394,10 +400,14 @@ class ExposableWindow:
 
         self.handle: QObject = QObject()
         self.exposed: bool = True
+        self.shown: bool = True
         self.native: QObject = QObject()
         outer = self
 
         class Native(QObject):
+            def isVisible(self) -> bool:  # noqa: N802
+                return outer.shown
+
             def windowState(self) -> object:  # noqa: N802
                 from PyQt6.QtCore import Qt
 
@@ -418,6 +428,14 @@ class ExposableWindow:
 
         self.exposed = exposed
         _ = QCoreApplication.sendEvent(self.handle, QEvent(QEvent.Type.Expose))
+
+    def show(self, shown: bool) -> None:
+        """Hide the window in the tray, or show it again."""
+        from PyQt6.QtCore import QCoreApplication, QEvent
+
+        self.shown = shown
+        kind = QEvent.Type.Show if shown else QEvent.Type.Hide
+        _ = QCoreApplication.sendEvent(self.native, QEvent(kind))
 
 
 @pytest.fixture
@@ -591,3 +609,68 @@ def test_outside_wayland_a_window_that_is_briefly_not_exposed_keeps_its_page(
     window.expose(False)
     process_until(qt_app, lambda: False, timeout=0.1)
     assert page.log == []
+
+
+def test_a_window_hidden_in_the_tray_counts_as_minimized(
+    qt_app: object, state: ui_events.UiEvents, fast_freeze: None
+) -> None:
+    # Not on Wayland: only the hidden window itself says it.
+    page = FakePage()
+    window = ExposableWindow()
+    state.attach(lambda: page, lambda: window.native)
+    state.mark_loaded()
+    window.show(False)
+    assert page.log == ["visible=False"]
+    process_until(qt_app, lambda: page.log[-1:] == ["state=Frozen"])
+    assert page.log == ["visible=False", "state=Frozen"]
+
+    ui_events.post_event("wlib-close-request", {"work": []})
+    ui_events.post_event("wlib-launch-error", {"error": "x"})
+    process_until(qt_app, lambda: False, timeout=0.1)
+    assert page.scripts == []
+
+    window.show(True)
+    assert page.log[-2:] == ["state=Active", "visible=True"]
+    process_until(qt_app, lambda: False, timeout=0.05)
+    assert [script for script, _main in page.scripts] == [
+        ui_events.event_script("wlib-close-request", {"work": []}),
+        ui_events.event_script("wlib-launch-error", {"error": "x"}),
+    ]
+
+
+def test_a_busy_page_in_the_tray_is_not_frozen(
+    qt_app: object, state: ui_events.UiEvents, fast_freeze: None
+) -> None:
+    page = FakePage()
+    window = ExposableWindow()
+    state.attach(lambda: page, lambda: window.native)
+    state.mark_loaded()
+    ui_events.set_ui_busy(True)
+    window.show(False)
+    process_until(qt_app, lambda: False, timeout=0.2)
+    assert page.log == ["visible=False"]
+
+
+def test_a_hidden_page_freezes_after_60_seconds() -> None:
+    assert ui_events.FREEZE_AFTER_MS == 60_000
+
+
+def test_a_window_that_shows_again_loses_no_event(
+    qt_app: object, state: ui_events.UiEvents
+) -> None:
+    # PyWebView fires `shown` for each show. The question at closing is posted
+    # while the window comes back from the taskbar.
+    page = FakePage()
+    window = FakeWindow(page)
+    ui_events.install(window)
+    window.events.shown.fire()
+    window.events.loaded.fire()
+    ui_events.post_event("wlib-close-request", {"work": []})
+    window.events.shown.fire()
+    import gc
+
+    _ = gc.collect()
+    process_until(qt_app, lambda: page.scripts != [])
+    assert [script for script, _main in page.scripts] == [
+        ui_events.event_script("wlib-close-request", {"work": []})
+    ]

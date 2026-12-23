@@ -189,6 +189,9 @@ GENERAL_SETTINGS_KEYS = (
     "enable_logging",
     "auto_update_check",
     "update_notifications",
+    # "on" or "off" (core/download_notifications.py); missing or blank: on.
+    # wLib 2.0.0 and older ignore it.
+    "download_notifications",
     "custom_play_statuses",
     "collections",
     # The collection that new games join: one name of `collections`, blank: none.
@@ -6151,6 +6154,40 @@ def get_play_sessions(game_id: int) -> list[dict[str, object]]:
             ).fetchall(),
         )
         return [dict(row) for row in rows]
+
+
+def get_recent_games(limit: int) -> list[dict[str, object]]:
+    """Installed games with a play session, the last played first, without
+    archived ones (the raw rows). The tray reads this every few seconds, so it
+    loads only the rows it returns."""
+    games: list[dict[str, object]] = []
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        ids = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                """
+                SELECT game_id FROM play_sessions
+                GROUP BY game_id ORDER BY MAX(started_at) DESC, game_id DESC
+                """
+            ).fetchall(),
+        )
+        for entry in ids:
+            if len(games) >= limit:
+                break
+            row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    """
+                    SELECT * FROM games
+                    WHERE id = ? AND TRIM(COALESCE(exe_path, '')) != ''
+                    """,
+                    (cast(int, entry["game_id"]),),
+                ).fetchone(),
+            )
+            if row is not None and not is_archived(game := dict(row)):
+                games.append(game)
+    return games
 
 
 def get_latest_play_session_version(game_id: int) -> str:

@@ -56,6 +56,7 @@ from core.scraper import Scraper
 from core.versions import actionable_remote_version, has_update, normalize_version
 from core.app_version import APP_VERSION
 from core.catalog import CATALOG_OPTIONAL_SETTING
+from core.background import Background, BackgroundApi
 from core.api_mixins.types import (
     ProgressStatus,
     new_progress_status,
@@ -442,6 +443,11 @@ class ApiBase:
             print(f"[wLib] Torrent startup failed: {type(exc).__name__}")
         self.scraper: Scraper = hide_from_js(Scraper())
         self.launcher: Launcher = hide_from_js(Launcher())
+        self._window_focused: bool = True
+        # The close decision, the tray, download notifications and keep awake.
+        self._background: Background = Background(
+            cast(BackgroundApi, cast(object, self))
+        )
         self._download_queue: DownloadQueue = self._build_download_queue(
             download_manager
         )
@@ -462,7 +468,6 @@ class ApiBase:
         # Games the catalog fill found newly abandoned; App.vue takes them for a toast.
         self._abandoned_notices: list[dict[str, object]] = []
         self._abandoned_notices_lock: threading.Lock = threading.Lock()
-        self._window_focused: bool = True
         self._status_lock: threading.Lock = threading.Lock()
         self._performance_tools: dict[str, bool] | None = None
         self._prefix_tool: subprocess.Popen[bytes] | None = None
@@ -518,6 +523,9 @@ class ApiBase:
         # Library game an archive install is updating, if any.
         self._archive_install_game_id: int | None = None
         self._saves_busy_lock: threading.Lock = threading.Lock()
+        # Launches of this process until everything of them ended (_tracked_launch).
+        self._game_sessions: dict[threading.Event, int] = {}
+        self._game_sessions_lock: threading.Lock = threading.Lock()
         # Set when the automatic backup of a game ends; a launch waits for it.
         # Guarded by _saves_busy_lock.
         self._auto_backups: dict[int, threading.Event] = {}
@@ -2695,6 +2703,8 @@ class ApiBase:
             running_games=self.get_running_games,
             on_battery=power.on_battery,
             close_browser_window=self._update_downloads.close_browser_window,
+            on_attention=self._background.on_attention,
+            on_change=self._background.on_change,
         )
         self._update_downloads.queue = queue
         try:
@@ -2734,6 +2744,36 @@ class ApiBase:
 
             games.update(running_games())
         return sorted(games)
+
+    @contextmanager
+    def _tracked_launch(self, game_id: int | None) -> Generator[threading.Event]:
+        """Count a launch as running work from its start until nothing of it
+        runs: the game, its automatic save backup and its After exit commands.
+
+        The caller sets the event itself when no tracked game started.
+        """
+        done = threading.Event()
+        if game_id is not None:
+            with self._game_sessions_lock:
+                self._game_sessions[done] = game_id
+        try:
+            yield done
+        except BaseException:
+            done.set()
+            raise
+
+    def _tracked_games(self) -> list[int]:
+        """Games that this process started and still counts. Games of a Steam
+        shortcut have their own process, which records their playtime."""
+        with self._game_sessions_lock:
+            # By event, not by game: a refused second launch must not end the first.
+            self._game_sessions = {
+                done: game_id
+                for done, game_id in self._game_sessions.items()
+                if not done.is_set()
+            }
+            sessions = set(self._game_sessions.values())
+        return sorted(sessions | set(self.launcher.get_running_games()))
 
     def _version_game(
         self, game_id: int, target_id: object

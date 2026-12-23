@@ -18,8 +18,6 @@ export interface SettingsPointer {
   route: string;
   /** The page that opens, for "Open …". */
   page: string;
-  /** Only on this system. */
-  platform?: "linux" | "windows";
 }
 
 export const SETTINGS_POINTERS: readonly SettingsPointer[] = [
@@ -29,10 +27,9 @@ export const SETTINGS_POINTERS: readonly SettingsPointer[] = [
     route: `/updates${UPDATE_SETTINGS_HASH}`, page: "Update settings",
   },
   {
-    // The dialog has the switch on Linux only (UpdatesView.vue, notificationsAvailable).
     id: "update-notifications", title: "Desktop notifications", line: "A desktop message when an update check finds something.",
     keywords: "desktop notification notifications notify alert alerts message popup update updates",
-    route: `/updates${UPDATE_SETTINGS_HASH}`, page: "Update settings", platform: "linux",
+    route: `/updates${UPDATE_SETTINGS_HASH}`, page: "Update settings",
   },
   {
     id: "sync", title: "Library sync", line: "Share your library and the Synced settings through a folder, Dropbox or Google Drive.",
@@ -82,11 +79,10 @@ export const SETTINGS_POINTERS: readonly SettingsPointer[] = [
 ];
 
 /** The pointers for a search, in list order. Every word must match; one or two letters are too few. */
-export const matchPointers = (query: string, platform: string): SettingsPointer[] => {
+export const matchPointers = (query: string): SettingsPointer[] => {
   const terms = settingsSearchTerms(query);
   if (terms.join("").length < 3) return [];
   return SETTINGS_POINTERS.filter((pointer) => {
-    if (pointer.platform && pointer.platform !== platform) return false;
     const words = pointer.keywords.split(" ");
     return terms.every((term) => words.some((word) => word.startsWith(term)));
   });

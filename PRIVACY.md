@@ -71,6 +71,8 @@ App updates, configured library sync, links you open in an external browser and 
 
 wLib also writes two small files in its data folder, `app-update-pending.json` (a Windows update that finishes after wLib closes) and `app-update-result.json` (the result of that step). At the next start, wLib reads them, shows a failed update once, and removes them and any update files it no longer needs.
 
+**Notifications.** wLib can show desktop notifications for game updates and for downloads that finished or need you. They name the game, so its title can appear on your screen, in your desktop's notification history and on the Windows lock screen. Turn them off under Updates → Update settings and Settings → Downloads. The tray icon's status line and tooltip name no game; its **Recent games** menu does. Nothing is sent over the network for this.
+
 **Diagnostics.** wLib writes logs locally. The **Diagnostics** page can build a report on request and copy it for a bug report; it replaces your home folder and login name in paths and includes app/OS versions, paths, database size, and game count. Nothing is sent automatically.
 
 **Contact.** Questions or concerns: open an issue at https://github.com/kirin-3/wLib/issues.

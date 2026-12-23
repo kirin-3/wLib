@@ -8,9 +8,9 @@ import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from core.host_platform import host_command, host_which
+from core.host_platform import host_command, host_which, is_windows
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +104,27 @@ def _send(title: str, body: str) -> None:
         logger.debug("Desktop notification failed", exc_info=True)
 
 
-def send_notification(title: str, body: str) -> None:
+# On Windows the tray icon shows the notification (core/tray.py). It gets the
+# title, the body and the page that a click opens.
+_tray_sender: Callable[[str, str, str], None] | None = None
+
+
+def set_tray_sender(sender: Callable[[str, str, str], None] | None) -> None:
+    global _tray_sender
+    _tray_sender = sender
+
+
+def send_notification(title: str, body: str, route: str = "/updates") -> None:
+    """Best effort. `route` is the page of the app that a click opens, where
+    the system tells wLib about clicks (Windows)."""
+    if is_windows():
+        sender = _tray_sender
+        if sender is not None:
+            try:
+                sender(title, body, route)
+            except Exception:
+                logger.debug("Windows notification failed", exc_info=True)
+        return
     if not sys.platform.startswith("linux"):
         return
     try:

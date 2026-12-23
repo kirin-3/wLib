@@ -2016,3 +2016,84 @@ def test_extension_saves_only_page_identities(
     assert add_payload["suggested_links"] == []
     status, wished = send("POST", "/api/wishlist", page_body)
     assert status == 200 and links_of(wished["id"]) == {("dlsite", "RJ123")}
+
+
+@pytest.fixture
+def qt_window(widgets_app, monkeypatch):
+    """A real offscreen window behind /api/open. `open()` sends the request
+    from another thread, as a second start of wLib does."""
+    from PyQt6.QtWidgets import QWidget
+
+    from core import main_window
+
+    class Hook:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, handler):
+            self.handlers.append(handler)
+            return self
+
+    window = MagicMock()
+    window.events.before_show = Hook()
+    window.native = QWidget()
+    window.native.resize(900, 700)
+    main_window.install(window)
+    for handler in window.events.before_show.handlers:
+        handler()
+    monkeypatch.setattr(server_module, "window_ref", window)
+
+    def open_window():
+        handler = _make_extension_handler(
+            "/api/open", headers={"X-wLib-Extension": "1"}
+        )
+        worker = threading.Thread(target=handler.do_GET)
+        worker.start()
+        worker.join(5)
+        # The server never waits for the GUI thread.
+        assert not worker.is_alive()
+        handler.send_response.assert_called_once_with(200)
+        widgets_app.processEvents()
+        window.show.assert_not_called()
+
+    yield window.native, open_window
+    window.native.deleteLater()
+    widgets_app.processEvents()
+
+
+def test_a_second_start_shows_a_hidden_window(qt_window):
+    from core import main_window
+
+    native, open_window = qt_window
+    shown = []
+    main_window.set_hooks(
+        prepare=lambda: shown.append(("prepare", native.isVisible())),
+        shown=lambda: shown.append(("shown", native.isVisible())),
+    )
+    native.show()
+    native.hide()
+    open_window()
+    assert native.isVisible()
+    # The state is set before the window shows; the close control hears it after.
+    assert shown == [("prepare", False), ("shown", True)]
+
+
+def test_open_restores_a_minimized_window(qt_window):
+    native, open_window = qt_window
+    native.showMinimized()
+    open_window()
+    assert native.isVisible() and not native.isMinimized()
+
+
+@pytest.mark.parametrize("before", ["showMinimized", "hide", "show"])
+def test_open_keeps_a_maximized_window_maximized(qt_window, before):
+    from PyQt6.QtCore import Qt
+
+    native, open_window = qt_window
+    native.showMaximized()
+    if before == "showMinimized":
+        native.setWindowState(native.windowState() | Qt.WindowState.WindowMinimized)
+    else:
+        getattr(native, before)()
+    open_window()
+    assert native.isVisible() and native.isMaximized() and not native.isMinimized()

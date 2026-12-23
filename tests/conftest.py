@@ -50,6 +50,30 @@ def _fresh_ui_events():
     _ = ui_events.reset_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_main_window():
+    """No test shows the window of another one (core/main_window.py)."""
+    from core import desktop_notify, main_window
+
+    yield
+    main_window.reset_for_tests()
+    desktop_notify.set_tray_sender(None)
+
+
+_qt_app: list[object] = []
+
+
+@pytest.fixture
+def widgets_app(monkeypatch):
+    """One offscreen QApplication for all tests, which a QWidget needs."""
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    _qt_app[:] = [app]
+    return app
+
+
 @pytest.fixture
 def posted_events(monkeypatch) -> list[tuple[str, object]]:
     """Record the (name, detail) of every UI event the code under test posts."""
@@ -164,7 +188,9 @@ def _no_desktop_notifications(request, monkeypatch):
     import core.desktop_notify
 
     monkeypatch.setattr(
-        core.desktop_notify, "send_notification", lambda title, body: None
+        core.desktop_notify,
+        "send_notification",
+        lambda title, body, route="/updates": None,
     )
 
 

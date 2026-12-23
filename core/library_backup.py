@@ -2387,7 +2387,7 @@ def _coerce_setting_value(key: str, raw: object) -> str:
     if key in gamescope.SETTINGS_DEFAULTS:
         # An unknown or invalid value imports as the default.
         return gamescope.normalize_setting(key, _coerce_text(raw))
-    if key == "update_notifications":
+    if key in ("update_notifications", "download_notifications"):
         if isinstance(raw, bool | int | float):
             return "on" if _coerce_bool(raw) else "off"
         if isinstance(raw, str):

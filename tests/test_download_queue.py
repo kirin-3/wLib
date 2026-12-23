@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import threading
 import time
 
 import pytest
@@ -1021,3 +1022,207 @@ def test_a_starting_job_gets_its_share_at_once(worker, clock):
     _ = add(queue, 2)
     assert worker.shares[-1][0] >= 100
     assert worker.shares[-1][0] + torrent.shares[-1][0] == 1000
+
+
+def _job(job_id, state, reason="", kind="host"):
+    return {
+        **QueueJob(id=job_id, kind=kind, game_id=1, title=job_id).row(),
+        "state": state,
+        "reason": reason,
+    }
+
+
+def _put(queue, *rows):
+    """Jobs in fixed states, without a tick that would change them."""
+    for position, row in enumerate(rows):
+        job = QueueJob.from_row(row)
+        job.position = position
+        queue._jobs[job.id] = job
+
+
+def _work(queue):
+    return [job.id for job in queue.unfinished_work()]
+
+
+ALL_JOBS = (
+    _job("preparing", PREPARING),
+    _job("queued", QUEUED),
+    _job("permitted", QUEUED),
+    _job("retry", RETRY_WAIT),
+    _job("running", RUNNING),
+    _job("game", HELD, "game"),
+    _job("battery", HELD, "battery"),
+    _job("local", HELD, "local_only"),
+    _job("paused", PAUSED),
+    _job("paused-preparing", PAUSED, "preparing"),
+    _job("attention", ATTENTION),
+    _job("ready", READY),
+    _job("browser", ATTENTION, "browser_download", "browser"),
+    _job("browser-ready", READY, "", "browser"),
+)
+
+
+def test_unfinished_work_for_each_state_and_hold(worker, clock):
+    queue = make_queue(worker, clock, BrowserWorker())
+    _put(queue, *ALL_JOBS)
+    queue._permitted_jobs.add("permitted")
+    assert _work(queue) == [
+        "preparing",
+        "queued",
+        "permitted",
+        "retry",
+        "running",
+        "game",
+    ]
+
+
+def test_unfinished_work_does_not_wait_for_a_slow_save(worker, clock):
+    """It runs on the GUI thread while the window closes."""
+    queue = make_queue(worker, clock)
+    _put(queue, *ALL_JOBS)
+    expected = _work(queue)
+    held, done = threading.Event(), threading.Event()
+
+    def save():
+        with queue._lock:
+            held.set()
+            done.wait(10)
+
+    thread = threading.Thread(target=save)
+    thread.start()
+    try:
+        assert held.wait(5)
+        started = time.monotonic()
+        assert _work(queue) == expected
+        assert time.monotonic() - started < 3
+    finally:
+        done.set()
+        thread.join()
+
+
+def test_unfinished_work_under_local_only(worker, clock):
+    queue = make_queue(worker, clock, BrowserWorker())
+    update_setting("local_only", "true")
+    _put(queue, *ALL_JOBS)
+    queue._permitted_jobs.add("permitted")
+    assert _work(queue) == ["preparing", "permitted", "running"]
+
+
+def test_waiting_jobs_are_no_work_on_battery(worker, clock):
+    queue = make_queue(worker, clock, on_battery=lambda: True)
+    update_setting(queue_settings.PAUSE_ON_BATTERY_KEY, "true")
+    queue.apply_settings()
+    queue.tick()
+    # A download that cannot continue later keeps running on battery.
+    _put(queue, _job("running", RUNNING), _job("queued", QUEUED), _job("r", RETRY_WAIT))
+    assert _work(queue) == ["running"]
+    queue.resume_now()
+    assert "queued" in _work(queue)
+
+
+def test_a_browser_check_is_work_only_for_a_while(worker, clock):
+    worker.prepare_phase = PHASE_NEEDS_USER
+    queue = make_queue(worker, clock)
+    a = add(queue, 1)
+    assert queue.get(a).state == ATTENTION
+    assert _work(queue) == [a]
+    clock.now += 31
+    queue.tick()
+    assert _work(queue) == []
+
+
+def test_tray_summary(worker, clock):
+    queue = make_queue(worker, clock, BrowserWorker())
+    assert queue.summary()["pausable"] == 0
+    a, b = add(queue, 1), add(queue, 2)
+    for job_id in (a, b):
+        state = worker._state(job_id)
+        state.speed, state.bytes_done, state.bytes_total = 1000.0, 0, 10_000
+    queue.tick()
+    assert queue.summary() == {
+        "running": 2,
+        "speed": 2000,
+        "eta": 10,
+        "pausable": 2,
+        "paused": 0,
+        "losing": 0,
+    }
+    worker.cannot_continue = {a}
+    queue.tick()
+    assert queue.summary()["losing"] == 1
+    queue.pause_all()
+    summary = queue.summary()
+    assert (summary["running"], summary["pausable"], summary["paused"]) == (0, 0, 2)
+
+
+def test_attention_listener_hears_each_change_once_without_the_lock(worker, clock):
+    heard = []
+
+    def listen(job_id, state):
+        assert queue._lock._depth == 0
+        heard.append((job_id, state))
+
+    queue = make_queue(worker, clock, on_attention=listen)
+    a, b = add(queue, 1), add(queue, 2)
+    assert heard == []
+    worker.finish(a)
+    worker.fail(b, "Network error: connection lost")
+    queue.tick()
+    queue.tick()
+    # b waits for its automatic retry.
+    assert queue.get(b).state == RETRY_WAIT
+    assert heard == [(a, READY)]
+    clock.now += 31
+    queue.tick()
+    worker.fail(b, "Link expired or removed")
+    queue.tick()
+    assert queue.get(b).state == ATTENTION
+    assert heard == [(a, READY), (b, ATTENTION)]
+
+
+def test_attention_listener_and_browser_checks(worker, clock):
+    heard = []
+    worker.prepare_phase = PHASE_NEEDS_USER
+    queue = make_queue(worker, clock, on_attention=lambda *a: heard.append(a))
+    a = add(queue, 1)
+    clock.now += 10
+    queue.tick()
+    worker._state(a).phase = PHASE_RUNNING
+    queue.tick()
+    assert heard == []  # Passed by itself.
+    worker._state(a).phase = PHASE_NEEDS_USER
+    queue.tick()
+    clock.now += 31
+    queue.tick()
+    queue.tick()
+    assert heard == [(a, ATTENTION)]
+    # The same stop, now as a failure: the user has heard of it.
+    worker.fail(a, "Link expired or removed")
+    queue.tick()
+    assert heard == [(a, ATTENTION)]
+
+
+def test_load_reports_nothing(worker, clock):
+    queue = make_queue(worker, clock)
+    a, b = add(queue, 1), add(queue, 2)
+    worker.finish(a)
+    worker.fail(b, "Link expired or removed")
+    queue.tick()
+    heard = []
+    again = make_queue(worker, clock, on_attention=lambda *x: heard.append(x))
+    again.load()
+    again.tick()
+    assert dict(states(again)) == {a: READY, b: ATTENTION}
+    assert heard == []
+
+
+def test_change_listener_hears_state_changes_only(worker, clock):
+    changes = []
+    queue = make_queue(worker, clock, on_change=lambda: changes.append(1))
+    a = add(queue, 1)
+    before = len(changes)
+    assert before > 0
+    queue.tick()
+    assert len(changes) == before
+    queue.pause(a)
+    assert len(changes) == before + 1

@@ -48,6 +48,16 @@ export const confirmThreeWay = (options: ConfirmOptions): Promise<ConfirmResultA
     });
   });
 
+/** A three-way question with the checkbox state. It comes before a question
+ *  that is already open, which shows again after it. */
+export const confirmChoiceFirst = (options: ConfirmOptions): Promise<{ action: ConfirmResultAction; checked: boolean }> =>
+  new Promise((resolve) => {
+    confirmQueue.unshift({
+      ...options,
+      resolve: ({ action, checked }) => resolve({ action, checked }),
+    });
+  });
+
 export const confirmAction = async (options: ConfirmOptions): Promise<boolean> =>
   (await confirmChoice(options)).confirmed;
 

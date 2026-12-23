@@ -124,3 +124,91 @@ def test_export_and_sync_leave_out_window_state():
         assert encoded not in text
         assert "qt_geometry" not in text
         assert "window-state" not in text
+
+
+@pytest.fixture
+def real_window(widgets_app, monkeypatch):
+    """A real offscreen window with wLib's state keeping."""
+    from PyQt6.QtWidgets import QWidget
+
+    import main
+    from core import steam_env
+
+    monkeypatch.setattr(steam_env, "gaming_mode", lambda: False)
+
+    class Hook(list):
+        def __iadd__(self, handler):
+            self.append(handler)
+            return self
+
+        def fire(self):
+            for handler in self:
+                handler()
+
+    class Window:
+        native = QWidget()
+
+        class events:  # noqa: N801
+            before_show = Hook()
+            closing = Hook()
+
+    Window.native.resize(1200, 800)
+    hidden = main.track_window_state(Window)
+    Window.events.before_show.fire()
+    yield Window, hidden, widgets_app
+    Window.native.deleteLater()
+    widgets_app.processEvents()
+
+
+def test_a_maximized_window_comes_back_maximized_with_its_normal_size(real_window):
+    window, hidden, app = real_window
+    native = window.native
+    native.show()
+    native.resize(700, 500)
+    app.processEvents()
+    native.showMaximized()
+    app.processEvents()
+
+    hidden.hide()
+    assert not native.isVisible()
+    assert window_state.load().normal_size == (700, 500)
+    hidden.prepare()
+    native.show()
+    app.processEvents()
+    # The window manager gives the maximized size; this platform has none.
+    assert native.isMaximized()
+    native.showNormal()
+    app.processEvents()
+    assert (native.width(), native.height()) == (700, 500)
+
+
+def test_a_quit_while_hidden_keeps_the_state_from_the_hide(real_window):
+    from PyQt6.QtWidgets import QWidget
+
+    window, hidden, app = real_window
+    window.native.show()
+    window.native.resize(750, 550)
+    app.processEvents()
+    hidden.hide()
+    before = window_state.load()
+    # What a hidden widget can report on Wayland.
+    window.native.resize(300, 200)
+    window.events.closing.fire()
+    assert window_state.load() == before
+    fresh = QWidget()
+    assert fresh.restoreGeometry(before.geometry)
+    assert (fresh.width(), fresh.height()) == (750, 550)
+
+
+def test_a_window_whose_screen_is_gone_opens_on_another_one(real_window):
+    window, hidden, app = real_window
+    native = window.native
+    native.show()
+    # The second screen was to the right; the offscreen platform has one.
+    native.setGeometry(5000, 100, 600, 400)
+    app.processEvents()
+    hidden.hide()
+    hidden.prepare()
+    native.show()
+    app.processEvents()
+    assert app.primaryScreen().geometry().intersects(native.frameGeometry())

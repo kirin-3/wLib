@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { SETTINGS_POINTERS, matchPointers } from "./settingsPointers.ts";
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const ids = (query: string, platform = "linux") => matchPointers(query, platform).map((pointer) => pointer.id);
+const ids = (query: string) => matchPointers(query).map((pointer) => pointer.id);
 
 test("searches for settings on other pages find them", () => {
   assert.deepEqual(ids("update frequency"), ["update-checks"]);
@@ -23,13 +23,6 @@ test("a search for a setting on this page gets no link away from it", () => {
   for (const query of ["", "s", "up", "proton", "steam", "theme", "download", "download catalog", "controller", "privacy", "dark mode"]) {
     assert.deepEqual(ids(query), [], query);
   }
-});
-
-test("a pointer for one system does not show on the other", () => {
-  // The Update settings dialog has the notification switch on Linux only.
-  assert.match(read("views/UpdatesView.vue"), /notificationsAvailable\.value = capabilities\.platform === "linux"/);
-  assert.deepEqual(ids("notification", "windows"), []);
-  assert.deepEqual(ids("check interval", "windows"), ["update-checks"]);
 });
 
 test("every pointer opens a page and a place that exist", () => {

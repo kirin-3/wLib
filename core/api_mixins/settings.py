@@ -28,6 +28,9 @@ from core.app_version import APP_VERSION
 from core.artwork import SHOW_MATURE_SETTING, SHOW_UNCLASSIFIED_SETTING, ContentFilter
 from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.api_mixins.base import ApiBase
+from core.app_close import CHOICES, CLOSE_BEHAVIOR_SETTING, normalize_choice
+from core.download_notifications import DOWNLOAD_NOTIFICATIONS_SETTING
+from core.keep_awake import KEEP_AWAKE_SETTING
 from core import display_server, lewdcorner, render_mode, source_tags
 from core.source_choices import (
     ALL_POLICY_SETTINGS,
@@ -255,6 +258,17 @@ class SettingsMixin(ApiBase):
                 "launch_commands_review": get_setting_fn("launch_commands_review")
                 == "1",
                 "update_notifications": get_setting_fn("update_notifications") != "off",
+                # Device-local: what closing the window does, and whether this
+                # desktop has a tray (core/app_close.py, core/tray.py).
+                CLOSE_BEHAVIOR_SETTING: normalize_choice(
+                    get_setting_fn(CLOSE_BEHAVIOR_SETTING)
+                ),
+                "tray_available": self._background.tray_available(),
+                # Device-local (core/keep_awake.py).
+                KEEP_AWAKE_SETTING: get_setting_fn(KEEP_AWAKE_SETTING) == "true",
+                DOWNLOAD_NOTIFICATIONS_SETTING: (
+                    get_setting_fn(DOWNLOAD_NOTIFICATIONS_SETTING) != "off"
+                ),
                 "rpgmaker_linux_runner_path": rpgmaker_linux_runner_path,
                 "rpgmaker_linux_runner_status": self.launcher.get_rpgmaker_linux_runner_status(
                     rpgmaker_linux_runner_path
@@ -673,6 +687,28 @@ class SettingsMixin(ApiBase):
                     "error": "Device override sources must be a list of sites",
                 }
             sources_off_override = normalize_sources_off(override_items)
+        close_choice: str | None = None
+        if CLOSE_BEHAVIOR_SETTING in settings_map:
+            raw_choice = settings_map[CLOSE_BEHAVIOR_SETTING]
+            if raw_choice not in CHOICES:
+                return {
+                    "success": False,
+                    "field": CLOSE_BEHAVIOR_SETTING,
+                    "error": "Choose what closing the window does",
+                }
+            close_choice = str(raw_choice)
+        for switch_key, label in (
+            (KEEP_AWAKE_SETTING, "Keep the computer awake while downloading"),
+            (DOWNLOAD_NOTIFICATIONS_SETTING, "Download notifications"),
+        ):
+            if switch_key in settings_map and not isinstance(
+                settings_map[switch_key], bool
+            ):
+                return {
+                    "success": False,
+                    "field": switch_key,
+                    "error": f"{label} must be true or false",
+                }
         local_only_value: bool | None = None
         if LOCAL_ONLY_SETTING in settings_map:
             raw_local_only = settings_map[LOCAL_ONLY_SETTING]
@@ -1164,6 +1200,16 @@ class SettingsMixin(ApiBase):
                 pending[display_key] = display_value
             if new_game_collection is not None:
                 pending[NEW_GAME_COLLECTION_SETTING] = new_game_collection
+            if close_choice is not None:
+                pending[CLOSE_BEHAVIOR_SETTING] = close_choice
+            if KEEP_AWAKE_SETTING in settings_map:
+                pending[KEEP_AWAKE_SETTING] = (
+                    "true" if settings_map[KEEP_AWAKE_SETTING] is True else "false"
+                )
+            if DOWNLOAD_NOTIFICATIONS_SETTING in settings_map:
+                pending[DOWNLOAD_NOTIFICATIONS_SETTING] = (
+                    "on" if settings_map[DOWNLOAD_NOTIFICATIONS_SETTING] else "off"
+                )
             update_settings(
                 pending,
                 custom_play_statuses=custom_statuses
@@ -1229,6 +1275,10 @@ class SettingsMixin(ApiBase):
                 torrent_supervisor.apply_limits()
             if queue_values:
                 self._download_queue.apply_settings()
+            if close_choice is not None:
+                self._background.set_close_choice(close_choice)
+            if KEEP_AWAKE_SETTING in pending:
+                self._background.keep_awake.setting_changed()
         except (OSError, sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             # The page shows plain words for common causes, so keep the raw one here.
             print(f"[wLib] Could not save settings: {type(exc).__name__}: {exc}")

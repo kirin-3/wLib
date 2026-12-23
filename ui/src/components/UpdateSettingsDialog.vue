@@ -7,7 +7,6 @@ import { useModalKeyboard } from "../utils/modalKeyboard";
 const isOpen = defineModel<boolean>({ required: true });
 defineProps<{
   frequency: string;
-  notificationsAvailable: boolean;
   desktopNotifications: boolean;
   notificationsSaving: boolean;
   notificationsLoaded: boolean;
@@ -63,7 +62,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
             </div>
           </div>
 
-          <div v-if="notificationsAvailable" class="text-sm" style="color: var(--text-primary)">
+          <div class="text-sm" style="color: var(--text-primary)">
             <label class="flex items-start gap-3 cursor-pointer">
               <input type="checkbox" class="mt-1 shrink-0" :checked="desktopNotifications"
                 :disabled="notificationsSaving || !notificationsLoaded"

@@ -16,10 +16,10 @@ import time
 from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, cast, override
+from typing import TYPE_CHECKING, cast, override
 from urllib.parse import urlsplit
 
-from core import lewdcorner, ui_events
+from core import lewdcorner, main_window, ui_events
 from collections.abc import Callable, Mapping
 
 from core.api import APP_VERSION
@@ -70,17 +70,6 @@ DATABASE_READY_TIMEOUT = 8.0
 
 window_ref: Window | None = None
 api_ref: Api | None = None
-window_minimized = threading.Event()
-
-
-class ExtensionWindow(Protocol):
-    on_top: bool
-
-
-class _ShowableWindow(Protocol):
-    def show(self) -> None: ...
-
-    def restore(self) -> None: ...
 
 
 # Extension error codes of an LC screenshot fetch that LC's own answer caused;
@@ -1013,7 +1002,6 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             error_message = ""
             if window_ref:
                 try:
-                    active_window = cast(ExtensionWindow, window_ref)
                     if game_url:
                         matching_game = (
                             self._find_matching_game(game_url, query.get("id", []))
@@ -1029,16 +1017,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                             if isinstance(resolved_f95_url, str) and resolved_f95_url:
                                 resolved_url = resolved_f95_url
 
-                    # Raising alone leaves a minimized or hidden window where
-                    # it is; bring it back first.
-                    try:
-                        cast(_ShowableWindow, cast(object, active_window)).show()
-                        if window_minimized.is_set():
-                            cast(_ShowableWindow, cast(object, active_window)).restore()
-                    except Exception:
-                        pass
-                    active_window.on_top = True
-                    active_window.on_top = False
+                    main_window.show_main_window(window_ref)
                     # Tell the frontend to open the edit modal for this game
                     if resolved_url:
                         open_detail: dict[str, object] = {"url": str(resolved_url)}

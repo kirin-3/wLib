@@ -6420,3 +6420,88 @@ def test_the_data_folder_never_leaves_the_device():
         backup.setdefault(section, {})[ROOT_SETTING] = "/other"
     apply_library_backup(backup, options)
     assert get_setting(ROOT_SETTING) == "/mnt/data-folder-SECRET/wLib"
+
+
+def test_close_and_download_settings_defaults_validation_export_and_sync():
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import get_setting, update_setting
+    from core.library_backup import (
+        SECTION_SETTINGS_GENERAL,
+        SECTION_SETTINGS_PATHS,
+        SYNC_SECTIONS,
+        apply_library_backup,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    sections = {"sections": [SECTION_SETTINGS_GENERAL, SECTION_SETTINGS_PATHS]}
+
+    def shown() -> tuple[object, ...]:
+        settings = api.get_settings()
+        return (
+            settings["close_behavior"],
+            settings["keep_awake_downloads"],
+            settings["download_notifications"],
+        )
+
+    def general(payload: object) -> dict[str, object]:
+        settings = cast(dict[str, object], cast(dict[str, object], payload)["settings"])
+        return cast(dict[str, object], settings["general"])
+
+    assert shown() == ("ask", False, True)
+    assert api.get_settings()["tray_available"] is False  # no window, no tray
+    blank = build_library_backup(sections)
+    assert general(blank)["download_notifications"] == ""
+
+    for key, bad in (
+        ("close_behavior", "minimize"),
+        ("close_behavior", None),
+        ("close_behavior", ["ask"]),
+        ("keep_awake_downloads", "true"),
+        ("download_notifications", 0),
+    ):
+        result = api.save_settings({key: bad})
+        assert (result["success"], result["field"]) == (False, key), bad
+    assert shown() == ("ask", False, True)
+    # A value from a newer wLib.
+    update_setting("close_behavior", "sleep")
+    assert shown()[0] == "ask"
+
+    for choice in ("finish", "tray", "quit", "ask", "tray"):
+        assert api.save_settings({"close_behavior": choice})["success"] is True
+        assert shown()[0] == choice
+    assert api.save_settings({"keep_awake_downloads": True})["success"] is True
+    assert api.save_settings({"download_notifications": False})["success"] is True
+    assert shown() == ("tray", True, False)
+    api.stop_close_control()
+
+    # A blank value in a backup keeps the value of this device.
+    _ = apply_library_backup(blank, sections)
+    assert shown() == ("tray", True, False)
+    exported = build_library_backup(sections)
+    synced = build_sync_backup("2026-12-23T00:00:00Z", "dev-a")
+    for payload in (exported, synced):
+        assert general(payload)["download_notifications"] == "off"
+        text = json.dumps(payload)
+        assert "close_behavior" not in text and "keep_awake_downloads" not in text
+
+    update_setting("download_notifications", "on")
+    _ = apply_library_backup(exported, sections)
+    assert get_setting("download_notifications") == "off"
+    # A blank mirrored value means "never set": on, not off.
+    general(synced)["download_notifications"] = ""
+    _ = apply_library_backup(
+        synced, {"sections": SYNC_SECTIONS}, mirror=True, sync=True
+    )
+    assert shown() == ("tray", True, True)
+    # A boolean from another tool.
+    general(synced)["download_notifications"] = False
+    _ = apply_library_backup(synced, {"sections": SYNC_SECTIONS}, sync=True)
+    assert shown()[2] is False

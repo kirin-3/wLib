@@ -168,8 +168,7 @@ async (page) => {
     phase = "Windows";
     await start({ platform: "windows" });
     await search.fill("notification");
-    await page.getByText("No settings match “notification”.").waitFor();
-    check((await pointers()).length === 0, "Windows shows the Linux notification link");
+    await page.locator('[data-settings-pointer="update-notifications"]').waitFor();
     await search.fill("check interval");
     await page.locator('[data-settings-pointer="update-checks"]').waitFor();
     check(!pageErrors.length, `page errors: ${pageErrors.join("; ")}`);

@@ -12,13 +12,13 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from typing import cast
 
 from core import app_update as au
 from core.api_mixins.settings import SettingsMixin
 from core.app_version import APP_VERSION
 from core.bridge_exposure import python_only
 from core.host_platform import host_open_env, host_which, no_console_window
+from core.running_work import file_jobs
 
 # The states the Updates page shows (design D12).
 ACTIVE_STATES = frozenset({"downloading", "verifying", "staging"})
@@ -105,24 +105,10 @@ class AppUpdateMixin(SettingsMixin):
         """
         if self.get_running_games():
             return "game", "A game is running. wLib restarts when it closes."
-        with self._status_lock:
-            files_busy = bool(
-                self._uninstalling or self._removing or self._web_media_jobs
-            )
-            importing = bool(self._library_imports_running)
-        if importing:
+        jobs = file_jobs(self)
+        if jobs.importing:
             return "import", "A library import is running. wLib restarts when it ends."
-        with self._tool_lock:
-            files_busy = files_busy or bool(self._tool_status)
-        with self._saves_busy_lock:
-            files_busy = files_busy or bool(self._saves_writing or self._auto_backups)
-        if self._archive_install_status.get("running") is True:
-            files_busy = True
-        if self._game_moves.status().get("running") is True:
-            files_busy = True
-        if self._save_backup_mover.moving():
-            files_busy = True
-        if files_busy:
+        if jobs:
             return "files", "wLib is changing game files. It restarts when that ends."
         return "", ""
 
@@ -547,12 +533,8 @@ class AppUpdateMixin(SettingsMixin):
         return []
 
     def _app_update_close_window(self) -> None:
-        window = self.window
-        if window is None:
-            return
-        destroy = cast(object, getattr(window, "destroy", None))
-        if callable(destroy):
-            try:
-                _ = destroy()
-            except Exception as exc:
-                print(f"[wLib] Could not close the window for the update: {exc}")
+        """Quit for a restart. Never hides the window (core/app_close.py)."""
+        try:
+            self._background.request_quit()
+        except Exception as exc:
+            print(f"[wLib] Could not close the window for the update: {exc}")

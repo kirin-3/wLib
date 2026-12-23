@@ -122,7 +122,7 @@ import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
 import { mockInstallsRun, respondMockRuntimeInstall } from "./runtimeInstalls";
 import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
 import { applyMockLaunchCommandFields, applyMockLaunchCommandSettings, mockAfterCommandFails, mockLaunchCommandRefusal, respondMockLaunchCommands } from "./launchCommands";
-import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, mockOnboardingStep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
+import { CLOSE_BEHAVIORS, DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, mockOnboardingStep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
 // Add game checks: "wlib-mock-add-game" = "no-store-links": the catalog entry of an
 // F95 thread has no store links (an F95-only add); "not-in-catalog": the lookup finds no
@@ -1740,6 +1740,14 @@ export class MockBackend {
         return { success: false, error: "The log folder is available in the desktop app." };
       case "log_ui_error":
         return { success: true };
+      case "close_request_shown":
+        return { success: true };
+      case "answer_close_request": {
+        const [answer, remember] = args as [unknown, unknown];
+        const remembered = answer === "keep" ? "finish" : answer === "quit" ? "quit" : null;
+        if (remember === true && remembered) writeMockSettings(normalizeMockSettings({ ...readMockSettings(), close_behavior: remembered }));
+        return { success: true };
+      }
       case "set_window_focused":
         return { success: true, mock: true };
       case "get_controller_presence":
@@ -2066,6 +2074,11 @@ export class MockBackend {
         if (Object.prototype.hasOwnProperty.call(payload, "previous_versions_keep") && !isSaveBackupKeep(payload.previous_versions_keep)) {
           return { success: false, error: "Previous versions to keep must be 'all' or 1–99" };
         }
+        if (Object.prototype.hasOwnProperty.call(payload, "close_behavior") && !CLOSE_BEHAVIORS.some((choice) => choice === payload.close_behavior)) {
+          return { success: false, field: "close_behavior", error: "Choose what closing the window does" };
+        }
+        // tray_available is read-only for the UI.
+        delete payload.tray_available;
         // graphics_fallback is read-only for the UI; choosing Automatic clears it.
         delete payload.graphics_fallback;
         if (Object.prototype.hasOwnProperty.call(payload, "graphics_rendering")) {

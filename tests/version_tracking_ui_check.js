@@ -177,7 +177,7 @@ async (page) => {
       await page.evaluate(() => localStorage.setItem("wlib-mock-platform", "windows"));
       await page.reload();
       await openUpdateSettings();
-      check(await toggle.count() === 0, "Windows hides desktop notifications");
+      check(await toggle.count() === 1, "Windows shows desktop notifications too");
       await page.keyboard.press("Escape");
       // Independent version and status tracking (configure-independent-game-tracking).
       await page.evaluate(() => {
@@ -301,7 +301,7 @@ async (page) => {
       await page.goto(new URL("/#/", previousUrl).toString());
       await page.reload();
       evidence.push(`${theme}: tracking role change by keyboard, controller navigation, status comparison, Updates attribution, inherited choice, VNDB status with conflict, stale LC fallback, unavailable source, 200% TV scale, metadata preferences unchanged`);
-      evidence.push(`${theme}: three layouts, AA text contrast, collection persistence, menu/modal skip and unskip, counts, live Journal and badge, 375/1280px, empty/error/retry, Linux toggle persistence, Windows hiding`);
+      evidence.push(`${theme}: three layouts, AA text contrast, collection persistence, menu/modal skip and unskip, counts, live Journal and badge, 375/1280px, empty/error/retry, Linux toggle persistence, Windows toggle`);
     }
     check(errors.length === 0, `Unexpected browser errors: ${errors.join("; ")}`);
     return { status: "PASS", evidence };

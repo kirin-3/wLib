@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from core.api import Api
+from core.background import Background
 from core.database import (
     GENERAL_SETTINGS_KEYS,
     get_setting,
@@ -213,6 +214,7 @@ def test_save_settings_refuses_read_only_folder_and_keeps_old_value(tmp_path):
 def test_get_settings_reports_in_app_download_folder_and_exists(tmp_path):
     init_db()
     api = _bare_api()
+    api._background = Background(api)
     api.launcher = type(
         "L", (), {"get_rpgmaker_linux_runner_status": lambda self, _p: {}}
     )()

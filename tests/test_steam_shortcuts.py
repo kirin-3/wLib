@@ -159,9 +159,10 @@ def test_sync_queues_and_applies_after_steam_exit(tmp_path, monkeypatch):
 
 def test_artwork_dimensions_and_unchanged_skip(tmp_path, monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PyQt6.QtGui import QColor, QGuiApplication, QImage
+    from PyQt6.QtGui import QColor, QImage
+    from PyQt6.QtWidgets import QApplication
 
-    app = QGuiApplication.instance() or QGuiApplication([])
+    app = QApplication.instance() or QApplication([])
     assert app is not None
     from core.steam_shortcuts import write_art
 

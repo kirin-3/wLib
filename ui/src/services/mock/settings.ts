@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { normalizeGraphicsFallback, normalizeGraphicsRendering } from "../../utils/renderingMode";
-import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingProfile, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse, UpdateOldVersionSetting } from "../api";
+import type { CloseBehavior, GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingProfile, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse, UpdateOldVersionSetting } from "../api";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimitError, normalizeResolution } from "../../utils/gamescope";
 import type { LibraryFilterSet } from "../../utils/libraryFilters";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
@@ -118,7 +118,13 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   link_private_window: false,
   graphics_rendering: "auto",
   graphics_fallback: null,
+  close_behavior: "ask",
+  tray_available: true,
+  keep_awake_downloads: false,
+  download_notifications: true,
 };
+
+export const CLOSE_BEHAVIORS: readonly CloseBehavior[] = ["ask", "finish", "tray", "quit"];
 
 const lcPlusTier = (value: unknown): LcPlusTier => value === "plus" || value === "standard" ? value : "";
 // Mock rule like the backend: an old "I have LC Plus" on is Yes, anything else without a mode is Auto.
@@ -270,6 +276,11 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
         ? source.enable_logging
         : DEFAULT_MOCK_SETTINGS.enable_logging,
     update_notifications: source.update_notifications !== false,
+    close_behavior: CLOSE_BEHAVIORS.find((choice) => choice === source.close_behavior) ?? "ask",
+    // `wlib-mock-settings` with tray_available: false stands for a desktop without a tray.
+    tray_available: source.tray_available !== false,
+    keep_awake_downloads: source.keep_awake_downloads === true,
+    download_notifications: source.download_notifications !== false,
     rpgmaker_linux_runner_path: rpgmakerRunnerPath,
     rpgmaker_linux_runner_status: rpgmakerRunnerStatus,
     library_folder:

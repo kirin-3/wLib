@@ -108,6 +108,18 @@
      "download_pause_while_playing",
      "download_pause_on_battery"
     ]
+   },
+   "downloads-notifications": {
+    "scope": "synced",
+    "keys": [
+     "download_notifications"
+    ]
+   },
+   "downloads-keep-awake": {
+    "scope": "device",
+    "keys": [
+     "keep_awake_downloads"
+    ]
    }
   },
   "groups": {
@@ -544,6 +556,12 @@
  "advanced": {
   "scope": "device",
   "rows": {
+   "advanced-close-window": {
+    "scope": "device",
+    "keys": [
+     "close_behavior"
+    ]
+   },
    "general-static-0": {
     "scope": "synced",
     "keys": [

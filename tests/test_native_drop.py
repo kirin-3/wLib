@@ -40,9 +40,9 @@ def api() -> Api:
 def qt_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtCore import QCoreApplication
-    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtWidgets import QApplication
 
-    yield QCoreApplication.instance() or QGuiApplication([])
+    yield QCoreApplication.instance() or QApplication([])
 
 
 def _write(path: Path, data: bytes = b"x") -> str:

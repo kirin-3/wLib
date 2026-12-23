@@ -69,6 +69,10 @@
     "job_id",
     "choice"
   ],
+  "answer_close_request": [
+    "answer",
+    "remember"
+  ],
   "answer_seed_prompt": [
     "job_id",
     "seed",
@@ -211,6 +215,7 @@
   "clear_storage_game_folder": [
     "game_id"
   ],
+  "close_request_shown": [],
   "close_update_download_links": [
     "game_id"
   ],

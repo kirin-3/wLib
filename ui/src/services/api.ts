@@ -143,6 +143,22 @@ export interface GameCoverCandidatesResponse extends ApiBasicResponse {
   error_code?: string;
 }
 
+/** Settings → Advanced, "When I close the window" (core/app_close.py). */
+export type CloseBehavior = "ask" | "finish" | "tray" | "quit";
+export type CloseRequestAnswer = "keep" | "quit" | "cancel";
+
+/** Work that quitting would stop (core/running_work.py). */
+export interface CloseWorkItem {
+  kind: "download" | "files" | "import" | "game" | "ui";
+  /** For `files`: "install", "move", "uninstall", "tool" or "saves". */
+  job: string;
+  count: number;
+  /** The names of the games, as far as known. */
+  titles: string[];
+  /** For `download`: how many start over when wLib quits. */
+  restarts: number;
+}
+
 export interface ApiErrorResult {
   success: false;
   error: string;
@@ -2455,6 +2471,12 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   sandboxie_custom_path?: string;
   locale_emulator_path?: string;
   update_notifications?: boolean;
+  /** Device-local: what closing the window does. */
+  close_behavior?: CloseBehavior;
+  /** Device-local: no sleep while a download runs. */
+  keep_awake_downloads?: boolean;
+  /** Desktop notifications about downloads. In backups and sync. */
+  download_notifications?: boolean;
   torrent_seed_mode?: TorrentSeedMode;
   torrent_seed_ratio?: number | string;
   torrent_seed_hours?: number | string;
@@ -2920,6 +2942,14 @@ export interface SettingsResponse extends GamescopeSettings {
   torrent_export_warning_accepted: boolean;
   tag_colors: Record<string, string>;
   update_notifications?: boolean;
+  /** Device-local: what closing the window does. */
+  close_behavior: CloseBehavior;
+  /** Read-only: this desktop has a tray for "Always keep in the tray". */
+  tray_available: boolean;
+  /** Device-local: no sleep while a download runs. */
+  keep_awake_downloads: boolean;
+  /** Desktop notifications about downloads. In backups and sync. */
+  download_notifications: boolean;
   custom_play_statuses: string[];
   collections: string[];
   /** The manual collection that new games join; "" for none. In backups and sync. */
@@ -4875,6 +4905,15 @@ class ApiService {
   /** `uiBusy`: user work runs in the page, so the backend does not freeze it (design D6). */
   async setWindowFocused(focused: boolean, uiBusy: boolean): Promise<ApiBasicResponse> {
     return this.invoke("set_window_focused", focused, uiBusy);
+  }
+
+  /** The question "Keep wLib running?" is on screen; without this wLib quits. */
+  async closeRequestShown(): Promise<ApiBasicResponse> {
+    return this.invoke("close_request_shown");
+  }
+
+  async answerCloseRequest(answer: CloseRequestAnswer, remember: boolean): Promise<ApiBasicResponse> {
+    return this.invoke("answer_close_request", answer, remember);
   }
 
   async getControllerPresence(): Promise<ApiBasicResponse & { present: boolean | null }> {

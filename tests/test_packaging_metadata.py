@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import re
 from pathlib import Path
 
 
@@ -128,6 +129,27 @@ def test_flatpak_manifest_requires_host_access_finish_args():
     assert "--device=all" not in text
     assert "--filesystem=/run/udev/data:ro" in text
     assert "QTWEBENGINE_DISABLE_SANDBOX=1" in text
+
+
+def test_flatpak_manifest_allows_the_tray_and_keep_awake():
+    text = _read_flatpak_manifest_text()
+
+    names = re.findall(r"^  - --talk-name=(\S+)$", text, re.MULTILINE)
+    assert sorted(names) == [
+        "org.freedesktop.Flatpak",
+        "org.freedesktop.Notifications",
+        "org.freedesktop.PowerManagement",
+        "org.gnome.SessionManager",
+        "org.kde.StatusNotifierWatcher",
+    ]
+    # The tray icon registers under the unique name of its connection.
+    assert "--own-name" not in text
+
+
+def test_the_linux_build_holds_the_dbus_module():
+    """Only a function imports it, for "Keep the computer awake"."""
+    script = PROJECT_ROOT / "scripts/build.sh"
+    assert '--hidden-import "PyQt6.QtDBus"' in script.read_text(encoding="utf-8")
 
 
 def test_flatpak_metainfo_and_desktop_ids_match():

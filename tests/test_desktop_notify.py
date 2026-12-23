@@ -97,3 +97,23 @@ def test_summary_names_a_game_in_two_lists_once():
         build_update_summary(["Foo", "Bar", "Baz"], [], ["Foo"])[1]
         == "Foo, Bar and 1 more"
     )
+
+
+def test_windows_notifications_go_through_the_tray_icon(monkeypatch):
+    monkeypatch.setattr(desktop_notify.sys, "platform", "win32")
+    sent = []
+    # Before the tray exists: skipped without an error.
+    desktop_notify.send_notification("Title", "Alpha")
+    desktop_notify.set_tray_sender(lambda *parts: sent.append(parts))
+    desktop_notify.send_notification("1 game update", "Alpha")
+    desktop_notify.send_notification("Download finished", "Alpha", "/downloads")
+    assert sent == [
+        ("1 game update", "Alpha", "/updates"),
+        ("Download finished", "Alpha", "/downloads"),
+    ]
+
+    def broken(*_parts):
+        raise RuntimeError("no icon")
+
+    desktop_notify.set_tray_sender(broken)
+    desktop_notify.send_notification("Title", "Alpha")

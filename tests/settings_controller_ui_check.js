@@ -105,7 +105,7 @@ async page => {
     await page.keyboard.press('End');
     await page.keyboard.press('Tab');
     await checkJump('advanced', 150);
-    if (!await page.locator('#settings-enable-logging').evaluate(el => el === document.activeElement)) throw Error('Tab missed the first usable control');
+    if (!await page.locator('#settings-close-behavior').evaluate(el => el === document.activeElement)) throw Error('Tab missed the first usable control');
     return 'PASS: section jumps at all tested scales, TV, narrow picker, accents, controller and keyboard saves';
   } finally {
     await page.evaluate(({keys,old}) => { delete window.pywebview; for (const [i,k] of keys.entries()) old[i] === null ? localStorage.removeItem(k) : localStorage.setItem(k,old[i]); },{keys,old});

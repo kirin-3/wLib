@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { refreshEventGameIds } from "./utils/libraryRefresh";
-import { computed, ref, useTemplateRef, watch, onMounted, onUnmounted, type ComponentPublicInstance } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch, onMounted, onUnmounted, type ComponentPublicInstance } from "vue";
 import { useEventListener } from "./composables/useEventListener";
 import { modalStack } from "./utils/modalKeyboard";
 import { interfaceScale } from "./utils/interfaceScalePreference";
@@ -37,7 +37,7 @@ import {
   IconSun,
   IconX,
 } from "@tabler/icons-vue";
-import { api, onWebviewReady, type ApiErrorResult, type DataFolderInfo, type DownloadOffer, type GameRecord } from "./services/api";
+import { api, onWebviewReady, type ApiErrorResult, type CloseWorkItem, type DataFolderInfo, type DownloadOffer, type GameRecord } from "./services/api";
 import { isNewerVersion } from "./utils/appVersion";
 import { decideWhatsNew } from "./utils/whatsNew";
 import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
@@ -53,7 +53,8 @@ import {
 } from "./utils/themePreference";
 import { isNavAutoCollapsed, libraryFiltersPaneOpen, navAutoOverride, wantsNavAutoCollapse } from "./utils/navLayout";
 import { useWindowCssWidth } from "./utils/windowWidth";
-import { confirmAction } from "./utils/confirm";
+import { confirmAction, confirmChoiceFirst } from "./utils/confirm";
+import { CLOSE_BEHAVIOR_EVENT, CLOSE_REQUEST_EVENT, OPEN_PAGE_EVENT, createCloseRequestHandler, openPagePath } from "./utils/closeRequest";
 import { trackSyncProblem } from "./utils/syncProblem";
 import { gamesStore } from "./composables/useGamesStore";
 import { useOpenGameMods } from "./composables/useOpenGameMods";
@@ -467,6 +468,30 @@ const scanDownloadOffers = async () => {
     const toast = toasts[toasts.length - 1];
     if (toast) offerToastByKey.set(offer.key, toast.id);
   }
+};
+
+// Closing the window while work runs. Without `closeRequestShown()` wLib quits
+// after a few seconds, so tell it only once the question is on screen.
+const askBeforeClosing = createCloseRequestHandler({
+  ask: confirmChoiceFirst,
+  shown: async () => {
+    await nextTick();
+    await api.closeRequestShown();
+  },
+  answer: async (answer, remember) => {
+    const result = await api.answerCloseRequest(answer, remember);
+    if (remember && result.success && answer !== "cancel") window.dispatchEvent(new CustomEvent(CLOSE_BEHAVIOR_EVENT, { detail: answer === "keep" ? "finish" : "quit" }));
+  },
+});
+const handleCloseRequest = (event: Event) => {
+  const work = (event as CustomEvent<{ work?: CloseWorkItem[] }>).detail?.work ?? [];
+  askBeforeClosing(work).catch((error: unknown) => {
+    console.error("Failed to answer the close request", error);
+  });
+};
+const handleOpenPage = (event: Event) => {
+  const path = openPagePath((event as CustomEvent<unknown>).detail);
+  if (path && !onboarding.open.value) void router.push(path);
 };
 
 let startupGateOpen = false;
@@ -901,6 +926,8 @@ onMounted(() => {
   });
 });
 useEventListener(window, "wlib-launch-error", handleLaunchError);
+useEventListener(window, CLOSE_REQUEST_EVENT, handleCloseRequest);
+useEventListener(window, OPEN_PAGE_EVENT, handleOpenPage);
 useEventListener(window, "wlib-launch-command-warning", handleLaunchCommandWarning);
 useEventListener(window, "wlib-save-backup", handleSaveBackup);
 useEventListener(window, "wlib-save-backup-move", handleSaveBackupMove);

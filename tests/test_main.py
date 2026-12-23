@@ -621,6 +621,8 @@ def test_main_runs_webview_cache_cleanup_before_importing_webview(monkeypatch):
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -698,6 +700,8 @@ def test_extension_server_starts_before_slow_webview_startup(monkeypatch):
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -1060,6 +1064,8 @@ def test_main_terminates_vite_when_webview_fails(monkeypatch):
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -1110,6 +1116,8 @@ def test_main_flushes_playtime_before_the_final_sync(monkeypatch):
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -1175,6 +1183,8 @@ def test_main_gives_the_extension_server_the_api_and_the_window(monkeypatch):
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -1253,6 +1263,8 @@ def test_main_terminates_vite_when_window_creation_fails(monkeypatch):
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -1571,6 +1583,8 @@ class _FakeNative:
         self.state = state
         self.accept = accept
         self.size = (1200, 800)
+        # What Qt remembers of a maximized window; None: Qt lost it (Linux).
+        self.normal = None
         self.calls = []
 
     def saveGeometry(self):  # noqa: N802
@@ -1591,6 +1605,11 @@ class _FakeNative:
     def isFullScreen(self):  # noqa: N802
         return False
 
+    def normalGeometry(self):  # noqa: N802
+        from PyQt6.QtCore import QRect
+
+        return QRect(300, 150, *(self.normal or self.size))
+
     def windowState(self):  # noqa: N802
         return self.state
 
@@ -1605,6 +1624,9 @@ class _FakeNative:
 
     def resize(self, width, height):
         self.calls.append(("resize", width, height))
+
+    def hide(self):
+        self.calls.append("hide")
 
 
 class _FakeStateWindow:
@@ -2032,6 +2054,8 @@ def test_main_shows_an_error_when_the_page_server_port_stays_busy(
     class FakeApi:
         steam_sync = None
         _start_steam_sync = MagicMock()
+        install_close_control = MagicMock()
+        stop_close_control = MagicMock()
         cover_cache = MagicMock()
         controller_watcher = MagicMock()
         cover_cards = MagicMock()
@@ -2427,3 +2451,208 @@ def test_watch_gpu_guard_stable_needs_a_loaded_event(tmp_path):
         main.watch_gpu_guard_stable(types.SimpleNamespace(), str(tmp_path / "g"))
         is False
     )
+
+
+class _ClosableWindow:
+    """PyWebView's rule: a closing handler that returns False stops a close."""
+
+    def __init__(self):
+        self.events = MagicMock()
+        self.events.before_show = _FakeEvent()
+        self.events.closing = _FakeEvent()
+        self.native = None
+        self.closed = False
+
+    def close(self):
+        self.closed = self.closed or False not in self.events.closing.fire()
+
+    destroy = close
+
+
+@pytest.fixture
+def close_control(monkeypatch):
+    """An Api with a window, a tray and one running download."""
+    from core.api import Api
+    from core.running_work import WorkItem
+
+    monkeypatch.setattr(
+        "core.background.running_work", lambda _api: [WorkItem("download", 1)]
+    )
+    monkeypatch.setattr("core.tray.TrayIcon.available", lambda _tray: True)
+
+    def make(choice, gaming_mode=False):
+        api = Api()
+        assert api.save_settings({"close_behavior": choice})["success"]
+        window = _ClosableWindow()
+        hidden = []
+        monkeypatch.setattr(
+            "core.background.main_window.run_on_gui", lambda call, **_k: call()
+        )
+        monkeypatch.setattr(
+            "core.tray.main_window.run_on_gui", lambda call, **_k: call()
+        )
+        api.install_close_control(
+            window,
+            destroy=window.destroy,
+            hide=lambda: hidden.append(True),
+            icon_path="",
+            gaming_mode=lambda: gaming_mode,
+        )
+        made.append(api)
+        return api, window, hidden
+
+    made = []
+    yield make
+    for api in made:
+        # Ends the threads of the controller and the tray.
+        api._background.request_quit()
+        api.stop_close_control()
+
+
+def test_close_to_the_tray_hides_the_window(close_control):
+    api, window, hidden = close_control("tray")
+    window.close()
+    assert not window.closed and hidden == [True]
+    # A page that is frozen cannot report that it lost the focus.
+    assert api._window_focused is False
+
+
+@pytest.mark.parametrize(
+    "leave",
+    [
+        # The tray's Quit and the shutdown signals.
+        lambda api: api._background.close.request_quit(),
+        # The restart after an app update or a data folder change.
+        lambda api: api._app_update_close_window(),
+    ],
+)
+@pytest.mark.parametrize("hidden_first", [False, True])
+def test_these_exits_always_quit(close_control, leave, hidden_first):
+    api, window, hidden = close_control("tray")
+    if hidden_first:
+        window.close()
+        assert not window.closed
+    hidden.clear()
+    leave(api)
+    assert window.closed and hidden == []
+
+
+def test_the_end_of_the_session_always_quits(close_control):
+    api, window, hidden = close_control("tray")
+    api._background.close.session_ends()
+    window.close()
+    assert window.closed and hidden == []
+
+
+def test_closing_in_gaming_mode_always_quits(close_control):
+    _api, window, hidden = close_control("tray", gaming_mode=True)
+    window.close()
+    assert window.closed and hidden == []
+
+
+def test_the_choice_applies_from_the_next_close(close_control):
+    api, window, _hidden = close_control("tray")
+    assert api.save_settings({"close_behavior": "quit"})["success"]
+    window.close()
+    assert window.closed
+
+
+def test_the_answer_to_the_question(close_control, posted_events):
+    api, window, hidden = close_control("ask")
+    api.set_window(window)
+    assert api.close_request_shown() == {"success": False}
+    assert not api.answer_close_request("keep")["success"]
+    window.close()
+    assert not window.closed and hidden == []
+    assert api.close_request_shown() == {"success": True}
+    assert not api.answer_close_request("later")["success"]
+    assert api.answer_close_request("cancel", True) == {"success": True}
+    assert api.get_settings()["close_behavior"] == "ask"
+
+    window.close()
+    assert api.answer_close_request("keep", True) == {"success": True}
+    assert hidden == [True] and not window.closed
+    assert api.get_settings()["close_behavior"] == "finish"
+    requests = [event for event in posted_events if event[0] == "wlib-close-request"]
+    assert requests[0][1]["work"][0]["kind"] == "download"
+
+
+def test_quit_now_can_be_remembered(close_control):
+    api, window, _hidden = close_control("ask")
+    window.close()
+    assert api.answer_close_request("quit", True) == {"success": True}
+    assert window.closed
+    assert api.get_settings()["close_behavior"] == "quit"
+
+
+def test_only_the_close_control_ends_the_main_window():
+    """Any other caller could end up in the tray instead of quitting: use
+    `request_quit()` (core/app_close.py)."""
+    import ast
+    from pathlib import Path
+
+    root = Path(main.__file__).parent
+    found = []
+    for path in [root / "main.py", *sorted((root / "core").rglob("*.py"))]:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            named = isinstance(node, ast.Attribute) and node.attr == "destroy"
+            by_name = isinstance(node, ast.Constant) and node.value == "destroy"
+            if named or by_name:
+                found.append(path.relative_to(root).as_posix())
+    # main.py hands the window's destroy() to the close control, which calls it
+    # in request_quit() only.
+    assert found == ["main.py", "core/app_close.py"]
+
+
+def test_a_hidden_window_keeps_its_state(monkeypatch):
+    from core import steam_env, window_state
+
+    monkeypatch.setattr(steam_env, "gaming_mode", lambda: False)
+    watched = []
+    monkeypatch.setattr(
+        main, "_watch_resizes", lambda _widget, callback: watched.append(callback)
+    )
+    native = _FakeNative(geometry=b"max-bytes")
+    window = _FakeStateWindow(native)
+    hidden = main.track_window_state(window)
+    window.events.before_show.fire()
+    native.size = (1500, 900)
+    watched[0](False)
+    native.state = "maximized"
+    native.size = (1920, 1010)
+    watched[0](True)
+
+    hidden.hide()
+    assert native.calls[-1] == "hide"
+    saved = window_state.SavedWindowState(b"max-bytes", (1500, 900))
+    assert window_state.load() == saved
+
+    # A hidden widget reports a wrong size; a quit now keeps the saved state.
+    native.size = (640, 480)
+    native.geometry = b"wrong"
+    native.state = "normal"
+    watched[0](False)
+    window.events.closing.fire()
+    assert window_state.load() == saved
+
+    native.state = "maximized"
+    native.calls.clear()
+    hidden.prepare()
+    assert ("restoreGeometry", b"max-bytes") in native.calls
+    assert ("resize", 1500, 900) in native.calls
+
+    # Windows: Qt still knows the normal size, so nothing may touch it.
+    monkeypatch.setattr(main, "qt_platform_name", lambda: "windows")
+    monkeypatch.setattr(main, "_on_a_screen", lambda _widget: True)
+    native.normal = (1500, 900)
+    hidden.hide()
+    native.calls.clear()
+    hidden.prepare()
+    assert native.calls == []
+
+    # But a window without a screen moves to another one.
+    monkeypatch.setattr(main, "_on_a_screen", lambda _widget: False)
+    hidden.hide()
+    native.calls.clear()
+    hidden.prepare()
+    assert native.calls == [("restoreGeometry", b"wrong")]

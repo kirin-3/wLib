@@ -440,9 +440,9 @@ def test_gui_thread_relay_runs_callback_on_gui_thread(
 
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtCore import QCoreApplication
-    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtWidgets import QApplication
 
-    app = QCoreApplication.instance() or QGuiApplication([])
+    app = QCoreApplication.instance() or QApplication([])
     assert app is not None
     received: list[tuple[str, bool]] = []
     relay = web_player.gui_thread_relay(

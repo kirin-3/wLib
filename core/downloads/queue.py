@@ -20,6 +20,9 @@ States (design D3):
 
 One daemon thread ticks once per second while a job that can change by
 itself exists (see `_needs_tick`); an idle queue has no thread.
+
+`on_attention(job_id, state)` hears each job that becomes ready or needs the
+user, after the queue's lock is released. `load()` never calls it.
 """
 
 from __future__ import annotations
@@ -84,6 +87,11 @@ STALE_HOST_JOB_SECONDS = 30 * 86400
 PROGRESS_SAVE_SECONDS = 15.0
 TICK_SECONDS = 1.0
 HISTORY_SAMPLES = 300
+# A browser check often passes by itself. Until this long it counts as work,
+# after it the job needs the user.
+BROWSER_CHECK_SECONDS = 30.0
+# `unfinished_work()` also runs while the window closes, on the GUI thread.
+WORK_LOCK_SECONDS = 0.2
 
 
 class QueueError(Exception):
@@ -133,6 +141,10 @@ class QueueJob:
     can_continue: bool = True
     details: dict[str, object] = field(default_factory=dict)
     saved_progress_at: float = 0.0
+    # When the browser check began, and whether `on_attention` has heard that
+    # the job needs the user. Both end when the job leaves `attention`.
+    check_since: float | None = None
+    attention_reported: bool = False
 
     def row(self) -> dict[str, object]:
         return {
@@ -183,6 +195,11 @@ class QueueJob:
             updated_at=_opt_float(row.get("updated_at")) or 0.0,
             finished_at=_opt_float(row.get("finished_at")),
         )
+
+
+def starts_over(job: QueueJob) -> bool:
+    """Whether an unfinished job loses what it has when it stops."""
+    return not job.can_continue and (job.state == RUNNING or job.bytes_done > 0)
 
 
 def is_mod_source(source: Mapping[str, object]) -> bool:
@@ -269,6 +286,49 @@ class Worker(Protocol):
         ...
 
 
+@dataclass
+class _Changes:
+    """What happened to the jobs while the queue's lock was held."""
+
+    # (job id, READY or ATTENTION), oldest first.
+    attention: list[tuple[str, str]] = field(default_factory=list)
+    # Any job changed its state.
+    any: bool = False
+
+
+@final
+class _ReportingLock:
+    """A re-entrant lock. The outermost release takes the changes with `take`
+    while the lock is still held, then gives them to `report` without it."""
+
+    def __init__(
+        self, take: Callable[[], _Changes | None], report: Callable[[_Changes], None]
+    ) -> None:
+        self._lock = threading.RLock()
+        self._depth = 0
+        self._take = take
+        self._report = report
+
+    def __enter__(self) -> None:
+        _ = self.acquire()
+
+    def __exit__(self, *_exc: object) -> None:
+        self.release()
+
+    def acquire(self, timeout: float = -1) -> bool:
+        if not self._lock.acquire(timeout=timeout):
+            return False
+        self._depth += 1
+        return True
+
+    def release(self) -> None:
+        self._depth -= 1
+        changes = self._take() if self._depth == 0 else None
+        self._lock.release()
+        if changes is not None:
+            self._report(changes)
+
+
 def _log(message: str) -> None:
     # Never log links, tracker addresses or passkeys here.
     print(f"[downloads] {message}", file=sys.stderr, flush=True)
@@ -287,6 +347,8 @@ class DownloadQueue:
         run_thread: bool = True,
         store: QueueStore | None = None,
         close_browser_window: Callable[[str], None] = lambda _: None,
+        on_attention: Callable[[str, str], None] | None = None,
+        on_change: Callable[[], None] | None = None,
     ) -> None:
         self._workers: dict[str, Worker] = {worker.kind: worker for worker in workers}
         self._running_games = running_games
@@ -297,7 +359,12 @@ class DownloadQueue:
         self._run_thread = run_thread
         self._store = store or QueueStore()
         self._close_browser_window = close_browser_window
-        self._lock = threading.RLock()
+        self._on_attention = on_attention
+        self._on_change = on_change
+        # Reported once the lock is free.
+        self._changes = _Changes()
+        self._loading = False
+        self._lock = _ReportingLock(self._take_changes, self._report)
         self._jobs: dict[str, QueueJob] = {}
         self._thread: threading.Thread | None = None
         self._wake = threading.Event()
@@ -333,11 +400,60 @@ class DownloadQueue:
         self._store.update(job.id, values)
 
     def _set_state(self, job: QueueJob, state: str, reason: str = "") -> None:
+        before = job.state
         job.state = state
         job.reason = reason
         if state not in (RUNNING,):
             job.speed = 0.0
+        self._note_state(job, before)
         self._save(job, "state", "reason")
+
+    # --- reports ----------------------------------------------------------
+
+    def _note_state(self, job: QueueJob, before: str) -> None:
+        """Remember a change for the listeners. Call with the lock held."""
+        if job.state != before:
+            self._changes.any = True
+        if job.state != ATTENTION:
+            job.check_since = None
+            job.attention_reported = False
+            if job.state == READY and before != READY:
+                self._changes.attention.append((job.id, READY))
+        elif self._transient_attention(job):
+            if job.check_since is None:
+                job.check_since = self._clock()
+        elif job.reason != REASON_BROWSER_DOWNLOAD:
+            job.check_since = None
+            self._note_attention(job)
+
+    def _note_attention(self, job: QueueJob) -> None:
+        if not job.attention_reported:
+            job.attention_reported = True
+            self._changes.attention.append((job.id, ATTENTION))
+
+    def _long_check(self, job: QueueJob) -> bool:
+        return (
+            self._transient_attention(job)
+            and job.check_since is not None
+            and self._clock() - job.check_since >= BROWSER_CHECK_SECONDS
+        )
+
+    def _take_changes(self) -> _Changes | None:
+        if self._loading or not (self._changes.any or self._changes.attention):
+            return None
+        changes, self._changes = self._changes, _Changes()
+        return changes
+
+    def _report(self, changes: _Changes) -> None:
+        """Call the listeners, without the lock."""
+        try:
+            if self._on_attention is not None:
+                for job_id, state in changes.attention:
+                    self._on_attention(job_id, state)
+            if self._on_change is not None:
+                self._on_change()
+        except Exception as exc:
+            _log(f"a queue listener failed: {type(exc).__name__}")
 
     def _renumber(self) -> None:
         ordered = self._ordered()
@@ -483,6 +599,9 @@ class DownloadQueue:
             self._check_retries(now)
             self._evaluate_holds()
             self._fill_slots(now)
+            for job in self._jobs.values():
+                if self._long_check(job):
+                    self._note_attention(job)
             self._ticks += 1
             self._sample_speed()
             if self._ticks % 2 == 0:
@@ -1362,6 +1481,84 @@ class DownloadQueue:
         with self._lock:
             return self._ordered()
 
+    def unfinished_work(self) -> list[QueueJob]:
+        """The downloads that run or will go on without the user.
+
+        Paused jobs, jobs that need the user, ready jobs, browser downloads and
+        seeding torrents are not work. Neither are jobs that wait until the
+        computer is off battery power, or that Local only stops.
+
+        Never waits long: a write to a locked database can hold the lock for
+        many seconds. Then it reads the jobs without the lock. Each state is
+        set in one step before it is saved, so that answer is right too.
+        """
+        locked = self._lock.acquire(timeout=WORK_LOCK_SECONDS)
+        try:
+            restricted = local_only()
+            on_battery = self._hold == REASON_BATTERY and self._hold_active()
+
+            def goes_on(job: QueueJob) -> bool:
+                if job.kind == BROWSER_KIND:
+                    return False
+                if job.state in (RUNNING, PREPARING):
+                    return True
+                if self._transient_attention(job):
+                    return not self._long_check(job)
+                if restricted:
+                    return job.state == QUEUED and job.id in self._permitted_jobs
+                if job.state == HELD:
+                    return job.reason == REASON_GAME
+                return job.state in (QUEUED, RETRY_WAIT) and not on_battery
+
+            return [job for job in self._ordered() if goes_on(job)]
+        finally:
+            if locked:
+                self._lock.release()
+
+    def summary(self) -> dict[str, int]:
+        """Counts, speed and time left for the tray, from memory only."""
+        with self._lock:
+            running = self._running()
+            speed = sum(job.speed for job in running)
+            left = 0
+            for job in running:
+                if not job.bytes_total:
+                    left = -1
+                    break
+                left += max(0, job.bytes_total - job.bytes_done)
+            transfers = [job for job in self._jobs.values() if job.kind != BROWSER_KIND]
+            return {
+                "running": len(running),
+                "speed": int(speed),
+                # -1: not known yet.
+                "eta": int(left / speed) if left >= 0 and speed > 0 else -1,
+                "pausable": sum(
+                    1 for job in transfers if job.state in (*WAITING_STATES, RUNNING)
+                ),
+                "paused": sum(1 for job in transfers if job.state == PAUSED),
+                # Pausing these deletes what they have; the page asks first.
+                "losing": sum(
+                    1
+                    for job in transfers
+                    if job.state in (*WAITING_STATES, RUNNING) and starts_over(job)
+                ),
+            }
+
+    def attention_info(self, job_id: str) -> dict[str, object] | None:
+        """What a notification says about a job, or None when it is gone."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            return {
+                "state": job.state,
+                "game_id": job.game_id,
+                "title": job.title,
+                "mod": is_mod_job(job),
+                "reason": job.reason,
+                "error_code": job.error_code,
+            }
+
     def owns_browser_archive(self, path: str) -> bool:
         target = _resolved(path)
         if target is None:
@@ -1440,6 +1637,7 @@ class DownloadQueue:
                 job.details = dict(state.details)
                 job.can_continue = state.can_continue
                 job.bytes_done, job.bytes_total = state.bytes_done, state.bytes_total
+                before = job.state
                 if state.phase == PHASE_DONE:
                     if job.state != READY:
                         closed.append(job.id)
@@ -1448,6 +1646,7 @@ class DownloadQueue:
                 else:
                     job.finished_at = None
                     job.state, job.reason = ATTENTION, REASON_BROWSER_DOWNLOAD
+                self._note_state(job, before)
                 job.error_text = state.error
                 job.error_code = failures.classify(state.error) if state.error else ""
                 self._save(
@@ -1630,6 +1829,18 @@ class DownloadQueue:
 
     def load(self) -> None:
         """Restore the saved queue, adopt worker jobs without a row, and clean up."""
+        self._loading = True
+        try:
+            self._load()
+        finally:
+            with self._lock:
+                # What was ready or needed the user before the start is not news.
+                self._changes = _Changes()
+                for job in self._jobs.values():
+                    job.attention_reported = job.state == ATTENTION
+                self._loading = False
+
+    def _load(self) -> None:
         _ = queue_settings.migrate_legacy_limit()
         now = self._clock()
         saved: list[QueueJob] = []

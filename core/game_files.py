@@ -1697,6 +1697,15 @@ class MoveQueue:
                 return "waiting"
         return ""
 
+    def active_ids(self) -> set[int]:
+        """The games that move now or wait for it. Unlike `status()`, this
+        leaves the summary for the page."""
+        with self._lock:
+            ids = {job.game_id for job in self._queue}
+            if self._current is not None:
+                ids.add(self._current.game_id)
+            return ids
+
     def cancel(self, cancel_all: bool = False) -> None:
         with self._lock:
             if cancel_all:

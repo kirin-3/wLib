@@ -19,7 +19,8 @@ minimize (design D6). On KDE Wayland a minimized window keeps the page
 filter on the native window and its QWindow sees each `WindowStateChange` and
 `Expose`: the page is hidden while the window is minimized or not exposed
 (Wayland reports a minimized window only as not exposed; PyWebView's
-`minimized` event also misses a maximized window that is minimized).
+`minimized` event also misses a maximized window that is minimized). A window
+hidden in the tray follows the same rules.
 
 While the page stays hidden it is frozen (`setLifecycleState(Frozen)`) after
 `FREEZE_AFTER_MS`, but only while the UI reports no running user work
@@ -67,6 +68,8 @@ class _StatefulWindow(Protocol):
     def windowState(self) -> object: ...  # noqa: N802
 
     def windowHandle(self) -> object | None: ...  # noqa: N802
+
+    def isVisible(self) -> bool: ...  # noqa: N802
 
     def installEventFilter(self, filterObj: object) -> None: ...  # noqa: N802, N803
 
@@ -172,6 +175,8 @@ def _dispatcher_class() -> type:
             if a1 is not None and a1.type() in (
                 QEvent.Type.WindowStateChange,
                 QEvent.Type.Expose,
+                QEvent.Type.Show,
+                QEvent.Type.Hide,
             ):
                 self._sync_visibility()
             return False
@@ -194,7 +199,10 @@ def _dispatcher_class() -> type:
                     return
                 window = cast(_StatefulWindow, native)
                 state = cast(Qt.WindowState, window.windowState())
-                minimized = bool(state & Qt.WindowState.WindowMinimized)
+                # A window hidden in the tray counts as minimized.
+                minimized = not window.isVisible() or bool(
+                    state & Qt.WindowState.WindowMinimized
+                )
                 if not minimized and _exposure_means_minimized():
                     handle = window.windowHandle()
                     minimized = (
@@ -331,6 +339,10 @@ class UiEvents:
             if self._loaded:
                 self._flush_locked()
 
+    def attached(self) -> bool:
+        with self._lock:
+            return self._dispatcher is not None
+
     def mark_loaded(self) -> None:
         """The page has loaded: send the queued events in order."""
         with self._lock:
@@ -387,6 +399,11 @@ def set_ui_busy(busy: bool) -> None:
     _events.set_ui_busy(busy)
 
 
+def ui_busy() -> bool:
+    """Whether the page reported running user work."""
+    return _events.ui_busy()
+
+
 def reset_for_tests() -> UiEvents:
     """A fresh state (tests only)."""
     global _events
@@ -416,6 +433,10 @@ def install(window: object) -> None:
         return get_page() if callable(get_page) else None
 
     def on_shown() -> None:
+        # PyWebView fires this for each show, also when the window comes back
+        # from the tray. A second dispatcher would drop what waits in the first.
+        if state.attached():
+            return
         try:
             state.attach(page, native)
         except Exception as exc:

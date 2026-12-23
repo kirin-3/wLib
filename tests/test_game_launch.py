@@ -1443,3 +1443,73 @@ def test_stop_in_wlib_makes_the_automatic_backup(auto, monkeypatch, posted_event
     assert [detail for name, detail in posted_events if name == "wlib-save-backup"] == [
         {"gameId": auto.game_id, "success": True, "error": ""}
     ]
+
+
+def test_launch_saved_game_uses_the_saved_settings(monkeypatch, tmp_path):
+    from core import database
+    from core.api import Api
+
+    api = Api()
+    exe = tmp_path / "game.exe"
+    exe.write_text("")
+    assert database.add_game("Alpha", str(exe)) is not None
+    game_id = int(str(database.get_all_games()[0]["id"]))
+    assert database.update_game(
+        game_id,
+        {
+            "command_line_args": "--windowed",
+            "run_japanese_locale": 1,
+            "custom_prefix": "/prefix",
+            "launch_mode": "wine_proton",
+        },
+    )
+    seen = {}
+
+    def launch(launcher, launched_id, options, *_args, **_kwargs):
+        seen.update(options, id=launched_id)
+        return {"success": True}
+
+    monkeypatch.setattr("core.game_launch.launch_tracked", launch)
+    assert api.launch_saved_game(game_id)["success"] is True
+    assert seen["id"] == game_id
+    assert seen["exe_path"] == str(exe)
+    assert seen["command_line_args"] == "--windowed"
+    assert seen["run_japanese_locale"] is True and seen["run_wayland"] is False
+    assert seen["custom_prefix"] == "/prefix"
+    assert seen["launch_mode"] == "wine_proton"
+    # The tray never answers a question such as "Launch anyway".
+    assert seen["skip_switch_backup"] is False
+
+
+def test_launch_saved_game_does_not_start_a_running_game_twice(monkeypatch, tmp_path):
+    from core import database
+    from core.api import Api
+
+    api = Api()
+    exe = tmp_path / "game"
+    exe.write_text("")
+    assert database.add_game("Alpha", str(exe)) is not None
+    game_id = int(str(database.get_all_games()[0]["id"]))
+    monkeypatch.setitem(api.launcher._running, game_id, MagicMock())
+    monkeypatch.setattr(
+        "core.launcher.subprocess.Popen", lambda *_a, **_k: pytest.fail("started twice")
+    )
+    result = api.launch_saved_game(game_id)
+    assert result["success"] is False
+    assert result["code"] == "already_running"
+    assert str(result["error"]).startswith("Alpha: ")
+
+
+def test_launch_saved_game_says_what_is_wrong(tmp_path):
+    from core import database
+    from core.api import Api
+
+    api = Api()
+    assert api.launch_saved_game(404) == {
+        "success": False,
+        "error": "Game was not found",
+    }
+    assert database.add_game("Alpha", str(tmp_path / "gone.exe")) is not None
+    game_id = int(str(database.get_all_games()[0]["id"]))
+    result = api.launch_saved_game(game_id)
+    assert result["success"] is False and str(result["error"]).startswith("Alpha: ")

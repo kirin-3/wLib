@@ -24,7 +24,8 @@ import { runnerLabel, isRunnerPath, optionalToolsSummary, windowsReadiness, type
 import { useSaveStatus } from "../composables/useSaveStatus";
 import { settingsLoadSignal } from "../composables/useSettingsGroupLoad";
 import { repeatChange, saveErrorText } from "../utils/saveError";
-import type { LcPlusMode, LcPlusStatus, SettingsPayload, SourceProvider } from "../services/api";
+import { CLOSE_BEHAVIOR_EVENT, CLOSE_BEHAVIOR_OPTIONS, noTrayText, normalizeCloseBehavior } from "../utils/closeRequest";
+import type { CloseBehavior, LcPlusMode, LcPlusStatus, SettingsPayload, SourceProvider } from "../services/api";
 import { lcPlusCheckedAt, lcPlusCheckReason, lcPlusDetectedText } from "../utils/lewdcorner";
 import { mergeSettingsFields } from "../utils/settingsMerge";
 import { readPresetsForSave, type CollectionTabKind, type LibraryFilterPreset } from "../utils/libraryViewState";
@@ -534,6 +535,35 @@ const saveGraphicsRendering = async (event: Event) => {
   } else {
     graphicsRendering.value = previous;
   }
+};
+// What closing the window does (core/app_close.py), device-local.
+const closeBehavior = ref<CloseBehavior>("ask");
+const trayAvailable = ref(true);
+const noTray = computed(() => noTrayText(trayAvailable.value, closeBehavior.value));
+const closeBehaviorStatus = useSaveStatus();
+const saveCloseBehavior = async (event: Event) => {
+  const value = normalizeCloseBehavior((event.target as HTMLSelectElement).value);
+  const previous = closeBehavior.value;
+  closeBehavior.value = value;
+  if (!(await saveNow(closeBehaviorStatus, { close_behavior: value }, repeatChange(event, saveCloseBehavior)))) closeBehavior.value = previous;
+};
+useEventListener(window, CLOSE_BEHAVIOR_EVENT, (event: Event) => {
+  closeBehavior.value = normalizeCloseBehavior((event as CustomEvent<unknown>).detail);
+});
+// Desktop notifications about downloads (synced) and no sleep while one runs (device-local).
+const downloadNotifications = ref(true);
+const downloadNotificationsStatus = useSaveStatus();
+const saveDownloadNotifications = async (event: Event) => {
+  const value = (event.target as HTMLInputElement).checked;
+  downloadNotifications.value = value;
+  if (!(await saveNow(downloadNotificationsStatus, { download_notifications: value }, repeatChange(event, saveDownloadNotifications)))) downloadNotifications.value = !value;
+};
+const keepAwakeDownloads = ref(false);
+const keepAwakeStatus = useSaveStatus();
+const saveKeepAwakeDownloads = async (event: Event) => {
+  const value = (event.target as HTMLInputElement).checked;
+  keepAwakeDownloads.value = value;
+  if (!(await saveNow(keepAwakeStatus, { keep_awake_downloads: value }, repeatChange(event, saveKeepAwakeDownloads)))) keepAwakeDownloads.value = !value;
 };
 // Device-local browser choice and private-window switch for links (core/browsers.py).
 const linkBrowser = ref("");
@@ -1157,6 +1187,10 @@ const applySettings = (data: SettingsResponse) => {
   }
   if (graphicsRenderingStatus.state.value !== "saving") graphicsRendering.value = normalizeGraphicsRendering(data.graphics_rendering);
   graphicsFallback.value = normalizeGraphicsFallback(data.graphics_fallback);
+  if (closeBehaviorStatus.state.value !== "saving") closeBehavior.value = normalizeCloseBehavior(data.close_behavior);
+  trayAvailable.value = data.tray_available !== false;
+  if (downloadNotificationsStatus.state.value !== "saving") downloadNotifications.value = data.download_notifications !== false;
+  if (keepAwakeStatus.state.value !== "saving") keepAwakeDownloads.value = data.keep_awake_downloads === true;
   if (linkBrowserStatus.state.value !== "saving") {
     linkBrowser.value = data.link_browser || "";
     linkBrowserName.value = data.link_browser_name || "";
@@ -2124,7 +2158,7 @@ const narrowBar = useTemplateRef<HTMLElement>("narrowBar");
 const narrowBarHeight = () => (narrowBar.value?.getClientRects().length ? narrowBar.value.getBoundingClientRect().height : 0);
 const searchQuery = ref("");
 // Settings that live on other pages. Only a search shows them.
-const pointers = computed(() => matchPointers(searchQuery.value, platformCapabilities.value.platform));
+const pointers = computed(() => matchPointers(searchQuery.value));
 const visibleRows = ref<Set<string> | null>(null);
 provide(settingsVisibleRows, visibleRows);
 // Search temporarily opens matching groups. User toggles during a search last until the next query.
@@ -3267,6 +3301,30 @@ const browseUrm = async () => {
           </div>
         </SettingRow>
 
+        <SettingRow data-settings-row="downloads-notifications" data-settings-bound data-keywords="desktop notification finished ready popup background"
+          v-show="settingsRowVisible('downloads-notifications')"
+          label="Download notifications" control-id="settings-download-notifications"
+          help="Show a desktop notification when a download is ready or needs you while you are not looking at wLib."
+          :save-state="downloadNotificationsStatus.state.value" :save-error="downloadNotificationsStatus.error.value" :save-retry="downloadNotificationsStatus.retry.value">
+          <label class="relative inline-flex items-center cursor-pointer shrink-0">
+            <input id="settings-download-notifications" type="checkbox" role="switch" class="sr-only peer" aria-label="Download notifications"
+              :checked="downloadNotifications" :disabled="!!settingsLoadError || settingsLoading" @change="saveDownloadNotifications" />
+            <div class="ui-toggle"></div>
+          </label>
+        </SettingRow>
+
+        <SettingRow data-settings-row="downloads-keep-awake" data-settings-bound data-keywords="sleep suspend standby power idle"
+          v-show="settingsRowVisible('downloads-keep-awake')"
+          label="Keep the computer awake while downloading" control-id="settings-keep-awake"
+          help="The screen still turns off, and you can still put the computer to sleep yourself. Does nothing on battery power."
+          :save-state="keepAwakeStatus.state.value" :save-error="keepAwakeStatus.error.value" :save-retry="keepAwakeStatus.retry.value">
+          <label class="relative inline-flex items-center cursor-pointer shrink-0">
+            <input id="settings-keep-awake" type="checkbox" role="switch" class="sr-only peer" aria-label="Keep the computer awake while downloading"
+              :checked="keepAwakeDownloads" :disabled="!!settingsLoadError || settingsLoading" @change="saveKeepAwakeDownloads" />
+            <div class="ui-toggle"></div>
+          </label>
+        </SettingRow>
+
         <DownloadSourceSettings />
 
         <FileHostAccounts />
@@ -4270,6 +4328,21 @@ const browseUrm = async () => {
           <SettingsScopeMark :scope="sectionScope('advanced')" />
           <SettingsHelpLink page="Troubleshooting" />
         </div>
+
+        <SettingRow data-settings-row="advanced-close-window" data-settings-bound data-keywords="tray background minimize quit exit close button x running icon"
+          v-show="settingsRowVisible('advanced-close-window')"
+          label="When I close the window" control-id="settings-close-behavior"
+          help="Downloads, installs, imports, save backups and games you play count as something running. Paused downloads and torrents that only seed do not."
+          :save-state="closeBehaviorStatus.state.value" :save-error="closeBehaviorStatus.error.value" :save-retry="closeBehaviorStatus.retry.value">
+          <select id="settings-close-behavior" class="settings-input w-full sm:w-auto" :value="closeBehavior"
+            :aria-describedby="noTray ? 'settings-close-behavior-no-tray' : undefined"
+            :disabled="!!settingsLoadError || settingsLoading || closeBehaviorStatus.state.value === 'saving'" @change="saveCloseBehavior">
+            <option v-for="option in CLOSE_BEHAVIOR_OPTIONS" :key="option.value" :value="option.value" :disabled="option.value === 'tray' && !trayAvailable">{{ option.label }}</option>
+          </select>
+          <template v-if="noTray" #after>
+            <p id="settings-close-behavior-no-tray" class="text-xs mt-1" style="color: var(--text-secondary)" data-testid="close-behavior-no-tray">{{ noTray }}</p>
+          </template>
+        </SettingRow>
 
         <SettingRow data-settings-row="general-static-0" data-settings-bound v-show="settingsRowVisible('general-static-0')"
           label="Enable debug logging" control-id="settings-enable-logging"

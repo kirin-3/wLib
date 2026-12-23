@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from contextlib import suppress
+from dataclasses import dataclass
 from enum import Enum
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
 from collections.abc import Buffer, Callable, MutableMapping
@@ -137,7 +138,6 @@ from core.extension_server import (  # noqa: E402
     VITE_DEV_SERVER,
     ExtensionServer,
     bind_extension_server,
-    window_minimized,
 )
 from core.host_platform import (  # noqa: E402
     get_cache_root,
@@ -167,7 +167,7 @@ COVER_SERVICES_START_LIMIT_SECONDS = 5.0
 renderer_log_lock = threading.Lock()
 
 if TYPE_CHECKING:
-    from PyQt6.QtCore import Qt
+    from PyQt6.QtCore import QRect, Qt
     from webview import Window
 
 
@@ -1332,20 +1332,6 @@ class _EventHook(Protocol):
     def __iadd__(self, handler: Callable[[], None]) -> _EventHook: ...
 
 
-def track_minimized(window: object) -> None:
-    """Keep window_minimized current, so "Open in wLib" restores only a
-    minimized window (restoring a maximized one would shrink it)."""
-    events = cast(object, getattr(window, "events", None))
-    for name, handler in (
-        ("minimized", window_minimized.set),
-        ("restored", window_minimized.clear),
-        ("maximized", window_minimized.clear),
-    ):
-        hook = cast(_EventHook | None, getattr(events, name, None))
-        if hook is not None:
-            hook += handler
-
-
 class _GeometryWidget(Protocol):
     def saveGeometry(self) -> Buffer: ...  # noqa: N802
 
@@ -1357,6 +1343,8 @@ class _GeometryWidget(Protocol):
 
     def isFullScreen(self) -> bool: ...  # noqa: N802
 
+    def normalGeometry(self) -> QRect: ...  # noqa: N802
+
     def windowState(self) -> Qt.WindowState: ...  # noqa: N802
 
     def setWindowState(self, state: Qt.WindowState) -> None: ...  # noqa: N802
@@ -1366,6 +1354,8 @@ class _GeometryWidget(Protocol):
     def height(self) -> int: ...
 
     def resize(self, width: int, height: int) -> None: ...
+
+    def hide(self) -> None: ...
 
 
 # Keeps the main window's resize filter alive; Qt holds no Python reference.
@@ -1396,20 +1386,55 @@ def _watch_resizes(widget: object, callback: Callable[[bool], None]) -> None:
     _window_resize_filter = resize_filter
 
 
+def qt_platform_name() -> str:
+    from PyQt6.QtGui import QGuiApplication
+
+    return QGuiApplication.platformName()
+
+
+def _has_normal_size(widget: _GeometryWidget, size: tuple[int, int]) -> bool:
+    """Whether an expanded widget shows again with this normal size. On Linux
+    Qt still reports it while hidden, but forgets it at the show."""
+    if qt_platform_name() != "windows":
+        return False
+    normal = widget.normalGeometry()
+    return (normal.width(), normal.height()) == size
+
+
+def _on_a_screen(widget: _GeometryWidget) -> bool:
+    from PyQt6.QtGui import QGuiApplication
+
+    normal = widget.normalGeometry()
+    return any(
+        screen.geometry().intersects(normal) for screen in QGuiApplication.screens()
+    )
+
+
 def _set_normal_size(widget: _GeometryWidget, size: tuple[int, int]) -> None:
     """Make ``size`` the normal size of a hidden maximized or fullscreen
     widget, so "restore down" goes back to it."""
     from PyQt6.QtCore import Qt
 
+    if _has_normal_size(widget, size):
+        # The position would be lost.
+        return
     state = widget.windowState()
     widget.setWindowState(Qt.WindowState.WindowNoState)
     widget.resize(*size)
     widget.setWindowState(state)
 
 
-def track_window_state(window: object) -> None:
+@dataclass(frozen=True)
+class HiddenWindow:
+    """Hide the main window and get it ready to show again. GUI thread only."""
+
+    hide: Callable[[], None]
+    prepare: Callable[[], None]
+
+
+def track_window_state(window: object) -> HiddenWindow:
     """Restore the main window's last size and maximized state before it
-    first shows, and save them when it closes.
+    first shows, and save them when it closes or hides.
 
     pywebview runs before_show and closing handlers on the GUI thread. Gaming
     Mode (gamescope) sizes the window itself, so it neither restores nor saves.
@@ -1420,9 +1445,17 @@ def track_window_state(window: object) -> None:
     """
     from core import steam_env, window_state
 
+    def hide_only() -> None:
+        widget = cast(_GeometryWidget | None, getattr(window, "native", None))
+        if widget is not None:
+            widget.hide()
+
     if steam_env.gaming_mode():
-        return
+        return HiddenWindow(hide_only, lambda: None)
     events = cast(object, getattr(window, "events", None))
+    # While hidden, a widget can report a wrong size: neither remember nor
+    # save one. This is Qt's geometry from before.
+    hidden: tuple[bytes, tuple[int, int] | None] | None = None
     # The last two sizes the window had while not maximized, fullscreen or
     # minimized, newest last.
     normal_sizes: list[tuple[int, int]] = []
@@ -1435,16 +1468,31 @@ def track_window_state(window: object) -> None:
 
     def remember_normal_size(state_changed: bool = False) -> None:
         widget = native()
-        if widget is None or widget.isMinimized():
+        if widget is None or widget.isMinimized() or hidden is not None:
             return
         size = (widget.width(), widget.height())
         if not expanded(widget):
             if not normal_sizes or normal_sizes[-1] != size:
                 normal_sizes[:] = [*normal_sizes[-1:], size]
-        elif state_changed and len(normal_sizes) == 2 and normal_sizes[-1] == size:
+        elif (
+            state_changed
+            and len(normal_sizes) == 2
+            and normal_sizes[-1] == size
+            and qt_platform_name() == "wayland"
+        ):
             # Qt Wayland resizes to the maximized size before it reports the
             # maximized state, so that newest size was never a normal one.
+            # Elsewhere the state can come first, with the normal size.
             _ = normal_sizes.pop()
+
+    def normal_size(widget: _GeometryWidget) -> tuple[int, int] | None:
+        """The size that "restore down" gives a maximized or fullscreen window."""
+        if not normal_sizes or not expanded(widget):
+            return None
+        if normal_sizes[-1] == (widget.width(), widget.height()):
+            # The resize came before the state on another platform too.
+            return normal_sizes[0]
+        return normal_sizes[-1]
 
     def restore() -> None:
         try:
@@ -1467,17 +1515,52 @@ def track_window_state(window: object) -> None:
         try:
             widget = native()
             # A minimized state must never come back; keep the last saved one.
-            if widget is None or widget.isMinimized():
+            if widget is None or widget.isMinimized() or hidden is not None:
                 return
-            size = normal_sizes[-1] if normal_sizes and expanded(widget) else None
-            window_state.save(bytes(widget.saveGeometry()), size)
+            window_state.save(bytes(widget.saveGeometry()), normal_size(widget))
         except Exception as e:
             print(f"[wLib] Failed to save window state: {e}")
+
+    def hide() -> None:
+        nonlocal hidden
+        # Again, because the window can change while the question is open.
+        save()
+        widget = native()
+        if widget is not None:
+            hidden = (bytes(widget.saveGeometry()), normal_size(widget))
+            widget.hide()
+
+    def prepare() -> None:
+        """Before the hidden window shows, as at a start: Qt forgets the normal
+        size of a maximized window on Linux, and `restoreGeometry()` moves a
+        window whose screen is gone to another one."""
+        nonlocal hidden
+        try:
+            widget = native()
+            if widget is None or hidden is None:
+                return
+            geometry, size = hidden
+            if (
+                size is not None
+                and _has_normal_size(widget, size)
+                and _on_a_screen(widget)
+            ):
+                # `restoreGeometry()` breaks the normal size of a maximized
+                # window that Windows only hid.
+                return
+            _ = widget.restoreGeometry(geometry)
+            if size is not None and expanded(widget):
+                _set_normal_size(widget, size)
+        except Exception as e:
+            print(f"[wLib] Failed to prepare the window: {e}")
+        finally:
+            hidden = None
 
     for name, handler in (("before_show", restore), ("closing", save)):
         hook = cast(_EventHook | None, getattr(events, name, None))
         if hook is not None:
             hook += handler
+    return HiddenWindow(hide, prepare)
 
 
 def focus_running_instance() -> bool:
@@ -1607,6 +1690,8 @@ def run_packaged_smoke_test() -> int:
             # mismatch only fails here, not on `import webview`.
             "PyQt6.QtWebEngineWidgets",
             "cryptography.hazmat.primitives.ciphers.aead",
+            # Keep awake (core/keep_awake.py).
+            *(("PyQt6.QtDBus",) if is_linux() else ()),
         ):
             _ = importlib.import_module(module_name)
 
@@ -1965,11 +2050,22 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         guard_bridge_replies(window)
         window_ref = window
         extension_server_module.window_ref = window
-        _ = install_shutdown_signals(
-            cast(_DestroyableWindow, cast(object, window)).destroy
+        from core import main_window
+
+        main_window.install(window)
+        hidden_window = track_window_state(window)
+        main_window.set_hooks(hide=hidden_window.hide, prepare=hidden_window.prepare)
+        icon_path = os.path.join(script_dir, "wlib.png")
+        # After track_window_state(), so the state is saved before a close
+        # hides the window. From here on only `request_quit()` ends wLib.
+        closing = api.install_close_control(
+            window,
+            destroy=cast(_DestroyableWindow, cast(object, window)).destroy,
+            hide=hidden_window.hide,
+            icon_path=icon_path,
+            gaming_mode=steam_env.gaming_mode,
         )
-        track_minimized(window)
-        track_window_state(window)
+        _ = install_shutdown_signals(closing.request_quit)
         # Events to the page go through the GUI-thread dispatcher (design D5),
         # so no sender waits for the page.
         from core import ui_events
@@ -2001,7 +2097,6 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
 
         # Start the PyWebView UI loop
         # We set debug=False so it doesn't open the Web Inspector automatically
-        icon_path = os.path.join(script_dir, "wlib.png")
         try:
             start_webview(
                 webview_module,
@@ -2014,6 +2109,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             show_fatal_startup_error(str(exc))
             raise SystemExit(1) from exc
     finally:
+        api.stop_close_control()
         if api.steam_sync is not None:
             api.steam_sync.stop()
         api.controller_watcher.stop()

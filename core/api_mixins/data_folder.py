@@ -72,7 +72,6 @@ class DataFolderMixin(AppUpdateMixin):
         if kind:
             return _BUSY_TEXT[kind]
         with self._status_lock:
-            files_busy = bool(self._mod_jobs)
             tools_busy = (
                 self._deps_install_status["running"]
                 or self._rtp_install_status["running"]
@@ -82,8 +81,6 @@ class DataFolderMixin(AppUpdateMixin):
                 or self._prefix_tool is not None
                 and self._prefix_tool.poll() is None
             )
-        if files_busy:
-            return _BUSY_TEXT["files"]
         if (
             tools_busy
             or self._umu_download.status().get("running")

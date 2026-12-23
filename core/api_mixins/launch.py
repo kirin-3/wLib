@@ -1094,39 +1094,74 @@ class LaunchMixin(ApiBase):
                 on_stage("backing_up_saves")
                 _ = self._wait_for_auto_backup(game_id)
                 on_stage("")
-        result = launch_tracked(
-            self.launcher,
-            game_id,
-            {
-                "check_web_media": True,
-                "exe_path": exe_path,
-                "command_line_args": command_line_args,
-                "run_japanese_locale": run_japanese_locale,
-                "run_wayland": run_wayland,
-                **(
-                    {"display_server": display_server}
-                    if display_server is not None
-                    else {}
-                ),
-                "auto_inject_ce": auto_inject_ce,
-                "custom_prefix": custom_prefix,
-                "proton_version": proton_version,
-                "launch_mode": launch_mode,
-                "skip_switch_backup": skip_switch_backup is True,
-            },
-            on_tick,
-            on_warning=on_warning,
-            save_operation=self._launch_save_operation,
-            exit_save_operation=self._exit_save_operation,
-            backups_root=self._save_backups_root,
-            on_stage=on_stage,
-            on_save_backup=on_save_backup,
-        )
+        with self._tracked_launch(game_id) as done:
+            result = launch_tracked(
+                self.launcher,
+                game_id,
+                {
+                    "check_web_media": True,
+                    "exe_path": exe_path,
+                    "command_line_args": command_line_args,
+                    "run_japanese_locale": run_japanese_locale,
+                    "run_wayland": run_wayland,
+                    **(
+                        {"display_server": display_server}
+                        if display_server is not None
+                        else {}
+                    ),
+                    "auto_inject_ce": auto_inject_ce,
+                    "custom_prefix": custom_prefix,
+                    "proton_version": proton_version,
+                    "launch_mode": launch_mode,
+                    "skip_switch_backup": skip_switch_backup is True,
+                },
+                on_tick,
+                on_warning=on_warning,
+                after_commands_done=done,
+                save_operation=self._launch_save_operation,
+                exit_save_operation=self._exit_save_operation,
+                backups_root=self._save_backups_root,
+                on_stage=on_stage,
+                on_save_backup=on_save_backup,
+            )
+            if not result.get("success") or not result.get("tracks_playtime", True):
+                done.set()
         # A conversion that started after the check above is caught by the
         # launcher's reservation.
         if result.get("code") == "game_busy":
             return {**result, "code": _busy_code(str(result.get("error") or ""))}
         return result
+
+    @python_only
+    def launch_saved_game(self, game_id: int) -> Mapping[str, object]:
+        """Launch a game with its saved settings, for the tray. Like a Steam
+        shortcut, it never answers a question such as "Launch anyway"."""
+        from core.database import get_game
+        from core.game_launch import request_from_game
+
+        game = get_game(game_id)
+        if game is None:
+            return {"success": False, "error": "Game was not found"}
+        title = str(game.get("title") or "Game")
+        try:
+            request = request_from_game(game)
+        except ValueError as exc:
+            return {"success": False, "error": f"{title}: {exc}"}
+        result = self.launch_game(
+            game_id,
+            exe_path=str(request["exe_path"]),
+            command_line_args=str(request["command_line_args"]),
+            run_japanese_locale=request["run_japanese_locale"] is True,
+            run_wayland=request["run_wayland"] is True,
+            display_server=request["display_server"],
+            auto_inject_ce=request["auto_inject_ce"] is True,
+            custom_prefix=str(request["custom_prefix"]),
+            proton_version=str(request["proton_version"]),
+            launch_mode=str(request["launch_mode"]),
+        )
+        if result.get("success") is True:
+            return result
+        return {**result, "error": f"{title}: {result.get('error') or 'Launch failed'}"}
 
     def allow_launch_commands(self, game_id: object = None) -> dict[str, object]:
         """End the review of imported launch commands: a game's (`game_id`),
