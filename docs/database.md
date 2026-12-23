@@ -477,6 +477,12 @@ Download queue settings (`core/downloads/queue_settings.py`) are device-local an
 
 `onboarding` stores the first-run setup state (`""` while unfinished, `"done"` or `"skipped"` once finished) and sits in `GENERAL_SETTINGS_KEYS`, so exports and sync carry it and the settings triggers watch it. `_import_setting_groups` applies a one-way rule for `onboarding`: an incoming `"done"` or `"skipped"` marks an unfinished device as finished, while a finished device keeps its local value across overwrite, fill-missing, sync, and mirror imports (blank or invalid values are ignored). `onboarding_step` (`welcome|catalog|import`; the old ids `lc`, `extension` and `done` are read through `LEGACY_ONBOARDING_STEPS`) and `onboarding_intro` (`"fresh"`, `"pending"` or `"seen"`) are device-local and excluded from exports and sync. Before creating tables, the migration checks whether the database already has settings or games. Only a new database gets `"fresh"`. An older empty database without a saved step qualifies for the introduction even if it has no catalog. On a new install `ApiBase` holds every automatic game request until `release_catalog_hold()` or `finish_onboarding()` clears the hold (see `docs/backend.md`).
 
+### Data folder root
+
+`data_folder_root` is the folder that the stored paths belong to. It is device-local: never exported or synced. `init_db()` calls `follow_data_folder()` (`core/data_folder_paths.py`); when the library opens in another folder, after a move or a copy by hand, every stored path inside the old folder gets the same place in the new one. The changes and the new root are one transaction. An older library without the setting belongs to the default folder.
+
+The rewrite looks at **every** `TEXT` column and setting, plain or inside JSON, so a new path column needs no extra work. Only text that the user typed as a command is left alone: add such a column to `USER_TEXT_COLUMNS`, or such a setting to `USER_TEXT_SETTINGS`. `tests/test_data_folder_paths.py` fails when a column is not covered. `storage-roots.json` and `game-file-jobs.json` in the data folder are rewritten too, and on Linux absolute symbolic links that point into the old folder (`rewrite_links()`). `sync_local_modified_at` does not change, because the user changed nothing.
+
 ## JSON Migration Backups
 
 wLib's import/export flow uses a semantic JSON file rather than copying `wlib.db` directly. This avoids WAL sidecar issues, schema drift, and local primary-key coupling when moving a library between machines.

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
-import errno
 import hashlib
 import importlib
 import json
@@ -30,12 +29,8 @@ if "--smoke-test" in sys.argv and not (os.environ.get("WLIB_DATA_DIR") or "").st
 
 # Runner dispatch precedes importing the API, WebView, Qt, and server setup.
 if __name__ == "__main__" and "--launch" in sys.argv:
-    from core.steam_runner import run
-    from core.app_log import setup_app_log
-    from core.host_platform import get_data_dir
+    from core.data_folder_start import prepare_runner
 
-    # The running app owns rotation of the shared log.
-    _ = setup_app_log(get_data_dir(), rotate=False)
     try:
         launch_id = int(sys.argv[sys.argv.index("--launch") + 1])
         if launch_id <= 0 or sys.platform != "linux":
@@ -43,6 +38,18 @@ if __name__ == "__main__" and "--launch" in sys.argv:
     except (ValueError, IndexError):
         print("Usage: wlib --launch <game id>", file=sys.stderr)
         raise SystemExit(2) from None
+    # Before the log and the database: neither may be made in a missing folder.
+    _runner_problem = prepare_runner()
+    from core.steam_runner import run, show_error_in_app
+
+    if _runner_problem:
+        show_error_in_app(launch_id, _runner_problem)
+        raise SystemExit(1)
+    from core.app_log import setup_app_log
+    from core.host_platform import get_data_dir
+
+    # The running app owns rotation of the shared log.
+    _ = setup_app_log(get_data_dir(), rotate=False)
     raise SystemExit(run(launch_id))
 
 # The built-in web game player is its own process: it never loads the API,
@@ -102,10 +109,22 @@ if __name__ == "__main__" and "--apply-update" in sys.argv:
         )
     )
 
+# The data folder must be known before core.database reads it, at import. A
+# waiting move or a missing folder gets its own window here, and then wLib
+# starts again.
+if __name__ == "__main__" and "--smoke-test" not in sys.argv:
+    from core.data_folder import needs_start_step
+
+    if needs_start_step():
+        from core import data_folder_start
+
+        data_folder_start.run(sys.argv)
+
 from core.api import APP_VERSION, Api  # noqa: E402
 from core.app_log import setup_app_log  # noqa: E402
 from core.diagnostics import record_renderer_stage  # noqa: E402
 from core import exit_watchdog  # noqa: E402
+from core.instance_lock import acquire_instance_lock, wait_for_previous_instance  # noqa: E402
 from core.page_server import install_page_server_adapter  # noqa: E402
 from core import render_mode  # noqa: E402
 from core.webview_threads import guard_bridge_replies, install_daemon_bridge_threads  # noqa: E402
@@ -1625,8 +1644,10 @@ def run_packaged_smoke_test() -> int:
 
 def data_dir_problem(path: str) -> str | None:
     """Why wLib cannot keep its library in `path`, or None when it can."""
+    from core.data_folder import make_data_folder
+
     try:
-        os.makedirs(path, exist_ok=True)
+        make_data_folder(path)
         with tempfile.NamedTemporaryFile(dir=path, prefix=".wlib-write-check-"):
             pass
     except OSError as exc:
@@ -1731,58 +1752,6 @@ def restore_ctrl_c() -> None:
         signal.getsignal(signal.SIGINT) is signal.SIG_IGN
     ):
         _ = signal.signal(signal.SIGINT, signal.default_int_handler)
-
-
-def acquire_instance_lock(path: str) -> IO[bytes] | None:
-    """Hold the data directory until the returned file is closed."""
-    os.makedirs(path, exist_ok=True)
-    # Keep the lock file in place so all launches lock the same file.
-    lock = open(os.path.join(path, ".wlib-instance.lock"), "a+b")
-    try:
-        if sys.platform == "win32":
-            import msvcrt  # pyright: ignore[reportUnreachable]
-
-            _ = lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BaseException as exc:
-        if (
-            isinstance(exc, OSError)
-            and exc.errno in _NO_LOCK_SUPPORT
-            and not is_windows()
-        ):
-            # Some network and FUSE filesystems refuse file locks. Start
-            # without the lock; the extension port still stops a second copy.
-            print(
-                f"[wLib] Data folder cannot be locked ({exc.strerror or exc}); continuing without the lock."
-            )
-            return lock
-        lock.close()
-        if isinstance(exc, BlockingIOError) or (
-            isinstance(exc, OSError) and exc.errno == errno.EACCES and is_windows()
-        ):
-            return None
-        raise
-    return lock
-
-
-# flock() errors that mean "this filesystem has no locks", not "already locked".
-_NO_LOCK_SUPPORT = frozenset({errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOSYS})
-
-
-def wait_for_previous_instance(argv: list[str]) -> None:
-    """`--after-update <pid>`: let the old wLib finish its shutdown first (60 s limit)."""
-    from core.app_update import parse_after_update_pid, wait_for_pid_exit
-
-    pid = parse_after_update_pid(argv)
-    if pid is None or pid == os.getpid():
-        return
-    print(f"[wLib] Waiting for the previous wLib (pid {pid}) to close...")
-    if not wait_for_pid_exit(pid):
-        print("[wLib] The previous wLib is still running; starting anyway.")
 
 
 class InstanceWait(Enum):
@@ -1949,6 +1918,8 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         api.prepare_app_update_on_start()
     except Exception as exc:
         print(f"[wLib] Failed to read the last app update: {exc}")
+    # Only now, with the library open in its folder, an old copy may go.
+    api.finish_data_folder_move_on_start()
     extension_server_module.api_ref = api
     database_ready.set()
     sync_result = api.sync_extension_files()
@@ -2064,7 +2035,10 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         except Exception as e:
             print(f"[wLib] Failed to flush playtime on shutdown: {e}")
         if library_sync_started:
-            api.library_sync.finish(timeout=10)
+            try:
+                api.library_sync.finish(timeout=10)
+            except Exception as e:  # e.g. the drive of the data folder is gone
+                print(f"[wLib] Failed to finish the sync: {e}")
         # Cleanup Vite server when startup fails or the window closes,
         # otherwise the npm dev process leaks.
         stop_vite_dev_server(vite_process)

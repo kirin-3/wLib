@@ -96,6 +96,76 @@ function Quoted([string]$Value) {
     return '"' + $Value + '"'
 }
 
+# The data folder that the property names, and a default data folder of its own:
+# this test never reads or changes the library of the user who runs it.
+$ChosenData = Join-Path $LifecycleRoot "chosen data\wLib"
+$LocalAppData = Join-Path $LifecycleRoot "local app data"
+$ChoiceFile = Join-Path $LocalAppData "wLib\data-location.json"
+New-Item -ItemType Directory -Path $LocalAppData -Force | Out-Null
+$Wish = "WLIBDATAFOLDER=" + (Quoted $ChosenData)
+
+function Get-Wish {
+    return (Get-ItemProperty "HKCU:\Software\wLib\wLib").RequestedDataFolder
+}
+
+# Starts the installed app as a user does, waits until its library is open in
+# the chosen folder, and closes it.
+function Start-InstalledApp([string]$Executable, [string]$Label) {
+    $Saved = @{ Local = $env:LOCALAPPDATA; Data = $env:WLIB_DATA_DIR }
+    $Database = Join-Path $ChosenData "wlib.db"
+    $Log = Join-Path $ChosenData "logs\wlib.log"
+    if (Test-Path -LiteralPath $Log) { Remove-Item -LiteralPath $Log -Force }
+    try {
+        $env:LOCALAPPDATA = $LocalAppData
+        Remove-Item Env:WLIB_DATA_DIR -ErrorAction SilentlyContinue
+        $App = Start-Process -FilePath $Executable -PassThru
+    } finally {
+        $env:LOCALAPPDATA = $Saved.Local
+        $env:WLIB_DATA_DIR = $Saved.Data
+    }
+    try {
+        $Deadline = (Get-Date).AddSeconds(120)
+        while (-not (
+            (Test-Path -LiteralPath $ChoiceFile) -and
+            (Test-Path -LiteralPath $Log) -and
+            (Test-Path -LiteralPath $Database) -and
+            (Get-Item -LiteralPath $Database).Length -gt 0
+        )) {
+            if ($App.HasExited) {
+                throw "$Label`: wLib ended with exit code $($App.ExitCode)."
+            }
+            if ((Get-Date) -gt $Deadline) {
+                throw "$Label`: wLib did not open its library in $ChosenData."
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        Start-Sleep -Seconds 5
+    } finally {
+        if (-not $App.HasExited) {
+            [void]$App.CloseMainWindow()
+            if (-not $App.WaitForExit(30000)) {
+                & taskkill.exe /PID $App.Id /T /F | Out-Null
+                [void]$App.WaitForExit(10000)
+            }
+        }
+    }
+    if (Test-Path -LiteralPath (Join-Path $LocalAppData "wLib\wlib.db")) {
+        throw "$Label`: wLib made a library in the default folder."
+    }
+    Write-Host "$Label`: the library is open in the chosen folder."
+}
+
+function Assert-DataKept([string]$Label) {
+    if ((Get-FileHash -LiteralPath $ChoiceFile).Hash -ne $script:ChoiceHash) {
+        throw "$Label changed the chosen data folder."
+    }
+    foreach ($Name in @("preserve-me.txt", "wlib.db")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ChosenData $Name))) {
+            throw "$Label removed $Name from the chosen data folder."
+        }
+    }
+}
+
 $InstallDirectory = Join-Path $env:LOCALAPPDATA "Programs\wLib"
 $StartMenuShortcut = Join-Path `
     $env:APPDATA `
@@ -106,7 +176,7 @@ $UpgradeInstalled = $false
 try {
     Invoke-Msi @(
         "/i", (Quoted $MsiPath), "/qn", "/norestart",
-        "INSTALLDESKTOPSHORTCUT=1", "/l*v",
+        "INSTALLDESKTOPSHORTCUT=1", $Wish, "/l*v",
         (Quoted (Join-Path $LifecycleRoot "install.log"))
     ) "Fresh install"
 
@@ -137,11 +207,22 @@ try {
         $env:WLIB_DATA_DIR = $PreviousDataDirectory
     }
 
+    if ((Get-Wish).TrimEnd("\") -ne $ChosenData) {
+        throw "The setup stored another data folder: $(Get-Wish)"
+    }
+    if (Test-Path -LiteralPath $ChosenData) {
+        throw "The setup itself must not create the data folder."
+    }
+    Start-InstalledApp $InstalledExecutable "First start"
+    Set-Content -LiteralPath (Join-Path $ChosenData "preserve-me.txt") -Value "keep"
+    $script:ChoiceHash = (Get-FileHash -LiteralPath $ChoiceFile).Hash
+
     Invoke-Msi @(
         "/fa", (Quoted $MsiPath), "/qn", "/norestart",
         "INSTALLDESKTOPSHORTCUT=1", "/l*v",
         (Quoted (Join-Path $LifecycleRoot "repair.log"))
     ) "Repair"
+    Assert-DataKept "Repair"
 
     $UpgradeLog = Join-Path $LifecycleRoot "upgrade.log"
     Invoke-Msi @(
@@ -158,6 +239,10 @@ try {
     ) {
         throw "Upgrade log did not confirm installation of version $UpgradeVersion."
     }
+    Assert-DataKept "Major upgrade"
+    # The upgrade had no property, so the registry names the default folder now.
+    Start-InstalledApp $InstalledExecutable "Start after the upgrade"
+    Assert-DataKept "Start after the upgrade"
 } finally {
     $UninstallTarget = if ($UpgradeInstalled) { $UpgradeMsi } else { $MsiPath }
     Invoke-Msi @(
@@ -178,5 +263,7 @@ if (Test-Path -LiteralPath $DesktopShortcut) {
 if (-not (Test-Path -LiteralPath (Join-Path $SeedData "preserve-me.txt"))) {
     throw "Seeded user data was removed during MSI lifecycle."
 }
+
+Assert-DataKept "Uninstall"
 
 Write-Host "MSI lifecycle validation passed."

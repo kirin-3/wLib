@@ -44,7 +44,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
 from core import save_backup_folder as folders
-from core.host_platform import get_data_dir, is_windows
+from core.host_platform import get_base_data_dir, get_data_dir, is_windows
 from core.game_saves import (
     BACKUP_NAME_PATTERN,
     INFO_NOTE_SUFFIX,
@@ -235,7 +235,9 @@ def validate_folder(raw: object) -> tuple[str, str]:
             "",
             f"Choose the folder that holds '{folders.SUBFOLDER}', not a folder in it",
         )
-    if folders.is_inside(folder, get_data_dir()):
+    if any(
+        folders.is_inside(folder, own) for own in (get_data_dir(), get_base_data_dir())
+    ):
         return "", "This folder is inside wLib's own data folder"
     reason = _games_reason(folder)
     if reason:

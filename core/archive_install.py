@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import contextlib
-import ctypes
 import errno
 import importlib
 import io
@@ -30,7 +29,7 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, cast, override
 
-from core import unpack_memory
+from core import filesystems, unpack_memory
 from core.archive_formats import ARCHIVE_SUFFIXES, TAR_COMPRESSION_MODULES
 from core.archive_formats import archive_family as _archive_family
 from core.archive_formats import archive_suffix as archive_suffix
@@ -56,6 +55,7 @@ from core.game_saves import (
     is_within,
     loose_save_files,
 )
+from core.filesystems import NETWORK_FS_TYPES as NETWORK_FS_TYPES
 from core.host_platform import (
     host_command,
     host_open_env,
@@ -97,26 +97,6 @@ BUNDLED_7ZZ = "/app/bin/7zz"
 # commit) for every file create, close and attribute change. Installs into a
 # library on one of these extract in parallel, stage 7z/rar output on local
 # disk first, and remove the old version in the background.
-NETWORK_FS_TYPES = frozenset(
-    {
-        "nfs",
-        "nfs4",
-        "cifs",
-        "smb3",
-        "smbfs",
-        "9p",
-        "afs",
-        "ceph",
-        "glusterfs",
-        "fuse.glusterfs",
-        "fuse.sshfs",
-        "fuse.rclone",
-        "fuse.davfs2",
-        "fuse.gvfsd-fuse",
-        "fuse.smbnetfs",
-        "davfs",
-    }
-)
 NETWORK_IO_WORKERS = 16
 # Zip members inflate in zlib, which releases the GIL, so local installs scale
 # with cores too. The cap keeps huge machines from opening dozens of handles.
@@ -628,82 +608,13 @@ def build_host_open_env() -> dict[str, str]:
     return host_open_env()
 
 
-def _unescape_mountinfo(field: str) -> str:
-    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), field)
-
-
 def filesystem_type(path: str, *, mountinfo: str = "/proc/self/mountinfo") -> str:
-    """Filesystem type of the mount holding `path` ("" when unknown).
-
-    Uses the deepest mount point containing the nearest existing ancestor, so
-    a library folder that does not exist yet still resolves to its drive.
-    """
-    if _is_windows():
-        return ""
-    probe = os.path.abspath(os.path.expanduser(path or ""))
-    while probe and not os.path.exists(probe):
-        parent = os.path.dirname(probe)
-        if parent == probe:
-            break
-        probe = parent
-    probe = os.path.realpath(probe)
-    best, best_type = "", ""
-    try:
-        with open(mountinfo, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                pre, sep, post = line.partition(" - ")
-                fields = pre.split()
-                if not sep or len(fields) < 5 or not post.split():
-                    continue
-                mount_point = _unescape_mountinfo(fields[4])
-                if mount_point != "/" and not (
-                    probe == mount_point
-                    or probe.startswith(mount_point.rstrip("/") + "/")
-                ):
-                    continue
-                # Later lines are mounted over earlier ones at the same point.
-                if len(mount_point) >= len(best):
-                    best, best_type = mount_point, post.split()[0]
-    except OSError:
-        return ""
-    return best_type
+    """Filesystem type of the mount holding `path` ("" when unknown)."""
+    return "" if _is_windows() else filesystems.filesystem_type(path, mountinfo)
 
 
 def is_network_filesystem(path: str) -> bool:
-    if _is_windows():
-        return _windows_network_filesystem(path)
-    return filesystem_type(path).lower() in NETWORK_FS_TYPES
-
-
-def _windows_network_filesystem(path: str) -> bool:
-    probe = path.replace("/", "\\")
-    if probe[:8].casefold() == "\\\\?\\unc\\":
-        probe = "\\\\" + probe[8:]
-    else:
-        probe = probe.removeprefix("\\\\?\\")
-    if probe.startswith("\\\\"):
-        return not probe.startswith("\\\\.\\")
-    try:
-        probe = ntpath.abspath(probe)
-        while not os.path.isdir(probe):
-            parent = ntpath.dirname(probe)
-            if parent == probe:
-                return False
-            probe = parent
-        load_dll = cast(type[ctypes.CDLL], getattr(ctypes, "WinDLL"))
-        kernel = load_dll("kernel32")
-        volume_path = kernel.GetVolumePathNameW
-        volume_path.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
-        volume_path.restype = ctypes.c_int
-        drive_type = kernel.GetDriveTypeW
-        drive_type.argtypes = (ctypes.c_wchar_p,)
-        drive_type.restype = ctypes.c_uint32
-        root = ctypes.create_unicode_buffer(32768)
-        if not volume_path(probe, root, len(root)):
-            return False
-        return cast(int, drive_type(ctypes.wstring_at(root))) == 4  # DRIVE_REMOTE
-    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
-        return False
+    return filesystems.is_network_filesystem(path, windows=_is_windows())
 
 
 def usable_cpu_count() -> int:

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
+from core.data_folder import make_data_folder
 from core.host_platform import get_data_dir
 
 WINDOW_STATE_FILE = "window-state.json"
@@ -101,7 +102,7 @@ def save(
 ) -> None:
     """Replace the saved state atomically."""
     path = state_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    make_data_folder(str(path.parent))
     payload: dict[str, object] = {
         "version": VERSION,
         "qt_geometry": base64.b64encode(geometry).decode("ascii"),

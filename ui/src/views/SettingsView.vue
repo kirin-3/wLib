@@ -125,6 +125,7 @@ import LaunchCommandSettings from "../components/settings/LaunchCommandSettings.
 import EasyRpgSettings from "../components/settings/EasyRpgSettings.vue";
 import AutoSaveBackupSettings from "../components/settings/AutoSaveBackupSettings.vue";
 import SaveBackupFolderSetting from "../components/settings/SaveBackupFolderSetting.vue";
+import DataFolderSetting from "../components/settings/DataFolderSetting.vue";
 import SandboxSettings from "../components/SandboxSettings.vue";
 import LocaleEmulatorSettings from "../components/LocaleEmulatorSettings.vue";
 import UmuSettings from "../components/UmuSettings.vue";
@@ -4405,6 +4406,8 @@ const browseUrm = async () => {
             </div>
           </template>
         </SettingRow>
+
+        <DataFolderSetting />
 
         <SettingRow data-settings-row="library-downloads-static-0" data-settings-bound data-keywords="purge clear" v-show="settingsRowVisible('library-downloads-static-0')"
           :label="`Cover cache: ${coverCache.count ? `${coverCache.count} covers, ${formatSize(coverCache.bytes)}` : 'Empty'}`"

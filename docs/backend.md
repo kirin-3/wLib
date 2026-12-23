@@ -576,9 +576,36 @@ The Google client ID is a public constant (`GDRIVE_CLIENT_ID`). Desktop clients 
 
 The core strength of wLib relies on its native Python backend, divided primarily into `main.py` and modularized controllers in the `core/` package. The supported development and CI target for backend work is Python 3.12.
 
+## Data folder
+
+Settings → Advanced → **Data folder** (Linux and Windows) puts the whole data folder on another local drive. `core/host_platform.py` has the two paths: `get_base_data_dir()` (platform default) and `get_data_dir()` (the folder in use). A running process never changes its folder: the choice is read once.
+
+| Module | Job |
+|---|---|
+| `core/data_choice.py` | Reads `<base>/data-location.json`. Standard library only, because `host_platform` needs it |
+| `core/data_folder.py` | Writes the choice (the only switch between two libraries), the move record, `make_data_folder()`, `needs_start_step()` |
+| `core/data_folder_check.py` | `validate_data_folder()`: which folder is allowed and what a change does (`same`, `move`, `use`, `new`) |
+| `core/data_folder_move.py` | `DataMove` (copy, compare, switch), `undo()`, `delete_old_copy()`, `finish()` |
+| `core/data_folder_start.py` | The early start step, recovery, the missing folder, the wish of the MSI, `prepare_runner()` for Steam launches |
+| `core/data_folder_ui.py` | Its PyQt6 windows |
+| `core/data_folder_paths.py` | Rewrites stored paths, called by `init_db()` |
+| `core/api_mixins/data_folder.py` | `get_data_folder`, `plan_data_folder_change`, `start_data_folder_change`, `acknowledge_data_folder_result` |
+
+- **Launchers**: `packaging/wlib-launcher` and `wlib.sh` export `WLIB_DEFAULT_DATA_DIR` (the default folder of this system) and pass `WLIB_DATA_DIR` on only when the user set it. A `WLIB_DATA_DIR` equal to the default folder comes from an older launcher and counts as not set.
+- **What stays in the base folder**: the choice, the record and both lock files, `steam/`, `extension/`, `venv/`, the launcher logs and `wlib.sh`'s crash guard (`BASE_ENTRIES`), and on Windows `cache/`: Qt always writes its caches there, so `get_cache_root()` does not follow the data folder. In a chosen folder the names `steam`, `extension`, `venv` and on Windows `cache` belong to the user: a move neither copies nor deletes them.
+- **Never created**: a chosen folder has a `wlib.db` from the moment of the choice. Without it the drive is missing: `make_data_folder()` raises (code that writes there without the user must call it first), `database.get_connection()` opens the file with `mode=rw`, and the start step shows **Quit / Use default folder / Choose another folder… / Retry**. A `data-location.json` that cannot be read is handled the same way, never as "default folder".
+- **Refused folders**: not absolute, missing, read-only, a network drive (`core/filesystems.py`; `error_code` `network_folder` makes Settings offer Sync), a file system in memory, a folder in the current data folder, the program folder, a library or game folder or the save backup folder, a library that is damaged or in use, too little free space, and a drive without links or programs when the data needs them. A folder with other files gets a `wLib` folder in it.
+- **Order of a move**: Settings asks and writes the request, the window closes, and the next process waits for the old one and takes the locks. It lists the files with size and time, copies them, flushes them to the disk (one `syncfs()` where that is safe, else `fsync()` for each file), compares them byte by byte, copies `wlib.db` with the SQLite backup function (`quick_check`, mode 0600), lists the old folder again (a change stops the move), and replaces `data-location.json` atomically. wLib starts again, opens the library in the new folder, and only then a background thread deletes the old copy.
+- **Recovery**: the random `move` token in `data-location.json` proves that the switch happened. Without it the old folder is in use and the partial copy goes. The `.wlib-move-<token>` files prove that a folder is the one of this move and not an empty mount point: without its marker nothing is deleted, and wLib tries again at the next start. Before a deletion wLib takes the instance lock of that folder. A file whose size or time is not the one of the move stays. When `wlib.db` is not the file that the move left there (the record holds size and time of both), or has changes in its WAL file, another wLib used that folder: all of it stays and the result says so (`left_kept`). A partial copy also stays while the drive of the library itself is away.
+- **Full system drive**: a request that cannot be stored is removed (`_forget_request()`), so wLib does not restart in a loop.
+- **Locks**: the move holds the instance lock of both folders and `<base>/.wlib-data-use.lock`; a Steam launch (`--launch`) holds the second one shared until the game ends.
+- **Stored paths**: see `data_folder_root` in [Database](database.md#data-folder-root).
+- **Result**: `get_data_folder()` returns how the last change ended until `acknowledge_data_folder_result()`; the event `wlib-data-folder` comes when the deletion ended. Files that could not be deleted show in Settings until they are gone.
+
 ## Bootstrapping in `main.py`
 `main.py` acts as the primary orchestrator. Upon launch, it executes these sequential steps:
 
+0. **Data folder step** (`core/data_folder_start.py`): Runs only when a data folder move is waiting, the chosen folder is missing, or the Windows setup left a wish. See [Data folder](#data-folder).
 1. **SSL Certificate Configuration**: Configures SSL certificates from bundled certifi or system paths for secure scraping (`configure_ssl_certificates()`).
 2. **Single-Instance Lock**. Holds `.wlib-instance.lock` in the data directory through shutdown, so a second launch exits after attempting to focus the running window even when the extension server on `127.0.0.1:8183` cannot respond.
 3. **Data folder check**: `main.py` checks that the data folder can be written. If not, it shows the reason through zenity, kdialog or notify-send (and stderr) and exits with code 1.
@@ -601,7 +628,7 @@ The core strength of wLib relies on its native Python backend, divided primarily
 - **Rendering settings** (device-local, not in `GENERAL_SETTINGS_KEYS` or `PATH_SETTINGS_KEYS`): `graphics_rendering` (`auto` or `software`, validated in `save_settings()`, applies at the next start) and the read-only `graphics_fallback` (`{"at", "reason": "crash"|"qt-message", "message"}` or `null` in `get_settings()`). Saving `auto` clears `graphics_fallback`. `prepare_render_mode()` in `main.py` reads both and runs `decide_render_mode()` before Qt starts.
 - **Diagnostic Logging**: Logs Qt backend selection, GPU detection reason, renderer details, and WebGL probe results to `<data dir>/renderer-diagnostics.log`
 - **Browser Renderer Probe**: Executes WebGL detector scripts in the PyWebView to capture the browser's GPU renderer information
-- **AppImage Mirroring**: AppImage launches mirror diagnostic context to `<data dir>/appimage-launch.log`
+- **AppImage Mirroring**: AppImage launches mirror diagnostic context to `appimage-launch.log` in the default data folder
 
 ## Core Modules
 
@@ -883,7 +910,7 @@ Pure functions over explicit paths (testable against `tmp_path`); `core/api_mixi
 - **Game folder**: `<id>` in the default root (older releases read it) and `<id> - <title>` in a chosen one, cut and made safe for Windows. `game_backup_dir()` finds an existing folder by the id, so a title change hides nothing. `game_id_from_backup_dir()` is the only parser of these names.
 - **Availability**: a chosen root is available only while its device folder exists. Only `prepare_root()`, called when the setting changes, creates it. Backup, import, restore and the automatic backup fail with "Save backup folder not available" and write nothing, so an empty mount point stays empty. `make_dirs_below()` also stops a copy whose drive goes away.
 - **Bridge**: `plan_save_backup_move(folder)` (checks the folder and returns `folder`, `same`, `available`, `count`, `bytes`), `start_save_backup_move(folder, without_moving)` (`error_code` `busy`, `folder_unavailable` or `folder_available`), `get_save_backup_move_status()` (`running`, `phase`, `done`, `total`, `can_cancel`, `result`, `error`, `pending`, `number`, `wanted`, and the `folder` in use with `available`), `cancel_save_backup_move()`. `save_settings()` does not accept the folder: a field that autosaves must not start a move.
-- **Refused folders**: not absolute, missing, not writable, or inside a library folder, a game folder, a saves-folder override, wLib's data folder or a `wLib save backups` folder.
+- **Refused folders**: not absolute, missing, not writable, or inside a library folder, a game folder, a saves-folder override, wLib's data folder (the chosen and the default one) or a `wLib save backups` folder.
 - **Move** (`save_backup_move.py`, one daemon thread in the app, never in the Steam runner): copy, verify, switch, delete.
   1. Check the free space. Write a record to `save_backup_move` (a list of `from`, `to`, `phase`, `created`, `token`); each copy is in `created` before its first byte.
   2. Copy each backup, also under `removed/`, to a partial folder, flush it to disk, compare it byte by byte, rename it into place and write both notes again. An identical backup that is already there is used; a different one with the same name gets the next free suffix.

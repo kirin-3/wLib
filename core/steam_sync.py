@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import cast, final
 
 from core import database, steam_env
-from core.host_platform import get_data_dir
+from core.host_platform import get_steam_script_path
 from core.steam_shortcuts import add_wlib, sync_games
 
 
@@ -48,7 +48,7 @@ class SteamSync:
         # Covers waiting for the window to convert them, keyed by their PNG name.
         self._conversions: dict[str, Path] = {}
         self._failed_conversions: set[str] = set()
-        self.script = Path(get_data_dir()) / "steam/wlib-steam"
+        self.script = Path(get_steam_script_path())
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._timer: threading.Timer | None = None

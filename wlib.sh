@@ -5,6 +5,15 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+# Where wLib keeps its data when the user chose nothing. The folder that the
+# user chose in Settings is read by wLib itself (core/data_folder.py).
+DEFAULT_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wLib"
+# Same fallback as get_base_data_dir(): keep a pre-XDG library. Resolve before
+# the mkdir below, or creating the XDG folder would hide the existing library.
+if [ ! -d "$DEFAULT_DATA_DIR" ] && [ -d "$HOME/.local/share/wLib" ]; then
+    DEFAULT_DATA_DIR="$HOME/.local/share/wLib"
+fi
+export WLIB_DEFAULT_DATA_DIR="$DEFAULT_DATA_DIR"
 if [ -n "${WLIB_DATA_DIR:-}" ]; then
     DATA_DIR="$WLIB_DATA_DIR"
     # Match get_data_dir(): expand a leading ~ before using the path.
@@ -12,15 +21,12 @@ if [ -n "${WLIB_DATA_DIR:-}" ]; then
         "~") DATA_DIR="$HOME" ;;
         "~/"*) DATA_DIR="$HOME/${DATA_DIR#\~/}" ;;
     esac
+    # Only the user's own value, never the default: wLib must see the difference.
+    export WLIB_DATA_DIR="$DATA_DIR"
 else
-    DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wLib"
-    # Same fallback as get_data_dir(): keep a pre-XDG library. Resolve before the
-    # mkdir below, or creating the XDG folder would hide the existing library.
-    if [ ! -d "$DATA_DIR" ] && [ -d "$HOME/.local/share/wLib" ]; then
-        DATA_DIR="$HOME/.local/share/wLib"
-    fi
+    unset WLIB_DATA_DIR
+    DATA_DIR="$DEFAULT_DATA_DIR"
 fi
-export WLIB_DATA_DIR="$DATA_DIR"
 mkdir -p "$DATA_DIR"
 
 if [ -w "$SCRIPT_DIR" ]; then

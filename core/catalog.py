@@ -28,6 +28,7 @@ from typing import IO, Protocol, cast, override
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request
 
+from core.data_folder import make_data_folder
 from core.network_policy import open_game_request as urlopen
 
 from core.network_policy import explicit_network_scope
@@ -721,7 +722,7 @@ class CatalogClient:
         return cast(dict[str, object], data) if isinstance(data, dict) else {}
 
     def _write_sidecar(self, data: Mapping[str, object]) -> None:
-        os.makedirs(self.data_dir, exist_ok=True)
+        make_data_folder(self.data_dir)
         fd, tmp = tempfile.mkstemp(
             dir=self.data_dir, prefix=".catalog-", suffix=".json"
         )
@@ -1086,7 +1087,7 @@ class CatalogClient:
 
         candidate = {**sidecar, "manifest": manifest, "last_error": None}
         expanded = limit if isinstance(limit, int) else None
-        os.makedirs(self.data_dir, exist_ok=True)
+        make_data_folder(self.data_dir)
         patch = self._usable_patch(manifest, started, digest, size, limit)
         patch_error = ""
         if patch is not None:

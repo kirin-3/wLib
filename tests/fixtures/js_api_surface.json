@@ -1,4 +1,5 @@
 {
+  "acknowledge_data_folder_result": [],
   "add_discover_game": [
     "key",
     "selected"
@@ -368,6 +369,7 @@
   "get_collections": [],
   "get_controller_presence": [],
   "get_cover_cache_status": [],
+  "get_data_folder": [],
   "get_diagnostics": [],
   "get_diagnostics_report": [],
   "get_diagnostics_tools": [],
@@ -758,6 +760,9 @@
     "job_id"
   ],
   "pause_sync": [],
+  "plan_data_folder_change": [
+    "path"
+  ],
   "plan_game_move": [
     "game_ids",
     "dest_parent",
@@ -1107,6 +1112,11 @@
     "ui_busy"
   ],
   "start_app_update": [],
+  "start_data_folder_change": [
+    "path",
+    "action",
+    "target"
+  ],
   "start_dlsite_purchase_read": [
     "allow_network_once"
   ],

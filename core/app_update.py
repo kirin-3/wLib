@@ -1228,6 +1228,57 @@ def release_update_fields(
     return fields
 
 
+FLATPAK_APP_ID = "io.github.kirin_3.wLib"
+
+
+def restart_command(
+    pid: int,
+    *,
+    environ: Mapping[str, str] | None = None,
+    frozen: bool | None = None,
+    executable: str | None = None,
+    platform: str | None = None,
+    flatpak: bool | None = None,
+    source_dir: str | None = None,
+) -> list[str]:
+    """The command that starts this wLib again once process `pid` has ended,
+    for every kind of install."""
+    from core.host_platform import host_command
+
+    env = os.environ if environ is None else environ
+    exe = sys.executable if executable is None else executable
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
+    host = sys.platform if platform is None else platform
+    if _default_flatpak() if flatpak is None else flatpak:
+        # The sandbox, with all its processes, ends with its first one, so the
+        # host starts a new one. Process numbers mean nothing there: the new
+        # wLib waits for the lock of the data folder.
+        return host_command(["flatpak", "run", FLATPAK_APP_ID], watch_bus=False)
+    wait = [AFTER_UPDATE_ARG, str(pid)]
+    if host == "win32" and is_frozen:
+        return [exe, *wait]
+    appimage = str(env.get("APPIMAGE") or "").strip()
+    if is_frozen and appimage:
+        return [appimage, *wait]
+    folder = (
+        os.path.dirname(os.path.abspath(exe))
+        if is_frozen
+        else source_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    # Packages, also the Nix one, which is not frozen. A source run can inherit
+    # the variable from another wLib.
+    launcher = str(env.get("WLIB_LAUNCHER") or "").strip()
+    if (
+        launcher
+        and os.path.isfile(launcher)
+        and os.path.realpath(os.path.dirname(launcher)) == os.path.realpath(folder)
+    ):
+        return [launcher, *wait]
+    if is_frozen:
+        return [exe, *wait]
+    return [exe, os.path.join(folder, "main.py"), *wait]
+
+
 def spawn_detached(command: list[str]) -> int:
     """Start a process that outlives wLib, with no console window; returns its pid."""
     from core.host_platform import (

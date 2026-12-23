@@ -7,6 +7,29 @@ export WLIB_LAUNCHER="$SELF_PATH"
 SELF_DIR="$(dirname "$SELF_PATH")"
 APP_DIR="${WLIB_APP_DIR:-$SELF_DIR}"
 LAUNCHER_NAME="${WLIB_LAUNCHER_NAME:-Release}"
+
+# Where this system keeps the data when the user chose nothing. wLib reads the
+# folder that the user chose in Settings itself (core/data_folder.py); this
+# script only needs a place for its log.
+if [ -e "/.flatpak-info" ]; then
+    # Inside Flatpak keep the library at the host path so users can switch
+    # formats without losing their library (design D6). Flatpak exports the
+    # host's XDG_DATA_HOME as HOST_XDG_DATA_HOME when the host sets it.
+    if [ -n "${HOST_XDG_DATA_HOME:-}" ]; then
+        DEFAULT_DATA_DIR="$HOST_XDG_DATA_HOME/wLib"
+    else
+        DEFAULT_DATA_DIR="$HOME/.local/share/wLib"
+    fi
+else
+    DEFAULT_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wLib"
+fi
+# Same fallback as get_base_data_dir(): keep a pre-XDG library. Resolve before
+# any mkdir below, or creating the XDG folder would hide the existing library.
+if [ ! -d "$DEFAULT_DATA_DIR" ] && [ -d "$HOME/.local/share/wLib" ]; then
+    DEFAULT_DATA_DIR="$HOME/.local/share/wLib"
+fi
+export WLIB_DEFAULT_DATA_DIR="$DEFAULT_DATA_DIR"
+
 if [ -n "${WLIB_DATA_DIR:-}" ]; then
     DATA_DIR="$WLIB_DATA_DIR"
     # Match get_data_dir(): expand a leading ~ before using the path.
@@ -21,28 +44,12 @@ if [ -n "${WLIB_DATA_DIR:-}" ]; then
         /*) ;;
         *) DATA_DIR="$PWD/$DATA_DIR" ;;
     esac
-elif [ -e "/.flatpak-info" ]; then
-    # Inside Flatpak keep the library at the host path so users can switch
-    # formats without losing their library (design D6). Flatpak exports the
-    # host's XDG_DATA_HOME as HOST_XDG_DATA_HOME when the host sets it.
-    if [ -n "${HOST_XDG_DATA_HOME:-}" ]; then
-        DATA_DIR="$HOST_XDG_DATA_HOME/wLib"
-    else
-        DATA_DIR="$HOME/.local/share/wLib"
-    fi
-    # Same legacy fallback as below and get_data_dir(): keep a pre-XDG library.
-    if [ ! -d "$DATA_DIR" ] && [ -d "$HOME/.local/share/wLib" ]; then
-        DATA_DIR="$HOME/.local/share/wLib"
-    fi
+    # Only the user's own value, never the default: wLib must see the difference.
+    export WLIB_DATA_DIR="$DATA_DIR"
 else
-    DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/wLib"
-    # Same fallback as get_data_dir(): keep a pre-XDG library. Resolve before any
-    # mkdir below, or creating the XDG folder would hide the existing library.
-    if [ ! -d "$DATA_DIR" ] && [ -d "$HOME/.local/share/wLib" ]; then
-        DATA_DIR="$HOME/.local/share/wLib"
-    fi
+    unset WLIB_DATA_DIR
+    DATA_DIR="$DEFAULT_DATA_DIR"
 fi
-export WLIB_DATA_DIR="$DATA_DIR"
 if [ "$LAUNCHER_NAME" = "AppImage" ]; then
     DEFAULT_LOG_NAME="appimage-launch.log"
 else

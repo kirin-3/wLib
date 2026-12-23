@@ -6402,3 +6402,21 @@ def test_hidden_list_round_trip(tmp_path):
     update_setting("discover_hidden", "")
     assert Api().import_library_backup(path, sections)["success"]
     assert json.loads(get_setting("discover_hidden")) == HIDDEN_LOCAL
+
+
+def test_the_data_folder_never_leaves_the_device():
+    from core.data_folder_paths import ROOT_SETTING
+
+    init_db()
+    update_setting(ROOT_SETTING, "/mnt/data-folder-SECRET/wLib")
+    options = {"sections": [SECTION_SETTINGS_GENERAL, SECTION_SETTINGS_PATHS]}
+    backup = build_library_backup(options)
+    sync = build_sync_backup("2026-01-01T00:00:00Z", "device")
+    text = json.dumps(backup) + json.dumps(sync)
+    assert ROOT_SETTING not in text and "data-folder-SECRET" not in text
+
+    # A file from elsewhere cannot set it either.
+    for section in ("settings_general", "settings_paths"):
+        backup.setdefault(section, {})[ROOT_SETTING] = "/other"
+    apply_library_backup(backup, options)
+    assert get_setting(ROOT_SETTING) == "/mnt/data-folder-SECRET/wLib"

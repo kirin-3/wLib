@@ -570,6 +570,10 @@
      "link_private_window"
     ]
    },
+   "advanced-data-folder": {
+    "scope": "device",
+    "kept": "data-location.json in the default data folder"
+   },
    "library-downloads-static-0": {
     "scope": "device",
     "kept": "cover cache folder"

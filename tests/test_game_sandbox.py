@@ -1677,3 +1677,28 @@ def test_bwrap_runner_root_refuses_install_dir_equal_to_home(monkeypatch, tmp_pa
             cwd="/games",
             runner_root=str(runner_root),
         )
+
+
+def test_the_default_folder_stays_protected_beside_a_chosen_one(tmp_path, monkeypatch):
+    from core import data_folder as df
+
+    base, chosen = tmp_path / "home" / "share" / "wLib", tmp_path / "drive" / "wLib"
+    for folder in (base, chosen):
+        folder.mkdir(parents=True)
+        (folder / "wlib.db").touch()
+    monkeypatch.delenv("WLIB_DATA_DIR")
+    monkeypatch.setenv("WLIB_DEFAULT_DATA_DIR", str(base))
+    df.write_choice(str(base), str(chosen))
+    home = str(tmp_path / "user")
+    try:
+        for bad in (base, base.parent, chosen, chosen.parent):
+            for checked in (
+                sandbox.check_writable_mounts,
+                sandbox.check_readonly_mounts,
+            ):
+                with pytest.raises(ValueError, match="wLib's data"):
+                    checked((str(bad),), home)
+        # A prefix in the data folder is no reason to refuse, as before.
+        sandbox.check_writable_mounts((str(chosen / "prefix"),), home)
+    finally:
+        df.forget_choices()

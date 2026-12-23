@@ -67,6 +67,10 @@ network access, and checks:
    an ordinary target, and when this tree reopens the database every target the
    baseline did not delete keeps its version, install folder and version kind,
    along with version events and both settings.
+12. data folder: this tree uses a library in a chosen data folder, without
+   WLIB_DATA_DIR. The baseline does not know the choice: it opens its own empty
+   library in the default folder and changes no file of the chosen one, and
+   this tree opens the chosen library again, unchanged.
 
 Usage: python scripts/compat_check.py [--baseline v2.0.0] [--only NAME ...]
 """
@@ -74,6 +78,7 @@ Usage: python scripts/compat_check.py [--baseline v2.0.0] [--only NAME ...]
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import re
@@ -83,7 +88,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -2373,6 +2378,83 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
     return problems
 
 
+class _DefaultFolderHome(Home):
+    """A device without WLIB_DATA_DIR: each tree finds its data folder itself."""
+
+    @property
+    @override
+    def data_dir(self) -> Path:
+        return self.path / "home" / ".local" / "share" / "wLib"
+
+    @override
+    def env(self) -> dict[str, str]:
+        env = super().env()
+        del env["WLIB_DATA_DIR"]
+        _ = env.pop("WLIB_DEFAULT_DATA_DIR", None)
+        env["LOCALAPPDATA"] = str(self.data_dir.parent)
+        return env
+
+
+def _folder_hashes(folder: Path) -> dict[str, str]:
+    return {
+        path.relative_to(folder).as_posix(): hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+def check_data_folder(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    source = _current_library(scratch, current)
+    home = _DefaultFolderHome(new_home(scratch, "data-folder").path)
+    home.data_dir.mkdir(parents=True)
+    for tree in (baseline, current):
+        # Without the override, so prove it again before anything is written.
+        check_isolated(tree, home)
+    shutil.rmtree(home.data_dir)
+    home.data_dir.mkdir()
+    chosen = home.path / "drive" / "wLib"
+    _ = shutil.copytree(source.data_dir, chosen)
+    choice = home.data_dir / "data-location.json"
+    _ = choice.write_text(
+        json.dumps({"version": 1, "path": str(chosen)}), encoding="utf-8"
+    )
+
+    def used(tree: Tree) -> Path:
+        where = probe_json(tree, home, "where")
+        return Path(str(cast(Mapping[str, object], where)["data_dir"])).resolve()
+
+    problems: list[str] = []
+    if used(current) != chosen.resolve():
+        return ["data folder: this tree does not use the chosen folder"]
+    before = probe_json(current, home, "dump")
+    count = len(_games(before))
+    if not count:
+        return ["data folder: the chosen library is empty"]
+    files, choice_text = _folder_hashes(chosen), choice.read_bytes()
+    if (home.data_dir / "wlib.db").exists():
+        problems.append("data folder: this tree made a library in the default folder")
+
+    if used(baseline) != home.data_dir.resolve():
+        problems.append(f"data folder: {baseline.name} does not use its default folder")
+    if _games(probe_json(baseline, home, "dump")):
+        problems.append(f"data folder: {baseline.name} shows games of the other folder")
+    if not (home.data_dir / "wlib.db").is_file():
+        problems.append(f"data folder: {baseline.name} made no library of its own")
+    if _folder_hashes(chosen) != files:
+        problems.append(f"data folder: {baseline.name} changed the chosen folder")
+    if choice.read_bytes() != choice_text:
+        problems.append(f"data folder: {baseline.name} changed the choice")
+
+    if used(current) != chosen.resolve():
+        problems.append("data folder: this tree lost the choice after the downgrade")
+    if probe_json(current, home, "dump") != before:
+        problems.append("data folder: the chosen library changed after the downgrade")
+    print(f"    {count} games in the chosen folder, before and after {baseline.name}")
+    return problems
+
+
 CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "new-files": check_new_files_into_baseline,
     "downgrade": check_database_downgrade,
@@ -2385,6 +2467,7 @@ CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "source-rich": check_source_rich,
     "catalog-delivery": check_catalog_delivery,
     "game-versions": check_game_versions,
+    "data-folder": check_data_folder,
 }
 
 

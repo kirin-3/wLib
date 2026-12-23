@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconArrowsExchange, IconCloud, IconEye, IconEyeOff, IconHistory, IconLock, IconLockOpen, IconRefresh } from "@tabler/icons-vue";
 import { api, type LibrarySyncChoice, type LibrarySyncStatus, type SyncSnapshot } from "../services/api";
+import { takeSuggestedSyncFolder } from "../utils/dataFolder";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { startPoller, type Poller } from "../utils/polling";
 
@@ -11,6 +12,8 @@ const loading = ref(true);
 const busy = ref(false);
 const error = ref("");
 const location = ref<"" | "folder" | "dropbox" | "gdrive">("");
+// A network folder that Settings refused as the data folder. It is only offered.
+const suggestedFolder = ref(takeSuggestedSyncFolder());
 const dialog = ref<"choice" | "unlock" | "encrypt" | "restore" | null>(null);
 const snapshots = ref<SyncSnapshot[]>([]);
 const snapshotsLoaded = ref(false);
@@ -93,6 +96,7 @@ function acceptStatus(result: LibrarySyncStatus, forceLocation = false) {
   if (result.state) {
     if (forceLocation || loading.value || result.location !== status.value.location) location.value = result.location || "";
     status.value = result;
+    if (suggestedFolder.value && !location.value) location.value = "folder";
     if (result.state !== previousState) {
       if (result.state === "needs_choice") dialog.value = "choice";
       if (result.state === "needs_passphrase") dialog.value = "unlock";
@@ -167,6 +171,15 @@ async function browseFolder() {
   }
   if (folder) await act(() => api.setSyncFolder(folder));
 }
+async function useSuggestedFolder() {
+  const folder = suggestedFolder.value;
+  suggestedFolder.value = "";
+  await act(() => api.setSyncFolder(folder));
+}
+function dropSuggestedFolder() {
+  suggestedFolder.value = "";
+  location.value = status.value.location || "";
+}
 function choose(choice: LibrarySyncChoice) { return act(() => api.resolveSyncChoice(choice), true); }
 function toggleEncryption(event: Event) {
   (event.target as HTMLInputElement).checked = Boolean(status.value.encrypted);
@@ -216,6 +229,13 @@ onBeforeUnmount(() => {
           <button v-if="location === 'dropbox' && (status.location !== 'dropbox' || status.error_code === 'dropbox_auth_failed')" type="button" :class="connected && status.location !== 'dropbox' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || !status.dropbox_available" @click="act(() => api.connectDropbox())">{{ status.location === 'dropbox' ? 'Sign in again' : 'Connect Dropbox' }}</button>
           <button v-if="location === 'gdrive' && (status.location !== 'gdrive' || status.error_code === 'gdrive_auth_failed')" type="button" :class="connected && status.location !== 'gdrive' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || !status.gdrive_available" @click="act(() => api.connectGdrive())">{{ status.location === 'gdrive' ? 'Sign in again' : 'Connect Google Drive' }}</button>
           <button v-if="connected" type="button" class="sync-btn" :disabled="disabled" @click="act(() => api.disconnectSync())">Disconnect</button>
+        </div>
+      </div>
+      <div v-if="suggestedFolder" class="sync-suggestion" role="group" aria-labelledby="sync-suggestion-text" data-testid="sync-suggestion">
+        <p id="sync-suggestion-text">Sync your library with <span class="sync-path">{{ suggestedFolder }}</span>?{{ connected ? " It replaces the current sync location." : "" }} Nothing is synced until you confirm.</p>
+        <div class="sync-controls">
+          <button type="button" class="sync-primary" :disabled="disabled" @click="useSuggestedFolder">Use this folder</button>
+          <button type="button" class="sync-btn" :disabled="busy" @click="dropSuggestedFolder">Not now</button>
         </div>
       </div>
       <p v-if="location === 'folder'" class="sync-description">Choose a folder kept in sync by your preferred tool. wLib writes wlib-library.json there.</p>
@@ -346,6 +366,7 @@ button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .sync-primary:hover:not(:disabled) { filter: brightness(1.08); }
 .sync-link { text-decoration: underline; border-color: transparent; background: transparent; padding-inline: 0; }
 .sync-footer { padding-inline: 1.5rem; }
+.sync-suggestion { display: grid; gap: .75rem; padding: .75rem 1rem; border: 1px solid var(--border-hover); border-radius: .5rem; background: var(--bg-raised); font-size: .875rem; }
 .sync-path, dd { overflow-wrap: anywhere; }
 dl { display: flex; flex-wrap: wrap; gap: .5rem 2rem; margin: .5rem 0 0; }
 dl > div { min-width: 0; max-width: 100%; }

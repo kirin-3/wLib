@@ -37,7 +37,7 @@ import {
   IconSun,
   IconX,
 } from "@tabler/icons-vue";
-import { api, onWebviewReady, type DownloadOffer, type GameRecord } from "./services/api";
+import { api, onWebviewReady, type ApiErrorResult, type DataFolderInfo, type DownloadOffer, type GameRecord } from "./services/api";
 import { isNewerVersion } from "./utils/appVersion";
 import { decideWhatsNew } from "./utils/whatsNew";
 import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
@@ -59,6 +59,7 @@ import { gamesStore } from "./composables/useGamesStore";
 import { useOpenGameMods } from "./composables/useOpenGameMods";
 import { answerPairingRequests, EXTENSION_PAIRING_EVENT } from "./utils/extensionPairing";
 import { dismissToast, notify, notifyError, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
+import { dataFolderToast, rememberDataFolderFailure } from "./utils/dataFolder";
 import { backupMoveToast, backupMoveView, type SaveBackupMoveEnd } from "./utils/saveBackupFolder";
 import { isPendingRemoval } from "./utils/pendingRemovals";
 import { hasAvailableUpdate } from "./utils/libraryGames";
@@ -714,6 +715,25 @@ const handleSaveBackupMove = (event: Event) => {
   if (toast) notify(toast.message, toast.type, toast.title);
 };
 
+// wLib started again after a change of its data folder. The deletion of the old
+// copy can end later than the first question and comes as an event.
+let dataFolderResultShown = false;
+const showDataFolderResult = (info: DataFolderInfo | ApiErrorResult | null | undefined) => {
+  if (!info || info.success === false || !("path" in info)) return;
+  // Files that are left from an earlier start show only in Settings.
+  if (!info.result && !dataFolderResultShown) return;
+  const toast = dataFolderToast(info);
+  if (!toast) return;
+  dataFolderResultShown = true;
+  rememberDataFolderFailure(info);
+  notify(toast.message, toast.type, toast.title, undefined, { key: "data-folder" });
+  if (info.result) void api.acknowledgeDataFolderResult().catch(() => {});
+};
+const handleDataFolder = (event: Event) => {
+  const info = (event as CustomEvent<DataFolderInfo>).detail;
+  if (info?.result || (info?.left_count ?? 0) > 0) showDataFolderResult(info);
+};
+
 const handleUpdateTrialPlaytimeTick = (event: Event) => {
   const detail = (
     event as CustomEvent<{
@@ -821,6 +841,7 @@ onMounted(() => {
     // Requests that arrived before the window could show a question.
     handleExtensionPairing();
     void api.getStartupLaunchError().then(({ error }) => { if (error) notify(error, "error", "Game launch failed"); });
+    void api.getDataFolder().then(showDataFolderResult).catch(() => {});
     void showModRepairNotices();
     // Listen only once the backend is injected: a focus event at startup would
     // otherwise scan the mocks and the 60 s throttle would skip this real scan.
@@ -883,6 +904,7 @@ useEventListener(window, "wlib-launch-error", handleLaunchError);
 useEventListener(window, "wlib-launch-command-warning", handleLaunchCommandWarning);
 useEventListener(window, "wlib-save-backup", handleSaveBackup);
 useEventListener(window, "wlib-save-backup-move", handleSaveBackupMove);
+useEventListener(window, "wlib-data-folder", handleDataFolder);
 useEventListener(window, "wlib-playtime-tick", handleUpdateTrialPlaytimeTick);
 useEventListener(window, "wlib-steam-covers", handleSteamCovers);
 useEventListener(window, "keydown", handleGlobalShortcut);

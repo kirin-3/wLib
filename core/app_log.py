@@ -15,6 +15,7 @@ import time
 from typing import TextIO, final, cast
 
 from core.app_version import APP_VERSION
+from core.data_folder import make_data_folder
 
 MAX_BYTES = 2 * 1024 * 1024
 BACKUP_COUNT = 3
@@ -193,6 +194,8 @@ def setup_app_log(data_dir: str, *, rotate: bool = True) -> str | None:
         ) and existing.baseFilename == os.path.abspath(path):
             return path
     try:
+        # A chosen data folder that went away must not be made again.
+        make_data_folder(data_dir)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         handler: logging.FileHandler = (
             RotatingFileHandler(

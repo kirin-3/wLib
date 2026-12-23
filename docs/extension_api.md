@@ -199,7 +199,7 @@ Extension version `1.0.7` adds non-numeric title versions: after numeric/chapter
 
 The scraper's `_extract_version_from_title` mirrors these title rules exactly (both parsers are tested against `tests/version_title_cases.json`), so a version stored by the extension is not later reported as an update. Hyphenated releases such as `[v1.0.0-beta2]` are kept whole. 1.0.7 also sends `X-wLib-Extension` on open and add requests and reports wLib's `{"success": false}` replies as failures instead of success.
 
-The packaged extension files used by browsers live in the resolved app-data folder (`~/.local/share/wLib/extension/` by default on Linux, `%LOCALAPPDATA%\wLib\extension` on Windows). **Open Extension Folder** resolves the actual location, including any `WLIB_DATA_DIR` or `XDG_DATA_HOME` override:
+The packaged extension files used by browsers live in the default app-data folder, also when the user chose another data folder, because browsers load the unpacked extension from that path (`~/.local/share/wLib/extension/` by default on Linux, `%LOCALAPPDATA%\wLib\extension` on Windows). **Open Extension Folder** resolves the actual location, including any `WLIB_DATA_DIR` or `XDG_DATA_HOME` override:
 
 - `chrome/`: unpacked extension directory for Chromium-based browsers
 - `firefox/wLib.xpi`: signed Firefox archive in release builds, or an unsigned generated fallback in local development builds

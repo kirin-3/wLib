@@ -160,6 +160,14 @@ Keep the whole extracted portable folder, including `_internal/`, beside `wLib.e
 
 The MSI installs per-user beneath `%LOCALAPPDATA%\Programs\wLib`, creates a Start Menu shortcut, and never targets `%LOCALAPPDATA%\wLib` user data. Its setup wizard (WiX UI extension, added automatically by the build script) offers an unchecked desktop-shortcut option and a "Launch wLib" option on the finish page; silent installs can pass `INSTALLDESKTOPSHORTCUT=1`. Validate install, repair, major upgrade, installed smoke, uninstall, shortcut cleanup, and data retention with:
 
+For a new user the setup also shows a **Data folder** page. A library or a chosen folder in `%LOCALAPPDATA%\wLib` skips it. The public property `WLIBDATAFOLDER` does the same for a silent install:
+
+```powershell
+msiexec /i wLib-1.2.0-windows-x64.msi /qn WLIBDATAFOLDER="D:\wLib"
+```
+
+The setup creates no folder and touches no data. It only writes `HKCU\Software\wLib\wLib\RequestedDataFolder`; wLib checks that folder at its first start (`core/data_folder_start.py`) and ignores the value as soon as a library or a choice exists. Updates, repairs and uninstalls may therefore rewrite or remove it.
+
 ```powershell
 .\scripts\test-windows-msi.ps1 -MsiPath .\dist\windows\wLib-1.2.0-windows-x64.msi
 ```
@@ -326,7 +334,7 @@ The crash guard is JSON (`{"pid", "started_at", "messages", "stable"}`). `start_
 
 ### Renderer Diagnostics Logging
 
-The shared launcher logs comprehensive launch context to `<data dir>/wlib-launch.log` by default. AppImage launches continue to log to `<data dir>/appimage-launch.log`:
+The shared launcher logs comprehensive launch context to `wlib-launch.log` in the default data folder. AppImage launches log to `appimage-launch.log` there. The logs stay there when the user chose another data folder; with `WLIB_DATA_DIR` they are in that folder:
 
 - Session type (X11/Wayland) and display server variables
 - Qt platform selection source and renderer backend choice

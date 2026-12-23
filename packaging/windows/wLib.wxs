@@ -37,6 +37,22 @@
         After="InstallFinalize"
         Condition="WLIB_RELAUNCH=&quot;1&quot; AND NOT REMOVE" />
     </InstallExecuteSequence>
+    <!-- The data folder of a new user. A documented public property:
+         msiexec /i wLib.msi /qn WLIBDATAFOLDER="D:\wLib"
+         The setup only leaves the wish in the registry and never touches data;
+         wLib checks it at its first start (core/data_folder_start.py) and
+         ignores it as soon as there is a library or a chosen folder. -->
+    <Property Id="WLIBDATAFOLDER" Secure="yes" />
+    <Property Id="WLIBLIBRARYFOUND" Secure="yes">
+      <DirectorySearch Id="WLibLibraryFolder" Path="[LocalAppDataFolder]wLib" Depth="0">
+        <FileSearch Id="WLibLibraryFile" Name="wlib.db" />
+      </DirectorySearch>
+    </Property>
+    <Property Id="WLIBCHOICEFOUND" Secure="yes">
+      <DirectorySearch Id="WLibChoiceFolder" Path="[LocalAppDataFolder]wLib" Depth="0">
+        <FileSearch Id="WLibChoiceFile" Name="data-location.json" />
+      </DirectorySearch>
+    </Property>
     <SetProperty
       Id="ARPINSTALLLOCATION"
       Value="[INSTALLFOLDER]"
@@ -50,6 +66,10 @@
       <Directory Id="WLibProgramMenuFolder" Name="wLib" />
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder" />
+    <!-- No component is in it, so the setup neither creates nor removes it. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="WLIBDATAFOLDER" Name="wLib" />
+    </StandardDirectory>
 
     <ComponentGroup Id="WLibPayload" Directory="INSTALLFOLDER">
       <Files Include="$(PayloadDir)\**">
@@ -80,6 +100,19 @@
     </Component>
 
     <Component
+      Id="WLibRequestedDataFolder"
+      Guid="5B0C7C1E-3B7E-4E0B-9C1D-6E1B0D3A9F42"
+      Directory="INSTALLFOLDER">
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\wLib\wLib"
+        Name="RequestedDataFolder"
+        Type="string"
+        Value="[WLIBDATAFOLDER]"
+        KeyPath="yes" />
+    </Component>
+
+    <Component
       Id="WLibDesktopShortcut"
       Guid="D0E6C9C5-D64D-44D3-B2C8-DD7435C043FA"
       Directory="INSTALLFOLDER"
@@ -101,13 +134,15 @@
         Icon="wLib.exe" />
     </Component>
 
-    <!-- WixUI_Minimal-style flow plus a shortcut page; no license/directory pages. -->
+    <!-- WixUI_Minimal-style flow plus a shortcut page and, for a new user, a
+         data folder page; no license or install directory pages. -->
     <UI Id="WLibUI">
       <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
       <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
       <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
       <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
 
+      <DialogRef Id="BrowseDlg" />
       <DialogRef Id="ErrorDlg" />
       <DialogRef Id="FatalError" />
       <DialogRef Id="FilesInUse" />
@@ -131,11 +166,48 @@
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
       </Dialog>
 
+      <Dialog Id="WLibDataDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Folder" Type="PathEdit" X="20" Y="98" Width="330" Height="18" Property="WLIBDATAFOLDER" />
+        <Control Id="Browse" Type="PushButton" X="20" Y="122" Width="70" Height="17" Text="Browse..." />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Data folder" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes" Text="Choose where wLib keeps its data." />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="Text" Type="Text" X="20" Y="60" Width="330" Height="34" NoPrefix="yes" Text="wLib keeps its library, settings, covers and downloaded tools in this folder. It must be on a drive of this computer, not on a network drive." />
+        <Control Id="Later" Type="Text" X="20" Y="150" Width="330" Height="30" NoPrefix="yes" Text="You can change the folder later in wLib, in Settings, Advanced. An uninstall does not delete it." />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+      </Dialog>
+
+      <Dialog Id="WLibNetworkFolderDlg" Width="280" Height="95" Title="[ProductName] Setup">
+        <Control Id="Text" Type="Text" X="20" Y="15" Width="240" Height="45" NoPrefix="yes" Text="wLib cannot keep its data in a network folder, because the library can be damaged there. Choose a folder on a drive of this computer." />
+        <Control Id="OK" Type="PushButton" X="112" Y="67" Width="56" Height="17" Default="yes" Cancel="yes" Text="!(loc.WixUIOK)">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="WLibShortcutDlg" Condition="NOT Installed" />
       <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
       <Publish Dialog="WLibShortcutDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
-      <Publish Dialog="WLibShortcutDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" />
-      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WLibShortcutDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="WLibShortcutDlg" Control="Next" Event="NewDialog" Value="WLibDataDlg" Order="1" Condition="NOT (WLIBLIBRARYFOUND OR WLIBCHOICEFOUND)" />
+      <Publish Dialog="WLibShortcutDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="2" Condition="WLIBLIBRARYFOUND OR WLIBCHOICEFOUND" />
+      <Publish Dialog="WLibDataDlg" Control="Browse" Property="_BrowseProperty" Value="WLIBDATAFOLDER" Order="1" />
+      <Publish Dialog="WLibDataDlg" Control="Browse" Event="SpawnDialog" Value="BrowseDlg" Order="2" />
+      <!-- BrowseDlg has no events of its own on OK: the dialog set gives them. -->
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SetTargetPath" Value="[_BrowseProperty]" Order="3" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="EndDialog" Value="Return" Order="4" />
+      <Publish Dialog="WLibDataDlg" Control="Back" Event="NewDialog" Value="WLibShortcutDlg" />
+      <!-- Only UNC paths show here. A drive letter of a network drive is found at
+           the first start of wLib. -->
+      <Publish Dialog="WLibDataDlg" Control="Next" Event="SpawnDialog" Value="WLibNetworkFolderDlg" Order="1" Condition="WLIBDATAFOLDER &lt;&lt; &quot;\\&quot;" />
+      <Publish Dialog="WLibDataDlg" Control="Next" Event="SetTargetPath" Value="WLIBDATAFOLDER" Order="2" Condition="NOT (WLIBDATAFOLDER &lt;&lt; &quot;\\&quot;)" />
+      <Publish Dialog="WLibDataDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="NOT (WLIBDATAFOLDER &lt;&lt; &quot;\\&quot;)" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WLibDataDlg" Order="1" Condition="NOT Installed AND NOT (WLIBLIBRARYFOUND OR WLIBCHOICEFOUND)" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WLibShortcutDlg" Order="1" Condition="NOT Installed AND (WLIBLIBRARYFOUND OR WLIBCHOICEFOUND)" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed AND NOT PATCH" />
       <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="Installed AND PATCH" />
       <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
@@ -153,6 +225,7 @@
       <ComponentGroupRef Id="WLibPayload" />
       <ComponentRef Id="WLibStartMenuShortcut" />
       <ComponentRef Id="WLibDesktopShortcut" />
+      <ComponentRef Id="WLibRequestedDataFolder" />
     </Feature>
   </Package>
 </Wix>

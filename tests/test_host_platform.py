@@ -3,10 +3,12 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from core import data_folder
 from core.host_platform import (
     get_cache_dir,
     get_cache_root,
@@ -667,3 +669,21 @@ def test_launch_browser_on_windows_passes_no_console_window(monkeypatch):
     ]
     assert popen.call_args.kwargs["creationflags"] == host_platform.no_console_window()
     assert popen.call_args.kwargs["creationflags"] != 0
+
+
+def test_the_windows_cache_does_not_follow_the_data_folder(tmp_path: Path) -> None:
+    """Qt always writes its caches to `%LOCALAPPDATA%\\wLib\\cache`."""
+    env = {"LOCALAPPDATA": str(tmp_path)}
+    chosen = tmp_path / "drive"
+    chosen.mkdir()
+    (chosen / "wlib.db").touch()
+    (tmp_path / "wLib").mkdir()
+    data_folder.write_choice(str(tmp_path / "wLib"), str(chosen))
+    data_folder.forget_choices()
+    try:
+        assert get_data_dir(platform="win32", environ=env) == str(chosen)
+        assert get_cache_root(platform="win32", environ=env) == str(
+            tmp_path / "wLib" / "cache"
+        )
+    finally:
+        data_folder.forget_choices()

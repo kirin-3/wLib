@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from core.host_platform import get_data_dir, is_flatpak
+from core.host_platform import get_base_data_dir, is_flatpak
 
 
 def render_launch_script(
@@ -40,7 +40,9 @@ exec {command}
 
 
 def ensure_launch_script(data_dir: str | None = None) -> Path:
-    path = Path(data_dir or get_data_dir()) / "steam/wlib-steam"
+    # In the default folder, also when the data is somewhere else: shortcuts in
+    # Steam hold this path.
+    path = Path(data_dir or get_base_data_dir()) / "steam/wlib-steam"
     path.parent.mkdir(parents=True, exist_ok=True)
     script = render_launch_script(
         flatpak=is_flatpak(),

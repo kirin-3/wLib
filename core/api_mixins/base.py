@@ -536,6 +536,11 @@ class ApiBase:
                 self._save_backup_mover.recover()
         except sqlite3.Error as exc:
             print(f"[wLib] Could not check for a stopped save backup move: {exc}")
+        # Settings, Data folder (core/api_mixins/data_folder.py). True from the
+        # start of a change until wLib closes for it.
+        self._data_folder_changing: bool = False
+        self._data_folder_lock: threading.Lock = threading.Lock()
+        self._data_folder_finish_lock: threading.Lock = threading.Lock()
         self._deps_install_status: ProgressStatus = new_progress_status()
         self._deps_install_cancel: threading.Event = threading.Event()
         self._rtp_install_status: ProgressStatus = new_progress_status()

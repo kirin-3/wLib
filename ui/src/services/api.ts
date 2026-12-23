@@ -1884,6 +1884,38 @@ export interface SaveBackupMoveStatus extends ApiBasicResponse {
   available: boolean;
 }
 
+/** Where wLib keeps its data, and how the last change of it ended. */
+export interface DataFolderInfo extends ApiBasicResponse {
+  path: string;
+  default_path: string;
+  is_default: boolean;
+  /** WLIB_DATA_DIR sets the folder, so it cannot be changed. */
+  override: boolean;
+  /** "" when there is nothing (more) to tell. */
+  result: "" | "done" | "used" | "failed" | "cancelled";
+  error: string;
+  /** The folder that the last change asked for. */
+  wanted: string;
+  /** The other folder, and files in it that wLib could not delete. */
+  left_in: string;
+  left: string[];
+  left_count: number;
+  /** Another wLib used the library in `left_in`, so wLib leaves all of it there. */
+  left_kept: boolean;
+}
+
+/** What a change of the data folder does. */
+export interface DataFolderPlan extends ApiBasicResponse {
+  /** "same": in use already. "use": a library is there. "move": the data moves. */
+  action: "same" | "use" | "move";
+  /** The final path; it can be a new `wLib` folder in the chosen one. */
+  target: string;
+  bytes: number;
+  free: number;
+  /** Other users of the computer may be able to read the files there. */
+  exposed: boolean;
+}
+
 export interface GameSaveFolderResponse extends ApiBasicResponse {
   override?: string;
   override_exists?: boolean;
@@ -6121,6 +6153,24 @@ class ApiService {
     revision: string,
   ): Promise<RpgmSaveWriteResponse | ApiErrorResult> {
     return this.invoke<RpgmSaveWriteResponse | ApiErrorResult>("write_rpgm_save", gameId, file, patches, size, mtimeNs, revision);
+  }
+
+  async getDataFolder(): Promise<DataFolderInfo | ApiErrorResult> {
+    return this.invoke<DataFolderInfo | ApiErrorResult>("get_data_folder");
+  }
+
+  /** Checks a new data folder; "" is the default one. Changes nothing. */
+  async planDataFolderChange(folder: string): Promise<DataFolderPlan | ApiErrorResult> {
+    return this.invoke<DataFolderPlan | ApiErrorResult>("plan_data_folder_change", folder);
+  }
+
+  /** Closes wLib and changes the folder as the user confirmed it. */
+  async startDataFolderChange(folder: string, action: string, target: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("start_data_folder_change", folder, action, target);
+  }
+
+  async acknowledgeDataFolderResult(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("acknowledge_data_folder_result");
   }
 
   /** Checks a new save backup folder and counts the backups that would move. Changes nothing. */

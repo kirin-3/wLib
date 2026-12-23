@@ -34,6 +34,7 @@ import { MockDiscover, validateMockAddMatch } from "./discover";
 import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
 import { mockSaveBackupFolder } from "./saveBackupFolder";
+import { mockDataFolder } from "./dataFolder";
 import { mockDiagnosticsSourceStatus, mockMarkSourceHealthSeen, mockSourceHealthResponse, mockUpdateStatusForSourceHealth } from "./sourceHealth";
 import { isRecord, readMockGames } from "./games";
 import { recordMockUpdateChecks } from "./updateCheckTimes";
@@ -4107,6 +4108,11 @@ export class MockBackend {
       case "get_save_backup_move_status":
       case "cancel_save_backup_move":
         return mockSaveBackupFolder(method, args);
+      case "get_data_folder":
+      case "plan_data_folder_change":
+      case "start_data_folder_change":
+      case "acknowledge_data_folder_result":
+        return mockDataFolder(method, args);
       case "list_game_attachments": {
         const gameId = Number(args[0]);
         if (!Number.isInteger(gameId) || gameId < 1 || !readMockGames().some((game) => game.id === gameId)) {

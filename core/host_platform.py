@@ -9,8 +9,13 @@ import sys
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Literal, TypedDict, cast, final
 
+from core.data_choice import chosen_folder
+
 
 MOD_CHANGES_FILE = "mod-changes.json"
+
+# Set by the Linux launchers (packaging/wlib-launcher, wlib.sh).
+DEFAULT_DATA_DIR_VAR = "WLIB_DEFAULT_DATA_DIR"
 
 HostName = Literal["linux", "windows", "unsupported"]
 
@@ -58,17 +63,14 @@ def _home(home: str | None) -> str:
     return os.path.abspath(os.path.expanduser(home or "~"))
 
 
-def get_data_dir(
-    *,
-    platform: str | None = None,
-    environ: Mapping[str, str] | None = None,
-    home: str | None = None,
+def _default_data_dir(
+    platform: str | None, env: Mapping[str, str], home: str | None
 ) -> str:
-    env = _environment(environ)
-    override = str(env.get("WLIB_DATA_DIR") or "").strip()
-    if override:
-        return os.path.abspath(os.path.expanduser(override))
-
+    # The Linux launchers name the default folder here: Flatpak changes
+    # XDG_DATA_HOME, so only they know the host's one.
+    named = str(env.get(DEFAULT_DATA_DIR_VAR) or "").strip()
+    if named:
+        return os.path.abspath(os.path.expanduser(named))
     host = get_host_name(platform)
     if host == "windows":
         base = str(env.get("LOCALAPPDATA") or "").strip()
@@ -88,6 +90,62 @@ def get_data_dir(
     return os.path.abspath(os.path.join(os.path.expanduser(base), "wLib"))
 
 
+def data_dir_override(
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    home: str | None = None,
+) -> str:
+    """The folder the user set with `WLIB_DATA_DIR`, or "".
+
+    The default folder does not count: launchers before the data folder
+    setting exported it, and an updated wLib inherits that value.
+    """
+    env = _environment(environ)
+    override = str(env.get("WLIB_DATA_DIR") or "").strip()
+    if not override:
+        return ""
+    folder = os.path.abspath(os.path.expanduser(override))
+    if os.path.normcase(folder) == os.path.normcase(
+        _default_data_dir(platform, env, home)
+    ):
+        return ""
+    return folder
+
+
+def get_base_data_dir(
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    home: str | None = None,
+) -> str:
+    """The default data folder of this device, or the user's `WLIB_DATA_DIR`.
+
+    It holds the choice of the data folder (core/data_choice.py) and the files
+    that other programs point to: the Steam script and the extension files.
+    """
+    env = _environment(environ)
+    return data_dir_override(
+        platform=platform, environ=env, home=home
+    ) or _default_data_dir(platform, env, home)
+
+
+def get_data_dir(
+    *,
+    platform: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    home: str | None = None,
+) -> str:
+    """Where the library and all other wLib data are: the folder that the user
+    chose in Settings, else `get_base_data_dir()`."""
+    env = _environment(environ)
+    override = data_dir_override(platform=platform, environ=env, home=home)
+    if override:
+        return override
+    base = _default_data_dir(platform, env, home)
+    return chosen_folder(base) or base
+
+
 def get_cache_root(
     *,
     platform: str | None = None,
@@ -101,8 +159,9 @@ def get_cache_root(
 
     host = get_host_name(platform)
     if host == "windows":
+        # Qt puts its caches there too, whatever data folder the user chose.
         return os.path.join(
-            get_data_dir(platform=platform, environ=env, home=home), "cache"
+            get_base_data_dir(platform=platform, environ=env, home=home), "cache"
         )
 
     base = str(env.get("XDG_CACHE_HOME") or "").strip()
@@ -135,7 +194,13 @@ def get_legacy_browser_dirs() -> list[str]:
 
 
 def get_extension_dir(*, platform: str | None = None) -> str:
-    return get_data_subdir("extension", platform=platform)
+    """In the default folder: a browser derives the extension's ID from its path."""
+    return os.path.join(get_base_data_dir(platform=platform), "extension")
+
+
+def get_steam_script_path() -> str:
+    """In the default folder: Steam shortcuts hold the absolute path."""
+    return os.path.join(get_base_data_dir(), "steam", "wlib-steam")
 
 
 def get_default_wine_prefix() -> str:

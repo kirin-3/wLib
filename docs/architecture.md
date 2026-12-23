@@ -107,15 +107,23 @@ F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing a
 
 ## Platform Paths
 
-`core/host_platform.py` owns the default locations used by the database, scraper, extension sync, and diagnostics:
+`core/host_platform.py` owns the default locations used by the database, scraper, extension sync, and diagnostics.
+
+There are two folders. The **base folder** (`get_base_data_dir()`) is the platform default in the table below. The **data folder** (`get_data_dir()`) is the same folder until the user chooses another one in Settings → Advanced or in the Windows setup; then every row below moves there, except the rows marked "base folder". `<data dir>` in these docs means the data folder. See [Data folder](backend.md#data-folder).
 
 | Resource | Linux default | Windows default |
 |----------|---------------|-----------------|
 | App data | `~/.local/share/wLib` | `%LOCALAPPDATA%\wLib` |
 | Database | `~/.local/share/wLib/wlib.db` | `%LOCALAPPDATA%\wLib\wlib.db` |
-| Browser extension copies | `~/.local/share/wLib/extension/` | `%LOCALAPPDATA%\wLib\extension` |
+| Data folder choice (base folder, device-local): `{version, path, move, created}`; no file means the base folder | `~/.local/share/wLib/data-location.json` | `%LOCALAPPDATA%\wLib\data-location.json` |
+| Data folder move in progress and its result (base folder, device-local, removed after the user read the result) | `~/.local/share/wLib/data-move.json` + `data-move-files.txt` | `%LOCALAPPDATA%\wLib\data-move.json` + `data-move-files.txt` |
+| Lock between a data folder move and Steam launches (base folder) | `~/.local/share/wLib/.wlib-data-use.lock` | `%LOCALAPPDATA%\wLib\.wlib-data-use.lock` |
+| Proof files of a data folder move, in the old and the new folder until the old copy is deleted | `.wlib-move-<token>` | `.wlib-move-<token>` |
+| Steam launch script and shortcut pictures (base folder) | `~/.local/share/wLib/steam/` | Unavailable (Linux only) |
+| Launcher logs (base folder) | `~/.local/share/wLib/wlib-launch.log`, `appimage-launch.log` | Unavailable |
+| Browser extension copies (base folder: browsers load the unpacked extension from there) | `~/.local/share/wLib/extension/` | `%LOCALAPPDATA%\wLib\extension` |
 | PyWebView storage | `~/.local/share/wLib/webview/` | `%LOCALAPPDATA%\wLib\webview` |
-| Cache root | `~/.cache` | `%LOCALAPPDATA%\wLib\cache` |
+| Cache root (Windows: base folder, because Qt writes its caches there itself) | `~/.cache` | `%LOCALAPPDATA%\wLib\cache` |
 | WebView page cache (packaged builds, device-local) and the `.webview-cache-version` marker beside it | `~/.cache/wlib-bin/QtWebEngine/pywebview/` + `../.webview-cache-version` | `%LOCALAPPDATA%\wLib\cache\QtWebEngine\pywebview\` + `..\.webview-cache-version` |
 | Renderer diagnostics | `~/.local/share/wLib/renderer-diagnostics.log` | `%LOCALAPPDATA%\wLib\renderer-diagnostics.log` |
 | GPU crash guard (device-local; written by wLib only while its window renders with the GPU) | `~/.local/share/wLib/.gpu_crash_guard` | `%LOCALAPPDATA%\wLib\.gpu_crash_guard` |
@@ -155,7 +163,7 @@ Attachment copies are limited to PDF, TXT and MD. PDF files must start with `%PD
 
 The in-app wLib update files are device-local: backup, import and sync never read or write them, and wLib removes the ones no pending update names at start (see [Backend Systems](backend.md), "App updates"). Game mod folders and `mod-changes.json` are device-local too (see [Game Mods](game-mods.md)). The generated cover copies, player profiles and scan cache, in-app download staging and torrent data, the `in_app_download_folder` and `download_roots` settings, and the extension pairing file are device-local and are not exported or synced. Torrent files and resume data can contain tracker credentials. See [Backend Systems](backend.md) for their lifecycle and [the privacy policy](../PRIVACY.md) for the data included in backups and sync.
 
-`WLIB_DATA_DIR` overrides the app-data root and `WLIB_CACHE_DIR` overrides the cache root. Linux also respects `XDG_DATA_HOME` and `XDG_CACHE_HOME`; an existing legacy `~/.local/share/wLib` library is retained when the configured XDG data directory does not yet exist. On Windows, a missing `LOCALAPPDATA` falls back to `~/AppData/Local/wLib`.
+`WLIB_DATA_DIR` overrides the app-data root for both folders, so a chosen data folder is ignored, and `WLIB_CACHE_DIR` overrides the cache root. Linux also respects `XDG_DATA_HOME` and `XDG_CACHE_HOME`; an existing legacy `~/.local/share/wLib` library is retained when the configured XDG data directory does not yet exist. On Windows, a missing `LOCALAPPDATA` falls back to `~/AppData/Local/wLib`.
 
 `game-file-jobs.json` lists each `.wlib-trash-*` folder that an uninstall or a move made outside the library folders, and each `.wlib-move-*` copy folder, with the device of each folder's parent. It also records each same-device move (game ID, old and new folder) from before its rename until its library update is saved. At start, wLib first finishes such a move when only the new folder is there (it points the game's paths at it), then deletes the recorded folders that remain and drops the records of the folders that are gone. A record whose parent folder is missing or is on another device (an offline drive, or the empty mount point of an unmounted one) stays for a later start.
 
@@ -222,7 +230,9 @@ The same dispatcher keeps the page's visibility in step with minimize. KDE Wayla
 
 One wLib process owns a data folder from start to process exit. The rules are in `main.py` unless noted.
 
-- **Single-instance lock**: `main()` takes `.wlib-instance.lock` in the data folder with `acquire_instance_lock()` and keeps the file open in `_instance_lock` until the process ends. It is not released when the window closes, so a process that is still closing counts as a running wLib. The OS frees the lock on any exit, including a hard one.
+- **Data folder step**: before the lock, the log and the database, `main()` asks `data_folder.needs_start_step()` (two small reads in the base folder). Only when a move is requested or was stopped, the chosen folder is missing, or the Windows setup left a wish, it imports `core/data_folder_start.py`. That step can show small PyQt6 windows; a process that showed one starts wLib again and ends. While a move runs, a second start says so at once and ends.
+
+- **Single-instance lock**: `main()` takes `.wlib-instance.lock` in the data folder with `acquire_instance_lock()` (`core/instance_lock.py`) and keeps the file open in `_instance_lock` until the process ends. It is not released when the window closes, so a process that is still closing counts as a running wLib. The OS frees the lock on any exit, including a hard one.
 - **Second launch**: when the lock is held, `wait_for_instance_lock()` asks the running copy to show its window (`focus_running_instance()`, port 8183) at once and then about every 2 s, and tries the lock every 0.25 s, for up to 45 s (`INSTANCE_WAIT_SECONDS`). A copy that answers ends the wait (also a copy that is still starting). A freed lock starts wLib normally. A timeout shows `STILL_CLOSING_MESSAGE` with `show_fatal_startup_error()` and exits with code 1.
 - **Page server**: pywebview serves the UI from a local `wsgiref` server on the fixed port 42001 (`PYWEBVIEW_HTTP_PORT`), so the page origin and its `localStorage` (UI preferences) stay the same across runs. Before `webview.start()`, `start_webview()` calls `install_page_server_adapter()` (`core/page_server.py`), which replaces `webview.http.ThreadedAdapter`. Its request threads are daemon threads, idle connections close after 30 s, and the port is bound without `SO_REUSEADDR` on Windows. Without this, one idle connection kept the process alive after the window closed, with the WebView profile still locked. If pywebview has no `ThreadedAdapter`, wLib logs one line and goes on.
 - **Bridge call threads**: pywebview runs each JavaScript-to-Python call on a new `webview.util.Thread` and sends the result with `evaluate_js()`, which waits for the Qt GUI thread. A call that ends after the window closed would wait forever on a non-daemon thread. `start_webview()` calls `install_daemon_bridge_threads()` (`core/webview_threads.py`), which puts a daemon `Thread` subclass in `webview.util`. A missing patch point logs one line. On the main window, `guard_bridge_replies()` recognizes PyWebView's callback delivery scripts and uses `run_js()` with a callback existence check. Reloading a page can destroy the bridge while a slow call is pending. This skips stale replies without requiring the bridge to serialize a return value. Renderer diagnostics and other scripts keep the normal evaluation path.
@@ -243,7 +253,7 @@ wLib logs Qt backend selection and WebGL renderer details on both platforms. Win
 - **GPU Detection**: Probes GPU capabilities using `glxinfo`, `/sys/class/drm/`, and environment variables to determine hardware acceleration availability
 - **Diagnostic Logging**: Logs Qt backend selection, GPU detection reason, renderer details, and WebGL probe results to `<data dir>/renderer-diagnostics.log`
 - **Browser Renderer Probe**: Executes WebGL detector scripts in the PyWebView to capture the browser's GPU renderer information
-- **AppImage Integration**: The AppRun script performs parallel GPU detection and logs launch context to `<data dir>/appimage-launch.log`
+- **AppImage Integration**: The AppRun script performs parallel GPU detection and logs launch context to `appimage-launch.log` in the default data folder
 
 This system ensures wLib works reliably across diverse Linux configurations with varying GPU drivers and display servers.
 

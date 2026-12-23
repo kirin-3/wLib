@@ -23,6 +23,7 @@ from collections.abc import (
 from contextlib import closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypedDict, cast
 from urllib.parse import urlsplit
 
@@ -31,8 +32,11 @@ if TYPE_CHECKING:
 
 from core.f95_rating import parse_f95_rating_text_count
 from core.f95zone import extract_thread_id, normalize_thread_url, thread_urls_match
+from core.data_folder import is_chosen, make_data_folder
+from core.data_folder_paths import follow_data_folder
 from core.host_platform import (
     WINDOWS_FOLDER_DOWNLOADS,
+    get_base_data_dir,
     get_data_dir,
     is_windows,
     windows_known_folder,
@@ -154,12 +158,15 @@ from core.thread_details import column_value as thread_detail_column_value
 
 DATA_DIR = get_data_dir()
 try:
-    os.makedirs(DATA_DIR, exist_ok=True)
+    make_data_folder(DATA_DIR)
 except OSError:
     # main.py checks the folder next and shows the user why it cannot be
     # used; failing here at import would crash before that dialog.
     pass
 DB_PATH = os.path.join(DATA_DIR, "wlib.db")
+# The user chose this folder (core/data_folder.py). Its database exists since
+# then, so a missing one means a missing drive: it is never created again.
+DATA_DIR_IS_CHOSEN = is_chosen(DATA_DIR)
 # Copies of wlib.db made before a migration changes it; device-local.
 DB_BACKUP_DIR_NAME = "db-backups"
 DB_BACKUP_KEEP = 3
@@ -1583,12 +1590,21 @@ def _restrict_db_files() -> None:
             _make_private(os.path.join(folder, name))
 
 
+def _open_database() -> sqlite3.Connection:
+    if DATA_DIR_IS_CHOSEN:
+        # mode=rw never creates the file, also not when the drive goes away
+        # between a check and the open.
+        uri = Path(os.path.abspath(DB_PATH)).as_uri() + "?mode=rw"
+        return sqlite3.connect(uri, uri=True, timeout=10)
+    return sqlite3.connect(DB_PATH, timeout=10)
+
+
 def get_connection() -> sqlite3.Connection:
-    if not os.path.exists(DB_PATH):
+    if not DATA_DIR_IS_CHOSEN and not os.path.exists(DB_PATH):
         # An empty file is a new SQLite database; making it here sets the
         # mode before any secret is written.
         _create_private_file(DB_PATH)
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    conn = _open_database()
     _ = conn.execute("PRAGMA foreign_keys=ON;")
     return conn
 
@@ -1771,7 +1787,7 @@ def _backup_before_migration() -> str | None:
         _create_private_file(partial)
         # The backup API also copies pages that are still in the WAL file.
         with (
-            closing(sqlite3.connect(DB_PATH, timeout=10)) as source,
+            closing(_open_database()) as source,
             closing(sqlite3.connect(partial)) as copy,
         ):
             source.backup(copy)
@@ -1956,12 +1972,25 @@ def reconcile_source_state(game_ids: Sequence[int] | None = None) -> int:
             return _reconcile_source_state(game_ids, conn)
 
 
+def _follow_data_folder() -> None:
+    """Stored paths inside the data folder follow it to another place."""
+    folder = os.path.dirname(os.path.abspath(DB_PATH))
+    _ = follow_data_folder(
+        get_connection,
+        folder,
+        # A library of an older wLib does not name its folder. It was in the
+        # default one, because older versions know no other.
+        unknown_root=get_base_data_dir() if DATA_DIR_IS_CHOSEN else "",
+    )
+
+
 def init_db() -> None:
     """Create or upgrade the schema, then make the state rows follow the columns.
 
     See `_init_schema()`; `reconcile_source_state()` runs on every call.
     """
     _init_schema()
+    _follow_data_folder()
     _ = reconcile_source_state()
 
 

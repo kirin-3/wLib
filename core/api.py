@@ -8,6 +8,7 @@ more mixins use it."""
 from __future__ import annotations
 
 from core.api_mixins.app_update import AppUpdateMixin
+from core.api_mixins.data_folder import DataFolderMixin
 from core.api_mixins.artwork import ArtworkMixin
 from core.api_mixins.download_policy import DownloadPolicyMixin
 from core.api_mixins.discover import DiscoverMixin
@@ -59,6 +60,8 @@ class Api(
     DownloadsMixin,
     DlsiteMixin,
     SavesMixin,
+    # Before AppUpdateMixin, which it extends.
+    DataFolderMixin,
     # Before SettingsMixin, which it extends.
     AppUpdateMixin,
     SettingsMixin,

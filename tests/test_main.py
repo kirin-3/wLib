@@ -627,6 +627,7 @@ def test_main_runs_webview_cache_cleanup_before_importing_webview(monkeypatch):
         library_sync = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
@@ -703,6 +704,7 @@ def test_extension_server_starts_before_slow_webview_startup(monkeypatch):
         library_sync = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
@@ -1064,6 +1066,7 @@ def test_main_terminates_vite_when_webview_fails(monkeypatch):
         library_sync = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
@@ -1113,6 +1116,7 @@ def test_main_flushes_playtime_before_the_final_sync(monkeypatch):
         library_sync = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
@@ -1177,6 +1181,7 @@ def test_main_gives_the_extension_server_the_api_and_the_window(monkeypatch):
         library_sync = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
@@ -1254,6 +1259,7 @@ def test_main_terminates_vite_when_window_creation_fails(monkeypatch):
         library_sync = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
@@ -2031,6 +2037,7 @@ def test_main_shows_an_error_when_the_page_server_port_stays_busy(
         cover_cards = MagicMock()
         launcher = MagicMock()
         prepare_app_update_on_start = MagicMock()
+        finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
         def __init__(self):

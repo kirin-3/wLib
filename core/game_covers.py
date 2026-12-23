@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from uuid import uuid4
 
 from core import database, lewdcorner
+from core.data_folder import make_data_folder
 from core.image_validation import (
     MAX_COVER_SIZE as MAX_COVER_SIZE,
     MAX_TYPE_BOX_SIZE as MAX_TYPE_BOX_SIZE,
@@ -142,6 +143,7 @@ def validate_cover_file(path: str | Path) -> str:
 
 
 def _store_cover(source: BinaryIO, folder: Path, stem: str = "") -> str:
+    make_data_folder(database.DATA_DIR)
     folder.mkdir(parents=True, exist_ok=True)
     temp_name: str | None = None
     try:

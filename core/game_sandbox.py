@@ -15,6 +15,7 @@ from http.client import HTTPResponse
 
 from core.database import get_setting
 from core.host_platform import (
+    get_base_data_dir,
     get_data_dir,
     get_host_name,
     host_command,
@@ -1346,11 +1347,14 @@ def _protected_roots(home: str) -> tuple[str, ...]:
 
     The library database and settings (including sync credentials) live in the
     data dir, and every other game's sandbox home lives below `sandbox/`, so an
-    ancestor of either is as unsafe as an ancestor of HOME.
+    ancestor of either is as unsafe as an ancestor of HOME. The default data
+    folder holds the Steam script and the extension files, also when the user
+    chose another folder.
     """
     data_dir = os.path.realpath(os.path.abspath(get_data_dir()))
     return (
         os.path.realpath(os.path.abspath(home)),
+        os.path.realpath(os.path.abspath(get_base_data_dir())),
         data_dir,
         os.path.join(data_dir, "sandbox"),
     )

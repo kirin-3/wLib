@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from core.host_platform import get_data_dir
+from core.host_platform import get_data_dir, get_steam_script_path
 from core.launch_commands import TIMEOUT_SECONDS
 
 if TYPE_CHECKING:
@@ -370,8 +370,6 @@ def report_warning(
 
 
 def report_error(game_id: int, message: str, launch_id: str = "") -> None:
-    import subprocess
-
     print(f"[wLib] Launch error: {message}")
     response = _window_request(
         "/api/runner-event",
@@ -382,6 +380,15 @@ def report_error(game_id: int, message: str, launch_id: str = "") -> None:
 
         send_notification("Game launch failed", message)
         return
+    show_error_in_app(game_id, message)
+
+
+def show_error_in_app(game_id: int, message: str) -> None:
+    """Open wLib with the reason. Reads and writes nothing in the data folder,
+    which can be missing or on the move."""
+    import subprocess
+
+    print(f"[wLib] Launch error: {message}")
     from core.host_platform import is_flatpak
     from core.steam_script import ensure_launch_script
 
@@ -393,7 +400,7 @@ def report_error(game_id: int, message: str, launch_id: str = "") -> None:
         if is_flatpak():
             command = "wlib"
         else:
-            script = Path(get_data_dir()) / "steam/wlib-steam"
+            script = Path(get_steam_script_path())
             command = str(script if script.is_file() else ensure_launch_script())
         _ = subprocess.run(
             [command, "--show-launch-error", str(game_id)], env=env, check=False
