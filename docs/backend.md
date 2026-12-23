@@ -122,7 +122,10 @@ full scan made one candidate cost about 7 ms on the real catalog.
 `_on_catalog_installed`, on the catalog thread, when the file is missing, has an
 older layout (`meta.format`), was built from another snapshot
 (`meta.catalog_sha256`) or for another site selection (`meta.sites_off`). It writes a temp file next to the index and uses
-`os.replace`, so a failed build keeps the old index. Turning the catalog off
+`os.replace`, so a failed build keeps the old index. Windows refuses to replace
+or delete a file that a reader has open, so both wait up to 5 seconds for it
+(`replace_retrying()` and `remove_retrying()` in `core/catalog.py`), and
+`remove()` stops the match review pass first. Turning the catalog off
 deletes the index; so does a start with the catalog off or not installed.
 Library export and sync never include it.
 

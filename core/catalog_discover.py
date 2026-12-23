@@ -24,6 +24,7 @@ from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from core import f95zone, lewdcorner
+from core.catalog import remove_retrying, replace_retrying
 from core.catalog_format import (
     LISTING_RELATION_COLUMNS,
     LISTING_RELATIONS,
@@ -1045,7 +1046,7 @@ def build_index(
                     ),
                 )
             _ = out.execute("ANALYZE")
-        os.replace(temporary, final)
+        replace_retrying(str(temporary), str(final))
     except BaseException:
         _remove(temporary)
         raise
@@ -1157,8 +1158,7 @@ class DiscoverIndex:
             built = False
             while True:
                 if not self._enabled() or not catalog_sha256:
-                    _remove(self.path)
-                    _notify(self._on_stale)
+                    self.remove()
                     return False
                 off = sites_off_key(self._sites_off())
                 orders = dict(self._field_orders())
@@ -1187,15 +1187,19 @@ class DiscoverIndex:
                     + f"entries in {result.seconds:.1f} s ({result.size // 1024} KiB)"
                 )
                 if not self._enabled():
-                    _remove(self.path)
+                    remove_retrying(str(self.path))
                     return False
                 built = True
 
     def remove(self) -> None:
-        """Delete the index; used when the catalog is turned off."""
-        _remove(self.path)
-        self.error = ""
+        """Delete the index; used when the catalog is turned off.
+
+        `on_stale` runs first: it stops the match review, which would otherwise
+        keep the file open for its whole pass and block the delete on Windows.
+        """
         _notify(self._on_stale)
+        remove_retrying(str(self.path))
+        self.error = ""
 
 
 def _notify(callback: Callable[[], None] | None) -> None:

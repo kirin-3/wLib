@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
+import os
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
 from typing import cast
@@ -8,6 +10,7 @@ from typing import cast
 import pytest
 
 from discover_catalog import SHARED_ITCH_LINK_SQL, make_catalog
+from core import catalog as catalog_module
 from core import catalog_discover
 from core.catalog_discover import (
     INDEX_FORMAT,
@@ -296,6 +299,95 @@ def test_failed_build_reports_an_error(tmp_path: Path) -> None:
     manager = catalog_discover.DiscoverIndex(str(tmp_path), enabled=lambda: True)
     assert manager.ensure(broken, "sha") is False
     assert manager.error and not manager.ready()
+
+
+def test_index_rebuild_and_removal_wait_for_an_open_reader(tmp_path: Path) -> None:
+    """Real file locks: Windows refuses both while the reader is open."""
+    catalog = make_catalog(tmp_path)
+    manager = catalog_discover.DiscoverIndex(str(tmp_path), enabled=lambda: True)
+    assert manager.ensure(catalog, "sha-1") is True
+
+    def hold() -> threading.Timer:
+        conn = sqlite3.connect(manager.path, check_same_thread=False)
+        _ = conn.execute("SELECT key FROM games").fetchone()
+        timer = threading.Timer(0.5, conn.close)
+        timer.start()
+        return timer
+
+    reader = hold()
+    assert manager.ensure(catalog, "sha-2") is True
+    reader.join()
+    assert index_is_current(manager.path, "sha-2")
+    reader = hold()
+    manager.remove()
+    reader.join()
+    assert not manager.path.exists()
+
+
+def test_index_retries_a_refused_replace_and_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = make_catalog(tmp_path)
+    enabled = [True]
+    manager = catalog_discover.DiscoverIndex(str(tmp_path), enabled=lambda: enabled[0])
+    assert manager.ensure(catalog, "sha-1") is True
+    refusals = [2]
+    real_replace, real_remove = os.replace, os.remove
+
+    def refuse(target: object) -> None:
+        if str(target) == str(manager.path) and refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError(13, "The file is in use by another process")
+
+    def replace(source: str, target: str) -> None:
+        refuse(target)
+        real_replace(source, target)
+
+    def remove(path: str) -> None:
+        refuse(path)
+        real_remove(path)
+
+    monkeypatch.setattr(catalog_module, "_ON_WINDOWS", True)
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "remove", remove)
+    assert manager.ensure(catalog, "sha-2") is True
+    assert refusals == [0] and index_is_current(manager.path, "sha-2")
+    refusals[0] = 2
+    enabled[0] = False
+    assert manager.ensure(catalog, "sha-2") is False
+    assert refusals == [0] and not manager.path.exists()
+
+
+def test_a_reader_that_stays_open_keeps_the_old_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = make_catalog(tmp_path)
+    manager = catalog_discover.DiscoverIndex(str(tmp_path), enabled=lambda: True)
+    assert manager.ensure(catalog, "sha-1") is True
+
+    def replace(_source: str, _target: str) -> None:
+        raise PermissionError(13, "The file is in use by another process")
+
+    monkeypatch.setattr(catalog_module, "_ON_WINDOWS", True)
+    monkeypatch.setattr(catalog_module, "REPLACE_RETRY_SECONDS", 0.2)
+    monkeypatch.setattr(os, "replace", replace)
+    assert manager.ensure(catalog, "sha-2") is False
+    assert manager.error and index_is_current(manager.path, "sha-1")
+    assert list(tmp_path.glob("discover-index.db.tmp-*")) == []
+
+
+def test_removal_stops_index_readers_before_the_delete(tmp_path: Path) -> None:
+    catalog = make_catalog(tmp_path)
+    present: list[bool] = []
+    manager = catalog_discover.DiscoverIndex(
+        str(tmp_path),
+        enabled=lambda: True,
+        on_stale=lambda: present.append(manager.path.exists()),
+    )
+    assert manager.ensure(catalog, "sha") is True
+    present.clear()
+    manager.remove()
+    assert present == [True] and not manager.path.exists()
 
 
 def _keys(result: dict[str, object]) -> list[str]:

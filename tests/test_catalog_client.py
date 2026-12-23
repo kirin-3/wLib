@@ -573,7 +573,7 @@ def test_catalog_replace_waits_for_a_reader_on_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "_ON_WINDOWS", True)
     monkeypatch.setattr(catalog.os, "replace", replace)
     monkeypatch.setattr(catalog.time, "sleep", lambda _s: None)
-    catalog._replace_retrying(str(source), str(target))
+    catalog.replace_retrying(str(source), str(target))
     assert target.read_text() == "new" and len(attempts) == 3
 
     # Elsewhere a refusal is not a transient reader, so it fails at once.
@@ -581,7 +581,7 @@ def test_catalog_replace_waits_for_a_reader_on_windows(tmp_path, monkeypatch):
     attempts.clear()
     source.write_text("again")
     with pytest.raises(PermissionError):
-        catalog._replace_retrying(str(source), str(target))
+        catalog.replace_retrying(str(source), str(target))
     assert len(attempts) == 1
 
 
