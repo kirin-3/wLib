@@ -20,11 +20,14 @@ any request, and each game's outcome per path (404s included) in
 `sweep_outcomes`, so a restart goes on where the step stopped and a replayed
 page or batch counts once. A named game that turns up behind the cursor is
 read on the next pass over the list. The sweep completes only when the feed
-ended and no named game is left. The fresh lane reads feed pages until it
+ended and no named game is left. itch.io cuts the feed off (HTTP 404 after
+page 200 in December 2026) however many games it lists, so after a cut feed
+the sweep also reads the `data.json` of each game it would mark removed, and
+keeps those that still answer. The fresh lane reads feed pages until it
 reaches games updated before its last run, and up to `FRESH_MAX_NAMED` named
 games that no sweep read yet; before the first complete sweep it leaves the
 named games to the sweep. A game missing from two complete sweeps is marked
-removed.
+removed, after a cut feed only when its `data.json` is gone too.
 """
 
 import hashlib
@@ -64,6 +67,7 @@ _IMAGE_RE = re.compile(r"^https://img\.itch\.zone/[A-Za-z0-9%=+/._~-]{1,500}$")
 # Sweep paths and the outcomes `sweep_outcomes` keeps for each game.
 PATH_FEED = "feed"
 PATH_NAMED = "named"
+PATH_CHECK = "check"  # after a cut feed: games the sweep would mark removed
 # State key: staged galleries were moved to `asset_revision` once.
 GALLERY_BACKFILL_KEY = "gallery_revision_backfill"
 OUTCOME_LISTED = "listed"  # on a stored feed page; details not read yet
@@ -458,9 +462,11 @@ class ItchSource:
         cursor_key: str | None = None,
         generation: str | None = None,
         tally: Tally | None = None,
+        path: str = PATH_NAMED,
     ) -> None:
-        """Read each game's data.json; after each game, keep its outcome and
-        move `cursor_key` to it. A pause or error leaves the game pending."""
+        """Read each game's data.json; after each game, keep its outcome on
+        `path` and move `cursor_key` to it. A pause or error leaves the game
+        pending."""
         for index, identity in enumerate(ids):
             data = self._data(ctx, identity, tally)
             if data is not None:
@@ -478,7 +484,7 @@ class ItchSource:
                 )
                 self._keep_gallery(ctx, identity, data)
             outcome = OUTCOME_OK if data is not None else OUTCOME_MISSING
-            self._outcome(ctx, generation, PATH_NAMED, identity, outcome)
+            self._outcome(ctx, generation, path, identity, outcome)
             if tally is not None:
                 tally["last_progress_at"] = ctx.now()
                 remaining = tally.get("pending")
@@ -489,8 +495,16 @@ class ItchSource:
             if index + 1 < len(ids):
                 ctx.checkpoint()
 
-    def _page(self, ctx: SourceContext, page: int) -> list[dict[str, object]]:
-        response = ctx.pacer.request(SITE, FEED_URL.format(page=page))
+    def _page(self, ctx: SourceContext, page: int) -> list[dict[str, object]] | None:
+        """The rows of a feed page; None past the last page itch.io serves.
+        A 404 for the first page is an error."""
+        response = ctx.pacer.request(
+            SITE,
+            FEED_URL.format(page=page),
+            ok_statuses=frozenset({404}) if page > 1 else frozenset(),
+        )
+        if response.status == 404:
+            return None
         rows = parse_feed(response.body)
         if page == 1 and not rows:
             listed = cast(
@@ -544,6 +558,8 @@ class ItchSource:
         started = ctx.now()
         for page in range(1, FRESH_MAX_PAGES + 1):
             rows = self._page(ctx, page)
+            if rows is None:
+                break
             self._store_page(ctx, rows, generation)
             newer = [
                 row
@@ -581,6 +597,7 @@ class ItchSource:
             "generation": generation,
             PATH_FEED: {"pages": 0, "attempts": 0},
             PATH_NAMED: {"attempts": 0},
+            PATH_CHECK: {"attempts": 0},
         }
 
     def sweep_step(self, ctx: SourceContext) -> bool:
@@ -589,12 +606,14 @@ class ItchSource:
         stats = self._stats(ctx, generation)
         feed = cast(Tally, stats[PATH_FEED])
         named = cast(Tally, stats[PATH_NAMED])
+        # Absent in a sweep an older builder started.
+        check = cast(Tally, stats.setdefault(PATH_CHECK, {"attempts": 0}))
         try:
             # A restart during a cooldown must not consume the saved turn.
             reason = ctx.pacer.paused.get(SITE)
             if reason is not None:
                 raise RateLimited(SITE, reason)
-            done = self._sweep_turn(ctx, generation, feed, named)
+            done = self._sweep_turn(ctx, generation, feed, named, check)
             stats["stopped"] = None
             stats["completed"] = done
             return done
@@ -614,19 +633,26 @@ class ItchSource:
             counts = ctx.state.outcome_counts(SITE, generation)
             feed["outcomes"] = counts.get(PATH_FEED, {})
             named["outcomes"] = counts.get(PATH_NAMED, {})
+            check["outcomes"] = counts.get(PATH_CHECK, {})
             stats["updated_at"] = ctx.now()
             ctx.state.put(SITE, "sweep_stats", stats)
 
     def _sweep_turn(
-        self, ctx: SourceContext, generation: str, feed: Tally, named_tally: Tally
+        self,
+        ctx: SourceContext,
+        generation: str,
+        feed: Tally,
+        named_tally: Tally,
+        check_tally: Tally,
     ) -> bool:
-        """One feed page or one named batch; True when the sweep is complete."""
+        """One feed page or one named batch, then the check of missing games;
+        True when the sweep is complete."""
         feed_done = ctx.state.get(SITE, "sweep_feed_done") is True
         named = named_game_ids(ctx.catalog)
         pending = self._named_pending(ctx, generation, named)
         named_tally["pending"] = len(pending)
         if feed_done and not pending:
-            return self._close(ctx, named)
+            return self._check_and_close(ctx, generation, named, check_tally)
         lane = PATH_NAMED
         if not feed_done and (
             not pending or ctx.state.get(SITE, "sweep_turn") != PATH_NAMED
@@ -643,7 +669,7 @@ class ItchSource:
                 return False
             # The feed ended; the named games may use the rest of this step.
             if not pending:
-                return self._close(ctx, named)
+                return self._check_and_close(ctx, generation, named, check_tally)
         after = ctx.state.get(SITE, "sweep_named_after")
         after = after if isinstance(after, str) else ""
         batch = [identity for identity in pending if identity > after][:NAMED_STEP]
@@ -657,7 +683,7 @@ class ItchSource:
             or ctx.state.get(SITE, "sweep_feed_done") is not True
         ):
             return False
-        return self._close(ctx, named)
+        return self._check_and_close(ctx, generation, named, check_tally)
 
     def _feed_step(self, ctx: SourceContext, generation: str, tally: Tally) -> bool:
         """Read and store the next feed page; False when the feed ended."""
@@ -669,7 +695,9 @@ class ItchSource:
         saved = ctx.state.get("itch_feed", "pending_page")
         cache = cast(dict[str, object], saved) if isinstance(saved, dict) else {}
         if cache.get("generation") == generation and cache.get("page") == page:
-            rows = cast(list[dict[str, object]], cache["rows"])
+            rows: list[dict[str, object]] | None = cast(
+                list[dict[str, object]], cache["rows"]
+            )
         else:
             if page == 1:
                 ctx.state.put(SITE, "sweep_updated_since", ctx.now())
@@ -688,6 +716,10 @@ class ItchSource:
                     {"generation": generation, "page": page, "rows": rows},
                 )
         if not rows:
+            if rows is None:
+                # Cut off, not finished: games past this page may still exist.
+                ctx.state.put(SITE, "sweep_feed_cut", True)
+                tally["cut"] = True
             ctx.state.put(SITE, "sweep_feed_done", True)
             tally["done"] = True
             return False
@@ -706,6 +738,34 @@ class ItchSource:
         path stored in this sweep needs no named read."""
         done = ctx.state.outcomes(SITE, generation, PATH_NAMED)
         return sorted(named - self._sweep_seen(ctx) - set(done))
+
+    def _unchecked(
+        self, ctx: SourceContext, generation: str, named: set[str]
+    ) -> list[str]:
+        """After a cut feed: the games closing this sweep would mark removed
+        and whose data.json this sweep did not read yet, in ID order."""
+        previous = ctx.state.get(SITE, "previous_sweep_started_at")
+        if ctx.state.get(SITE, "sweep_feed_cut") is not True or not isinstance(
+            previous, str
+        ):
+            return []
+        done = ctx.state.outcomes(SITE, generation, PATH_CHECK)
+        # `_close` keeps the named games.
+        return sorted(ctx.catalog.missing_keys(SITE, previous) - named - set(done))
+
+    def _check_and_close(
+        self, ctx: SourceContext, generation: str, named: set[str], tally: Tally
+    ) -> bool:
+        """Read one batch of missing games (a game that answers counts as seen);
+        close the sweep and return True when none is left."""
+        unchecked = self._unchecked(ctx, generation, named)
+        if unchecked:
+            tally["pending"] = len(unchecked)
+            batch = unchecked[:NAMED_STEP]
+            self._read_named(ctx, batch, None, generation, tally, PATH_CHECK)
+            if len(unchecked) > len(batch):
+                return False
+        return self._close(ctx, named)
 
     def _close(self, ctx: SourceContext, named: set[str]) -> bool:
         # Every named game was read in this sweep; the fresh lane reads new ones.
@@ -739,6 +799,7 @@ class ItchSource:
         ctx.state.put(SITE, "sweep_page", None)
         ctx.state.put("itch_feed", "pending_page", None)
         ctx.state.put(SITE, "sweep_feed_done", None)
+        ctx.state.put(SITE, "sweep_feed_cut", None)
         ctx.state.put(SITE, "sweep_named_after", None)
         ctx.state.put(SITE, "sweep_turn", None)
         # `sweep_stats` stays as the report of the finished sweep.

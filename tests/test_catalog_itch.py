@@ -9,7 +9,7 @@ import pytest
 
 from catalog_fakes import FakeTransport, json_response, make_context, rows
 from catalog_server.config import PAUSE_SECONDS
-from catalog_server.net import RateLimited, Response
+from catalog_server.net import HttpStatusError, RateLimited, Response
 from catalog_server.runner import background_step, fresh_step
 from catalog_server.sources import STEPS, get_sources
 from catalog_server.sources.itch import (
@@ -374,8 +374,9 @@ def _site(
     pages: list[bytes],
     data: dict[str, dict],
     statuses: dict[str, list[int]] | None = None,
+    cut: bool = False,
 ) -> FakeTransport:
-    """Feed pages by number, then an empty page; data.json bodies by game ID
+    """Feed pages by number, then an empty page (a 404 with `cut`); data.json bodies by game ID
     (404 for others). `statuses` answers a game ID or `page=N` with these
     statuses first."""
     queued = statuses if statuses is not None else {}
@@ -391,6 +392,8 @@ def _site(
             return json_response({}, queued[key].pop(0))
         if "nsfw.xml" in url:
             page = int(url.rsplit("=", 1)[1])
+            if cut and page > len(pages):
+                return Response(404, b"<!DOCTYPE HTML><html></html>", {})
             return Response(200, pages[page - 1] if page <= len(pages) else EMPTY, {})
         body = data.get(key)
         return json_response(
@@ -1256,3 +1259,96 @@ def test_galleries_staged_under_the_feed_date_move_to_the_digest_once(tmp_path):
     )
     source._backfill_gallery_revisions(ctx)  # pyright: ignore[reportPrivateUsage]
     assert ctx.state.itch_gallery()["studio/moved"][0] == "2026-12-05T00:00:00Z"
+
+
+# --- the feed's page limit ---
+
+
+def test_a_404_after_the_last_page_ends_the_feed(tmp_path):
+    pages, feed_ids = _feed_pages(2)
+    named = "studio/named"
+    transport = _site(pages, {i: _body(i) for i in [*feed_ids, named]}, cut=True)
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, [named])
+    _sweep(ItchSource(), ctx)
+    assert _ids(ctx) == {*feed_ids, named}
+    stats = ctx.state.get("itch", "sweep_stats")
+    assert stats["completed"] is True and stats["stopped"] is None
+    assert stats["feed"]["cut"] is True and "failures" not in stats["feed"]
+    # The fresh lane works from now on, and the next sweep starts clean.
+    assert ctx.state.get("itch", "updated_since") is not None
+    assert ctx.state.get("itch", "sweep_feed_cut") is None
+
+
+def test_a_sweep_stuck_on_the_404_page_goes_on(tmp_path):
+    """The state an older builder left: page cursor past the last page, and
+    statistics without the check path."""
+    pages, feed_ids = _feed_pages(2)
+    transport = _site(pages, {i: _body(i) for i in feed_ids}, cut=True)
+    ctx, _ = make_context(tmp_path, transport)
+    source = ItchSource()
+    background_step(source, ctx)
+    background_step(source, ctx)
+    stats = ctx.state.get("itch", "sweep_stats")
+    del stats["check"]
+    ctx.state.put("itch", "sweep_stats", stats)
+    assert ctx.state.get("itch", "sweep_page") == 3
+    assert background_step(source, ctx) is True
+
+
+def test_a_404_for_the_first_page_is_an_error(tmp_path):
+    ctx, _ = make_context(tmp_path, _site([], {}, cut=True))
+    with pytest.raises(HttpStatusError):
+        background_step(ItchSource(), ctx)
+    assert ctx.state.get("itch", "sweep_feed_done") is None
+
+
+def test_the_fresh_lane_stops_at_the_404_page(tmp_path):
+    pages, feed_ids = _feed_pages(2)
+    transport = _site(pages, {i: _body(i) for i in feed_ids}, cut=True)
+    ctx, _ = make_context(tmp_path, transport)
+    source = ItchSource()
+    _sweep(source, ctx)
+    ctx.state.put("itch", "updated_since", "2000-01-01T00:00:00Z")
+    fresh_step(source, ctx)
+    assert ctx.state.get("itch", "updated_since") != "2000-01-01T00:00:00Z"
+
+
+def test_games_past_a_cut_feed_are_removed_only_when_gone(tmp_path):
+    kept = [f"feed/kept-{n:02d}" for n in range(NAMED_STEP + 2)]
+    gone = "feed/gone"
+    pages = [_feed([_item(i) for i in [*kept, gone]])]
+    data = {i: _body(i) for i in [*kept, gone, "feed/new"]}
+    statuses: dict[str, list[int]] = {}
+    transport = _site(pages, data, statuses, cut=True)
+    ctx, clock = make_context(tmp_path, transport)
+    source = ItchSource()
+    _sweep(source, ctx)
+    # Newer games push all of them past the last page; one is deleted.
+    pages[0] = _feed([_item("feed/new")])
+    del data[gone]
+    clock.sleep(8 * 24 * 3600)
+    reads = len(_data_reads(transport))
+    _sweep(source, ctx)
+    # Missing from one sweep: nothing to remove, so nothing to check.
+    assert len(_data_reads(transport)) == reads + 1
+    assert _ids(ctx) == {*kept, gone, "feed/new"}
+
+    clock.sleep(8 * 24 * 3600)
+    reads = len(_data_reads(transport))
+    statuses[kept[-1]] = [429] * 3
+    assert background_step(source, ctx) is False  # the feed page
+    assert background_step(source, ctx) is False  # its end, and a first batch
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)
+    # The check is not complete: nothing is marked removed yet.
+    assert _ids(ctx) == {*kept, gone, "feed/new"}
+    clock.sleep(PAUSE_SECONDS)
+    ctx = _restart(tmp_path, ctx, transport, clock)
+    _sweep(source, ctx)
+    assert _ids(ctx) == {*kept, "feed/new"}
+    # Each game was checked once (the paused one after its three 429s).
+    assert len(_data_reads(transport)) == reads + len(kept) + 1 + 3
+    check = ctx.state.get("itch", "sweep_stats")["check"]
+    assert check["outcomes"] == {"ok": len(kept), "missing": 1}
+    assert check["pending"] == 0

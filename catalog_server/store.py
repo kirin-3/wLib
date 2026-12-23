@@ -977,6 +977,20 @@ class CatalogStore:
             missing += row[0]
         return missing
 
+    def missing_keys(self, source: str, sweep_started_at: str) -> set[str]:
+        """The keys of the rows `mark_removed` would mark."""
+        return {
+            str(value)
+            for table, key in SOURCE_TABLES[source]
+            for (value,) in cast(
+                list[tuple[object]],
+                self.conn.execute(
+                    f"SELECT {key} FROM {table} {_MISSING}{_owned(source)}",
+                    (sweep_started_at,),
+                ).fetchall(),
+            )
+        }
+
     def dlsite_details_queue(
         self, kind: str, limit: int, *, now: str | None = None
     ) -> list[tuple[str, str]]:
