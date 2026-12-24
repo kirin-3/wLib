@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// wLib that runs all day: the five frequencies of the automatic check, the
+// wLib that runs all day: the six frequencies of the automatic check, the
 // "Start wLib when I log in" row and the news about a wLib release, in both
 // themes, in a narrow window and in TV mode.
 // Run against the Vite mock app with
@@ -51,7 +51,7 @@ async page => {
         const dialog = page.getByRole('dialog', { name: 'Update settings' });
         const group = dialog.getByRole('group', { name: 'Automatic checks' });
         const buttons = group.getByRole('button');
-        check((await buttons.allInnerTexts()).map(text => text.trim()).join() === 'Every start,Daily,Weekly,Monthly,Off', `The choices are ${await buttons.allInnerTexts()}`);
+        check((await buttons.allInnerTexts()).map(text => text.trim()).join() === 'Every start,Daily,Weekly,Monthly,Catalog only,Off', `The choices are ${await buttons.allInnerTexts()}`);
         const [box, frame] = [await group.boundingBox(), await dialog.boundingBox()];
         check(frame.x >= 0 && frame.x + frame.width <= size.width, 'The dialog is wider than the window');
         for (const button of await buttons.all()) {
@@ -61,6 +61,7 @@ async page => {
         check(box.height > 0, 'The group is empty');
         for (const [label, text, hint] of [
           ['Every start', 'every start', 'once a day'], ['Daily', 'every day', 'stays open'], ['Monthly', 'every month', 'stays open'],
+          ['Catalog only', 'catalog only', 'without asking the sites'],
           ['Off', 'off', 'only when you ask'], ['Weekly', 'every week', 'stays open'],
         ]) {
           await group.getByRole('button', { name: label, exact: true }).click();
@@ -143,7 +144,7 @@ async page => {
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('wlib-open-page', { detail: { path: '/updates#app-update' } })));
     await page.getByText(/1\.2\.0/).filter({ visible: true }).first().waitFor();
     await page.waitForURL(/#\/updates$/);
-    return 'PASS: five frequencies, the login row with its reasons and the release news, wide, narrow and TV, dark and light';
+    return 'PASS: six frequencies, the login row with its reasons and the release news, wide, narrow and TV, dark and light';
   } catch (error) {
     throw Error(`${step}: ${error.message}`);
   } finally {

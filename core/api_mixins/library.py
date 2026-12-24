@@ -1268,6 +1268,7 @@ class LibraryMixin(ApiBase):
         """
         from core.game_lookup import (
             combined_thread_entry,
+            f95_page_entry,
             f95_thread_entries,
             lc_thread_entries,
             lookup_lc_partner,
@@ -1302,7 +1303,7 @@ class LibraryMixin(ApiBase):
                 if f95_entry and lc_entry:
                     result["catalog_entry"] = combined_thread_entry(f95_entry, lc_entry)
                 elif f95_entry:
-                    result["catalog_entry"] = f95_entry
+                    result["catalog_entry"] = f95_page_entry(f95_entry)
         return result
 
     def add_game(

@@ -187,7 +187,8 @@ GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
     "enable_logging",
-    # "start", "daily", "weekly", "monthly" or "off" (core/update_frequency.py).
+    # "start", "daily", "weekly", "monthly", "catalog" or "off"
+    # (core/update_frequency.py).
     # wLib 2.0.0 and older ignore it and read `auto_update_check`, which always
     # holds a value they know.
     "auto_update_check_frequency",
@@ -4367,6 +4368,7 @@ def store_thread_update(
     lc_completed: bool | None = None,
     lc_completed_from_feed: bool = False,
     catalog_completed: bool = False,
+    only_if: Callable[[Mapping[str, object]], bool] | None = None,
 ) -> tuple[dict[str, object], bool, bool] | None:
     """Write the observation and winner together, if the thread still matches.
 
@@ -4386,6 +4388,11 @@ def store_thread_update(
 
     `states` holds the thread's On Hold and Abandoned prefixes; None means
     the read had no prefix data and leaves both stored states unchanged.
+
+    `only_if` gets the stored row inside the transaction. When it says no,
+    nothing is written and the result is None, as for a thread that no longer
+    matches.
+
     Returns the stored game, whether it is newly finished (wishlist only)
     and whether it is newly abandoned (see `thread_state_fields`).
     """
@@ -4405,6 +4412,8 @@ def store_thread_update(
         if not matches(game.get(f"{site}_url"), url):
             return None
         if site == "lc" and not uses_source(game, "lc"):
+            return None
+        if only_if is not None and not only_if(game):
             return None
 
         has_f95 = uses_source(game, "f95")

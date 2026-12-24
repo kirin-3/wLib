@@ -2532,8 +2532,12 @@ def check_frequency(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
             problems.append(f"check frequency: {what}: {found}, expected {wanted}")
 
     knows_both = (baseline.path / "core" / "update_frequency.py").is_file()
-    for chosen in ("start", "daily", "monthly", "off"):
-        old = chosen if knows_both or chosen in ("monthly", "off") else "weekly"
+    for chosen in ("start", "daily", "monthly", "catalog", "off"):
+        if chosen == "catalog":
+            # Newer than every release so far.
+            old = "off"
+        else:
+            old = chosen if knows_both or chosen in ("monthly", "off") else "weekly"
         home = new_home(scratch, f"frequency-{chosen}")
         expect("chosen here", used(current, home, chosen), chosen)
         backup, sync = home.path / "backup.json", home.path / "sync.json"
@@ -2550,7 +2554,7 @@ def check_frequency(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
             expect(f"{chosen} back by {kind}", used(current, home), chosen)
         expect(f"{chosen} in the same database", used(baseline, home), old)
         expect(f"{chosen} after the downgrade", used(current, home), chosen)
-        other = "monthly" if chosen == "off" else "off"
+        other = "monthly" if chosen in ("catalog", "off") else "off"
         expect("changed by the baseline", used(baseline, home, other), other)
         expect(f"{chosen} changed to {other} there", used(current, home), other)
 

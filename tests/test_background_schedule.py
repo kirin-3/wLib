@@ -128,7 +128,14 @@ class World:
 
 @pytest.mark.parametrize(
     ("frequency", "expected"),
-    [("start", 28), ("daily", 28), ("weekly", 4), ("monthly", 1), ("off", 0)],
+    [
+        ("start", 28),
+        ("daily", 28),
+        ("weekly", 4),
+        ("monthly", 1),
+        ("catalog", 0),
+        ("off", 0),
+    ],
 )
 def test_four_weeks_without_a_restart(frequency: Frequency, expected: int):
     world = World(frequency)
@@ -140,13 +147,23 @@ def test_four_weeks_without_a_restart(frequency: Frequency, expected: int):
     assert world.catalog == 28 * 24 * 60
 
 
+def test_two_months_with_catalog_only():
+    world = World("catalog")
+    world.run(30 * DAY)
+    _ = world.restart()
+    world.run(30 * DAY)
+    assert world.checks == []
+    # wLib still looks for a new catalog, which has its own six hours.
+    assert world.catalog == 60 * 24 * 60
+
+
 @pytest.mark.parametrize("frequency", FREQUENCIES)
 def test_four_weeks_with_a_site_that_is_down(frequency: Frequency):
     world = World(frequency)
     world.works = world.release_works = False
     world.check_seconds = 20 * MINUTE
     world.run(28 * DAY)
-    if frequency == "off":
+    if frequency in ("catalog", "off"):
         assert world.checks == []
     else:
         # The hour counts from the end of the failed check.

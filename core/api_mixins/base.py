@@ -53,8 +53,13 @@ from core.launcher import (
     without_packaged_runtime_env,
 )
 from core.scraper import Scraper
-from core.update_frequency import CANCELLED, FAILURES_SETTING, LAST_TRY_SETTING
-from core.versions import actionable_remote_version, has_update, normalize_version
+from core.update_frequency import (
+    CANCELLED,
+    FAILURES_SETTING,
+    LAST_TRY_SETTING,
+    read_frequency,
+)
+from core.versions import actionable_remote_version, has_update
 from core.app_version import APP_VERSION
 from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.background import Background, BackgroundApi
@@ -470,6 +475,13 @@ class ApiBase:
         self._update_delay_seconds: int = self._get_bulk_check_delay_seconds()
         self._update_refresh_info: bool = False
         self._update_lock: threading.Lock = threading.Lock()
+        # Held by a comparison with the catalog, and by an update check while
+        # it reads what is known: the two never announce one version twice.
+        # Taken before _update_lock, never while that one is held.
+        self._catalog_compare_lock: threading.Lock = threading.Lock()
+        # A catalog came during a check; the check compares when it ends.
+        # Guarded by _update_lock.
+        self._catalog_compare_wanted: bool = False
         # Games the catalog fill found newly abandoned; App.vue takes them for a toast.
         self._abandoned_notices: list[dict[str, object]] = []
         self._abandoned_notices_lock: threading.Lock = threading.Lock()
@@ -1753,6 +1765,7 @@ class ApiBase:
                 _ = self._fill_missing_f95_from_catalog(None)
                 database.update_setting(CATALOG_F95_FILL_DONE_SETTING, "1")
         _ = self._fill_thread_details_from_catalog()
+        self._compare_with_catalog()
         if self._catalog_enabled():
             from core.game_lookup import f95_thread_ratings
 
@@ -1766,6 +1779,46 @@ class ApiBase:
         # In Auto, an extension that connected before the first catalog held
         # LC threads found nothing to read; check again now.
         self._start_lc_plus_detection("connect")
+
+    def _compare_with_catalog(self) -> None:
+        """Show newer versions in the installed catalog as updates.
+
+        Sends no request and is no update check: the time of the last check
+        and the next automatic one stay. During a check it only notes that a
+        comparison is wanted.
+        """
+        from core.catalog_updates import compare_library
+        from core.desktop_notify import build_update_summary, send_notification
+
+        try:
+            with self._catalog_compare_lock:
+                with self._update_lock:
+                    if self._update_running:
+                        self._catalog_compare_wanted = True
+                        return
+                if not self._catalog_enabled() or read_frequency() == "off":
+                    return
+                found = compare_library()
+            if not found.results:
+                return
+            self._refresh_synced_library()
+            summary = build_update_summary(found.new_updates, ())
+            if summary and database.get_setting("update_notifications") != "off":
+                send_notification(*summary)
+        except Exception as exc:
+            print(f"[wLib] Comparing the catalog failed: {type(exc).__name__}: {exc}")
+
+    def _end_update_run(self, outcome: str, error: str) -> None:
+        """Let the next check start, and do the comparison that waited."""
+        with self._update_lock:
+            self._update_outcome = "cancelled" if self._update_cancelled else outcome
+            self._update_error = "" if self._update_cancelled else error
+            self._update_current = ""
+            self._update_running = False
+            wanted = self._catalog_compare_wanted
+            self._catalog_compare_wanted = False
+        if wanted:
+            self._compare_with_catalog()
 
     def _fill_missing_f95_from_catalog(
         self, game_ids: Sequence[int] | None = None
@@ -2496,7 +2549,11 @@ class ApiBase:
         # The effective version and status before the check: a release or a
         # status change is news only against these (a tracking change alone
         # never is, configure-independent-game-tracking).
-        from core.sources.tracking import check_baseline, finalize_check_results
+        from core.sources.tracking import (
+            check_baseline,
+            finalize_check_results,
+            new_update_titles,
+        )
 
         def run_checks() -> None:
             outcome = "failed"
@@ -2508,7 +2565,17 @@ class ApiBase:
             # Games a live-values checker (VNDB, Steam) read.
             live_read_ids: set[int] = set()
             try:
-                baseline = check_baseline(all_games_raw)
+                game_ids_to_check = {game.get("id") for game in all_games_raw}
+                with self._catalog_compare_lock:
+                    # Read again: a comparison with the catalog can have found
+                    # and announced a version since the games were read.
+                    baseline = check_baseline(
+                        [
+                            game
+                            for game in get_all_games()
+                            if game.get("id") in game_ids_to_check
+                        ]
+                    )
                 options = CheckOptions(
                     game_ids=game_ids,
                     lc_enabled=lc_enabled,
@@ -2601,18 +2668,9 @@ class ApiBase:
                         send_notification,
                     )
 
-                    updated_titles = [
-                        str(result["title"])
-                        for result in self._update_results
-                        if result.get("has_update")
-                        and not result.get("error")
-                        and (game_id := int(str(result["id"])))
-                        not in tracking_events.silent_versions
-                        and normalize_version(result.get("latest_version"))
-                        != normalize_version(
-                            baseline[game_id].version if game_id in baseline else ""
-                        )
-                    ]
+                    updated_titles = new_update_titles(
+                        self._update_results, baseline, tracking_events
+                    )
                     completed_titles = [
                         str(result["title"])
                         for result in self._update_results
@@ -2667,23 +2725,14 @@ class ApiBase:
                     self._notify_tray_check(error)
                 with self._update_lock:
                     self._update_source_failures = failures
-                    self._update_outcome = (
-                        "cancelled" if self._update_cancelled else outcome
-                    )
-                    self._update_error = "" if self._update_cancelled else error
-                    self._update_current = ""
                     self.cover_cache.wake()
-                    self._update_running = False
+                self._end_update_run(outcome, error)
 
         thread = threading.Thread(target=run_checks, daemon=True)
         try:
             thread.start()
         except Exception as exc:
-            with self._update_lock:
-                self._update_running = False
-                self._update_outcome = "failed"
-                self._update_error = f"Update check failed to start: {exc}"
-                self._update_current = ""
+            self._end_update_run("failed", f"Update check failed to start: {exc}")
             return {"success": False, "error": f"Update check failed to start: {exc}"}
         with self._update_lock:
             total = self._update_total
@@ -3339,6 +3388,16 @@ class ApiBase:
             return
         _ = self._start_catalog(check=check)
         self._enqueue_first_source_resolve()
+        if not source_choices.automatic_network_allowed():
+            # Under Local only the catalog client does not start, but the
+            # comparison sends nothing and runs once per start all the same.
+            def compare_offline() -> None:
+                self.catalog.wait_for_startup()
+                self._compare_with_catalog()
+
+            threading.Thread(
+                target=compare_offline, name="wlib-catalog-compare", daemon=True
+            ).start()
 
     def _enqueue_first_source_resolve(self) -> None:
         if self._sources_resolved_once():

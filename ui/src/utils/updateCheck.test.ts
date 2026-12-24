@@ -13,6 +13,8 @@ import {
   lastCheckText,
   autoCheckHint,
   autoCheckText,
+  catalogOnlyDisabled,
+  catalogOnlyNote,
   updatesEmptyState,
 } from "./updateCheck.ts";
 
@@ -301,6 +303,19 @@ test("the header names the last check in relative time and labels the automatic 
   assert.match(autoCheckHint("start"), /stays open checks once a day/);
   assert.match(autoCheckHint("weekly"), /also checks while it stays open/);
   assert.match(autoCheckHint("off"), /only when you ask/);
+  assert.equal(autoCheckText("catalog"), "Automatic check: catalog only");
+  assert.match(autoCheckHint("catalog"), /without asking the sites.*some hours behind/);
+});
+
+test("Catalog only needs the game catalog, and a synced choice stays", () => {
+  assert.equal(catalogOnlyDisabled("weekly", true), false);
+  assert.equal(catalogOnlyDisabled("catalog", true), false);
+  assert.equal(catalogOnlyDisabled("weekly", false), true);
+  assert.equal(catalogOnlyDisabled("catalog", false), false);
+  assert.equal(catalogOnlyNote("weekly", true), "");
+  assert.equal(catalogOnlyNote("catalog", true), "");
+  assert.match(catalogOnlyNote("weekly", false), /needs the game catalog, which is off/);
+  assert.match(catalogOnlyNote("catalog", false), /finds no updates by itself/);
 });
 
 // --- configure-independent-game-tracking ------------------------------------

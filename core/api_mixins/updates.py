@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping
 
 from core import database
@@ -287,31 +288,42 @@ class UpdatesMixin(ApiBase):
             self._update_cancelled_by_user: bool = True
         return {"success": True}
 
-    def get_auto_check_setting(self) -> dict[str, str]:
-        """The frequency of the automatic check and when a full check last ran."""
+    def get_auto_check_setting(self) -> dict[str, object]:
+        """The frequency of the automatic check, when a full check last ran, and
+        whether the game catalog is on, which "Catalog only" needs."""
         return {
             "frequency": read_frequency(),
             "last_check": database.get_setting(LAST_CHECK_SETTING) or "",
+            "catalog_enabled": self._catalog_enabled(),
         }
 
     def set_auto_check_setting(self, frequency: object = "") -> dict[str, object]:
-        """Set the automatic check to one of `update_frequency.FREQUENCIES`."""
+        """Set the automatic check to one of `update_frequency.FREQUENCIES`.
+
+        "Catalog only" is accepted with the catalog off: the choice syncs, and
+        the catalog switch belongs to one computer.
+        """
         import sqlite3
 
         chosen = parse_frequency(frequency)
         if chosen is None:
             return {
                 "success": False,
-                "error": "Frequency must be start, daily, weekly, monthly or off",
+                "error": "Frequency must be start, daily, weekly, monthly, "
+                + "catalog or off",
             }
         try:
             stored = parse_frequency(database.get_setting(FREQUENCY_SETTING))
+            before = read_frequency()
             # Choosing what already counts must not bump the sync time.
-            if stored not in (None, chosen) or read_frequency() != chosen:
+            if stored not in (None, chosen) or before != chosen:
                 database.update_settings(frequency_settings(chosen))
         except sqlite3.Error as exc:
             return {
                 "success": False,
                 "error": str(exc) or "Could not save update frequency",
             }
+        if before == "off" and chosen != "off":
+            # No comparison ran while it was off.
+            threading.Thread(target=self._compare_with_catalog, daemon=True).start()
         return {"success": True}

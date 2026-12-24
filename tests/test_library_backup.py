@@ -2722,6 +2722,15 @@ def test_import_settings_preserves_json_types(tmp_path):
             "fill_missing",
             "off",
         ),
+        (
+            "weekly",
+            {"auto_update_check_frequency": "catalog", "auto_update_check": "off"},
+            "overwrite",
+            "catalog",
+        ),
+        # An older wLib exported Off, or turned the checks on.
+        ("catalog", {"auto_update_check": "off"}, "overwrite", "catalog"),
+        ("catalog", {"auto_update_check": "weekly"}, "overwrite", "weekly"),
     ],
 )
 def test_check_frequency_from_a_file(tmp_path, local, general, mode, expected):

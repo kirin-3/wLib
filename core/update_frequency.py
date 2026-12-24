@@ -7,6 +7,10 @@ there. So the choice has its own synced key, and the old key always holds a
 value they know. The new key counts only while the old one still has the value
 that belongs to it: if not, an older wLib or an old backup changed the old key,
 and the old key wins (change all-day-tray, design D3).
+
+`catalog` ("Catalog only") starts no check: updates come only from the game
+catalog (core/catalog_updates.py). Older versions get `off` for it. Every
+choice except `off` compares the catalog with the library.
 """
 
 from __future__ import annotations
@@ -26,8 +30,15 @@ LAST_TRY_SETTING = "last_update_check_try"
 FAILURES_SETTING = "last_update_check_failures"
 CANCELLED = "cancelled"
 
-Frequency = Literal["start", "daily", "weekly", "monthly", "off"]
-FREQUENCIES: tuple[Frequency, ...] = ("start", "daily", "weekly", "monthly", "off")
+Frequency = Literal["start", "daily", "weekly", "monthly", "catalog", "off"]
+FREQUENCIES: tuple[Frequency, ...] = (
+    "start",
+    "daily",
+    "weekly",
+    "monthly",
+    "catalog",
+    "off",
+)
 DEFAULT_FREQUENCY: Frequency = "weekly"
 _LEGACY: tuple[Frequency, ...] = ("weekly", "monthly", "off")
 
@@ -39,6 +50,8 @@ def parse_frequency(value: object) -> Frequency | None:
 
 def legacy_frequency(frequency: Frequency) -> Frequency:
     """The value that older versions get for `frequency`."""
+    if frequency == "catalog":
+        return "off"
     return "weekly" if frequency in ("start", "daily") else frequency
 
 

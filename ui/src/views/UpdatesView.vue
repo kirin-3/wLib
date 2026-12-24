@@ -231,6 +231,8 @@ const toggleProviderLine = (site: string) => {
 };
 const lastCheckTime = ref("");
 const autoCheckFreq = ref<AutoCheckFrequency>("weekly");
+// On until the setting is read, so the dialog never flashes a false "off" note.
+const autoCheckCatalog = ref(true);
 const desktopNotifications = ref(true);
 const savingNotifications = ref(false);
 const notificationSettingLoaded = ref(false);
@@ -295,6 +297,7 @@ const loadAutoCheckSetting = async () => {
     } else if (s) {
       autoCheckFreq.value = s.frequency || "weekly";
       lastAutoCheck.value = s.last_check || "";
+      autoCheckCatalog.value = s.catalog_enabled;
     }
   } catch (e) {
     console.error("Failed to load auto-check setting", e);
@@ -1132,6 +1135,7 @@ usePageResume("updates", () => {
     <UpdateSettingsDialog
       v-model="settingsOpen"
       :frequency="autoCheckFreq"
+      :catalog-enabled="autoCheckCatalog"
       :desktop-notifications="desktopNotifications"
       :notifications-saving="savingNotifications"
       :notifications-loaded="notificationSettingLoaded"

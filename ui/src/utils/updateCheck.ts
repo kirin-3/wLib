@@ -351,6 +351,7 @@ export const autoCheckText = (frequency: string | null | undefined): string => {
   if (frequency === "monthly") return "Automatic check: every month";
   if (frequency === "daily") return "Automatic check: every day";
   if (frequency === "start") return "Automatic check: every start";
+  if (frequency === "catalog") return "Automatic check: catalog only";
   return "Automatic check: every week";
 };
 
@@ -358,7 +359,25 @@ export const autoCheckText = (frequency: string | null | undefined): string => {
 export const autoCheckHint = (frequency: string | null | undefined): string => {
   if (frequency === "off") return "wLib checks only when you ask it to.";
   if (frequency === "start") return "A wLib that stays open checks once a day.";
+  if (frequency === "catalog") {
+    return "wLib finds updates in the game catalog that it downloads, without asking the sites. The catalog can be some hours behind and does not list every thread.";
+  }
   return "wLib also checks while it stays open, with or without its window.";
+};
+
+/**
+ * "Catalog only" can be chosen while the game catalog is on. A choice that came
+ * from another computer stays, so it is no dead end for the keyboard.
+ */
+export const catalogOnlyDisabled = (frequency: string, catalogEnabled: boolean): boolean =>
+  !catalogEnabled && frequency !== "catalog";
+
+/** Why "Catalog only" is not available or finds nothing here; "" while the catalog is on. */
+export const catalogOnlyNote = (frequency: string, catalogEnabled: boolean): string => {
+  if (catalogEnabled) return "";
+  return frequency === "catalog"
+    ? "The game catalog is off on this computer, so wLib finds no updates by itself. Turn the catalog on in Settings, or choose another option."
+    : "“Catalog only” needs the game catalog, which is off. You can turn it on in Settings.";
 };
 
 // ---------------------------------------------------------------------------

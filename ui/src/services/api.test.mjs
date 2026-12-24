@@ -73,6 +73,7 @@ test("browser mock payloads keep the desktop contract for every bridge method", 
     assert.deepEqual(await api.cancelUpdateCheck(), { success: true, mock: true });
     assert.deepEqual(await api.setAutoCheckSetting("monthly"), { success: true, mock: true });
     assert.equal((await api.getAutoCheckSetting()).frequency, "monthly");
+    assert.equal((await api.getAutoCheckSetting()).catalog_enabled, true);
     assert.deepEqual(await api.openInBrowser("https://example.com"), {
       success: true,
       mock: true,

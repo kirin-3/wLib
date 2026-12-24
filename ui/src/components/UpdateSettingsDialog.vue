@@ -4,11 +4,12 @@ import { useTemplateRef } from "vue";
 import { IconX } from "@tabler/icons-vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import type { AutoCheckFrequency } from "../services/api";
-import { autoCheckHint } from "../utils/updateCheck";
+import { autoCheckHint, catalogOnlyDisabled, catalogOnlyNote } from "../utils/updateCheck";
 
 const isOpen = defineModel<boolean>({ required: true });
 defineProps<{
   frequency: AutoCheckFrequency;
+  catalogEnabled: boolean;
   desktopNotifications: boolean;
   notificationsSaving: boolean;
   notificationsLoaded: boolean;
@@ -25,6 +26,7 @@ const frequencyOptions: { key: AutoCheckFrequency; label: string }[] = [
   { key: "daily", label: "Daily" },
   { key: "weekly", label: "Weekly" },
   { key: "monthly", label: "Monthly" },
+  { key: "catalog", label: "Catalog only" },
   { key: "off", label: "Off" },
 ];
 
@@ -37,7 +39,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
   <Teleport to="body">
     <div v-if="isOpen" class="fixed inset-0 z-[150] flex items-center justify-center p-4">
       <div class="absolute inset-0 bg-black/85" @click="close"></div>
-      <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="update-settings-title" tabindex="-1" class="settings-dialog w-full max-w-md rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none">
+      <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="update-settings-title" tabindex="-1" class="settings-dialog w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none">
         <div class="px-6 pt-5 pb-5 overflow-y-auto min-h-0 space-y-5">
           <div class="flex items-start justify-between gap-3">
             <div>
@@ -49,7 +51,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
             </button>
           </div>
 
-          <div role="group" aria-labelledby="update-frequency-label" aria-describedby="update-frequency-hint">
+          <div role="group" aria-labelledby="update-frequency-label" aria-describedby="update-frequency-hint update-frequency-catalog">
             <p id="update-frequency-label" class="dialog-label">Automatic checks</p>
             <div class="inline-flex flex-wrap max-w-full items-center rounded-lg overflow-hidden" style="border: 1px solid var(--border)">
               <button
@@ -57,6 +59,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
                 :key="opt.key"
                 type="button"
                 :aria-pressed="frequency === opt.key"
+                :disabled="opt.key === 'catalog' && catalogOnlyDisabled(frequency, catalogEnabled)"
                 class="freq-btn px-3 py-1.5 text-xs font-medium transition-all"
                 :class="{ 'freq-btn--active': frequency === opt.key }"
                 @click="emit('set-frequency', opt.key)"
@@ -65,6 +68,8 @@ useModalKeyboard(dialog, () => isOpen.value, close);
               </button>
             </div>
             <p id="update-frequency-hint" class="mt-1.5 text-xs" style="color: var(--text-secondary)">{{ autoCheckHint(frequency) }}</p>
+            <!-- In the page, not a tooltip: a controller and a screen reader do not reach a disabled button. -->
+            <p v-if="catalogOnlyNote(frequency, catalogEnabled)" id="update-frequency-catalog" class="mt-1.5 text-xs" style="color: var(--text-secondary)">{{ catalogOnlyNote(frequency, catalogEnabled) }}</p>
           </div>
 
           <div class="text-sm" style="color: var(--text-primary)">
@@ -75,7 +80,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
               <span>
                 Desktop notifications
                 <span v-if="notificationsLoaded && !notificationsError" class="block mt-0.5 text-xs" style="color: var(--text-secondary)">
-                  Notify after automatic checks, or manual checks that finish while you are away from wLib.
+                  Notify about updates from automatic checks and the game catalog, and from manual checks that finish while you are away from wLib.
                 </span>
               </span>
             </label>
@@ -103,5 +108,6 @@ useModalKeyboard(dialog, () => isOpen.value, close);
 .freq-btn { background: var(--bg-surface); color: var(--text-muted); }
 /* The chosen option of a segmented control, as .motion-option in Settings. */
 .freq-btn--active { background: var(--brand-glow); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--brand-mark); }
+.freq-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .freq-btn:focus-visible, .dialog-close:focus-visible, .dialog-done:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 </style>

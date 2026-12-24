@@ -730,6 +730,27 @@ def finalize_check_results(
     return events
 
 
+def new_update_titles(
+    results: Sequence[Mapping[str, object]],
+    baseline: Mapping[int, TrackedState],
+    events: TrackingEvents,
+) -> list[str]:
+    """The games whose finalized result is a new update, for a notification:
+    not another spelling of the version known before."""
+    titles: list[str] = []
+    for result in results:
+        if not result.get("has_update") or result.get("error"):
+            continue
+        game_id = int(str(result["id"]))
+        before = baseline[game_id].version if game_id in baseline else ""
+        if (
+            game_id not in events.silent_versions
+            and compare_versions(result.get("latest_version"), before) != 0
+        ):
+            titles.append(str(result["title"]))
+    return titles
+
+
 def _status_events(
     game: Mapping[str, object], before: TrackedState, after: Tracking
 ) -> tuple[bool, bool]:

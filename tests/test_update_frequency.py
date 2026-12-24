@@ -24,6 +24,10 @@ from core.update_frequency import (
         (None, "monthly", "monthly"),
         ("hourly", "monthly", "monthly"),
         ("off", "weekly", "weekly"),
+        # The table of "Catalog only" (find-updates-from-catalog D5).
+        ("catalog", "off", "catalog"),
+        ("catalog", "weekly", "weekly"),
+        ("catalog", "monthly", "monthly"),
         # The other pairs.
         ("start", "weekly", "start"),
         ("start", "monthly", "monthly"),

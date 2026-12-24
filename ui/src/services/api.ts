@@ -876,11 +876,14 @@ export interface UpdateStatusResponse extends ApiBasicResponse {
   refresh_info?: boolean;
 }
 
-export type AutoCheckFrequency = "start" | "daily" | "weekly" | "monthly" | "off";
+/** "catalog" sends no check to the sites: updates come from the game catalog. */
+export type AutoCheckFrequency = "start" | "daily" | "weekly" | "monthly" | "catalog" | "off";
 
 export interface AutoCheckSettingResponse extends ApiBasicResponse {
   frequency: AutoCheckFrequency;
   last_check: string;
+  /** Whether the game catalog is on here; "catalog" finds nothing without it. */
+  catalog_enabled: boolean;
 }
 
 // done/total are bytes while downloading; total is 0 when the size is unknown.

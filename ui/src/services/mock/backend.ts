@@ -3431,8 +3431,9 @@ export class MockBackend {
           return {
             frequency: localStorage.getItem("wlib-mock-auto-check") || "weekly",
             last_check: localStorage.getItem("wlib-mock-last-update-check") || "",
+            catalog_enabled: readMockSettings().catalog_enabled,
           };
-        } catch { return { frequency: "weekly", last_check: "" }; }
+        } catch { return { frequency: "weekly", last_check: "", catalog_enabled: true }; }
       case "cancel_runtime_install":
       case "cancel_proton_download":
       case "get_proton_download_status":

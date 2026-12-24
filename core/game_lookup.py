@@ -548,9 +548,13 @@ def _catalog_thread_entries(
                         "language": data.get("language") or "",
                         "external_links": _detail_links(data.get("external_ids")),
                         "links": _detail_store_links(data.get("external_ids")),
+                        # "import" for a row the builder copied from another
+                        # database; None when it read the thread itself, and
+                        # in a catalog without the column.
+                        "origin": data.get("origin"),
                     }
                     if source == "lc":
-                        entry.update(tier=data.get("tier"), origin=data.get("origin"))
+                        entry["tier"] = data.get("tier")
                     results[str(data["thread_id"])] = entry
     except (sqlite3.Error, OSError, ValueError):
         return {}
@@ -633,6 +637,12 @@ def f95_thread_entries(thread_ids: Sequence[str]) -> dict[str, dict[str, object]
     return _catalog_thread_entries("f95", thread_ids)
 
 
+def f95_page_entry(entry: Mapping[str, object]) -> dict[str, object]:
+    """An F95 entry as the page and the extension get it: without `origin`,
+    which only wLib's own update decisions read."""
+    return {key: value for key, value in entry.items() if key != "origin"}
+
+
 # Thread entry keys the shared selector decides, by resolved field name.
 _ENTRY_FIELDS: dict[str, str] = {
     "title": "title",
@@ -670,6 +680,7 @@ def combined_thread_entry(
         and not database.lc_plus_effective()
     ):
         lc = {}
+    f95 = f95_page_entry(f95)
     entry = {**lc, **{key: value for key, value in f95.items() if value}}
     candidates = [
         Candidate(
