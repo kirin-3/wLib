@@ -140,7 +140,8 @@ CREATE TABLE alt_ids (
     PRIMARY KEY (kind, value, key)
 ) WITHOUT ROWID;
 -- Every developer name of every enabled listing of a group, and the name its
--- card shows, by `tag_keys.developer_key`. The Hidden list matches them.
+-- card shows, by `tag_keys.developer_key`. The Hidden list and the developer
+-- filter match them.
 CREATE TABLE developers (
     dev TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -1306,6 +1307,8 @@ class DiscoverQuery:
     tag_match: Literal["all", "any"] = "all"
     statuses: list[str] = field(default_factory=list)
     engines: list[str] = field(default_factory=list)
+    # Keys of whole developer names (`tag_keys.developer_key`).
+    developers: list[str] = field(default_factory=list)
     min_rating: float | None = None
     hide_library: bool = False
     # Include the games of the Hidden list, marked with their reasons.
@@ -1356,6 +1359,11 @@ def parse_query(params: object) -> DiscoverQuery:
         tag_match=tag_match,
         statuses=_string_list(raw.get("statuses"), STATUSES),
         engines=_string_list(raw.get("engines")),
+        developers=[
+            dev
+            for dev in map(developer_key, _string_list(raw.get("developers")))
+            if dev
+        ],
         min_rating=float(rating)
         if isinstance(rating, (int, float))
         and not isinstance(rating, bool)
@@ -1408,6 +1416,12 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
     if query.engines:
         terms.append(f"engine IN ({', '.join('?' * len(query.engines))})")
         args.extend(query.engines)
+    if query.developers:
+        terms.append(
+            "key IN (SELECT key FROM developers WHERE dev IN "
+            + f"({', '.join('?' * len(query.developers))}))"
+        )
+        args.extend(query.developers)
     if query.min_rating is not None:
         terms.append("score >= ?")
         args.append(query.min_rating)

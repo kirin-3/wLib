@@ -136,6 +136,13 @@ def test_unknown_values_and_keys_stay() -> None:
     assert stored(discover_searches.encode(after)) == after
 
 
+def test_a_developer_filter_is_kept() -> None:
+    filters: dict[str, object] = {"includeDevelopers": ["Studio X"], "sort": "updated"}
+    result = save(_saved(), "By Studio X", "", filters, "create")
+    raw = discover_searches.encode(result.saved)
+    assert stored(raw)["searches"] == [_entry("By Studio X", "", **filters)]
+
+
 def test_save_adds_at_the_end_and_refuses_a_used_name() -> None:
     saved = _saved("A")
     result = save(saved, " My VNs ", " academy ", {"includeSites": ["vndb"]}, "create")

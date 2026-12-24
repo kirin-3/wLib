@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { DiscoverHiddenList } from "../services/api";
 import {
-  developerKey,
   discoverHideItems,
   focusIndexAfterHide,
   hiddenListRows,
@@ -15,7 +14,7 @@ import {
   unhideMessage,
   withoutHiddenTags,
 } from "./discoverHidden.ts";
-import { defaultDiscoverView } from "./discoverView.ts";
+import { defaultDiscoverView, developerKey } from "./discoverView.ts";
 
 const list = (value: Partial<DiscoverHiddenList>): DiscoverHiddenList => ({ games: [], developers: [], tags: [], ...value });
 const game = { title: "Echo Park", ids: ["f95:100", "lc:300"] };

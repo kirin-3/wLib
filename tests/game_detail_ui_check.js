@@ -128,7 +128,7 @@ async (page) => {
     check(await sources.locator(".source-row").filter({ hasText: "DLsite" }).locator(".source-rating").count() === 1, "Other source rows keep their own rating");
     check(await dialog.getByTestId("sources-help").isVisible(), "Sources must explain Primary, From catalog, Ignore and Turn off");
     await dialog.getByTestId("sources-manage-done").click();
-    check(await dialog.getByRole("button", { name: "Set color for Fantasy" }).isVisible() && await dialog.getByRole("button", { name: /^Remove tag / }).count() === 0 && await dialog.getByLabel("New tag").count() === 0, "Tags must show plain by default");
+    check(await dialog.getByRole("button", { name: "Fantasy, show games with this tag" }).isVisible() && await dialog.getByRole("button", { name: /^Remove tag / }).count() === 0 && await dialog.getByLabel("New tag").count() === 0, "Tags must show plain by default");
     check(await save.count() === 0, "The dialog must have no Save changes button: every field saves on its own");
     check(!await dialog.getByLabel("Executable path", { exact: true }).isVisible(), "Overview must hide launch settings");
     check(await dialog.getByText("Saved as you change it").count() === 0, "One save model needs no per-section save notes");

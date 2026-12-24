@@ -50,10 +50,18 @@ import { DISCOVER_SITES, discoverCoverUrl, discoverTagKey } from "../../utils/di
 import { discoverFactLine } from "../../utils/discoverFacts";
 import { discoverHideItems, hiddenReasonOf, hiddenReasonText } from "../../utils/discoverHidden";
 import { useDiscoverHidden } from "../../composables/useDiscoverHidden";
+import { useFilterLinkMenu } from "../../composables/useFilterLinkMenu";
+import { useControllerActions } from "../../utils/controllerActions";
+import { filterLinkHint, filterLinkName, type FilterLink, type FilterTarget } from "../../utils/filterLinks";
 import type { DiscoverHiddenKind } from "../../services/api";
 
 const props = defineProps<{ gameKey: string | null }>();
-const emit = defineEmits<{ close: []; changed: [] }>();
+const emit = defineEmits<{
+  close: [];
+  changed: [];
+  /** A tag, the developer or the engine was chosen: show the games that share it. */
+  filter: [link: FilterLink];
+}>();
 
 const router = useRouter();
 const downloads = useUpdateDownloads();
@@ -61,6 +69,13 @@ const dialog = useTemplateRef<HTMLElement>("dialog");
 const isOpen = computed(() => props.gameKey !== null);
 const close = () => emit("close");
 useModalKeyboard(dialog, () => isOpen.value, close);
+useControllerActions(dialog, {
+  hints: () => [
+    { button: "A", label: "Select" },
+    { button: "B", label: "Back" },
+    ...(document.activeElement?.closest("[data-filter-link]") ? [{ button: "Menu", label: "Options" }] : []),
+  ],
+});
 
 const game = ref<DiscoverGameDetails | null>(null);
 // The identity keys Wishlist saves; the other listings stay catalog partners.
@@ -114,7 +129,9 @@ async function load(key: string): Promise<void> {
   screenshots.value = shots.success ? (shots.screenshots ?? []) : [];
 }
 
-/** The open menu of the Hide… button or of a tag. */
+// The developer, the engine and the tags lead to the games that share them.
+const { menu: linkMenu, items: linkMenuItems, open: openLinkMenu, onKeydown: onLinkKeydown, linkOf, close: closeLinkMenu } = useFilterLinkMenu("discover");
+/** The open menu of the Hide… button. */
 const hideMenu = shallowRef<{ title: string; items: { id: string; label: string }[]; trigger: HTMLElement; x: number; y: number } | null>(null);
 watch(() => props.gameKey, (key) => {
   game.value = null;
@@ -127,6 +144,7 @@ watch(() => props.gameKey, (key) => {
   lightboxIndex.value = null;
   announcement.value = "";
   hideMenu.value = null;
+  closeLinkMenu();
   if (key) void load(key);
 }, { immediate: true });
 
@@ -177,11 +195,11 @@ const siteName = (site: string) => DISCOVER_SITES.find((item) => item.key === si
 const facts = computed(() => {
   const value = game.value;
   if (!value) return [];
-  const rows: { label: string; value: string }[] = [];
-  if (value.developer) rows.push({ label: "Developer", value: value.developer });
+  const rows: { label: string; value: string; link?: FilterTarget["kind"] }[] = [];
+  if (value.developer) rows.push({ label: "Developer", value: value.developer, link: "developer" });
   if (value.version) rows.push({ label: "Version", value: value.version_site ? `${value.version} (${siteName(value.version_site)})` : value.version });
   if (value.status) rows.push({ label: "Status", value: DISCOVER_STATUS_LABELS[value.status] ?? value.status });
-  if (value.engine) rows.push({ label: "Engine", value: value.engine });
+  if (value.engine) rows.push({ label: "Engine", value: value.engine, link: "engine" });
   if (value.released_at) rows.push({ label: "Released", value: value.released_at });
   if (value.updated_ts) rows.push({ label: "Last update", value: discoverDate(value.updated_ts) });
   if (value.languages?.length) rows.push({ label: "Languages", value: value.languages.join(", ") });
@@ -230,8 +248,9 @@ const originalTitle = computed(() => {
 });
 
 // --- Hide -------------------------------------------------------------------
-// The "Hide…" button and each thread tag open a menu above this dialog. The
-// menu is mounted on the page, so its own Esc and controller B close only it.
+// The "Hide…" button opens a menu above this dialog, and the menu of a thread
+// tag ends with "Hide tag". A menu is mounted on the page, so its own Esc and
+// controller B close only it.
 const { hide, unhide } = useDiscoverHidden();
 const hiddenBy = computed(() => (game.value?.hidden?.length ? hiddenReasonText(game.value.hidden) : ""));
 const hiddenTag = (tag: string) =>
@@ -244,9 +263,21 @@ const openMenuAt = (event: MouseEvent, title: string, items: { id: string; label
 const openHideMenu = (event: MouseEvent) => {
   if (game.value) openMenuAt(event, game.value.title, discoverHideItems(game.value));
 };
-const openTagMenu = (event: MouseEvent, tag: string) => {
-  openMenuAt(event, tag, [hiddenTag(tag) ? { id: `unhide-tag:${tag}`, label: "Unhide tag" } : { id: `hide-tag:${tag}`, label: "Hide tag" }]);
+const tagTarget = (tag: string): FilterTarget => ({ kind: "tag", value: tag });
+const tagMenuItems = (tag: string) => [
+  hiddenTag(tag) ? { id: `unhide-tag:${tag}`, label: "Unhide tag" } : { id: `hide-tag:${tag}`, label: "Hide tag" },
+];
+const followTarget = (target: FilterTarget) => emit("filter", { page: "discover", target, values: [target.value] });
+/** A hidden tag is no filter: its click opens the menu with "Unhide tag". */
+const chooseTag = (event: MouseEvent, tag: string) => {
+  if (hiddenTag(tag)) openLinkMenu(event, tagTarget(tag), tagMenuItems(tag));
+  else followTarget(tagTarget(tag));
 };
+function chooseLinkMenuItem(id: string): void {
+  const link = linkOf(id);
+  if (link) emit("filter", link);
+  else chooseHideItem(id);
+}
 let hiding = false;
 /** A hide closes the preview; an unhide keeps it and shows what is left. */
 async function changeHidden(run: () => Promise<boolean>, closes: boolean): Promise<void> {
@@ -276,7 +307,8 @@ function chooseHideItem(id: string): void {
 // The tag list is one Tab stop: the arrow keys, Home and End move inside it.
 const activeTag = ref(0);
 watch(() => game.value?.key, () => { activeTag.value = 0; });
-const onTagKeydown = (event: KeyboardEvent, index: number) => {
+const onTagKeydown = (event: KeyboardEvent, tag: string, index: number) => {
+  onLinkKeydown(event, tagTarget(tag), tagMenuItems(tag));
   const count = game.value?.tags.length ?? 0;
   const key = event.key === "ArrowDown" ? "ArrowRight" : event.key === "ArrowUp" ? "ArrowLeft" : event.key;
   const next = rovingIndex(key, index, count);
@@ -513,7 +545,7 @@ const retryLoad = () => {
                 class="modal-toolbar-action ui-action-btn"
                 data-discover-action="hide"
                 aria-haspopup="menu"
-                :aria-expanded="hideMenu !== null && !hideMenu.trigger.hasAttribute('data-discover-tag') ? 'true' : 'false'"
+                :aria-expanded="hideMenu !== null ? 'true' : 'false'"
                 @click="openHideMenu"
               >
                 <IconEyeOff class="ui-action-icon" aria-hidden="true" />
@@ -624,20 +656,23 @@ const retryLoad = () => {
               <section v-if="game.tags.length || game.dlsite_genres?.length" aria-labelledby="discover-tags-label">
                 <h3 id="discover-tags-label" class="discover-label">Tags</h3>
                 <ul v-if="game.tags.length" class="discover-chips" aria-label="Thread tags">
-                  <!-- One Tab stop for the list (roving tabindex); a tag opens its menu. -->
+                  <!-- One Tab stop for the list (roving tabindex). -->
                   <li v-for="(tag, index) in game.tags" :key="tag">
                     <button
                       type="button"
                       class="discover-tag discover-tag--button"
                       :class="{ 'discover-tag--hidden': hiddenTag(tag) }"
                       data-discover-tag
-                      aria-haspopup="menu"
+                      data-filter-link="tag"
+                      :aria-haspopup="hiddenTag(tag) ? 'menu' : undefined"
+                      :aria-label="hiddenTag(tag) ? `${tag}, hidden` : filterLinkName(tagTarget(tag))"
+                      :title="hiddenTag(tag) ? undefined : filterLinkHint('tag')"
                       :tabindex="index === activeTag ? 0 : -1"
                       @focus="activeTag = index"
-                      @keydown="onTagKeydown($event, index)"
-                      @click="openTagMenu($event, tag)"
-                      @contextmenu.prevent="openTagMenu($event, tag)"
-                    ><IconEyeOff v-if="hiddenTag(tag)" class="w-3 h-3 shrink-0" aria-hidden="true" />{{ tag }}<span v-if="hiddenTag(tag)" class="sr-only">, hidden</span></button>
+                      @keydown="onTagKeydown($event, tag, index)"
+                      @click="chooseTag($event, tag)"
+                      @contextmenu="openLinkMenu($event, tagTarget(tag), tagMenuItems(tag))"
+                    ><IconEyeOff v-if="hiddenTag(tag)" class="w-3 h-3 shrink-0" aria-hidden="true" />{{ tag }}</button>
                   </li>
                 </ul>
                 <div v-if="game.dlsite_genres?.length" :class="{ 'discover-genres--after': game.tags.length }">
@@ -676,7 +711,19 @@ const retryLoad = () => {
                 <dl class="discover-facts">
                   <div v-for="fact in facts" :key="fact.label" class="discover-fact">
                     <dt>{{ fact.label }}</dt>
-                    <dd>{{ fact.value }}</dd>
+                    <dd v-if="fact.link">
+                      <button
+                        type="button"
+                        class="discover-fact-link"
+                        :data-filter-link="fact.link"
+                        :aria-label="filterLinkName({ kind: fact.link, value: fact.value })"
+                        :title="filterLinkHint(fact.link)"
+                        @click="followTarget({ kind: fact.link, value: fact.value })"
+                        @contextmenu="openLinkMenu($event, { kind: fact.link, value: fact.value })"
+                        @keydown="onLinkKeydown($event, { kind: fact.link, value: fact.value })"
+                      >{{ fact.value }}</button>
+                    </dd>
+                    <dd v-else>{{ fact.value }}</dd>
                   </div>
                 </dl>
               </section>
@@ -732,6 +779,17 @@ const retryLoad = () => {
       :trigger="hideMenu.trigger"
       @select="chooseHideItem"
       @close="hideMenu = null"
+    />
+    <ContextMenu
+      v-if="linkMenu"
+      :key="`${linkMenu.target.kind}:${linkMenu.target.value}`"
+      :title="linkMenu.target.value"
+      :items="linkMenuItems"
+      :x="linkMenu.x"
+      :y="linkMenu.y"
+      :trigger="linkMenu.trigger"
+      @select="chooseLinkMenuItem"
+      @close="closeLinkMenu"
     />
     <ScreenshotLightbox :images="shownShots.map((image) => image.full)" :start-index="lightboxIndex" @close="lightboxIndex = null" />
   </Teleport>
@@ -1152,6 +1210,25 @@ const retryLoad = () => {
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
+.discover-fact-link {
+  max-width: 100%;
+  /* A taller target without a taller row. */
+  margin-block: -0.125rem;
+  padding-block: 0.125rem;
+  border-radius: 0.25rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 0.2em;
+}
+.discover-fact-link:hover {
+  text-decoration-color: currentColor;
+}
+.discover-fact-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
 /* The padding keeps a focused thumbnail's ring (2px plus a 2px offset) inside
    the scroll box, which clips on both axes; the margin puts the thumbnails
    back on the section's edge. */
@@ -1208,7 +1285,7 @@ const retryLoad = () => {
   font-size: 0.75rem;
   line-height: 1.2;
 }
-/* A thread tag opens a menu with Hide tag. */
+/* A thread tag shows the games with it; its menu has Hide tag. */
 .discover-tag--button {
   position: relative;
   display: inline-flex;

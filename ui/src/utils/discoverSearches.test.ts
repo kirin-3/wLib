@@ -28,6 +28,7 @@ const full: DiscoverViewState = {
   tagMatch: "any",
   statuses: ["completed"],
   includeEngines: ["Ren'Py"],
+  includeDevelopers: ["Studio X"],
   minRating: "4.5",
   hideLibrary: true,
   sort: "rating",
@@ -45,19 +46,19 @@ test("an entry holds only the filters that are set, and the sort", () => {
   assert.deepEqual(savedFiltersOf(defaultDiscoverView()), { sort: "updated" });
   assert.deepEqual(savedFiltersOf(includeSite(defaultDiscoverView(), "vndb")), { includeSites: ["vndb"], sort: "updated" });
   assert.deepEqual(Object.keys(savedFiltersOf(full)).sort(), [
-    "excludeSites", "excludeTags", "hideLibrary", "includeEngines", "includeSites", "includeTags", "minRating", "sort", "statuses", "tagMatch",
+    "excludeSites", "excludeTags", "hideLibrary", "includeDevelopers", "includeEngines", "includeSites", "includeTags", "minRating", "sort", "statuses", "tagMatch",
   ]);
   // The parts of the entry are its own.
   assert.notEqual(savedFiltersOf(full).includeTags, full.includeTags);
 });
 
-test("the order of values and the spelling of a tag are no change; every filter is", () => {
+test("the order of values and the spelling of a tag or developer are no change; every filter is", () => {
   const saved = entry("A", savedFiltersOf(full), "x");
-  const other = { ...full, includeSites: ["f95", "vndb"], includeTags: ["sandbox", "big-tits"] } as DiscoverViewState;
+  const other = { ...full, includeSites: ["f95", "vndb"], includeTags: ["sandbox", "big-tits"], includeDevelopers: ["STUDIO-X"] } as DiscoverViewState;
   assert.ok(matchesSavedSearch(saved, other, "x", none));
   const changes: Partial<DiscoverViewState>[] = [
     { includeSites: ["vndb"] }, { excludeSites: [] }, { includeTags: ["sandbox"] }, { excludeTags: ["ntr", "x"] }, { tagMatch: "all" },
-    { statuses: [] }, { includeEngines: ["Unity"] }, { minRating: "" }, { hideLibrary: false }, { sort: "title" },
+    { statuses: [] }, { includeEngines: ["Unity"] }, { includeDevelopers: [] }, { includeDevelopers: ["Studio X Team"] }, { minRating: "" }, { hideLibrary: false }, { sort: "title" },
   ];
   for (const change of changes) assert.equal(matchesSavedSearch(saved, { ...full, ...change }, "x", none), false, JSON.stringify(change));
   assert.equal(matchesSavedSearch(saved, full, "y", none), false);

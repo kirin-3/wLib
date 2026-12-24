@@ -84,27 +84,33 @@ async page => {
     await dialog.getByTestId("sources-manage-done").click();
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "sources-manage-toggle");
 
-    // Tags: 24 tags are one Tab stop. Arrow keys move, Enter and a right click open the colors.
+    // Tags: 24 tags are one Tab stop. Arrow keys move; the menu of a tag opens the colors.
     const tagArea = dialog.getByTestId("overview-tags");
     const stops = () => tagArea.locator("button, input").evaluateAll((items) => items.filter((item) => item.tabIndex >= 0).length);
     check(await stops() === 3, `Plain tags must be one Tab stop beside the two heading buttons: ${await stops()}`);
-    await dialog.getByRole("button", { name: "Set color for Tag 01" }).focus();
+    await dialog.getByRole("button", { name: "Tag 01, show games with this tag" }).focus();
     await page.keyboard.press("ArrowRight");
-    check(await focusName() === "Set color for Tag 02", `ArrowRight in the tags: ${await focusName()}`);
+    check(await focusName() === "Tag 02, show games with this tag", `ArrowRight in the tags: ${await focusName()}`);
     await page.keyboard.press("End");
-    check(await focusName() === "Set color for Tag 24", `End in the tags: ${await focusName()}`);
-    await page.keyboard.press("Enter");
+    check(await focusName() === "Tag 24, show games with this tag", `End in the tags: ${await focusName()}`);
+    await page.keyboard.press("Shift+F10");
     const colors = page.locator(".tag-color-picker");
+    const setColor = page.getByRole("menuitem", { name: "Set color…", exact: true });
+    await setColor.click();
     await colors.waitFor();
     await page.keyboard.press("Escape");
     await colors.waitFor({ state: "hidden" });
-    await dialog.getByRole("button", { name: "Set color for Tag 03" }).click({ button: "right" });
+    await dialog.getByRole("button", { name: "Tag 03, show games with this tag" }).click({ button: "right" });
+    await setColor.click();
     await colors.waitFor();
     await page.keyboard.press("Escape");
     await colors.waitFor({ state: "hidden" });
-    await dialog.getByRole("button", { name: "Set color for Tag 01" }).focus();
+    await dialog.getByRole("button", { name: "Tag 01, show games with this tag" }).focus();
     await controller({ type: "move", direction: "right" });
-    check(await focusName() === "Set color for Tag 02", `The controller must reach every plain tag: ${await focusName()}`);
+    check(await focusName() === "Tag 02, show games with this tag", `The controller must reach every plain tag: ${await focusName()}`);
+    await controller({ type: "menu" });
+    await setColor.waitFor();
+    while (await page.evaluate(() => document.activeElement?.textContent.trim()) !== "Set color…") await controller({ type: "move", direction: "down" });
     await controller({ type: "activate" });
     await colors.waitFor();
     await controller({ type: "back" });
@@ -136,7 +142,7 @@ async page => {
     await open("Second");
     await undo.click();
     await waitTags(1, TAGS.join(", "), "Undo must reach the game of the toast");
-    check(await storedTags(2) === "A, B, C" && await dialog.getByRole("button", { name: "Set color for Tag 05" }).count() === 0, "Undo must not touch the open game");
+    check(await storedTags(2) === "A, B, C" && await dialog.getByRole("button", { name: "Tag 05, show games with this tag" }).count() === 0, "Undo must not touch the open game");
     // The dialog is closed: the same.
     await dialog.getByTestId("tags-edit-toggle").click();
     await remove("B").click();

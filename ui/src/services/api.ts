@@ -4078,6 +4078,8 @@ export interface DiscoverQuery {
   tag_match?: "all" | "any";
   statuses?: DiscoverStatus[];
   engines?: string[];
+  /** Whole developer names of any enabled listing; case, accents and punctuation do not count. */
+  developers?: string[];
   /** One of the rating steps 3.5, 4.0 or 4.5. */
   min_rating?: number | null;
   hide_library?: boolean;

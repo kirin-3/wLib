@@ -8,15 +8,9 @@ import type {
   DiscoverHiddenList,
   DiscoverHiddenReason,
 } from "../services/api";
-import { discoverTagKey, type DiscoverViewState } from "./discoverView.ts";
+import { developerKey, discoverTagKey, type DiscoverViewState } from "./discoverView.ts";
 
 export const EMPTY_HIDDEN_LIST: DiscoverHiddenList = { games: [], developers: [], tags: [] };
-
-/** One comparison key per name, close to the backend's `developer_key`. */
-export const developerKey = (name: string): string => {
-  const plain = name.normalize("NFKC").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
-  return plain.replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim() || plain.trim();
-};
 
 // --- Menu items ------------------------------------------------------------------
 

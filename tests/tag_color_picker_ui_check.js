@@ -34,36 +34,53 @@ async (page) => {
     await card.click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("heading", { name: "Aurora", exact: true }).waitFor();
-    const menu = page.getByRole("menu");
+    const menu = page.getByRole("menu", { name: /^Color for / });
     const detailTag = dialog.locator(".tag-pill", { hasText: "Adventure" }).first();
+
+    // In the game modal, the picker opens from the tag's menu.
+    const openDetailPicker = async () => {
+      await detailTag.click({ button: "right" });
+      await page.getByRole("menu", { name: "Actions for Adventure" }).getByRole("menuitem", { name: "Set color…", exact: true }).click();
+      await menu.waitFor();
+    };
 
     // 1. A click on the picker's own label leaves focus on the document. Escape
     // must still close the picker and leave the game modal open.
-    await detailTag.click({ button: "right" });
-    await menu.waitFor();
+    await openDetailPicker();
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "hidden" });
     check(await dialog.isVisible(), "Escape from the tag color picker must leave the game detail modal open");
 
     // 2. The same focus state must not let Tab reach the modal's focus trap.
-    await detailTag.click({ button: "right" });
-    await menu.waitFor();
+    await openDetailPicker();
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press("Tab");
     await menu.waitFor({ state: "hidden" });
     check(await dialog.isVisible(), "Tab from the tag color picker must leave the game detail modal open");
 
     // 3. Escape with focus on a swatch continues to close only the picker.
-    await detailTag.click({ button: "right" });
-    await menu.waitFor();
+    await openDetailPicker();
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "hidden" });
     check(await dialog.isVisible(), "Escape on a focused swatch must leave the game detail modal open");
 
-    // 4. Choosing a swatch still applies and saves it.
-    await detailTag.click({ button: "right" });
+    // By keyboard: Shift+F10, Set color…, and Escape gives focus back to the tag.
+    const tagName = detailTag.locator(".tag-name-button");
+    await tagName.focus();
+    await page.keyboard.press("Shift+F10");
+    await page.getByRole("menu", { name: "Actions for Adventure" }).waitFor();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
     await menu.waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitemradio");
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    check(await tagName.evaluate((el) => el === document.activeElement), "Escape must give focus back to the tag");
+    check(await detailTag.getAttribute("data-tag-color") === null, "Escape must not change the color");
+
+    // 4. Choosing a swatch still applies and saves it.
+    await openDetailPicker();
     await menu.getByRole("menuitemradio", { name: "Green", exact: true }).click();
     await menu.waitFor({ state: "hidden" });
     check(

@@ -63,6 +63,7 @@ test("the default view sorts by last update with no filters", () => {
     tag_match: "all",
     statuses: [],
     engines: [],
+    developers: [],
     min_rating: null,
     hide_library: false,
     show_hidden: false,
@@ -181,6 +182,26 @@ test("one chip per active filter; removing a chip clears only that filter", () =
   const ntr = chips.find((chip) => chip.key === "tag:not:NTR");
   assert.ok(ntr);
   assert.deepEqual(removeDiscoverFilter({ ...state, excludeTags: ["ntr"] }, ntr).excludeTags, []);
+});
+
+test("the developer filter: stored, sent, counted, a chip, and cleared", () => {
+  // A view that an older version stored has no such key.
+  assert.deepEqual(normalizeDiscoverView({ version: 1, includeEngines: ["Unity"] }).includeDevelopers, []);
+  const storage = memoryStorage();
+  writeDiscoverView({ ...defaultDiscoverView(), includeDevelopers: ["Studio X"] }, storage);
+  const state = readDiscoverView(storage);
+  assert.deepEqual(state.includeDevelopers, ["Studio X"]);
+  assert.deepEqual(discoverQuery(state, "").developers, ["Studio X"]);
+  assert.notEqual(discoverQueryKey(discoverQuery(state, "")), discoverQueryKey(discoverQuery(defaultDiscoverView(), "")));
+  assert.equal(activeDiscoverFilterCount(state), 1);
+  const [chip, ...rest] = discoverFilterChips(state);
+  assert.ok(chip);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([chip.kind, chip.label, chip.removeLabel], ["developer", "Studio X", "Remove filter: developer Studio X"]);
+  assert.deepEqual(removeDiscoverFilter(state, chip).includeDevelopers, []);
+  assert.deepEqual(removeDiscoverFilter({ ...state, includeDevelopers: ["STUDIO-X", "Other"] }, chip).includeDevelopers, ["Other"]);
+  assert.deepEqual(clearDiscoverFilters(state).includeDevelopers, []);
+  assert.equal(describeDiscoverNoResults("echo", [chip]).detail, "Filter on: Studio X.");
 });
 
 test("the no-results text names the search and the active filters", () => {

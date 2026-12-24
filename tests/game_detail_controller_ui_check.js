@@ -207,7 +207,7 @@ async (page) => {
         check(now.content >= least, `${label}, ${title}: the content must have ${least}px or more: ${JSON.stringify(now)}`);
         if (title === LONG) {
           check(/^by A Very Long.*Published by The Publishing House/.test(now.creditTitle), "The developer line must have its full text as a title");
-          check(await dialog.locator(".game-developer").evaluate((el) => el.scrollWidth > el.clientWidth && el.getClientRects().length === 1 && getComputedStyle(el).whiteSpace === "nowrap"), "The developer line must stay on one line");
+          check(await dialog.locator(".game-developer").evaluate((el) => [...el.children].some((part) => part.scrollWidth > part.clientWidth) && el.scrollWidth <= el.clientWidth && el.getClientRects().length === 1 && getComputedStyle(el).whiteSpace === "nowrap"), "The developer line must stay on one line");
         }
         await close();
       }

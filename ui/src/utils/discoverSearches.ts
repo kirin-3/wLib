@@ -8,6 +8,7 @@ import { hiddenTagKeys, withoutHiddenTags } from "./discoverHidden.ts";
 import {
   activeDiscoverFilterCount,
   defaultDiscoverView,
+  developerKey,
   discoverTagKey,
   normalizeDiscoverFilters,
   type DiscoverViewState,
@@ -75,6 +76,7 @@ export const matchesSavedSearch = (
     && sameSet(tagKeys(saved.excludeTags), tagKeys(view.excludeTags))
     && sameSet(saved.statuses, view.statuses)
     && sameSet(saved.includeEngines, view.includeEngines)
+    && sameSet(saved.includeDevelopers.map(developerKey), view.includeDevelopers.map(developerKey))
     && saved.tagMatch === view.tagMatch
     && saved.minRating === view.minRating
     && saved.hideLibrary === view.hideLibrary

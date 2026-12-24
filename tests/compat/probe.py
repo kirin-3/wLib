@@ -964,7 +964,11 @@ SOURCE_RICH_SETTINGS: dict[str, str] = {
                 {
                     "name": "Compat Saved Search",
                     "search": "academy",
-                    "filters": {"includeSites": ["vndb"], "sort": "rating"},
+                    "filters": {
+                        "includeSites": ["vndb"],
+                        "includeDevelopers": ["Compat Studio"],
+                        "sort": "rating",
+                    },
                 }
             ],
             "default": "Compat Saved Search",

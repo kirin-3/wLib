@@ -148,5 +148,8 @@ export function useSavedSearchActions(page: {
     saved, active, canSave, saveOpen, load: store.load, showDefault, choose, saveAs, update, rename, remove, setDefault,
     /** After a page that was unloaded in the tray came back. */
     resume: () => { loadedName.value = discoverSession.activeSearch; },
+    /** The loaded saved search, for a view that is put back later with Undo. */
+    loadedName: (): string => loadedName.value,
+    setLoadedName: (name: string): void => { loadedName.value = name; },
   };
 }

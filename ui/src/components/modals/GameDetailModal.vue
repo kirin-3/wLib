@@ -40,6 +40,9 @@ import type {
 } from "../../services/api";
 import GameCompanionTools from "../GameCompanionTools.vue";
 import TagColorPicker from "../TagColorPicker.vue";
+import ContextMenu from "../ContextMenu.vue";
+import { useFilterLinkMenu } from "../../composables/useFilterLinkMenu";
+import { filterLinkHint, filterLinkName, type FilterLink, type FilterTarget } from "../../utils/filterLinks";
 import { colorForTag, loadTagColors } from "../../utils/tagColors";
 import { INSTANT_FIELDS, TEXT_FIELDS, closePromptMessage, isDetailField, isSaveShortcut, isTextField, unsavedFieldsMessage, type InstantField, type PendingField, type TextField, type UnsavedField } from "../../utils/gameDetailPending";
 import FieldSaveFeedback from "../FieldSaveFeedback.vue";
@@ -283,6 +286,8 @@ const emit = defineEmits<{
   stop: [gameId: number];
   /** Another game of the series was chosen in "In this series". */
   "open-game": [gameId: number];
+  /** A tag, the developer or the engine was chosen: show the games that share it. */
+  filter: [link: FilterLink];
 }>();
 
 const libraryGames = gamesStore.games;
@@ -3172,13 +3177,15 @@ const openSeriesGame = async (gameId: number) => {
 // Every close that the user starts (X, backdrop, Esc, controller Back, another
 // game) saves the open fields first. `force` closes without a question, after
 // an action that ends work on this game (Remove, a confirmed Uninstall).
+// `beforeClose` runs once the fields are saved; false keeps the dialog open.
 let closing = false;
-const requestClose = async (options: { force?: boolean } = {}): Promise<boolean> => {
+const requestClose = async (options: { force?: boolean; beforeClose?: () => Promise<boolean> } = {}): Promise<boolean> => {
   if (deleting.value || closing) return false;
   closing = true;
   try {
     if (options.force) await saveOpenFields();
     else if (!(await settleFields())) return false;
+    if (options.beforeClose && !(await options.beforeClose())) return false;
   } finally {
     closing = false;
   }
@@ -3241,6 +3248,7 @@ const detailControllerHandlers: ControllerHandlers = {
     { button: "X", label: footerMain.value.label },
     { button: "Y", label: updateReady.value ? "Update and more" : "More" },
     { button: "LB/RB", label: "Tabs" },
+    ...(document.activeElement?.closest("[data-filter-link]") ? [{ button: "Menu", label: "Options" }] : []),
   ],
 };
 useControllerActions(modalRef, detailControllerHandlers);
@@ -3272,10 +3280,29 @@ function cycleControllerTab(step: number) {
   void nextTick(() => modalRef.value?.querySelector<HTMLButtonElement>(`#game-detail-tab-${tab}`)?.focus());
 }
 const tagColorPicker = ref<{ tag: string; anchor: HTMLElement } | null>(null);
-function openTagColorPicker(event: MouseEvent | KeyboardEvent, tag: string) {
-  event.preventDefault();
-  const target = event.currentTarget as HTMLElement;
-  tagColorPicker.value = { tag, anchor: target.querySelector<HTMLButtonElement>(".tag-name-button") || target };
+
+// The developer, the engine badge and the tags lead to the games that share
+// them. Their menu also offers Discover, and a tag's color.
+const { menu: linkMenu, items: linkMenuItems, open: openLinkMenu, onKeydown: onLinkKeydown, linkOf, close: closeLinkMenu } = useFilterLinkMenu("library");
+watch(() => (isOpen.value ? props.game?.id : undefined), closeLinkMenu);
+const developerTarget = computed<FilterTarget>(() => ({ kind: "developer", value: developer.value.trim() }));
+// The stored engine: the picker shows an engine it does not list as "Others".
+const engineTarget = computed<FilterTarget>(() => ({ kind: "engine", value: (props.game?.engine ?? "").trim() }));
+const tagTarget = (tag: string): FilterTarget => ({ kind: "tag", value: tag });
+const TAG_MENU_ITEMS = [{ id: "set-color", label: "Set color…" }];
+const followTarget = (target: FilterTarget) => emit("filter", { page: "library", target, values: [target.value] });
+/** While the tags are edited, a click on a name does nothing. */
+const followTag = (tag: string) => { if (!tagsEditing.value) followTarget(tagTarget(tag)); };
+const tagNameButton = (event: Event) => {
+  const pill = event.currentTarget as HTMLElement;
+  return pill.querySelector<HTMLElement>(".tag-name-button") ?? pill;
+};
+function chooseLinkMenuItem(id: string): void {
+  const open = linkMenu.value;
+  if (!open) return;
+  if (id === "set-color") { tagColorPicker.value = { tag: open.target.value, anchor: open.trigger }; return; }
+  const link = linkOf(id);
+  if (link) emit("filter", link);
 }
 // A record without a library id has no Saves tab: show Overview instead of an empty panel.
 watch(detailTabs, (tabs) => {
@@ -3473,7 +3500,7 @@ const setPlayStatus = (value: PlayStatus) => {
 };
 
 const creditLine = computed(() => [
-  developer.value ? `by ${developer.value}` : "",
+  developerTarget.value.value ? `by ${developerTarget.value.value}` : "",
   publisher.value ? `Published by ${publisher.value}` : "",
 ].filter(Boolean).join(" · "));
 
@@ -4834,7 +4861,22 @@ const removeAttachment = async (name: string) => {
                 <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || 'Untitled game' }}</h2>
               </div>
               <!-- One line at every size; the title has it all. -->
-              <p v-if="creditLine" class="game-developer" :title="creditLine">{{ creditLine }}</p>
+              <p v-if="creditLine" class="game-developer" :title="creditLine">
+                <template v-if="developerTarget.value">
+                  <span class="credit-text">by&nbsp;</span>
+                  <button
+                    type="button"
+                    class="credit-link"
+                    data-filter-link="developer"
+                    :aria-label="filterLinkName(developerTarget)"
+                    @click="followTarget(developerTarget)"
+                    @contextmenu="openLinkMenu($event, developerTarget)"
+                    @keydown="onLinkKeydown($event, developerTarget)"
+                  >{{ developerTarget.value }}</button>
+                  <span v-if="publisher" class="credit-text">&nbsp;·&nbsp;</span>
+                </template>
+                <span v-if="publisher" class="credit-publisher">Published by {{ publisher }}</span>
+              </p>
             </div>
             <div v-if="droppedCover" class="dropped-cover-bar" role="group" aria-label="Dropped cover" data-testid="detail-dropped-cover-bar">
               <span class="min-w-0 truncate">New cover: {{ droppedCover.name }}</span>
@@ -4850,7 +4892,19 @@ const removeAttachment = async (name: string) => {
             </div>
             <p v-else-if="droppedCoverError" role="alert" class="dropped-cover-bar" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
             <div class="game-badges">
-              <span class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
+              <button
+                v-if="engineTarget.value"
+                type="button"
+                class="identity-badge engine-link"
+                :style="selectedEngineStyle"
+                data-filter-link="engine"
+                :aria-label="filterLinkName({ kind: 'engine', value: engine })"
+                :title="filterLinkHint('engine')"
+                @click="followTarget(engineTarget)"
+                @contextmenu="openLinkMenu($event, engineTarget)"
+                @keydown="onLinkKeydown($event, engineTarget)"
+              >{{ engine }}</button>
+              <span v-else class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
               <!-- Plain text, not a chip: it is no button. The button is in the footer. -->
               <span v-if="hasUpdate" class="version-change" data-testid="detail-version-change" :title="version ? `${version} → ${latestVersion}` : latestVersion">
                 <span class="sr-only">Update available: {{ version ? `version ${version} is installed, version ${latestVersion} is new` : `version ${latestVersion} is new, the installed version is not known` }}</span>
@@ -5138,7 +5192,8 @@ const removeAttachment = async (name: string) => {
                 :key="tag"
                 class="tag-pill detail-tag-pill text-xs rounded-full flex items-center"
                 :class="{ 'detail-tag-pill--editing': tagsEditing }"
-                @contextmenu="openTagColorPicker($event, tag)"
+                @contextmenu="openLinkMenu($event, tagTarget(tag), TAG_MENU_ITEMS, tagNameButton($event))"
+                @keydown="onLinkKeydown($event, tagTarget(tag), TAG_MENU_ITEMS, tagNameButton($event))"
                 :data-tag-color="colorForTag(tag)"
                 :style="colorForTag(tag) ? undefined : { background: 'var(--bg-raised)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }"
               >
@@ -5147,10 +5202,11 @@ const removeAttachment = async (name: string) => {
                   class="tag-name-button"
                   :data-tag-key="`name:${tag}`"
                   :tabindex="tagTabIndex(`name:${tag}`)"
-                  :aria-label="`Set color for ${tag}`"
-                  title="Set color"
-                  @click="openTagColorPicker($event, tag)"
-                  @keydown.shift.f10.prevent="openTagColorPicker($event, tag)"
+                  data-filter-link="tag"
+                  :aria-label="filterLinkName(tagTarget(tag))"
+                  :aria-disabled="tagsEditing ? 'true' : undefined"
+                  :title="tagsEditing ? undefined : filterLinkHint('tag')"
+                  @click="followTag(tag)"
                 >{{ tag }}</button>
                 <button
                   v-if="tagsEditing"
@@ -7440,6 +7496,17 @@ const removeAttachment = async (name: string) => {
       :start-index="lightboxIndex"
       @close="closeLightbox"
     />
+    <ContextMenu
+      v-if="linkMenu"
+      :key="`${linkMenu.target.kind}:${linkMenu.target.value}`"
+      :title="linkMenu.target.value"
+      :items="linkMenuItems"
+      :x="linkMenu.x"
+      :y="linkMenu.y"
+      :trigger="linkMenu.trigger"
+      @select="chooseLinkMenuItem"
+      @close="closeLinkMenu"
+    />
     <TagColorPicker v-if="tagColorPicker" :key="tagColorPicker.tag" :tag="tagColorPicker.tag" :anchor="tagColorPicker.anchor" @close="tagColorPicker = null" />
     <FindLinksReviewDialog
       v-model="migrateReviewOpen"
@@ -7829,13 +7896,53 @@ const removeAttachment = async (name: string) => {
   padding-right: calc(3 * var(--detail-btn) + 1rem + 0.75rem);
 }
 
+/* One line: a long developer or publisher is cut on its own, so the
+   developer's focus ring is not. */
 .game-developer {
+  display: flex;
   margin-top: 0.125rem;
-  overflow: hidden;
   font-size: 0.875rem;
   color: var(--text-secondary);
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.credit-text {
+  flex: none;
+}
+.credit-link,
+.credit-publisher {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.credit-link {
+  /* A taller target without a taller line. */
+  margin-block: -0.125rem;
+  padding-block: 0.125rem;
+  border-radius: 0.25rem;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--border-control);
+  text-underline-offset: 0.2em;
+}
+.detail-tag-pill:not(.detail-tag-pill--editing) .tag-name-button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.credit-link:hover {
+  color: var(--text-primary);
+  text-decoration-color: currentColor;
+}
+.credit-link:focus-visible,
+.engine-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.engine-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.tag-name-button[aria-disabled="true"] {
+  cursor: default;
 }
 .collection-label-dense {
   display: none;

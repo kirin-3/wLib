@@ -30,6 +30,7 @@ import type {
   StoreLink,
 } from "../api";
 import { downloadSites } from "../../utils/lewdcorner.ts";
+import { developerKey } from "../../utils/discoverView.ts";
 import { migrationSkip, sourceInUse } from "../../utils/gameSources.ts";
 import { readMockGames } from "./games.ts";
 import { classifyMockManualLink } from "./siteLinks.ts";
@@ -889,6 +890,7 @@ export class MockDiscover {
         const words = normalize(query.search || "").split(" ").filter(Boolean);
         const include = new Set(query.include_tags?.map(keyTag));
         const exclude = new Set(query.exclude_tags?.map(keyTag));
+        const developers = new Set(query.developers?.map(developerKey));
         const found = CATALOG.filter((entry) => {
           const text = normalize(`${entry.title} ${entry.developer}`);
           const tags = new Set(entry.tags.map(keyTag));
@@ -899,6 +901,7 @@ export class MockDiscover {
             && ![...exclude].some((tag) => tags.has(tag))
             && (!query.statuses?.length || query.statuses.includes(entry.status as DiscoverStatus))
             && (!query.engines?.length || query.engines.includes(entry.engine))
+            && (!developers.size || developers.has(developerKey(entry.developer)))
             && (!query.min_rating || (entry.score ?? 0) >= query.min_rating)
             && (!query.hide_library || !shownMark(entry, games));
         });

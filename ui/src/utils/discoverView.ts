@@ -62,6 +62,8 @@ export interface DiscoverViewState {
   tagMatch: TagMatch;
   statuses: DiscoverStatus[];
   includeEngines: string[];
+  /** Whole developer names. Set by a link of a game; the pane has no section for them. */
+  includeDevelopers: string[];
   minRating: DiscoverRatingStep;
   hideLibrary: boolean;
   sort: DiscoverSort;
@@ -79,6 +81,7 @@ export const defaultDiscoverView = (): DiscoverViewState => ({
   tagMatch: "all",
   statuses: [],
   includeEngines: [],
+  includeDevelopers: [],
   minRating: "",
   hideLibrary: false,
   sort: "updated",
@@ -118,6 +121,7 @@ export const normalizeDiscoverFilters = (raw: Record<string, unknown>): Discover
     tagMatch: raw.tagMatch === "any" ? "any" : "all",
     statuses: strings(raw.statuses, STATUS_KEYS) as DiscoverStatus[],
     includeEngines: strings(raw.includeEngines),
+    includeDevelopers: strings(raw.includeDevelopers),
     minRating: (DISCOVER_RATING_STEPS as readonly string[]).includes(String(raw.minRating))
       ? (String(raw.minRating) as DiscoverRatingStep)
       : "",
@@ -223,6 +227,7 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
   tag_match: state.tagMatch,
   statuses: [...state.statuses],
   engines: [...state.includeEngines],
+  developers: [...state.includeDevelopers],
   min_rating: state.minRating ? Number(state.minRating) : null,
   hide_library: state.hideLibrary,
   show_hidden: showHidden,
@@ -234,7 +239,7 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
 /** The number of set filters (the sort is not a filter). */
 export const activeDiscoverFilterCount = (state: DiscoverViewState): number =>
   state.includeSites.length + state.excludeSites.length + state.includeTags.length + state.excludeTags.length +
-  state.statuses.length + state.includeEngines.length + (state.minRating ? 1 : 0) + (state.hideLibrary ? 1 : 0);
+  state.statuses.length + state.includeEngines.length + state.includeDevelopers.length + (state.minRating ? 1 : 0) + (state.hideLibrary ? 1 : 0);
 
 /** The view with every filter cleared; the sort, the pane and its sections stay. */
 export const clearDiscoverFilters = (state: DiscoverViewState): DiscoverViewState => ({
@@ -264,6 +269,12 @@ export const excludeSite = (state: DiscoverViewState, site: DiscoverSite): Disco
 
 /** Tags compare without case and punctuation, as the backend's tag keys do. */
 export const discoverTagKey = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** One comparison key per developer name, close to the backend's `developer_key`. */
+export const developerKey = (name: string): string => {
+  const plain = name.normalize("NFKC").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
+  return plain.replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim() || plain.trim();
+};
 
 export const tagState = (state: DiscoverViewState, tag: string): FilterValueState =>
   filterValueState(state.includeTags, state.excludeTags, tag, discoverTagKey);
@@ -297,7 +308,7 @@ export const toggleEngine = (state: DiscoverViewState, engine: string): Discover
   includeEngines: toggle(state.includeEngines, engine),
 });
 
-export type DiscoverFilterKind = "site" | "status" | "rating" | "engine" | "tag" | "hideLibrary";
+export type DiscoverFilterKind = "site" | "status" | "rating" | "engine" | "developer" | "tag" | "hideLibrary";
 
 /** One active filter as the chip row and the no-results text show it. */
 export interface DiscoverFilterChip {
@@ -334,6 +345,7 @@ export const discoverFilterChips = (state: DiscoverViewState): DiscoverFilterChi
   for (const status of state.statuses) add("status", status, STATUS_LABELS[status], "status");
   if (state.minRating) add("rating", state.minRating, `F95 rating ${state.minRating}+`, "");
   for (const engine of state.includeEngines) add("engine", engine, engine, "engine");
+  for (const developer of state.includeDevelopers) add("developer", developer, developer, "developer");
   for (const tag of state.includeTags) add("tag", tag, tag, "tag");
   for (const tag of state.excludeTags) add("tag", tag, tag, "tag", true);
   if (state.hideLibrary) add("hideLibrary", "", HIDE_LIBRARY_LABEL, "");
@@ -357,6 +369,8 @@ export const removeDiscoverFilter = (state: DiscoverViewState, chip: DiscoverFil
       return { ...state, statuses: state.statuses.filter((status) => status !== chip.value) };
     case "engine":
       return { ...state, includeEngines: state.includeEngines.filter((engine) => engine !== chip.value) };
+    case "developer":
+      return { ...state, includeDevelopers: state.includeDevelopers.filter((name) => developerKey(name) !== developerKey(chip.value)) };
     case "rating":
       return { ...state, minRating: "" };
     case "hideLibrary":

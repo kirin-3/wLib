@@ -145,10 +145,10 @@ async (page) => {
     // Target sizes at 100%.
     const target = { width: 36, height: 36 };
     await minSize(dialog.getByRole("radio", { name: /^Rate / }), "Rating stars", target);
-    await minSize(dialog.getByRole("button", { name: /^Set color for / }), "Plain tags", target);
+    await minSize(dialog.getByRole("button", { name: /, show games with this tag$/ }), "Plain tags", target);
     await dialog.getByTestId("tags-edit-toggle").click();
     await minSize(dialog.getByRole("button", { name: /^Remove tag / }), "Tag remove buttons", target);
-    await minSize(dialog.getByRole("button", { name: /^Set color for / }), "Tag name buttons", { width: 24, height: 36 });
+    await minSize(dialog.getByRole("button", { name: /, show games with this tag$/ }), "Tag name buttons", { width: 24, height: 36 });
     await minSize(dialog.locator("button.collection-chip"), "+ Collection", target);
     const ratingGap = await dialog.getByRole("radio", { name: /^Rate Story [12] of 5$/ }).evaluateAll(stars => stars[1].getBoundingClientRect().left - stars[0].getBoundingClientRect().right);
     check(ratingGap <= 0.5, "The star buttons must touch, so the row stays compact");

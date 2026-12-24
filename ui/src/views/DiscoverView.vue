@@ -38,7 +38,8 @@ import { discoverCardMenuItems, type DiscoverMenuAction } from "../utils/discove
 import { focusIndexAfterHide, hiddenReasonOf, hiddenTagKeys, withoutHiddenTags } from "../utils/discoverHidden";
 import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
-import { notifyError } from "../utils/toast";
+import { dismissToast, notifyError, notifyUndo } from "../utils/toast";
+import { discoverFilterView, dropFilter, filterMessage, focusIsFree, handOverFilter, takeFilter, type FilterLink } from "../utils/filterLinks";
 import { useFiltersPane } from "../composables/useFiltersPane";
 import { useEventListener } from "../composables/useEventListener";
 import { modalStack } from "../utils/modalKeyboard";
@@ -103,6 +104,7 @@ import {
   writeDiscoverView,
   type DiscoverFilterChip,
   type DiscoverFilterSection,
+  type DiscoverSession,
   type DiscoverRatingStep,
   type DiscoverViewState,
 } from "../utils/discoverView";
@@ -256,6 +258,7 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
     if (!known && result.error) console.warn("Discover search failed:", result.error);
     loadError.value = known && result.error ? result.error : "Could not search the catalog";
     loadErrorOffset.value = offset;
+    focusFirstResult = false;
     if (known) void refreshStatus();
     // The Hidden list changed while this next page loaded: the cards above are
     // out of date. After a failed first page, Try again loads them anyway.
@@ -272,6 +275,7 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   nextOffset.value = result.next_offset ?? null;
   Object.assign(discoverSession, { queryKey: key, games: games.value, total: total.value, hiddenTotal: hiddenTotal.value, nextOffset: nextOffset.value });
   if (offset === 0) hiddenListShown(revision, before);
+  if (offset === 0 && focusFirstResult) void focusLinkResult(true);
   if (shownRevision !== hiddenRevision.value) void refreshLoaded();
   else loadWantedCards();
   return true;
@@ -417,8 +421,10 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined;
 // click loads at once.
 let typed = false;
 watch(search, () => { typed = true; }, { flush: "sync" });
+/** Undo of a link puts the earlier results back itself. */
+let keptResults = false;
 watch(queryKey, () => {
-  if (!ready.value) return;
+  if (!ready.value || keptResults) return;
   clearTimeout(searchTimer);
   searchTimer = setTimeout(loadFirstPage, typed ? 250 : 0);
   typed = false;
@@ -440,6 +446,11 @@ async function refreshStatus(): Promise<void> {
 
 async function onReady(): Promise<void> {
   void api.getDiscoverFilters().then((result) => { if (result.success) filterOptions.value = result; });
+  await showKeptResults();
+}
+
+/** The results of the session when they belong to the current query, else a new request. */
+async function showKeptResults(): Promise<void> {
   if (discoverSession.queryKey === queryKey.value && discoverSession.games.length) {
     games.value = discoverSession.games;
     total.value = discoverSession.total;
@@ -448,6 +459,7 @@ async function onReady(): Promise<void> {
     await nextTick();
     measureWindow();
     scroller.value?.scrollTo({ top: discoverSession.scrollTop });
+    if (focusFirstResult) void focusLinkResult(true);
     void refreshLoaded();
   } else {
     void loadPage(0);
@@ -672,13 +684,99 @@ const onLibraryChanged = (event: Event) => {
   void savedSearches.load();
   void refreshLoaded();
 };
+
+// --- Links from a game's tag, developer or engine (utils/filterLinks.ts) ---------
+interface FilterLinkSnapshot {
+  view: DiscoverViewState;
+  search: string;
+  loadedName: string;
+  results: Pick<DiscoverSession, "scrollTop" | "queryKey" | "games" | "total" | "hiddenTotal" | "nextOffset">;
+}
+let filterLinkToast: number | null = null;
+const closeFilterLinkToast = () => {
+  if (filterLinkToast !== null) dismissToast(filterLinkToast);
+  filterLinkToast = null;
+};
+/** The first card of the next loaded results takes focus. */
+let focusFirstResult = false;
+/** Not while a dialog is open or when the user went on to another control. */
+async function focusLinkResult(first: boolean): Promise<void> {
+  focusFirstResult = false;
+  if (first) await nextTick();
+  // The scroll event comes later: without this, the first card in view is an old one.
+  measureWindow();
+  await nextTick();
+  if (modalStack.length || !focusIsFree(windowContainer.value)) return;
+  const card = first
+    ? cardElement(null, games.value[0]?.key)
+    : windowContainer.value?.querySelector<HTMLElement>("[data-discover-key][data-controller-primary]");
+  // After Undo, the place was just restored and must stay.
+  (card ?? searchInput.value)?.focus({ preventScroll: !first });
+}
+/** Show the games with one value as the only filter. `values` are its spellings. */
+function applyFilterTarget({ target, values }: FilterLink): void {
+  const { scrollTop, queryKey: resultsKey, games: cards, total: count, hiddenTotal: hiddenCount, nextOffset: next } = discoverSession;
+  const before: FilterLinkSnapshot = {
+    view: view.value,
+    search: search.value,
+    loadedName: savedSearches.loadedName(),
+    results: { scrollTop, queryKey: resultsKey, games: cards, total: count, hiddenTotal: hiddenCount, nextOffset: next },
+  };
+  const shownKey = queryKey.value;
+  view.value = discoverFilterView(view.value, target.kind, values);
+  search.value = "";
+  typed = false;
+  savedSearches.setLoadedName("");
+  discoverSession.scrollTop = 0;
+  scroller.value?.scrollTo({ top: 0 });
+  focusFirstResult = true;
+  // The page can show exactly these games already; then nothing loads.
+  if (ready.value && queryKey.value === shownKey && !loading.value) void focusLinkResult(true);
+  filterLinkToast = notifyUndo(filterMessage(target), () => undoFilterTarget(before), { key: "filter-link", keepFocus: true });
+}
+async function undoFilterTarget(before: FilterLinkSnapshot): Promise<void> {
+  filterLinkToast = null;
+  focusFirstResult = false;
+  // The pane stays as it is now.
+  const { filtersOpen, sections } = view.value;
+  view.value = withoutHiddenTags({ ...before.view, filtersOpen, sections }, hidden.value);
+  search.value = before.search;
+  typed = false;
+  savedSearches.setLoadedName(before.loadedName);
+  if (!ready.value) return;
+  keptResults = true;
+  await nextTick();
+  keptResults = false;
+  clearTimeout(searchTimer);
+  request++;
+  Object.assign(discoverSession, before.results);
+  loading.value = false;
+  loadingFirstPage.value = false;
+  loadError.value = "";
+  await showKeptResults();
+  await focusLinkResult(false);
+}
+/** A link of the preview: in Discover, or in the Library. */
+async function followFilterLink(link: FilterLink): Promise<void> {
+  closePreview();
+  if (link.page === "discover") {
+    applyFilterTarget(link);
+    return;
+  }
+  handOverFilter(link);
+  const opened = await router.push("/").then((failure) => !failure, () => false);
+  if (!opened) dropFilter();
+}
+
 let left = false;
 /**
  * The first visit after a start loads the default saved search before the first
  * request, so the remembered filters never show first. A page that came back
  * from the tray is no first visit, also when it was unloaded on another page.
+ * A link of the Library goes before the default, also before the first request.
  */
 async function start(): Promise<void> {
+  const link = takeFilter("discover");
   if (!discoverSession.opened) {
     await resumeKnown;
     if (left) return;
@@ -690,8 +788,9 @@ async function start(): Promise<void> {
     await lists;
     if (left) return;
     discoverSession.opened = true;
-    savedSearches.showDefault();
+    if (!link) savedSearches.showDefault();
   }
+  if (link) applyFilterTarget(link);
   await refreshStatus();
 }
 onMounted(() => {
@@ -700,6 +799,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   left = true;
+  closeFilterLinkToast();
   window.removeEventListener("wlib-refresh-library", onLibraryChanged);
   resize?.disconnect();
   clearTimeout(searchTimer);
@@ -1357,7 +1457,7 @@ useKeptScroll("discover", () => scroller.value);
         </div>
       </template>
     </div>
-    <DiscoverGameModal :game-key="previewKey" @close="closePreview" @changed="refreshLoaded" />
+    <DiscoverGameModal :game-key="previewKey" @close="closePreview" @changed="refreshLoaded" @filter="followFilterLink" />
     <HiddenListDialog :open="hiddenListOpen" :tab="hiddenListTab" :tags="filterOptions?.tags ?? []" @close="hiddenListOpen = false" />
     <ContextMenu
       v-if="cardMenu"

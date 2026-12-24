@@ -63,6 +63,7 @@ import {
   type EffectiveLaunchTarget,
 } from "../utils/libraryGames";
 import { discoverSession } from "../utils/discoverView";
+import { dropFilter, filterMessage, focusIsFree, handOverFilter, libraryFilterSet, takeFilter, type FilterLink } from "../utils/filterLinks";
 import {
   NO_SERIES_FILTER,
   renameSeriesFilterValue,
@@ -211,7 +212,7 @@ import {
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { filtersPaneMode, libraryFiltersPaneOpen } from "../utils/navLayout";
 import { useWindowCssWidth } from "../utils/windowWidth";
-import { notify, notifyError, notifyUndo } from "../utils/toast";
+import { dismissToast, notify, notifyError, notifyUndo } from "../utils/toast";
 import {
   approveItems,
   formatApproveOutcome,
@@ -426,7 +427,7 @@ const showImportModal = ref(false);
 const showDetailModal = ref(false);
 interface DroppedCover { stageId: string; previewUrl: string; name: string }
 const detailModal = ref<{
-  requestClose: (options?: { force?: boolean }) => Promise<boolean>;
+  requestClose: (options?: { force?: boolean; beforeClose?: () => Promise<boolean> }) => Promise<boolean>;
   showTab: (tab: "Mods", seed?: ModSeed | null) => void;
   useDroppedCover: (cover: DroppedCover & { gameId: number }) => boolean;
 } | null>(null);
@@ -1786,6 +1787,15 @@ const focusFirstResult = async (event: KeyboardEvent) => {
   if (document.activeElement === searchInput.value)
     windowContainer.value?.querySelector<HTMLElement>(`[data-game-id="${first.id}"]`)?.focus();
 };
+/** Focus a game after the list changed, unless a dialog is open or the user went on to another control. */
+const focusShownGame = async (id?: number) => {
+  measureWindow();
+  await nextTick();
+  if (modalStack.length || !focusIsFree(windowContainer.value)) return;
+  const card = id === undefined ? "[data-game-id][data-controller-primary]" : `[data-game-id="${id}"]`;
+  // Without an id, the place was just restored and must stay.
+  (windowContainer.value?.querySelector<HTMLElement>(card) ?? searchInput.value)?.focus({ preventScroll: id === undefined });
+};
 const renderedGames = computed(() => {
   const { start, end } = shownWindow.value;
   const list = filteredGames.value;
@@ -2944,6 +2954,83 @@ const confirmLeaveSmartEdit = async (): Promise<boolean> => {
 
 const cancelSmartCollectionEdit = async () => {
   await confirmLeaveSmartEdit();
+};
+
+// --- Links from a game's tag, developer or engine (utils/filterLinks.ts) ---------
+interface FilterLinkSnapshot {
+  groups: LibraryFilterSet[];
+  selectedGroup: number;
+  collection: string;
+  collectionKind: CollectionTabKind;
+  /** Null for the collection's stored sort, also while the collections still load. */
+  tabSort: SortState | null;
+  search: string;
+  scrollTop: number;
+  listScrollTop: number;
+}
+let filterLinkToast: number | null = null;
+const closeFilterLinkToast = () => {
+  if (filterLinkToast !== null) dismissToast(filterLinkToast);
+  filterLinkToast = null;
+};
+onUnmounted(closeFilterLinkToast);
+const setSearchNow = (text: string) => {
+  searchQuery.value = text;
+  appliedSearch.value = text;
+};
+/** Show All games with one value as the only filter. `values` are its spellings. */
+const applyFilterTarget = async ({ target, values }: FilterLink) => {
+  const before: FilterLinkSnapshot = {
+    groups: effectiveUserFilterGroups.value.map(cloneFilterSet),
+    selectedGroup: selectedFilterGroup.value,
+    collection: activeCollection.value,
+    collectionKind: activeCollectionKind.value,
+    tabSort: tabSort.value ? { ...tabSort.value } : null,
+    search: searchQuery.value,
+    scrollTop: libraryScroller.value?.scrollTop ?? 0,
+    listScrollTop: listScroller.value?.scrollTop ?? 0,
+  };
+  applyUserFilterGroups([libraryFilterSet(target.kind, values)]);
+  setSearchNow("");
+  await selectCollectionTab("");
+  filterLinkToast = notifyUndo(filterMessage(target), () => undoFilterTarget(before), { key: "filter-link", keepFocus: true });
+  // The dialog gives focus back to the card that opened it, then the list changes.
+  await nextTick();
+  libraryScroller.value?.scrollTo({ top: 0, behavior: "instant" });
+  listScroller.value?.scrollTo({ top: 0, behavior: "instant" });
+  await focusShownGame(filteredGames.value[0]?.id);
+};
+const undoFilterTarget = async (before: FilterLinkSnapshot) => {
+  filterLinkToast = null;
+  if (!(await confirmLeaveSmartEdit())) return;
+  // The collection can be gone since then, and its stored sort can be new.
+  const smart = before.collectionKind === "smart";
+  const ready = smart ? presetsLoaded.value : collectionsLoaded.value;
+  const collection = ready
+    ? normalizeActiveCollection(before.collection, userCollections.value, before.collectionKind, smartCollections.value.map((entry) => entry.name))
+    : before.collection;
+  applyUserFilterGroups(before.groups, before.selectedGroup);
+  setSearchNow(before.search);
+  await selectCollectionTab(collection, before.collectionKind);
+  if (smart && collection && before.tabSort) tabSort.value = { ...before.tabSort };
+  await nextTick();
+  // The list needs its full height before it can scroll.
+  measureWindow();
+  await nextTick();
+  libraryScroller.value?.scrollTo({ top: before.scrollTop, behavior: "instant" });
+  listScroller.value?.scrollTo({ top: before.listScrollTop, behavior: "instant" });
+  await focusShownGame();
+};
+/** The dialog saves its fields, then a rule edit asks, then the dialog closes. */
+const followFilterLink = async (link: FilterLink) => {
+  if (!(await detailModal.value?.requestClose({ beforeClose: confirmLeaveSmartEdit }))) return;
+  if (link.page === "library") {
+    await applyFilterTarget(link);
+    return;
+  }
+  handOverFilter(link);
+  const opened = await router.push("/discover").then((failure) => !failure, () => false);
+  if (!opened) dropFilter();
 };
 
 // The Library unmounts on another page, so unsaved rule edits would be lost
@@ -4521,6 +4608,8 @@ let removeSmartEditLeaveGuard: (() => void) | null = null;
 onMounted(() => {
   removeSmartEditLeaveGuard = addLeaveGuard(() => confirmLeaveSmartEdit());
   restoreLibraryViewState();
+  const link = takeFilter("library");
+  if (link) void applyFilterTarget(link);
   libraryFiltersPaneOpen.value = !filtersAsDrawer.value && filtersPaneShown.value;
   onWebviewReady(() => {
     void loadTagColors().catch(console.error);
@@ -6732,6 +6821,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         @check-updates="handleModalUpdateCheck"
         @targets-changed="handleLaunchTargetsChanged"
         @open-game="openSeriesGame"
+        @filter="followFilterLink"
       />
     </div>
     <TagColorPicker v-if="tagColorPicker" :key="tagColorPicker.tag" :tag="tagColorPicker.tag" :anchor="tagColorPicker.anchor" @close="tagColorPicker = null" />

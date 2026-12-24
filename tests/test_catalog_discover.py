@@ -1484,3 +1484,60 @@ def test_search_developers(tmp_path: Path) -> None:
     assert "EchoDev" in names and "VN Dev" in names
     assert catalog_discover.search_developers(index, "  ") == []
     assert catalog_discover.search_developers(index, "%") == []
+
+
+# --- Developer filter ------------------------------------------------------------
+
+
+def _by(index: Path, *developers: object, **params: object) -> set[str]:
+    return set(_keys(_search(index, developers=list(developers), **params)))
+
+
+def test_developer_filter_matches_whole_names(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    miel = {"f95:501", "f95:502", "f95:503"}
+    # Any spelling; "Norn/Miel/Cybele" is another, longer name.
+    for spelling in ("Miel", "MIEL", " miel! ", "Mi\u00e9l"):
+        assert _by(index, spelling) == miel
+    assert _by(index, "Norn-Miel-Cybele") == {"f95:500"}
+    assert _by(index, "Mie") == set()
+    # Two names match either one.
+    assert _by(index, "Miel", "Right Dev") == miel | {"steam:900"}
+
+
+def test_developer_filter_does_not_read_titles(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    assert _by(index, "Bundle") == set()
+    assert set(_search_keys(index, "bundle")) == {"f95:500"}
+
+
+def test_developer_filter_reads_every_enabled_listing(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    # The card shows "Circle EN"; the VNDB listing names "VN Dev".
+    assert _by(index, "vn dev") == _by(index, "Circle EN") == {"dlsite:RJ01234567"}
+    # The shown text of a Steam card with two developers is a name too.
+    assert _by(index, "Left Dev, Right Dev") == {"steam:900"}
+    off = tmp_path / "off"
+    off.mkdir()
+    index = _hidden_index(off, sites_off=("vndb",))
+    assert _by(index, "vn dev") == set()
+    assert _by(index, "Circle EN") == {"dlsite:RJ01234567"}
+
+
+def test_developer_filter_combines_with_search_filters_and_hidden_list(
+    tmp_path: Path,
+) -> None:
+    index = _hidden_index(tmp_path)
+    assert _by(index, "Miel", search="two") == {"f95:502"}
+    assert _by(index, "Miel", include_sites=["dlsite"]) == set()
+    found = _search_hidden(index, _hidden("f95:501"), developers=["Miel"])
+    assert (found["total"], found["hidden_total"]) == (2, 1)
+    assert set(_keys(found)) == {"f95:502", "f95:503"}
+    found = _search_hidden(index, _hidden(developers=("Miel",)), developers=["MIEL"])
+    assert (found["total"], found["hidden_total"]) == (0, 3)
+
+
+@pytest.mark.parametrize("bad", ["Miel", 3, None, {"a": 1}, [None, 3, " ", ["Miel"]]])
+def test_developer_filter_drops_wrong_types(index: Path, bad: object) -> None:
+    assert catalog_discover.parse_query({"developers": bad}).developers == []
+    assert _search(index, developers=bad)["total"] == _search(index)["total"]
