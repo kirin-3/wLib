@@ -1341,8 +1341,14 @@ def _fixture_catalog(path: Path, *, new_sites: bool) -> None:
         catalog.conn.commit()
     _ = rebuild_links(catalog)
     _ = rebuild_groups(catalog)
-    logging.getLogger("catalog_server").setLevel(logging.ERROR)
-    _ = publish_tag_map(catalog, state)
+    # Tests import this module, so the shared logger gets its level back.
+    logger = logging.getLogger("catalog_server")
+    level = logger.level
+    logger.setLevel(logging.ERROR)
+    try:
+        _ = publish_tag_map(catalog, state)
+    finally:
+        logger.setLevel(level)
     if not new_sites:
         with catalog.conn:
             for table in _NEW_CATALOG_TABLES:
