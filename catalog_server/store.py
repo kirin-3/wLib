@@ -20,9 +20,13 @@ LANE_BACKGROUND = "background"
 PAUSE_KEY = "paused_until"
 # `origin` of rows and details copied from an Atlas database.
 IMPORT_ORIGIN = "import"
+# `origin` of links from Japanese aliases, the weakest kind.
+ALIAS_ORIGIN = "alias"
 # Version of the developer-ID kinds kept from first posts. Details stored with
 # an older version are read again (2 added DLsite and FANZA work IDs).
 IDS_VERSION = 2
+# A GLOB pattern for text with kana or CJK ideographs.
+JAPANESE_GLOB = "*[\u3040-\u30ff\u3400-\u9fff]*"
 # Version of the images taken from LC thread pages. Plus threads, and Free
 # threads without a cover, whose page was read before it (`screens_version`
 # lower) are read once again.
@@ -1210,8 +1214,10 @@ class CatalogStore:
         """Threads to read: changed ones newest first, then never-read ones most viewed first.
 
         The backfill also visits successful details with no count attempt.
-        Among the backfill, threads with no review count come first, so
-        imported counts wait. Details read before the current `IDS_VERSION`
+        After the never-read threads come those read before the current
+        `IDS_VERSION` whose first post has a Japanese title and that have no
+        DLsite link, then threads with no review count, so imported counts
+        wait. Other details read before the current `IDS_VERSION`
         come last. Changed means a feed `ts` newer than the stored details, or a thread
         never read whose `ts` is newer than `since_ts`. `kind` is
         `QUEUE_CHANGED` for only the changed threads, `QUEUE_BACKFILL` for
@@ -1223,9 +1229,18 @@ class CatalogStore:
             "(d.status = 'ok' AND d.ids_version < :ids AND d.rating_count_attempted != 0 "
             + "AND t.ts <= d.thread_ts)"
         )
+        # Also read before then, with a Japanese title and no DLsite link yet:
+        # the post most likely names a DLsite work the stored details lack.
+        lost_link = (
+            "(d.status = 'ok' AND d.ids_version < :ids "
+            + "AND (d.original_title GLOB :japanese OR d.aliases GLOB :japanese) "
+            + "AND NOT EXISTS (SELECT 1 FROM links l WHERE l.src_a = 'f95' "
+            + "AND l.id_a = CAST(t.thread_id AS TEXT) AND l.src_b = 'dlsite'))"
+        )
         rank = (
-            f"CASE WHEN {changed} THEN 0 WHEN {old_ids} THEN 3 "
-            + "WHEN d.rating_count IS NULL THEN 1 ELSE 2 END"
+            f"CASE WHEN {changed} THEN 0 WHEN d.thread_id IS NULL THEN 1 "
+            + f"WHEN {lost_link} THEN 2 WHEN {old_ids} THEN 5 "
+            + "WHEN d.rating_count IS NULL THEN 3 ELSE 4 END"
         )
         rows = self.conn.execute(
             "SELECT t.thread_id, t.ts FROM f95_threads t "
@@ -1238,7 +1253,12 @@ class CatalogStore:
             + f"ORDER BY {rank}, "
             + f"CASE WHEN {changed} THEN t.ts ELSE COALESCE(t.views, 0) END DESC, "
             + "t.thread_id LIMIT :limit",
-            {"since": since_ts, "limit": limit, "ids": IDS_VERSION},
+            {
+                "since": since_ts,
+                "limit": limit,
+                "ids": IDS_VERSION,
+                "japanese": JAPANESE_GLOB,
+            },
         )
         return cast(list[tuple[int, int]], rows.fetchall())
 

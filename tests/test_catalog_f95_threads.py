@@ -685,6 +685,42 @@ def test_changed_threads_come_before_the_count_re_read(tmp_path):
     assert ctx.catalog.f95_details_queue(since, 10) == [(3, 30), (1, 10)]
 
 
+def test_old_reads_with_a_japanese_title_and_no_dlsite_link_come_early(tmp_path):
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    now = "2026-12-01T00:00:00Z"
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [_thread(n, 10, views=1000 - n) for n in range(1, 8)],
+    )
+    for thread_id, details in {
+        1: {"rating_count": 5},
+        2: {},
+        3: {"rating_count": 5, "original_title": "亡国の姫"},
+        4: {"rating_count": 5, "aliases": ["Night Bus", "夜のバス"]},
+        5: {"rating_count": 5, "original_title": "繋がった作品"},
+        6: {"rating_count": 5, "original_title": "新しい読み取り"},
+    }.items():
+        ctx.catalog.upsert_f95_details(
+            thread_id, 10, now, {"status": "ok", "overview": "x", **details}
+        )
+    with ctx.catalog.conn:
+        # 1 to 5 were read before DLsite IDs were kept; 6 was not. 7 was never read.
+        ctx.catalog.conn.execute(
+            "UPDATE f95_thread_details SET ids_version = 0, "
+            + "rating_count_attempted = 0 WHERE thread_id <= 5"
+        )
+        ctx.catalog.conn.execute(
+            "INSERT INTO links (src_a, id_a, src_b, id_b, origin) "
+            + "VALUES ('f95', '5', 'dlsite', 'RJ01000001', 'title')"
+        )
+
+    queue = ctx.catalog.f95_details_queue(20, 10, "backfill")
+
+    # Never read, then the unlinked Japanese titles, then no count, then the rest.
+    assert [thread_id for thread_id, _ts in queue] == [7, 3, 4, 2, 1, 5]
+
+
 # --- Optional first-post labels (enrich-community-provider-metadata) ---------
 
 

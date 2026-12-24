@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rebuild `links` from links the sources state, then strict title matches
 (`origin = 'title'`, see `title_match`), then imported pairs
-(`origin = 'import'`). A weaker link is dropped when either of its ends
-already has a stronger link to the other end's site. No other title matching."""
+(`origin = 'import'`), then Japanese aliases (`origin = 'alias'`). A weaker
+link is dropped when either of its ends already has a stronger link to the
+other end's site. No other title matching."""
 
 from collections.abc import Iterable, Sequence
 from typing import cast
 
-from .store import IMPORT_ORIGIN, CatalogStore
-from .title_match import match_f95_dlsite, match_lc_f95
+from .store import ALIAS_ORIGIN, IMPORT_ORIGIN, CatalogStore
+from .title_match import (
+    match_f95_dlsite,
+    match_f95_dlsite_aliases,
+    match_lc_f95,
+)
 
 TITLE_ORIGIN = "title"
 # Catalog tables by link site, with their key column, for imported pairs.
@@ -161,6 +166,14 @@ def rebuild_links(catalog: CatalogStore, imported: Sequence[Pair] = ()) -> int:
                 and _current(catalog, pair[2], pair[3])
             ),
             IMPORT_ORIGIN,
+        )
+        _insert_weaker(
+            catalog,
+            [
+                ("f95", str(thread_id), "dlsite", product_id)
+                for thread_id, product_id in match_f95_dlsite_aliases(catalog)
+            ],
+            ALIAS_ORIGIN,
         )
     row = cast(
         tuple[int], catalog.conn.execute("SELECT COUNT(*) FROM links").fetchone()

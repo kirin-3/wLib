@@ -325,3 +325,77 @@ def test_a_work_named_by_two_threads_through_the_wildcard_is_not_linked(tmp_path
     _f95_original(catalog, 204, "一つだけの作品")
     _work(catalog, "RJ01000012", "一つだけの作品")
     assert match_f95_dlsite(catalog) == [(204, "RJ01000012")]
+
+
+def _f95_aliases(catalog, thread_id, aliases, original=None):
+    _f95_original(catalog, thread_id, original)
+    catalog.upsert_f95_details(
+        thread_id,
+        1,
+        NOW,
+        {"status": "ok", "original_title": original, "aliases": aliases},
+    )
+
+
+def test_japanese_aliases_link_a_thread_without_an_original_title(tmp_path):
+    from catalog_server.title_match import match_f95_dlsite, match_f95_dlsite_aliases
+
+    catalog = _catalog(tmp_path)
+    _f95_aliases(catalog, 300, ["Fallen Princess", "亡国の姫君"])
+    _work(catalog, "RJ01000020", "亡国の姫君")
+    # Latin aliases are too common to be certain.
+    _f95_aliases(catalog, 301, ["Night Bus"])
+    _work(catalog, "RJ01000021", "Night Bus")
+    # A thread with an original title does not use its aliases.
+    _f95_aliases(catalog, 302, ["別の名前です"], original="本当の題名")
+    _work(catalog, "RJ01000022", "別の名前です")
+    assert match_f95_dlsite_aliases(catalog) == [(300, "RJ01000020")]
+    assert match_f95_dlsite(catalog) == []
+
+
+def test_uncertain_japanese_aliases_do_not_link(tmp_path):
+    from catalog_server.title_match import match_f95_dlsite, match_f95_dlsite_aliases
+
+    catalog = _catalog(tmp_path)
+    # The aliases of one thread name two works.
+    _f95_aliases(catalog, 310, ["前編の物語", "後編の物語"])
+    _work(catalog, "RJ01000030", "前編の物語")
+    _work(catalog, "RJ01000031", "後編の物語")
+    # Two threads name one work, one of them among others.
+    _f95_aliases(catalog, 311, ["共有の題名"])
+    _f95_aliases(catalog, 312, ["共有の題名", "前編の物語"])
+    _work(catalog, "RJ01000032", "共有の題名")
+    # Another thread's original title names the work.
+    _f95_aliases(catalog, 313, ["正しい題名だ"])
+    _f95_original(catalog, 314, "正しい題名だ")
+    _work(catalog, "RJ01000033", "正しい題名だ")
+    assert match_f95_dlsite_aliases(catalog) == []
+    assert match_f95_dlsite(catalog) == [(314, "RJ01000033")]
+
+
+def test_an_alias_link_is_weaker_than_an_imported_one(tmp_path):
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.links import rebuild_links
+
+    catalog = _catalog(tmp_path)
+    for thread_id, title in ((320, "英語版もある"), (321, "日本語版だけ")):
+        _f95_aliases(catalog, thread_id, [title])
+        _work(catalog, f"RJ0100{thread_id:04}", title)
+    _work(catalog, "RJ01000999", "English version")
+    rebuild_links(catalog, [("f95", "320", "dlsite", "RJ01000999")])
+    rebuild_groups(catalog)
+    links = catalog.conn.execute(
+        "SELECT id_a, id_b, origin FROM links ORDER BY id_a"
+    ).fetchall()
+    assert links == [
+        ("320", "RJ01000999", "import"),
+        ("321", "RJ01000321", "alias"),
+    ]
+    groups = dict(
+        catalog.conn.execute(
+            "SELECT id, group_key FROM game_groups WHERE src = 'dlsite'"
+        ).fetchall()
+    )
+    assert groups["RJ01000999"] == "f95:320"
+    assert groups["RJ01000321"] == "f95:321"
+    assert groups["RJ01000320"] == "dlsite:RJ01000320"

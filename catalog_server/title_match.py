@@ -30,6 +30,8 @@ from .store import CatalogStore
 MATCH_ID_KINDS = frozenset({"patreon", "subscribestar", "itch", "kofi", "steam"})
 
 _NON_ALNUM_RE = re.compile(r"[^0-9a-z]+")
+# Kana and CJK ideographs.
+_JAPANESE_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 # Folded to their ASCII form, so "Summoner’s" and "Summoner's" stay the same.
 _ASCII_PUNCTUATION = str.maketrans(
     {"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"}
@@ -164,6 +166,79 @@ def _keys_equal(a: str, b: str) -> bool:
     )
 
 
+def _current_works(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Title key -> current DLsite works outside the smartphone (`appx`) site."""
+    works: dict[str, list[str]] = {}
+    for product_id, title in cast(
+        list[tuple[str, str | None]],
+        conn.execute(
+            "SELECT product_id, title FROM dlsite_works "
+            + "WHERE removed_at IS NULL AND COALESCE(site, '') != 'appx'"
+        ).fetchall(),
+    ):
+        key = original_title_key(title)
+        if len(key) >= MIN_ORIGINAL_TITLE_KEY:
+            works.setdefault(key, []).append(product_id)
+    return works
+
+
+def _works_named(
+    key: str, works: dict[str, list[str]], by_length: dict[int, list[str]]
+) -> list[str]:
+    """The works whose title equals `key`, a censored title included."""
+    if _WILDCARD not in key and key in works:
+        # A censored DLsite title of the same length can match too.
+        return works[key] + [
+            product
+            for other in by_length.get(len(key), [])
+            if _WILDCARD in other and _keys_equal(key, other)
+            for product in works[other]
+        ]
+    return [
+        product
+        for other in by_length.get(len(key), [])
+        if _keys_equal(key, other)
+        for product in works[other]
+    ]
+
+
+def _japanese_aliases(raw: str | None) -> list[str]:
+    """The aliases (a JSON list) with kana or CJK ideographs."""
+    try:
+        data = cast(object, json.loads(raw or "[]"))
+    except ValueError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        alias
+        for alias in cast(list[object], data)
+        if isinstance(alias, str) and _JAPANESE_RE.search(alias)
+    ]
+
+
+def _by_length(works: dict[str, list[str]]) -> dict[int, list[str]]:
+    by_length: dict[int, list[str]] = {}
+    for key in works:
+        by_length.setdefault(len(key), []).append(key)
+    return by_length
+
+
+def _first_post_titles(
+    conn: sqlite3.Connection,
+) -> list[tuple[int, str | None, str | None]]:
+    """`(thread id, original title, aliases JSON)` of the current F95 threads."""
+    return cast(
+        list[tuple[int, str | None, str | None]],
+        conn.execute(
+            "SELECT t.thread_id, d.original_title, d.aliases FROM f95_threads t "
+            + "JOIN f95_thread_details d ON d.thread_id = t.thread_id AND d.status = 'ok'"
+            + _kept_details_filter(conn, "f95_thread_details")
+            + " WHERE t.removed_at IS NULL",
+        ).fetchall(),
+    )
+
+
 def match_f95_dlsite(
     catalog: CatalogStore | sqlite3.Connection,
 ) -> list[tuple[int, str]]:
@@ -173,53 +248,17 @@ def match_f95_dlsite(
     (`appx`) site."""
     conn = catalog if isinstance(catalog, sqlite3.Connection) else catalog.conn
     f95: dict[str, list[int]] = {}
-    for thread_id, title in cast(
-        list[tuple[int, str | None]],
-        conn.execute(
-            "SELECT t.thread_id, d.original_title FROM f95_threads t "
-            + "JOIN f95_thread_details d ON d.thread_id = t.thread_id AND d.status = 'ok'"
-            + _kept_details_filter(conn, "f95_thread_details")
-            + " WHERE t.removed_at IS NULL AND d.original_title IS NOT NULL",
-        ).fetchall(),
-    ):
+    for thread_id, title, _aliases in _first_post_titles(conn):
         key = original_title_key(title)
         if len(key) >= MIN_ORIGINAL_TITLE_KEY:
             f95.setdefault(key, []).append(thread_id)
-    works: dict[str, list[str]] = {}
-    by_length: dict[int, list[str]] = {}
-    for product_id, title in cast(
-        list[tuple[str, str | None]],
-        conn.execute(
-            "SELECT product_id, title FROM dlsite_works "
-            + "WHERE removed_at IS NULL AND COALESCE(site, '') != 'appx'"
-        ).fetchall(),
-    ):
-        key = original_title_key(title)
-        if len(key) < MIN_ORIGINAL_TITLE_KEY:
-            continue
-        if key not in works:
-            by_length.setdefault(len(key), []).append(key)
-        works.setdefault(key, []).append(product_id)
+    works = _current_works(conn)
+    by_length = _by_length(works)
     pairs: list[tuple[int, str]] = []
     for key, thread_ids in f95.items():
         if len(thread_ids) != 1:
             continue
-        if _WILDCARD not in key and key in works:
-            candidates = works[key]
-            # A censored DLsite title of the same length can match too.
-            candidates = candidates + [
-                product
-                for other in by_length.get(len(key), [])
-                if _WILDCARD in other and _keys_equal(key, other)
-                for product in works[other]
-            ]
-        else:
-            candidates = [
-                product
-                for other in by_length.get(len(key), [])
-                if _keys_equal(key, other)
-                for product in works[other]
-            ]
+        candidates = _works_named(key, works, by_length)
         if len(candidates) == 1:
             pairs.append((thread_ids[0], candidates[0]))
     # Keys are unique only as exact text; with the wildcard, two F95 titles
@@ -227,3 +266,40 @@ def match_f95_dlsite(
     # more than one thread names is not certain.
     named = Counter(product for _thread, product in pairs)
     return sorted(pair for pair in pairs if named[pair[1]] == 1)
+
+
+def match_f95_dlsite_aliases(
+    catalog: CatalogStore | sqlite3.Connection,
+) -> list[tuple[int, str]]:
+    """The same for threads without an original title, by their Japanese aliases.
+
+    Some posts give the Japanese title only under "Aliases". All of a thread's
+    Japanese aliases together must name exactly one work, and no other thread
+    may name it by an alias or an original title. The work is often the
+    Japanese edition of a game whose thread is about the English one, so every
+    other link kind goes first (`links.rebuild_links`)."""
+    conn = catalog if isinstance(catalog, sqlite3.Connection) else catalog.conn
+    works = _current_works(conn)
+    by_length = _by_length(works)
+    titled: set[str] = set()
+    found: dict[int, set[str]] = {}
+    for thread_id, title, aliases in _first_post_titles(conn):
+        names = [title] if title is not None else _japanese_aliases(aliases)
+        candidates = {
+            product
+            for key in map(original_title_key, names)
+            if len(key) >= MIN_ORIGINAL_TITLE_KEY
+            for product in _works_named(key, works, by_length)
+        }
+        if title is not None:
+            titled |= candidates
+        elif candidates:
+            found[thread_id] = candidates
+    named = Counter(product for products in found.values() for product in products)
+    return sorted(
+        (thread_id, product)
+        for thread_id, products in found.items()
+        if len(products) == 1
+        for product in products
+        if named[product] == 1 and product not in titled
+    )

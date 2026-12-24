@@ -50,7 +50,7 @@ from core.catalog_format import (
     ListingRelation,
 )
 
-from .store import IMPORT_ORIGIN, CatalogStore
+from .store import ALIAS_ORIGIN, IMPORT_ORIGIN, CatalogStore
 
 SITE_ORDER: tuple[str, ...] = (
     "f95",
@@ -140,6 +140,7 @@ def _tiers(catalog: CatalogStore, nodes: set[Node]) -> list[set[Edge]]:
     stated: set[Edge] = set()
     title: set[Edge] = set()
     imported: set[Edge] = set()
+    alias: set[Edge] = set()
     for src_a, id_a, src_b, id_b, origin in cast(
         list[tuple[str, str, str, str, str]],
         catalog.conn.execute(
@@ -154,6 +155,8 @@ def _tiers(catalog: CatalogStore, nodes: set[Node]) -> list[set[Edge]]:
             title.add(edge)
         elif origin == IMPORT_ORIGIN:
             imported.add(edge)
+        elif origin == ALIAS_ORIGIN:
+            alias.add(edge)
         else:
             stated.add(edge)
     for entries in _steam_statements(catalog, nodes).values():
@@ -164,7 +167,7 @@ def _tiers(catalog: CatalogStore, nodes: set[Node]) -> list[set[Edge]]:
         for index, a in enumerate(ordered):
             for b in ordered[index + 1 :]:
                 stated.add((a, b))
-    return [stated, title, imported]
+    return [stated, title, imported, alias]
 
 
 def _one_to_one(edges: Iterable[Edge]) -> list[Edge]:
