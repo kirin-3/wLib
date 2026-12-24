@@ -518,3 +518,39 @@ jobs:
           fi
           git commit -m "Update wlib-bin to ${PKGVER}"
           git push origin HEAD:master
+
+  website:
+    name: Rebuild wlib.app
+    # The website reads the latest release, the notes and PRIVACY.md when it
+    # builds. Stable tags only, because it shows the latest stable release.
+    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    needs: publish
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions: {}
+
+    steps:
+      - name: Start the build and wait for the new version
+        env:
+          BUILD_HOOK: ${{ secrets.WLIB_SITE_BUILD_HOOK }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BUILD_HOOK" ]; then
+            echo "::warning::WLIB_SITE_BUILD_HOOK is not set; wlib.app was not rebuilt."
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          for attempt in 1 2 3; do
+            curl -fsS --retry 5 --retry-all-errors --max-time 30 -X POST -d '{}' "$BUILD_HOOK"
+            for _ in $(seq 20); do
+              sleep 15
+              page="$(curl -fsS --max-time 20 https://wlib.app/download/ || true)"
+              if grep -qF "Get wLib ${VERSION}<" <<< "$page"; then
+                echo "wlib.app shows ${VERSION}."
+                exit 0
+              fi
+            done
+            echo "wlib.app does not show ${VERSION} yet (attempt ${attempt})."
+          done
+          echo "::error::wlib.app was not updated to ${VERSION}. The release itself is fine; check the site's deploys on Netlify."
+          exit 1

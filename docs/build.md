@@ -78,6 +78,8 @@ Publishing waits for both platform builds and attaches their artifacts to one Gi
 
 A separate `aur` job pushes the generated `wlib-bin` `PKGBUILD` and `.SRCINFO` to the AUR for stable `vX.Y.Z` tags when the `AUR_SSH_PRIVATE_KEY` secret is configured. Tags with suffixes such as `v1.2.3-rc1` cannot complete the Windows build, so they do not reach the AUR. Set the `WLIB_MAINTAINER` repository variable before a release; native package metadata and the AUR commit use it.
 
+A separate `website` job rebuilds [wlib.app](https://wlib.app) after a stable tag is published. The site reads the latest release, `release-notes/` and `PRIVACY.md` when it builds, so it needs no change of its own for a release. The job calls the Netlify build hook in the `WLIB_SITE_BUILD_HOOK` repository secret and waits until the download page shows the new version. Without the secret it only prints a warning. If it fails, the release is not affected: rerun the job, or start a deploy on Netlify.
+
 ### In-app update inputs
 
 wLib updates itself from the newest stable release (`core/app_update.py`). The builds give it these inputs:
