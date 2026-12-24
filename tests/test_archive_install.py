@@ -218,7 +218,8 @@ def test_tool_detection_bundled_and_host_fallback(
         assert searched == []
     else:
         assert tool == "/usr/bin/bsdtar"
-        assert searched == ["7zz", "7z", "7za", "bsdtar"]
+        unrar = ["unrar"] if extension == "rar" else []
+        assert searched == ["7zz", "7z", "7za", *unrar, "bsdtar"]
     assert error is None
 
 

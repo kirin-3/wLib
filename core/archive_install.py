@@ -455,8 +455,9 @@ def detect_archive_tool(
 
     `.zip` and tar archives need no tool → (None, None). Flatpak prefers its bundled 7zz
     when the archive and destination are accessible in the sandbox. Otherwise search
-    `7zz`/`7z`/`7za`, then `bsdtar`, then `unrar` (rar only), plus the
-    Windows `Program Files\\7-Zip` paths. Uses `host_which` and
+    `7zz`/`7z`/`7za`, then `unrar` (rar only), then `bsdtar`, plus the
+    Windows `Program Files\\7-Zip` paths. For `.rar`, a 7-Zip without RAR
+    support comes last. Uses `host_which` and
     `os.path.isfile` so tests can monkeypatch them.
     """
     fmt = archive_format(archive_path)
@@ -473,8 +474,14 @@ def detect_archive_tool(
     ):
         return BUNDLED_7ZZ, None
 
+    without_rar: str | None = None
     for candidate in ("7zz", "7z", "7za"):
         found = host_which(candidate)
+        if found and (fmt == "7z" or _seven_zip_unpacks_rar(found)):
+            return found, None
+        without_rar = without_rar or found
+    if fmt == "rar":
+        found = _unrar()
         if found:
             return found, None
     # bsdtar opens one file; it cannot follow the parts of a multi-part set
@@ -483,14 +490,14 @@ def detect_archive_tool(
     bsdtar = None if multi_part else host_which("bsdtar")
     if bsdtar and not password:
         return bsdtar, None
-    if fmt == "rar":
-        found = host_which("unrar")
-        if found:
-            return found, None
     if _is_windows(platform):
         found = _windows_7zip()
         if found:
             return found, None
+    if without_rar:
+        # It still unpacks RAR archives stored without compression.
+        return without_rar, None
+    if _is_windows(platform):
         return None, "Install 7-Zip to extract .7z/.rar archives."
     if password and bsdtar:
         return (
@@ -500,8 +507,34 @@ def detect_archive_tool(
     if multi_part:
         return None, "Install 7-Zip (7z) to extract archives split into several parts."
     if fmt == "rar":
-        return None, "Install 7-Zip (7z), bsdtar, or unrar to extract .rar archives."
+        return (
+            None,
+            "Install unrar, 7-Zip with RAR support, or bsdtar to extract .rar archives.",
+        )
     return None, "Install 7-Zip (7z) or bsdtar to extract .7z archives."
+
+
+# The RAR decoder in the "Codecs:" list of `7z i`. A 7-Zip without it (Debian's
+# 7zip without 7zip-rar) still lists RAR as a format, but fails every
+# compressed file with "Unsupported Method".
+_SEVEN_ZIP_RAR_CODEC_RE = re.compile(r"\b40305\s+Rar5\s*$", re.M)
+
+
+def _seven_zip_unpacks_rar(tool: str) -> bool:
+    try:
+        completed = _run_tool(tool, ["i"], build_host_open_env())
+    except OSError:
+        return False
+    return bool(_SEVEN_ZIP_RAR_CODEC_RE.search(completed.stdout or ""))
+
+
+def _unrar() -> str | None:
+    """RARLAB's unrar. Debian's unrar-free takes the same name, but its listing
+    has another format and it reads few archives."""
+    found = host_which("unrar")
+    if found and os.path.basename(os.path.realpath(found)) == "unrar-free":
+        return None
+    return found
 
 
 def _windows_7zip() -> str | None:
@@ -1717,6 +1750,10 @@ def _password_failure(password: str) -> ArchiveInstallError:
     return ArchivePasswordRequired()
 
 
+# The archive type in 7-Zip's output.
+_RAR_TYPE_RE = re.compile(r"^Type = Rar5?\s*$", re.M)
+
+
 def _tool_failure(
     completed: subprocess.CompletedProcess[str],
     what: str,
@@ -1730,6 +1767,13 @@ def _tool_failure(
     )
     if _PASSWORD_ERROR_RE.search(raw_detail):
         return _password_failure(password)
+    if "Unsupported Method" in raw_detail and _RAR_TYPE_RE.search(
+        completed.stdout or ""
+    ):
+        return ArchiveInstallError(
+            f"{what}: this 7-Zip cannot unpack this RAR archive. Install unrar, "
+            + "or RAR support for 7-Zip (7zip-rar on Debian and Ubuntu)."
+        )
     detail = _sanitize_error_detail(raw_detail, password)
     return ArchiveInstallError(f"{what} ({detail})")
 
