@@ -2,7 +2,7 @@
 """The entry that starts wLib at login (core/login_entry.py)."""
 
 import os
-import shlex
+import re
 import shutil
 import subprocess
 import sys
@@ -116,17 +116,36 @@ def test_glib_starts_the_program_of_the_entry(tmp_path, name):
     assert ran.read_text() == f"{program}|--hidden|"
 
 
+def _systemd_words(command: str) -> list[str]:
+    """By systemd's own rules: \\' is a ', \\303 is a byte, and %% is a %."""
+
+    def plain(word: str) -> str:
+        raw = re.sub(
+            rb"\\([0-7]{3}|.)",
+            lambda m: bytes([int(m[1], 8)]) if len(m[1]) == 3 else m[1],
+            word.encode(),
+        )
+        return raw.decode().replace("%%", "%")
+
+    words = re.findall(r'"((?:[^"\\]|\\.)*)"|(\S+)', command)
+    return [plain(quoted or bare) for quoted, bare in words]
+
+
 @LINUX_ONLY
 @pytest.mark.skipif(
     not os.path.exists(GENERATOR) or shutil.which("systemd-analyze") is None,
     reason="systemd",
 )
-@pytest.mark.parametrize("name", [n for n in NAMES if not set(n) & le._IMPOSSIBLE])
-def test_systemd_accepts_the_entry(tmp_path, name):
+@pytest.mark.parametrize(
+    "name",
+    ["wLib-2.0_x86,64+a:b@c=d", *(n for n in NAMES if not set(n) & le._IMPOSSIBLE)],
+)
+@pytest.mark.parametrize("file", ["wLib", "wLib start"])
+def test_systemd_accepts_the_entry(tmp_path, name, file):
     """Plasma and GNOME start the entries this way."""
     folder = tmp_path / name
     folder.mkdir()
-    program = folder / "wLib start"
+    program = folder / file
     program.write_text("#!/bin/sh\n")
     program.chmod(0o755)
     config, out = tmp_path / "config", tmp_path / "out"
@@ -147,8 +166,7 @@ def test_systemd_accepts_the_entry(tmp_path, name):
     start = next(
         line for line in unit.read_text().splitlines() if line.startswith("ExecStart=")
     )
-    # systemd's own rules: %% is a %, and \" is a ".
-    words = shlex.split(start.partition(":")[2].replace("%%", "%"))
+    words = _systemd_words(start.partition(":")[2])
     assert words[-2:] == [str(program), "--hidden"]
     done = subprocess.run(
         ["systemd-analyze", "--user", "--man=no", "verify", str(unit)],

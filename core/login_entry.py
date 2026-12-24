@@ -142,10 +142,11 @@ def split_exec(value: str) -> tuple[str, ...]:
 
 
 # systemd, which starts the entries on Plasma and GNOME, refuses a program with
-# a quote or a `%` in its path, and GLib does not find one with a `%`. As an
-# argument both work; `nice` with 0 only starts it.
+# a quote or a `%` in its path, and GLib does not find one with a `%`. systemd
+# 249 (Ubuntu 22.04) also loses the quotes around a program, so it cuts a path
+# with a space. As an argument all of them work; `nice` with 0 only starts it.
 _STARTER = ("nice", "-n", "0")
-_PLAIN_PATH = re.compile(r"[\w /.,:+@=-]*")
+_PLAIN_PATH = re.compile(r"[\w/.,:+@=-]*", re.ASCII)
 # These do not survive the way through systemd, also not as an argument.
 _IMPOSSIBLE = frozenset("\\$`")
 
