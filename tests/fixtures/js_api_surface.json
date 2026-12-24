@@ -271,6 +271,9 @@
   "delete_companion_tool": [
     "tool_id"
   ],
+  "delete_discover_search": [
+    "name"
+  ],
   "delete_game": [
     "game_id"
   ],
@@ -394,6 +397,7 @@
   "get_discover_screenshots": [
     "key"
   ],
+  "get_discover_searches": [],
   "get_discover_status": [],
   "get_dlsite_purchase_read_status": [],
   "get_download_accounts": [],
@@ -845,6 +849,10 @@
     "old_name",
     "new_name"
   ],
+  "rename_discover_search": [
+    "name",
+    "new_name"
+  ],
   "rename_series": [
     "old_name",
     "new_name"
@@ -896,6 +904,11 @@
     "kind",
     "entry"
   ],
+  "restore_discover_search": [
+    "entry",
+    "index",
+    "was_default"
+  ],
   "restore_game_saves_backup": [
     "game_id",
     "backup_name"
@@ -941,6 +954,12 @@
   "save_companion_tool": [
     "tool"
   ],
+  "save_discover_search": [
+    "name",
+    "search",
+    "filters",
+    "mode"
+  ],
   "save_library_filter_presets": [
     "presets"
   ],
@@ -975,6 +994,9 @@
   ],
   "set_auto_check_setting": [
     "frequency"
+  ],
+  "set_default_discover_search": [
+    "name"
   ],
   "set_download_policy": [
     "policy"

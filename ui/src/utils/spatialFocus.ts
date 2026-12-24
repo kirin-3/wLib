@@ -47,7 +47,8 @@ export function primaryCandidate<T extends { primary: boolean }>(candidates: rea
 export function directionalCandidates<T extends { contains(other: T): boolean }>(active: T, candidates: readonly T[]): T[] {
   return candidates.filter(candidate => candidate !== active && !candidate.contains(active));
 }
-export function moveFocus(direction: Direction): HTMLElement | null {
+/** What moveFocus() would focus. */
+export function nextFocus(direction: Direction): HTMLElement | null {
   const root = scopeRoot();
   const panels = root.hasAttribute("data-controller-panels");
   // A tab panel is a keyboard stop. Its bounding box spans the entire
@@ -76,12 +77,27 @@ export function moveFocus(direction: Direction): HTMLElement | null {
       target = pickNext(current, boxes, direction)?.element ?? null;
     }
   }
-  if (target) {
-    target.focus({ preventScroll: true });
-    const instant = document.documentElement.classList.contains("tv-mode") || document.documentElement.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    focusVisual(target).scrollIntoView({ block: "nearest", inline: "nearest", behavior: instant ? "instant" : "smooth" });
-  }
   return target;
+}
+/** Focus an element and bring it into view, as a controller move does. */
+export function focusInView(target: HTMLElement): void {
+  target.focus({ preventScroll: true });
+  const instant = document.documentElement.classList.contains("tv-mode") || document.documentElement.dataset.motion === "off" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  focusVisual(target).scrollIntoView({ block: "nearest", inline: "nearest", behavior: instant ? "instant" : "smooth" });
+}
+export function moveFocus(direction: Direction): HTMLElement | null {
+  const target = nextFocus(direction);
+  if (target) focusInView(target);
+  return target;
+}
+/**
+ * Whether a move up or down from `from` to `to` passes over `row`. A row of a
+ * few short pills loses to a wider control behind it, so a page that wants to
+ * stop there asks this first.
+ */
+export function crossesRow(from: Rect, to: Rect, row: Rect): boolean {
+  const middle = (rect: Rect) => (rect.top + rect.bottom) / 2;
+  return (middle(from) - middle(row)) * (middle(to) - middle(row)) < 0;
 }
 function rectObject(rect: DOMRect): Rect { return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }; }
 function focusVisual(element: HTMLElement): HTMLElement {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Discover's view choices: the filters, sort and "Hide library games" (kept on this
 // device across restarts), and the search text and scroll position (kept only
-// while the app runs). None of this is exported or synced.
+// while the app runs). None of this is exported or synced; saved searches are
+// (discoverSearches.ts).
 import type { DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverTagOption } from "../services/api";
 import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 import {
@@ -102,12 +103,11 @@ const strings = (value: unknown, allowed?: Set<string>, limit = 200): string[] =
   return found;
 };
 
-/** A view state from stored JSON; anything unknown falls back to the default. */
-export const normalizeDiscoverView = (value: unknown): DiscoverViewState => {
-  const base = defaultDiscoverView();
-  if (typeof value !== "object" || value === null) return base;
-  const raw = value as Record<string, unknown>;
-  if (raw.version !== DISCOVER_VIEW_VERSION) return base;
+/** The filters and sort, without the layout of the filter pane. */
+export type DiscoverFilterState = Omit<DiscoverViewState, "filtersOpen" | "sections">;
+
+/** The filters and sort this version knows, from any stored object. */
+export const normalizeDiscoverFilters = (raw: Record<string, unknown>): DiscoverFilterState => {
   const includeSites = strings(raw.includeSites, SITE_KEYS) as DiscoverSite[];
   const includeTags = strings(raw.includeTags);
   return {
@@ -122,7 +122,17 @@ export const normalizeDiscoverView = (value: unknown): DiscoverViewState => {
       ? (String(raw.minRating) as DiscoverRatingStep)
       : "",
     hideLibrary: raw.hideLibrary === true,
-    sort: typeof raw.sort === "string" && SORT_KEYS.has(raw.sort) ? (raw.sort as DiscoverSort) : base.sort,
+    sort: typeof raw.sort === "string" && SORT_KEYS.has(raw.sort) ? (raw.sort as DiscoverSort) : "updated",
+  };
+};
+
+/** A view state from stored JSON; anything unknown falls back to the default. */
+export const normalizeDiscoverView = (value: unknown): DiscoverViewState => {
+  if (typeof value !== "object" || value === null) return defaultDiscoverView();
+  const raw = value as Record<string, unknown>;
+  if (raw.version !== DISCOVER_VIEW_VERSION) return defaultDiscoverView();
+  return {
+    ...normalizeDiscoverFilters(raw),
     filtersOpen: raw.filtersOpen !== false,
     sections: normalizeSections(raw.sections),
   };
@@ -389,7 +399,11 @@ export const describeDiscoverNoResults = (
  * that coming back to Discover shows the same results at the same place.
  */
 export interface DiscoverSession {
+  /** Discover has opened since wLib started, so the default saved search does not load again. */
+  opened: boolean;
   search: string;
+  /** The name of the saved search that was loaded, or "". */
+  activeSearch: string;
   /** "Show hidden": off after each start, and never cleared with the filters. */
   showHidden: boolean;
   scrollTop: number;
@@ -402,7 +416,7 @@ export interface DiscoverSession {
 }
 
 export const discoverSession: DiscoverSession = {
-  search: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
+  opened: false, search: "", activeSearch: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
 };
 
 /** A stable key for the parts of a query that decide the result list. */

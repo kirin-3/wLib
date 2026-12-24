@@ -183,6 +183,7 @@ OWNERSHIP_REVIEW_CANDIDATES_SETTING = "ownership_review_candidates"
 OWNERSHIP_REVIEW_DISMISSED_SETTING = "ownership_review_dismissed"
 NEW_GAME_COLLECTION_SETTING = "new_game_collection"
 DISCOVER_HIDDEN_SETTING = "discover_hidden"
+DISCOVER_SEARCHES_SETTING = "discover_saved_searches"
 GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
@@ -252,6 +253,10 @@ GENERAL_SETTINGS_KEYS = (
     # (core/discover_hidden.py), a JSON object; blank: never set. wLib 2.0.0
     # and older ignore it and show every game.
     DISCOVER_HIDDEN_SETTING,
+    # Saved searches of Discover and the default one
+    # (core/discover_searches.py), a JSON object; blank: never set. wLib 2.0.0
+    # and older ignore it and leave it in the database.
+    DISCOVER_SEARCHES_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the app itself keeps when its page is unloaded in the tray
 // (utils/pageResume.ts): what it has already told the user, so the next page
-// does not say it again, and the notices that nobody has read yet.
+// does not say it again, the search of Discover, and the notices that nobody
+// has read yet.
 import { APP_VALUE, keepValue } from "./pageResume.ts";
 import { dataFolderFailure, restoreDataFolderFailure } from "./dataFolder.ts";
+import { discoverSession } from "./discoverView.ts";
 import { notify, toastComesBack, toasts, type ToastType } from "./toast.ts";
 
 interface PollMemory {
@@ -59,6 +61,18 @@ export const keepAppState = (memory: AppMemory): void => {
     key: `${APP_VALUE}downloads`,
     read: memory.downloads.offeredIds,
     write: (value) => { if (Array.isArray(value)) memory.downloads.restoreOffered(list<string>(value, "string")); },
+  });
+  // For the app, not for the Discover page: the user can be on another page when
+  // this one is unloaded, and the default saved search must not load again.
+  keepValue({
+    key: `${APP_VALUE}discover`,
+    read: () => ({ opened: discoverSession.opened, search: discoverSession.search, activeSearch: discoverSession.activeSearch }),
+    write: (value) => {
+      const kept = record(value);
+      discoverSession.opened = kept.opened === true;
+      discoverSession.search = text(kept.search);
+      discoverSession.activeSearch = text(kept.activeSearch);
+    },
   });
   keepValue({ key: `${APP_VALUE}dataFolder`, read: dataFolderFailure, write: restoreDataFolderFailure });
   keepValue({

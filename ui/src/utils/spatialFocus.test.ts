@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import test from "node:test";
-import { directionalCandidates, pickNext, primaryCandidate, focusCandidates } from "./spatialFocus.ts";
+import { crossesRow, directionalCandidates, pickNext, primaryCandidate, focusCandidates } from "./spatialFocus.ts";
 const rect = (left: number, top: number) => ({ left, top, right: left + 10, bottom: top + 10 });
 test("moves in a grid and stays at the edge", () => {
   const center = rect(20, 20), up = rect(20, 0), down = rect(20, 40), left = rect(0, 20), right = rect(40, 20);
@@ -11,6 +11,14 @@ test("moves in a grid and stays at the edge", () => {
   assert.equal(pickNext(center, all, "left"), left);
   assert.equal(pickNext(center, all, "right"), right);
   assert.equal(pickNext(right, [center], "right"), null);
+});
+test("a move up or down that jumps over a row crosses it", () => {
+  const sort = rect(300, 0), row = rect(0, 20), card = rect(300, 40);
+  assert.equal(crossesRow(sort, card, row), true);
+  assert.equal(crossesRow(card, sort, row), true);
+  assert.equal(crossesRow(card, rect(300, 80), row), false);
+  assert.equal(crossesRow(rect(0, 0), sort, row), false);
+  assert.equal(crossesRow(sort, row, row), false);
 });
 test("prefers aligned controls and the marked initial focus", () => {
   const row = rect(0, 0), aligned = rect(30, 0), diagonal = rect(20, 20);

@@ -957,6 +957,19 @@ SOURCE_RICH_SETTINGS: dict[str, str] = {
             "tags": ["compat hidden tag"],
         }
     ),
+    # v2.0.0 and older ignore the saved searches of Discover.
+    "discover_saved_searches": json.dumps(
+        {
+            "searches": [
+                {
+                    "name": "Compat Saved Search",
+                    "search": "academy",
+                    "filters": {"includeSites": ["vndb"], "sort": "rating"},
+                }
+            ],
+            "default": "Compat Saved Search",
+        }
+    ),
 }
 # Device-local account data. The marker must never reach a backup or sync
 # file, and must stay on this device after any round trip.

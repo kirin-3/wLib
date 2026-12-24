@@ -6511,6 +6511,123 @@ def test_hidden_list_round_trip(tmp_path):
     assert json.loads(get_setting("discover_hidden")) == HIDDEN_LOCAL
 
 
+SEARCHES_LOCAL = {
+    "searches": [{"name": "My VNs", "search": "local", "filters": {"sort": "title"}}],
+    "default": "",
+}
+SEARCHES_INCOMING = {
+    "searches": [
+        {"name": "my vns", "search": "theirs", "filters": {}},
+        {
+            "name": "Sandbox",
+            "search": "",
+            # A site and a key of a newer wLib stay.
+            "filters": {"includeSites": ["newsite"], "newKey": 3},
+        },
+    ],
+    "default": "Sandbox",
+}
+
+
+def _import_searches(incoming: object, **options: object) -> object:
+    payload = base_backup([])
+    general = {"discover_saved_searches": incoming}
+    payload["settings"] = {"general": general, "paths": {}}
+    mirror = options.pop("mirror", False) is True
+    _ = apply_library_backup(
+        payload,
+        {"sections": ["settings_general"], **options},
+        mirror=mirror,
+        sync=mirror,
+    )
+    raw = get_setting("discover_saved_searches")
+    return json.loads(raw) if raw else raw
+
+
+@pytest.mark.parametrize("merge_mode", ["overwrite", "fill_missing"])
+@pytest.mark.parametrize("native", [False, True])
+def test_saved_searches_import_changes_and_removes_nothing(merge_mode, native):
+    update_setting("discover_saved_searches", json.dumps(SEARCHES_LOCAL))
+    incoming = SEARCHES_INCOMING if native else json.dumps(SEARCHES_INCOMING)
+    assert _import_searches(incoming, merge_mode=merge_mode) == {
+        "searches": [
+            SEARCHES_LOCAL["searches"][0],
+            SEARCHES_INCOMING["searches"][1],
+        ],
+        "default": "Sandbox",
+    }
+
+
+def test_saved_searches_import_keeps_the_local_default():
+    local = {**SEARCHES_LOCAL, "default": "My VNs"}
+    update_setting("discover_saved_searches", json.dumps(local))
+    merged = _import_searches(json.dumps(SEARCHES_INCOMING))
+    assert merged["default"] == "My VNs"
+
+
+def test_saved_searches_import_stops_at_the_limit():
+    def entries(prefix, count):
+        return [
+            {"name": f"{prefix}{i}", "search": "", "filters": {}} for i in range(count)
+        ]
+
+    local = {"searches": entries("L", 49), "default": ""}
+    update_setting("discover_saved_searches", json.dumps(local))
+    incoming = {"searches": entries("F", 5), "default": "F4"}
+    merged = _import_searches(json.dumps(incoming))
+    assert [item["name"] for item in merged["searches"]][-2:] == ["L48", "F0"]
+    assert (len(merged["searches"]), merged["default"]) == (50, "")
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_one_bad_saved_search_is_dropped(mirror):
+    good = SEARCHES_INCOMING["searches"][1]
+    incoming = {"searches": [{"search": "x", "filters": {}}, good], "default": ""}
+    assert _import_searches(json.dumps(incoming), mirror=mirror) == {
+        "searches": [good],
+        "default": "",
+    }
+
+
+def test_saved_searches_mirror_matches_the_file_and_can_empty_the_list():
+    update_setting("discover_saved_searches", json.dumps(SEARCHES_LOCAL))
+    incoming = json.dumps(SEARCHES_INCOMING)
+    assert _import_searches(incoming, mirror=True) == SEARCHES_INCOMING
+    empty = {"searches": [], "default": ""}
+    assert _import_searches(json.dumps(empty)) == SEARCHES_INCOMING
+    assert _import_searches(json.dumps(empty), mirror=True) == empty
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize(
+    "incoming", ["", None, "not json", "[]", "{}", '{"searches": [1]}', 7, True]
+)
+def test_unreadable_saved_searches_keep_the_local_ones(mirror, incoming):
+    update_setting("discover_saved_searches", json.dumps(SEARCHES_LOCAL))
+    assert _import_searches(incoming, mirror=mirror) == SEARCHES_LOCAL
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_file_without_saved_searches_keeps_the_local_ones(mirror):
+    update_setting("discover_saved_searches", json.dumps(SEARCHES_LOCAL))
+    payload = base_backup([])
+    payload["settings"] = {"general": {"enable_logging": "true"}, "paths": {}}
+    _ = apply_library_backup(
+        payload, {"sections": ["settings_general"]}, mirror=mirror, sync=mirror
+    )
+    assert json.loads(get_setting("discover_saved_searches")) == SEARCHES_LOCAL
+
+
+def test_saved_searches_round_trip(tmp_path):
+    update_setting("discover_saved_searches", json.dumps(SEARCHES_INCOMING))
+    path = str(tmp_path / "searches.json")
+    sections = {"sections": ["settings_general"]}
+    assert Api().export_library_backup(sections, path)["success"]
+    update_setting("discover_saved_searches", "")
+    assert Api().import_library_backup(path, sections)["success"]
+    assert json.loads(get_setting("discover_saved_searches")) == SEARCHES_INCOMING
+
+
 def test_the_data_folder_never_leaves_the_device():
     from core.data_folder_paths import ROOT_SETTING
 

@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { DiscoverHiddenList, DiscoverSavedSearch } from "../services/api";
+import {
+  activeSavedSearch,
+  applySavedSearch,
+  discoverIsNeutral,
+  findSavedSearch,
+  matchesSavedSearch,
+  savedFiltersOf,
+  savedSearchMenuItems,
+  savedSearchText,
+  updatedFilters,
+  type SavedFilters,
+} from "./discoverSearches.ts";
+import { defaultDiscoverView, includeSite, normalizeDiscoverView, toggleEngine, type DiscoverViewState } from "./discoverView.ts";
+
+const none: DiscoverHiddenList = { games: [], developers: [], tags: [] };
+const hiding = (...tags: string[]): DiscoverHiddenList => ({ ...none, tags });
+const entry = (name: string, filters: SavedFilters = {}, search = ""): DiscoverSavedSearch => ({ name, search, filters });
+const full: DiscoverViewState = {
+  ...defaultDiscoverView(),
+  includeSites: ["vndb", "f95"],
+  excludeSites: ["steam"],
+  includeTags: ["Big Tits", "sandbox"],
+  excludeTags: ["ntr"],
+  tagMatch: "any",
+  statuses: ["completed"],
+  includeEngines: ["Ren'Py"],
+  minRating: "4.5",
+  hideLibrary: true,
+  sort: "rating",
+};
+
+test("saving and loading gives the same view, and the pane stays as it is", () => {
+  const saved = JSON.parse(JSON.stringify(entry("My VNs", savedFiltersOf(full), "academy"))) as DiscoverSavedSearch;
+  const pane = { ...defaultDiscoverView(), filtersOpen: false, sections: { ...defaultDiscoverView().sections, tags: false } };
+  const loaded = applySavedSearch({ ...pane, includeTags: ["other"] }, saved, none);
+  assert.deepEqual(loaded, { ...full, filtersOpen: false, sections: pane.sections });
+  assert.ok(matchesSavedSearch(saved, loaded, " academy ", none));
+});
+
+test("an entry holds only the filters that are set, and the sort", () => {
+  assert.deepEqual(savedFiltersOf(defaultDiscoverView()), { sort: "updated" });
+  assert.deepEqual(savedFiltersOf(includeSite(defaultDiscoverView(), "vndb")), { includeSites: ["vndb"], sort: "updated" });
+  assert.deepEqual(Object.keys(savedFiltersOf(full)).sort(), [
+    "excludeSites", "excludeTags", "hideLibrary", "includeEngines", "includeSites", "includeTags", "minRating", "sort", "statuses", "tagMatch",
+  ]);
+  // The parts of the entry are its own.
+  assert.notEqual(savedFiltersOf(full).includeTags, full.includeTags);
+});
+
+test("the order of values and the spelling of a tag are no change; every filter is", () => {
+  const saved = entry("A", savedFiltersOf(full), "x");
+  const other = { ...full, includeSites: ["f95", "vndb"], includeTags: ["sandbox", "big-tits"] } as DiscoverViewState;
+  assert.ok(matchesSavedSearch(saved, other, "x", none));
+  const changes: Partial<DiscoverViewState>[] = [
+    { includeSites: ["vndb"] }, { excludeSites: [] }, { includeTags: ["sandbox"] }, { excludeTags: ["ntr", "x"] }, { tagMatch: "all" },
+    { statuses: [] }, { includeEngines: ["Unity"] }, { minRating: "" }, { hideLibrary: false }, { sort: "title" },
+  ];
+  for (const change of changes) assert.equal(matchesSavedSearch(saved, { ...full, ...change }, "x", none), false, JSON.stringify(change));
+  assert.equal(matchesSavedSearch(saved, full, "y", none), false);
+  assert.ok(matchesSavedSearch(saved, { ...full, filtersOpen: false }, "x", none));
+});
+
+test("a hidden tag and a value of a newer wLib are left out and are no change", () => {
+  const saved = entry("A", { ...savedFiltersOf(full), includeSites: ["vndb", "f95", "newsite"], newKey: 1 });
+  const loaded = applySavedSearch(defaultDiscoverView(), saved, hiding("Sandbox"));
+  assert.deepEqual(loaded.includeTags, ["Big Tits"]);
+  assert.deepEqual(loaded.includeSites, ["vndb", "f95"]);
+  assert.deepEqual(activeSavedSearch([saved], "A", loaded, "", hiding("Sandbox")), { name: "A", changed: false });
+  // Off the Hidden list, the tag is a filter again.
+  assert.deepEqual(applySavedSearch(loaded, saved, none).includeTags, ["Big Tits", "sandbox"]);
+  // An unknown sort loads as the default one.
+  assert.equal(applySavedSearch(full, entry("B", { sort: "newsort" }), none).sort, "updated");
+});
+
+test("Update keeps the tags that are only hidden", () => {
+  const saved = entry("A", { includeTags: ["sandbox", "maid"], excludeTags: ["ntr"], includeSites: ["newsite"], sort: "title" });
+  const hidden = hiding("sandbox", "NTR");
+  const loaded = applySavedSearch(defaultDiscoverView(), saved, hidden);
+  const next = updatedFilters(toggleEngine(loaded, "Unity"), saved, hidden);
+  assert.deepEqual(next, { includeTags: ["maid", "sandbox"], excludeTags: ["ntr"], includeEngines: ["Unity"], sort: "title" });
+  // A tag that the user took out is gone.
+  assert.equal(updatedFilters({ ...loaded, includeTags: [] }, saved, none).includeTags, undefined);
+});
+
+test("the active pill: the loaded one, else the first equal one", () => {
+  const view = includeSite(defaultDiscoverView(), "vndb");
+  const list = [entry("Other", { statuses: ["ongoing"], sort: "updated" }), entry("VNDB", savedFiltersOf(view)), entry("Same", savedFiltersOf(view))];
+  const active = (loaded: string, state = view, search = "") => activeSavedSearch(list, loaded, state, search, none);
+  assert.deepEqual(active(""), { name: "VNDB", changed: false });
+  assert.deepEqual(active("same"), { name: "Same", changed: false });
+  assert.deepEqual(active("Other"), { name: "Other", changed: true });
+  assert.deepEqual(active("Gone"), { name: "VNDB", changed: false });
+  assert.deepEqual(active("VNDB", view, "academy"), { name: "VNDB", changed: true });
+  assert.equal(active("", view, "academy"), null);
+  // Nothing is left to be active, whatever was loaded.
+  assert.equal(active("VNDB", { ...defaultDiscoverView(), sort: "title" }, "  "), null);
+  assert.equal(activeSavedSearch([entry("Sort only", { sort: "updated" })], "Sort only", defaultDiscoverView(), "", none), null);
+});
+
+test("the view that a restart remembers matches its saved search", () => {
+  const stored = normalizeDiscoverView(JSON.parse(JSON.stringify({ version: 1, ...full })));
+  assert.deepEqual(activeSavedSearch([entry("A", savedFiltersOf(full))], "", stored, "", none), { name: "A", changed: false });
+});
+
+test("names, search text and the neutral view", () => {
+  const list = [entry("My VNs")];
+  assert.equal(findSavedSearch(list, " my vns ")?.name, "My VNs");
+  assert.equal(findSavedSearch(list, ""), undefined);
+  assert.equal(savedSearchText(`  ${"é".repeat(300)}`), "é".repeat(200));
+  assert.ok(matchesSavedSearch(entry("Long", {}, "a".repeat(200)), defaultDiscoverView(), "a".repeat(250), none));
+  assert.ok(discoverIsNeutral({ ...defaultDiscoverView(), sort: "title" }, " "));
+  assert.ok(!discoverIsNeutral(defaultDiscoverView(), "a"));
+  assert.ok(!discoverIsNeutral({ ...defaultDiscoverView(), hideLibrary: true }, ""));
+});
+
+test("menu items", () => {
+  assert.deepEqual(savedSearchMenuItems(false, false).map((item) => [item.label, item.disabled ?? false]), [
+    ["Update", true], ["Rename", false], ["Set as default", false], ["Delete", false],
+  ]);
+  const items = savedSearchMenuItems(true, true);
+  assert.equal(items[0]?.disabled, false);
+  assert.equal(items[2]?.label, "Remove as default");
+});

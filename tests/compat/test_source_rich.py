@@ -32,6 +32,7 @@ RICH_SETTINGS = (
     "game_tracking_policy",
     "download_policy",
     "discover_hidden",
+    "discover_saved_searches",
 )
 # `latest_site` values the oldest supported release (v1.1.0) knows.
 LEGACY_LATEST_SITES = frozenset(

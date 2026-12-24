@@ -8,7 +8,7 @@ async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const url = page.url();
   const REPORT = 'wlib-mock-page-report', RESUME = 'wlib-mock-page-resume';
-  const keys = ['wlib-mock-games', 'wlib-mock-platform', 'wlib-mock-settings', 'wlib-mock-app-version', 'wlib-mock-onboarding', 'library.viewState', 'discover.view', REPORT, RESUME];
+  const keys = ['wlib-mock-games', 'wlib-mock-platform', 'wlib-mock-settings', 'wlib-mock-app-version', 'wlib-mock-onboarding', 'library.viewState', 'discover.view', 'wlib-mock-discover-searches', REPORT, RESUME];
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const errors = [];
   // They hold the page by their own rule (usePageResume, usePageHold).
@@ -79,6 +79,7 @@ async page => {
       delete window.pywebview;
       localStorage.removeItem('library.viewState');
       localStorage.removeItem('discover.view');
+      localStorage.removeItem('wlib-mock-discover-searches');
       localStorage.setItem('wlib-mock-platform', 'linux');
       localStorage.setItem('wlib-mock-app-version', '1.0.0');
       localStorage.setItem('wlib-mock-onboarding', JSON.stringify({ status: 'done' }));
@@ -231,6 +232,63 @@ if (await page.getByRole('button', { name: "See what's new" }).count()) {
     check(await catalog.inputValue() === 'a', 'The Discover search did not come back');
     check((await page.locator('.discover-count').innerText()).trim() === discover.count, 'Discover shows other results');
     await plainStart();
+
+    step = 'discover: a default saved search and a changed search';
+    const SAVED = 'wlib-mock-discover-searches';
+    await page.evaluate(key => {
+      localStorage.removeItem('discover.view');
+      localStorage.setItem(key, JSON.stringify({ searches: [{ name: 'My VNs', search: 'a', filters: { includeSites: ['vndb'], sort: 'rating' } }], default: 'My VNs' }));
+    }, SAVED);
+    const pill = page.locator('[data-saved-search="My VNs"]');
+    const chips = () => page.locator('[data-filter-chip]').allInnerTexts().then(all => all.map(text => text.trim()).join());
+    /** The changed search is there, and the pill still knows its saved search. */
+    const changed = async what => {
+      await page.locator('[data-discover-key]').first().waitFor();
+      await pill.waitFor();
+      await page.waitForTimeout(400);
+      check(await catalog.inputValue() === 'b', `${what}: the search is "${await catalog.inputValue()}"`);
+      check(await chips() === 'VNDB,F95Zone', `${what}: the filters are ${await chips()}`);
+      check(await pill.getAttribute('aria-pressed') === 'true' && /, changed/.test(await pill.textContent()), `${what}: the pill lost its search`);
+    };
+    await open('/#/discover');
+    await page.locator('[data-discover-key]').first().waitFor();
+    await started();
+    check(await catalog.inputValue() === 'a' && await chips() === 'VNDB', 'The default did not load at the start');
+    await catalog.fill('b');
+    await page.locator('.discover-filters .filter-pill-main').filter({ hasText: 'F95Zone' }).click();
+    await page.waitForTimeout(600);
+    await reload('Discover with a default');
+    await changed('Back on Discover');
+    await started();
+    await page.getByRole('link', { name: 'Library', exact: true }).click();
+    await page.locator('[data-game-id]').first().waitFor();
+    await page.waitForTimeout(400);
+    const other = await reload('The library after Discover');
+    check(other.path === '/' && other.values['app.discover'].opened === true, 'The library does not carry the search of Discover');
+    await page.locator('[data-game-id]').first().waitFor();
+    await started();
+    await page.getByRole('link', { name: 'Discover', exact: true }).click();
+    await changed('Back on the library, then Discover');
+    // A real start loads the default again.
+    await plainStart();
+    await page.reload();
+    await page.locator('[data-discover-key]').first().waitFor();
+    await started();
+    check(await catalog.inputValue() === 'a' && await chips() === 'VNDB', 'A new start did not load the default');
+
+    step = 'discover: an open name field or menu keeps the page';
+    await page.locator('.discover-filters .filter-pill-main').filter({ hasText: 'F95Zone' }).click();
+    await page.getByRole('button', { name: 'Save search' }).click();
+    await staysFor('The name field of Save search', /being named/);
+    await page.keyboard.press('Escape');
+    await mayGo('After the name field'); await show();
+    await pill.click({ button: 'right' });
+    await staysFor('The menu of a saved search', /menu|dialog/);
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await staysFor('The name field of Rename', /being named/);
+    await page.keyboard.press('Escape');
+    await mayGo('After the rename field'); await show();
+    await page.evaluate(key => { localStorage.removeItem(key); localStorage.removeItem('discover.view'); }, SAVED);
 
     step = 'updates';
     await open('/#/updates');

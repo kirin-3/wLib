@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { collectPageState, resumePage } from "./pageResume.ts";
 import { keepAppState, type AppMemory } from "./pageAppState.ts";
+import { discoverSession } from "./discoverView.ts";
 import { dismissToast, notify, notifyUndo, toasts } from "./toast.ts";
 
 test("what the app told before is not told again, and unread notices come back", () => {
@@ -16,6 +17,7 @@ test("what the app told before is not told again, and unread notices come back",
     downloads: { offeredIds: () => offered, restoreOffered: (ids) => { offered = ids; } },
   };
   keepAppState(memory);
+  Object.assign(discoverSession, { opened: true, search: "academy", activeSearch: "My VNs" });
   notify("Saved.", "success");
   notify("Launch failed", "error", "Game launch failed", undefined, { key: "launch" });
   notify("wLib updated to v2.1.0", "info", "", { label: "See what's new", route: "/whats-new", run: () => {} });
@@ -27,6 +29,7 @@ test("what the app told before is not told again, and unread notices come back",
   void undo;
   memory.notifiedFinishedIds.clear(); memory.notifiedAbandonedIds.clear(); memory.shownOfferKeys.clear();
   offered = null;
+  Object.assign(discoverSession, { opened: false, search: "", activeSearch: "" });
   const told = poll;
   poll = { lastUpdateProgress: "", firstUpdatePollDone: false, wasUpdateRunning: false, lastInfoRefreshToast: "", lastSyncProblem: "" };
 
@@ -35,6 +38,9 @@ test("what the app told before is not told again, and unread notices come back",
   assert.deepEqual([...memory.shownOfferKeys], ["a.zip"]);
   assert.deepEqual(poll, told);
   assert.deepEqual(offered, ["job-1"]);
+  // Discover's search too, although another page was open.
+  const { opened: wasOpen, search, activeSearch } = discoverSession;
+  assert.deepEqual([wasOpen, search, activeSearch], [true, "academy", "My VNs"]);
   assert.deepEqual(toasts.map(({ message, type, title, key }) => [message, type, title, key]), [
     ["Saved.", "success", "", undefined], ["Launch failed", "error", "Game launch failed", "launch"],
     ["wLib updated to v2.1.0", "info", "", undefined],

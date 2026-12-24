@@ -1905,6 +1905,7 @@ RICH_SETTINGS = (
     "game_tracking_policy",
     "download_policy",
     "discover_hidden",
+    "discover_saved_searches",
 )
 RICH_GAME = "Compat Rich Choices"
 RICH_THREAD = "100201"
@@ -2022,6 +2023,8 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
         general = json.loads(path.read_text(encoding="utf-8"))["settings"]["general"]
         if "Compat Hidden Studio" not in str(general.get("discover_hidden")):
             problems.append(f"source rich: {path.name} lacks the Hidden list")
+        if "Compat Saved Search" not in str(general.get("discover_saved_searches")):
+            problems.append(f"source rich: {path.name} lacks the saved searches")
     problems += [
         f"source rich: {problem}"
         for problem in _latest_site_problems(scratch, baseline, (backup, sync))

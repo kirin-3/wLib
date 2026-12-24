@@ -3998,6 +3998,33 @@ export interface DiscoverUnhideResponse extends DiscoverHiddenResponse {
   removed?: DiscoverHiddenEntry | null;
 }
 
+export type DiscoverSavedFilterValue = string | number | boolean | string[];
+
+export interface DiscoverSavedSearch {
+  name: string;
+  search: string;
+  /** Fields of `DiscoverViewState`; can hold values that only a newer wLib knows. */
+  filters: Record<string, DiscoverSavedFilterValue>;
+}
+
+/** The saved searches of Discover, in the order they were saved. */
+export interface DiscoverSavedSearches {
+  searches: DiscoverSavedSearch[];
+  /** The name of one of them, or "". */
+  default: string;
+}
+
+export interface DiscoverSearchesResponse extends ApiBasicResponse {
+  /** What is stored now, also after a refused change. */
+  saved?: DiscoverSavedSearches;
+}
+
+export interface DiscoverSearchDeleteResponse extends DiscoverSearchesResponse {
+  removed?: DiscoverSavedSearch;
+  index?: number;
+  was_default?: boolean;
+}
+
 export interface DiscoverDeveloperOption {
   name: string;
   count: number;
@@ -5696,6 +5723,38 @@ class ApiService {
   /** Undo of a removal: puts the entry back as it was. */
   async restoreDiscoverHidden(kind: DiscoverHiddenKind, entry: DiscoverHiddenEntry): Promise<DiscoverHideResponse> {
     return this.invoke<DiscoverHideResponse>("restore_discover_hidden", kind, entry);
+  }
+
+  async getDiscoverSearches(): Promise<DiscoverSearchesResponse> {
+    return this.invoke<DiscoverSearchesResponse>("get_discover_searches");
+  }
+
+  /** "create" refuses a used name (`name_in_use`); "update" needs one that exists. */
+  async saveDiscoverSearch(
+    name: string,
+    search: string,
+    filters: Record<string, DiscoverSavedFilterValue>,
+    mode: "create" | "replace" | "update",
+  ): Promise<DiscoverSearchesResponse> {
+    return this.invoke<DiscoverSearchesResponse>("save_discover_search", name, search, filters, mode);
+  }
+
+  async renameDiscoverSearch(name: string, newName: string): Promise<DiscoverSearchesResponse> {
+    return this.invoke<DiscoverSearchesResponse>("rename_discover_search", name, newName);
+  }
+
+  async deleteDiscoverSearch(name: string): Promise<DiscoverSearchDeleteResponse> {
+    return this.invoke<DiscoverSearchDeleteResponse>("delete_discover_search", name);
+  }
+
+  /** Undo of a delete, with what the delete returned. */
+  async restoreDiscoverSearch(entry: DiscoverSavedSearch, index: number, wasDefault: boolean): Promise<DiscoverSearchesResponse> {
+    return this.invoke<DiscoverSearchesResponse>("restore_discover_search", entry, index, wasDefault);
+  }
+
+  /** A blank name leaves no default. */
+  async setDefaultDiscoverSearch(name: string): Promise<DiscoverSearchesResponse> {
+    return this.invoke<DiscoverSearchesResponse>("set_default_discover_search", name);
   }
 
   async searchDiscoverDevelopers(text: string): Promise<DiscoverDevelopersResponse> {

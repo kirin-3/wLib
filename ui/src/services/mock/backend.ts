@@ -32,6 +32,7 @@ import { MOCK_CATALOG_SOURCES, MOCK_DIAGNOSTICS, MOCK_DIAGNOSTICS_REPORT, MOCK_D
 import { withMockChangedGameIds } from "./changedGames";
 import { MockGameFiles } from "./gameFiles";
 import { MockDiscover, validateMockAddMatch } from "./discover";
+import { mockDiscoverSearches } from "./discoverSearches";
 import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
 import { mockSaveBackupFolder } from "./saveBackupFolder";
@@ -694,6 +695,13 @@ export class MockBackend {
       case "get_move_status":
       case "cancel_game_move":
         return this._mockGameFiles.respond(method, args);
+      case "get_discover_searches":
+      case "save_discover_search":
+      case "rename_discover_search":
+      case "delete_discover_search":
+      case "restore_discover_search":
+      case "set_default_discover_search":
+        return mockDiscoverSearches(method, args);
       case "get_discover_status":
       case "get_discover_filters":
       case "search_discover":

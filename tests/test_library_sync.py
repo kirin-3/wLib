@@ -3054,3 +3054,71 @@ def test_hidden_list_syncs_between_data_directories(tmp_path, monkeypatch):
         assert b.run()["state"] == "idle"
         assert read() == value
         monkeypatch.setattr(database, "DB_PATH", str(db_a))
+
+
+def test_saved_searches_sync_between_data_directories(tmp_path, monkeypatch):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    db_a, db_b = tmp_path / "a" / "wlib.db", tmp_path / "b" / "wlib.db"
+    db_a.parent.mkdir()
+    db_b.parent.mkdir()
+    key = "discover_saved_searches"
+
+    def searches(*names, default=""):
+        return {
+            "searches": [
+                {"name": name, "search": name, "filters": {"includeSites": ["newsite"]}}
+                for name in names
+            ],
+            "default": default,
+        }
+
+    def save(value):
+        database.update_setting(key, json.dumps(value))
+
+    def read():
+        return json.loads(database.get_setting(key))
+
+    monkeypatch.setattr(database, "DB_PATH", str(db_a))
+    database.init_db()
+    database.add_game("Alpha", "/a/alpha.exe")
+    save(searches("My VNs", "Sandbox", default="Sandbox"))
+    a = SyncManager()
+    a.set_folder(str(folder))
+    a.run()
+
+    # A first sync that merges keeps the saved searches of both devices.
+    monkeypatch.setattr(database, "DB_PATH", str(db_b))
+    database.init_db()
+    database.add_game("Beta", "/b/beta.exe")
+    save(searches("Local"))
+    b = SyncManager()
+    b.set_folder(str(folder))
+    assert b.run()["state"] == "needs_choice"
+    assert b.run("merge-once")["state"] == "idle"
+    both = searches("Local", "My VNs", "Sandbox", default="Sandbox")
+    assert read() == both
+
+    # A newer file replaces them: a deletion and an emptied list arrive.
+    monkeypatch.setattr(database, "DB_PATH", str(db_a))
+    a.run()
+    assert read() == both
+    for value in (searches("Local", "My VNs", default="Local"), searches()):
+        save(value)
+        a.run()
+        monkeypatch.setattr(database, "DB_PATH", str(db_b))
+        assert b.run()["state"] == "idle"
+        assert read() == value
+        monkeypatch.setattr(database, "DB_PATH", str(db_a))
+
+    # A newer file of an older wLib has no key: nothing changes.
+    kept = searches("Kept", default="Kept")
+    save(kept)
+    a.run()
+    payload = build_sync_backup("2099-01-01T00:00:00Z", "older-device")
+    del payload["settings"]["general"][key]
+    (sync_file,) = folder.glob("*.json")
+    sync_file.write_text(json.dumps(payload), encoding="utf-8")
+    a.run()
+    assert database.get_setting("sync_last_device") == "older-device"
+    assert read() == kept

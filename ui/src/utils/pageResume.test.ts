@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
   APP_VALUE, collectPageState, fieldSettled, forgetViewState, holdPage, keepScroll, keepValue, layerOpen,
-  pageResumed, registerView, registeredFacts, restoreScroll, resumePage, startPageReports, unloadBlocker, type PageFacts, type PageState,
+  pageResumed, registerView, registeredFacts, restoreScroll, resumeKnown, resumePage, startPageReports, unloadBlocker, type PageFacts, type PageState,
 } from "./pageResume.ts";
 
 const quiet: PageFacts = {
@@ -88,6 +88,8 @@ test("what is edited without typing holds the page by itself", () => {
       "exporting", "importing", "encryptExport", "exportPassphrase", "importPassphrase", "f95Account"],
     "components/LibrarySyncPanel.vue": ["dialog", "busy", "passphrase", "confirmation", "suggestedFolder", "location"],
     "components/CompanionToolsSettings.vue": ["draft"],
+    "components/discover/SavedSearchRow.vue": ["menu"],
+    "components/discover/SearchNameField.vue": ["named"],
     "components/settings/FieldOrderSettings.vue": ["draftChanged"],
     "components/settings/DownloadSourceSettings.vue": ["draftChanged"],
     "components/settings/DataFolderSetting.vue": ["draft"],
@@ -170,6 +172,31 @@ const target = () => {
   } as unknown as Pick<Window, "addEventListener" | "removeEventListener"> & { listeners: Map<string, () => void> };
 };
 Object.defineProperty(globalThis, "window", { configurable: true, value: target() });
+
+const settled = async (promise: Promise<unknown>) => {
+  let done = false;
+  void promise.then(() => { done = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  return done;
+};
+
+test("a page that starts new says so", async () => {
+  assert.equal(await settled(resumeKnown), false);
+  resumePage({ resumed: false }, "/");
+  assert.equal(await settled(resumeKnown), true);
+});
+
+test("a page that comes back says so once its values are back", async () => {
+  // Its own copy of the module: the promise settles once per page.
+  const name = "./pageResume.ts?resumed";
+  const page = await import(name) as typeof import("./pageResume.ts");
+  let search = "";
+  page.keepValue({ key: `${APP_VALUE}discover`, read: () => search, write: (value) => { search = String(value); } });
+  const seen = page.resumeKnown.then(() => search);
+  assert.equal(await settled(page.resumeKnown), false);
+  page.resumePage({ resumed: true, state: { path: "/", values: { [`${APP_VALUE}discover`]: "witch" }, scroll: {} } }, "/discover");
+  assert.equal(await seen, "witch");
+});
 
 test("the state comes back once, to entries of before and after", async () => {
   let search = "witch";

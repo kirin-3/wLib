@@ -202,9 +202,19 @@ let scrollRun = 0;
 /** Whether this page continues one that was unloaded, so it is no new start. */
 export const pageResumed = (): boolean => resumed;
 
+let settleResume = (): void => {};
+/**
+ * Settles once it is known whether this page continues an unloaded one. The
+ * values of that page are back by then.
+ */
+export const resumeKnown = new Promise<void>((resolve) => { settleResume = resolve; });
+
 /** Takes the answer of `take_page_resume`. `path` is where this page is now. */
 export const resumePage = (answer: { resumed?: unknown; state?: unknown } | null | undefined, path: string): boolean => {
-  if (answer?.resumed !== true) return false;
+  if (answer?.resumed !== true) {
+    settleResume();
+    return false;
+  }
   resumed = true;
   const state = isRecord(answer.state) ? answer.state : {};
   // A notification or the extension can have opened another page meanwhile.
@@ -219,6 +229,7 @@ export const resumePage = (answer: { resumed?: unknown; state?: unknown } | null
   }
   for (const entry of values) applyValue(entry);
   for (const entry of scrolls) applyScroll(entry);
+  settleResume();
   return true;
 };
 

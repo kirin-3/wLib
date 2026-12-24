@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { useKeptScroll, useKeptValue, usePageResume } from "../composables/usePageResume";
-import { keepValue } from "../utils/pageResume";
+import { keepValue, resumeKnown } from "../utils/pageResume";
 import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 // Discover: browse, search and filter the installed game catalog. Results come
@@ -26,10 +26,13 @@ import {
 import FilterPill from "../components/FilterPill.vue";
 import DiscoverCardView from "../components/discover/DiscoverCard.vue";
 import HiddenListDialog from "../components/discover/HiddenListDialog.vue";
+import SavedSearchRow from "../components/discover/SavedSearchRow.vue";
+import SearchNameField from "../components/discover/SearchNameField.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
 import ContextMenu from "../components/ContextMenu.vue";
 import { useDiscoverHidden } from "../composables/useDiscoverHidden";
 import { useDiscoverWishlist } from "../composables/useDiscoverWishlist";
+import { useSavedSearchActions } from "../composables/useSavedSearchActions";
 import { copyLink } from "../utils/copyLink";
 import { discoverCardMenuItems, type DiscoverMenuAction } from "../utils/discoverCardMenu";
 import { focusIndexAfterHide, hiddenReasonOf, hiddenTagKeys, withoutHiddenTags } from "../utils/discoverHidden";
@@ -117,6 +120,31 @@ const { hidden, revision: hiddenRevision, load: loadHidden, hide, unhide } = use
 const hiddenTags = computed(() => hiddenTagKeys(hidden.value));
 // A tag that gets hidden is no filter any more.
 watch(hidden, (list) => { view.value = withoutHiddenTags(view.value, list); }, { immediate: true });
+
+// Saved searches: the pill row, and "Save search" in the chip row.
+const savedSearches = useSavedSearchActions({
+  view,
+  search,
+  hidden,
+  root: () => scope.value,
+  focusSearch: () => searchInput.value?.focus(),
+  // One click, not typing: the results load at once.
+  loaded: () => { typed = false; },
+});
+const { saved, active: activeSaved, canSave: canSaveSearch, saveOpen: saveSearchOpen } = savedSearches;
+const savedSearchRow = useTemplateRef<InstanceType<typeof SavedSearchRow>>("savedSearchRow");
+const saveSearchButton = useTemplateRef<HTMLButtonElement>("saveSearchButton");
+function closeSaveSearch(): void {
+  saveSearchOpen.value = false;
+  void nextTick(() => saveSearchButton.value?.focus());
+}
+/** Controller B closes an open name field. */
+function closeNameField(): boolean {
+  if (savedSearchRow.value?.closeField()) return true;
+  if (!saveSearchOpen.value) return false;
+  closeSaveSearch();
+  return true;
+}
 
 const status = ref<DiscoverStatusResponse | null>(null);
 const filterOptions = ref<DiscoverFiltersResponse | null>(null);
@@ -612,6 +640,8 @@ async function toggleFiltersFromController(): Promise<void> {
   refreshControllerHints();
 }
 useControllerActions(scope, {
+  back: closeNameField,
+  move: (direction) => savedSearchRow.value?.catchMove(direction) ?? false,
   search: () => { if (searchInput.value) { controllerFocusText(searchInput.value); searchInput.value.select(); } },
   play: () => { void toggleFiltersFromController(); },
   // Menu opens the focused card's actions menu, as in the Library.
@@ -639,14 +669,37 @@ useControllerActions(filtersDrawerScope, {
 const onLibraryChanged = (event: Event) => {
   if (refreshEventGameIds(event)) return;
   void loadHidden();
+  void savedSearches.load();
   void refreshLoaded();
 };
+let left = false;
+/**
+ * The first visit after a start loads the default saved search before the first
+ * request, so the remembered filters never show first. A page that came back
+ * from the tray is no first visit, also when it was unloaded on another page.
+ */
+async function start(): Promise<void> {
+  if (!discoverSession.opened) {
+    await resumeKnown;
+    if (left) return;
+    search.value = discoverSession.search;
+    savedSearches.resume();
+  }
+  const lists = Promise.allSettled([savedSearches.load(), loadHidden()]);
+  if (!discoverSession.opened) {
+    await lists;
+    if (left) return;
+    discoverSession.opened = true;
+    savedSearches.showDefault();
+  }
+  await refreshStatus();
+}
 onMounted(() => {
   window.addEventListener("wlib-refresh-library", onLibraryChanged);
-  void loadHidden();
-  void refreshStatus();
+  void start();
 });
 onUnmounted(() => {
+  left = true;
   window.removeEventListener("wlib-refresh-library", onLibraryChanged);
   resize?.disconnect();
   clearTimeout(searchTimer);
@@ -1131,6 +1184,19 @@ useKeptScroll("discover", () => scroller.value);
           </div>
         </div>
 
+        <SavedSearchRow
+          v-if="saved.searches.length"
+          ref="savedSearchRow"
+          class="discover-saved-searches shrink-0"
+          :saved="saved"
+          :active="activeSaved"
+          :rename="savedSearches.rename"
+          @choose="savedSearches.choose"
+          @update="savedSearches.update"
+          @set-default="savedSearches.setDefault"
+          @remove="savedSearches.remove"
+        />
+
         <!-- The count is the live region; it changes once per answer. The
              spinner sits outside it, so a refresh is not read out twice. The
              error card has its own alert, so the count goes quiet then. -->
@@ -1165,7 +1231,7 @@ useKeptScroll("discover", () => scroller.value);
           </div>
         </div>
 
-        <div v-if="filterChips.length" ref="chipRow" class="discover-chips mb-4 shrink-0" role="group" aria-label="Active filters">
+        <div v-if="filterChips.length || canSaveSearch" ref="chipRow" class="discover-chips mb-4 shrink-0" role="group" aria-label="Active filters">
           <button
             v-for="(chip, index) in filterChips"
             :key="chip.key"
@@ -1180,7 +1246,16 @@ useKeptScroll("discover", () => scroller.value);
             <span class="filter-chip-label">{{ chip.label }}</span>
             <IconX class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           </button>
-          <button type="button" class="filter-clear ui-action-btn" @click="clearFilters()">Clear all</button>
+          <button v-if="filterChips.length" type="button" class="filter-clear ui-action-btn" @click="clearFilters()">Clear all</button>
+          <SearchNameField v-if="saveSearchOpen" label="Name of the saved search" :submit="savedSearches.saveAs" @cancel="closeSaveSearch" />
+          <button
+            v-else-if="canSaveSearch"
+            ref="saveSearchButton"
+            type="button"
+            class="discover-count-btn ui-action-btn ui-hover-surface"
+            title="Save the current search, filters and sort under a name"
+            @click="saveSearchOpen = true"
+          >Save search</button>
         </div>
 
         <div v-if="results.body === 'error'" class="discover-state rounded-xl p-6 max-w-xl">
@@ -1787,6 +1862,13 @@ useKeptScroll("discover", () => scroller.value);
 .is-tv-mode .discover-toolbar-search {
   flex: 1 1 12rem;
   min-width: min(100%, 12rem);
+}
+/* The row brings 4px of its own room for the focus rings. */
+.discover-saved-searches {
+  margin-bottom: calc(0.75rem - 4px);
+}
+.is-tv-mode .discover-saved-searches {
+  margin-bottom: calc(0.5rem - 4px);
 }
 .is-tv-mode .discover-count-row {
   margin-bottom: 0.5rem;

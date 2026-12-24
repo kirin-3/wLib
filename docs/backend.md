@@ -225,6 +225,29 @@ call, so two quick hides cannot lose one another, and returns the new list as
 - `search_discover_developers(text)` returns at most 50 developer names with
   their number of games, names that start with the text first.
 
+`core/api_mixins/discover_searches.py` (`DiscoverSearchesMixin`) changes the
+saved searches of Discover, the synced setting `discover_saved_searches` (format,
+limits and merge rule in `core/discover_searches.py`; import rule in
+[database.md](database.md)). Every change is one `database.modify_setting()` call
+for one search, so a sync or a second quick action is never written over. Each
+method returns the whole object as `saved` (`{searches, default}`), also with an
+`error_code`. None of them needs the catalog.
+
+- `get_discover_searches()` returns the saved searches.
+- `save_discover_search(name, search, filters, mode)`: `create` answers
+  `name_in_use` for a used name, `replace` takes over the place and the default of
+  the search with that name (or adds it when it is gone), and `update` answers
+  `not_found` when the name is gone.
+- `rename_discover_search(name, new_name)` keeps the place and the default.
+- `delete_discover_search(name)` also returns `removed`, `index` and
+  `was_default`.
+- `restore_discover_search(entry, index, was_default)` is the Undo of a delete.
+  It sets the default again only when no other default was set since.
+- `set_default_discover_search(name)`: a blank name leaves no default.
+
+Error codes: `invalid_name`, `name_in_use`, `list_full`, `not_found` and
+`invalid_entry`. A database error has no code and no `saved`.
+
 ### Offline game-thread matching
 
 `core/game_match.py` matches local folder names and library titles to rows in
