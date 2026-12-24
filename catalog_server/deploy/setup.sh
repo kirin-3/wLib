@@ -83,13 +83,8 @@ if [ -e /etc/systemd/system/wlib-catalog.timer ]; then
     rm -f /etc/systemd/system/wlib-catalog.timer
 fi
 install -m 0644 "$APP_DIR/catalog_server/deploy/wlib-catalog.service" /etc/systemd/system/
-install -m 0644 "$APP_DIR/catalog_server/deploy/wlib-catalog-tunnel.service" /etc/systemd/system/
 systemctl daemon-reload
-systemd-analyze verify /etc/systemd/system/wlib-catalog.service \
-    /etc/systemd/system/wlib-catalog-tunnel.service
-if systemctl is-enabled --quiet wlib-catalog-tunnel.service; then
-    systemctl restart wlib-catalog-tunnel.service
-fi
+systemd-analyze verify /etc/systemd/system/wlib-catalog.service
 
 if systemctl is-enabled --quiet wlib-catalog.service; then
     # It stops at the next page boundary and resumes from its cursors.

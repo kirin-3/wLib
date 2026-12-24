@@ -3,11 +3,8 @@
 # Send the builder's DLsite requests through a WireGuard VPN. Run as root on
 # the builder host, with the provider's WireGuard config on stdin:
 #   setup-wireguard.sh < provider.conf
-# Safe to run again, also with another config. It replaces the SSH tunnel
-# (wlib-catalog-tunnel.service) on 127.0.0.1:8888 only after DLsite answers
-# through the VPN. Rollback:
-#   systemctl disable --now tinyproxy wg-quick@wg-dlsite
-#   systemctl enable --now wlib-catalog-tunnel.service
+# Safe to run again, also with another config. It sets up the proxy on
+# 127.0.0.1:8888 only after DLsite answers through the VPN.
 set -euo pipefail
 umask 077
 
@@ -66,16 +63,13 @@ systemctl start "wg-quick@$IFACE"
 status="$(curl -sS -m 30 --interface "$address" -o /dev/null -w '%{http_code}' https://www.dlsite.com/maniax/ || true)"
 if [ "$status" != 200 ]; then
     systemctl stop "wg-quick@$IFACE"
-    echo "DLsite answered '$status' through the VPN, not 200. The proxy was not switched." >&2
+    echo "DLsite answered '$status' through the VPN, not 200. The proxy was not changed." >&2
     exit 1
 fi
 
 { cat "$HERE/tinyproxy.conf"; printf '\n# Send through the WireGuard tunnel.\nBind %s\n' "$address"; } \
     | install -m 0644 /dev/stdin /etc/tinyproxy/tinyproxy.conf
 install -m 0644 "$HERE/filter" /etc/tinyproxy/filter
-if systemctl cat wlib-catalog-tunnel.service >/dev/null 2>&1; then
-    systemctl disable --now wlib-catalog-tunnel.service
-fi
 systemctl enable "wg-quick@$IFACE" tinyproxy
 systemctl restart tinyproxy
 
