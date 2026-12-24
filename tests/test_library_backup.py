@@ -32,6 +32,7 @@ from core.database import (
     update_setting,
 )
 from core.library_backup import (
+    SUPPORTED_IMPORT_SECTIONS,
     BACKUP_FORMAT,
     BACKUP_FORMAT_VERSION,
     SECTION_METADATA,
@@ -6602,3 +6603,71 @@ def test_close_and_download_settings_defaults_validation_export_and_sync():
     general(synced)["download_notifications"] = False
     _ = apply_library_backup(synced, {"sections": SYNC_SECTIONS}, sync=True)
     assert shown()[2] is False
+
+
+def _game_with_older_default_part(root: str):
+    from core.database import add_game_part
+
+    url = "https://f95zone.to/threads/projekt.119199/"
+    game_id = add_game("Projekt", f"{root}/s3/game.sh", f95_url=url, version="S3 v0.19")
+    assert game_id is not None
+    update_game(game_id, {"default_target_label": "Season 3"})
+    _ = add_game_part(
+        game_id,
+        label="Season 1",
+        exe_path=f"{root}/s1/game.sh",
+        version="0.7",
+        make_default=True,
+        default_root=f"{root}/s3",
+    )
+    return game_id
+
+
+def _parts_state(game_id: int):
+    game = next(g for g in get_all_games() if g["id"] == game_id)
+    return (
+        game["default_target_label"],
+        game["version"],
+        game["default_target_version"],
+        [(t["label"], t["version"], t["version_kind"]) for t in game["launch_targets"]],
+    )
+
+
+def test_game_parts_round_trip_in_a_backup(tmp_path):
+    from core.library_backup import SECTION_EXECUTABLE_PATHS
+
+    game_id = _game_with_older_default_part(str(tmp_path))
+    want = ("Season 1", "S3 v0.19", "0.7", [("Season 3", "S3 v0.19", "part")])
+    assert _parts_state(game_id) == want
+    backup = build_library_backup({"sections": list(SUPPORTED_IMPORT_SECTIONS)})
+    assert backup["games"][0]["default_part_version"] == "0.7"
+
+    # Another computer: no game yet.
+    delete_game(game_id)
+    apply_library_backup(backup, {"sections": list(SUPPORTED_IMPORT_SECTIONS)})
+    new_id = int(get_all_games()[0]["id"])
+    assert _parts_state(new_id) == want
+
+    # Without executable paths the key is ignored.
+    delete_game(new_id)
+    sections = [s for s in SUPPORTED_IMPORT_SECTIONS if s != SECTION_EXECUTABLE_PATHS]
+    apply_library_backup(backup, {"sections": sections})
+    assert get_all_games()[0]["default_part"] in ("", None)
+
+
+def test_backup_without_an_older_default_part_has_no_key(tmp_path):
+    game_id = add_game("Plain", str(tmp_path / "game.sh"), version="1.0")
+    assert game_id is not None
+    backup = build_library_backup({"sections": list(SUPPORTED_IMPORT_SECTIONS)})
+    assert "default_part_version" not in backup["games"][0]
+    # A backup without the key imports as before.
+    apply_library_backup(backup, {"sections": list(SUPPORTED_IMPORT_SECTIONS)})
+    assert _parts_state(game_id)[1:3] == ("1.0", "1.0")
+
+
+def test_sync_files_hold_no_parts(tmp_path):
+    _ = _game_with_older_default_part(str(tmp_path))
+    text = json.dumps(build_library_backup({"sections": SYNC_SECTIONS}))
+    assert "S3 v0.19" in text
+    assert "launch_targets" not in text
+    assert "default_part" not in text

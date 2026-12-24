@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
-import type { GameOwnership, OldVersionChoice, PersonalBookmark, StoreLink, UpdateOldVersionSetting } from "../services/api";
+import type { GameOwnership, OldVersionChoice, PartInstallPlan, PersonalBookmark, StoreLink, UpdateOldVersionSetting } from "../services/api";
 
 export interface InstallArchiveSeed {
   droppedCoverStage?: string;
@@ -34,6 +34,9 @@ export interface InstallArchiveRequest {
   archivePassword?: string | undefined;
   /** The version a queued download fetched; it labels the install unless the user edits it. */
   version?: string | undefined;
+  /** The part of the game (season, episode) that the download is, and whether it has the thread's current release. */
+  part?: string | undefined;
+  partCurrent?: boolean | undefined;
   /** The Add Game dialog handed its draft over: it gets the draft back when the install is cancelled. */
   returnToAddGame?: boolean | undefined;
 }
@@ -44,6 +47,42 @@ export interface InstallArchiveRequest {
  */
 export const knownInstallVersion = (downloadVersion: string | undefined, latestVersion: string | null | undefined): string =>
   downloadVersion?.trim() || latestVersion?.trim() || "";
+
+/** What an install does with an installed game; "" while the user still has to choose. */
+export type InstallChoice = "update" | "part" | "version" | "";
+
+/** The choice that a file preselects. */
+export const plannedChoice = (plan: PartInstallPlan | undefined): InstallChoice =>
+  plan?.mode === "ask" ? "" : plan?.mode === "part" ? "part" : "update";
+
+/** Why nothing is preselected. */
+export const planReasonText = (plan: PartInstallPlan | undefined): string => {
+  if (plan?.mode !== "ask") return "";
+  return plan.reason === "file_unnamed"
+    ? "The file names no part of this game, so wLib does not know what it replaces. Choose what to do with it."
+    : `wLib does not know which part is installed. Choose whether ${plan.name || "the new part"} replaces it or goes beside it.`;
+};
+
+/**
+ * The version the field starts with. The thread's version belongs to its current
+ * part, so any other part starts with the version in the file name, or empty.
+ */
+export const installVersionDefault = (state: {
+  choice: InstallChoice;
+  /** The download or the file name names a part, and whether it is the current one. */
+  part: string;
+  partCurrent: boolean;
+  /** The target that an update replaces has the game's installed release. */
+  replacesRelease: boolean;
+  fileVersion: string;
+  /** The download's version, else the game's latest version. */
+  threadVersion: string;
+}): string => {
+  const current = state.part
+    ? state.partCurrent
+    : state.choice === "part" ? false : state.choice === "version" || state.replacesRelease;
+  return current ? state.threadVersion || state.fileVersion : state.fileVersion;
+};
 
 export function formatInstallError(res: { error?: string | undefined; error_code?: string | undefined } | null | undefined): string {
   if (res?.error_code === "install_cancelled") return "Install cancelled. Nothing was changed.";

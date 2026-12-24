@@ -13,6 +13,7 @@ import {
   launchTargetVersionBadge,
   getEffectiveLaunchTargets,
   getOrdinaryLaunchTargets,
+  getUpdatableLaunchTargets,
   hasAdditionalLaunchTargets,
   isVersionLaunchTarget,
   compareLibraryGames,
@@ -1020,4 +1021,35 @@ test("matchesSourceFilter supports Any of (default) and All of, including No sit
   // "All of" with only "No site" still matches local games.
   assert.equal(matchesSourceFilter(local, ["none"], [], "all"), true);
   assert.equal(matchesSourceFilter(f95Only, ["none"], [], "all"), false);
+});
+
+const partTargets = [
+  { id: 1, game_id: 9, label: "Config", exe_path: "/g/config", sort_order: 0 },
+  { id: 2, game_id: 9, label: "Season 2", exe_path: "/g/s2/a", sort_order: 1, version_kind: "part", version: "" },
+  { id: 3, game_id: 9, label: "v0.18", exe_path: "/g/old/a", sort_order: 2, version_kind: "kept", version: "0.18" },
+  { id: 4, game_id: 9, label: "Kollege Days", exe_path: "/g/kd/a", sort_order: 3, version_kind: "part", version: "" },
+  { id: 5, game_id: 9, label: "Season 1", exe_path: "/g/s1/a", sort_order: 4, version_kind: "part", version: "0.7" },
+];
+
+test("the launch selector lists parts before versions and ordinary targets", () => {
+  const targets = getEffectiveLaunchTargets({
+    id: 9, exe_path: "/g/s3/a", version: "S3 v0.19", default_target_label: "Season 3", launch_targets: partTargets,
+  } as never);
+  assert.deepEqual(targets.map((t) => t.label), ["Season 3", "Season 1", "Season 2", "Kollege Days", "v0.18", "Config"]);
+  assert.deepEqual(targets.map((t) => !!t.separatorBefore), [false, false, false, false, false, true]);
+  assert.deepEqual(getUpdatableLaunchTargets(partTargets as never).map((t) => t.label), ["Season 1", "Season 2", "Kollege Days", "Config"]);
+});
+
+test("a part shows its own version, and its texts say part", () => {
+  const badge = (version: string) => launchTargetVersionBadge({ label: "Season 1", version, version_kind: "part" });
+  assert.equal(badge(""), "");
+  assert.equal(badge("0.7"), "v0.7");
+  assert.equal(badge("S1 v0.7"), "S1 v0.7");
+  const text = forgetTargetText(partTargets[1] as never, { fileFound: true, canUninstall: true });
+  assert.match(text.message, /forgets this part\./);
+  assert.match(text.message, /Uninstall this part…/);
+});
+
+test("the default of a game with an older default part shows its own version", () => {
+  assert.equal(defaultTargetLabel({ version: "S3 v0.19", default_target_version: "0.7", launch_targets: partTargets } as never), "v0.7 (default)");
 });

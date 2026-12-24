@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { LaunchTarget, LaunchTargetVersionKind, UpdateTrial } from "../api";
+import type { GameRecord, LaunchTarget, LaunchTargetVersionKind, UpdateTrial } from "../api";
 import { isRecord } from "./games";
 
 const MOCK_LAUNCH_TARGETS_STORAGE_KEY = "wlib-mock-launch-targets";
@@ -9,7 +9,7 @@ export const normalizeMockLaunchTargetVersionKind = (
 ): LaunchTargetVersionKind => {
   const text = typeof value === "string" ? value.trim() : "";
   if (!text) return "";
-  if (text === "kept" || text === "installed") return text;
+  if (text === "kept" || text === "installed" || text === "part") return text;
   return "installed";
 };
 
@@ -117,6 +117,22 @@ export const nextMockLaunchTargetId = (targets: LaunchTarget[]): number => {
 
 export const sortMockLaunchTargets = (targets: LaunchTarget[]): LaunchTarget[] => {
   return [...targets].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+};
+
+/** The mock's `games.default_part` column: the version of a default part that does not hold the installed release. */
+type MockGameWithPart = GameRecord & { default_part?: { exe_path: string; version: string } | undefined };
+
+export const mockDefaultTargetVersion = (game: GameRecord): string => {
+  const own = (game as MockGameWithPart).default_part;
+  return own && own.exe_path === game.exe_path ? own.version : (game.version || "").trim();
+};
+
+/** The game with (or, for null, without) its own default version. */
+export const withMockDefaultPart = (game: GameRecord, version: string | null): GameRecord => {
+  const next: MockGameWithPart = { ...game };
+  if (version === null) delete next.default_part;
+  else next.default_part = { exe_path: game.exe_path, version };
+  return next;
 };
 
 const normMockPath = (value: string): string => value.trim().replace(/\\/g, "/").replace(/\/+$/, "");

@@ -2,7 +2,7 @@
 <!-- The Mods tab of Game Detail: the game's mods in their order, adding a mod
      from a file or a folder with a preview, and the state after an update. -->
 <script setup lang="ts">
-import { defaultTargetLabel, launchTargetDisplayLabel } from "../utils/libraryGames";
+import { defaultTargetLabel, isPartLaunchTarget, launchTargetDisplayLabel } from "../utils/libraryGames";
 import type { LaunchTarget } from "../services/api";
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { IconFileZip, IconFolderPlus, IconLoader2, IconPlayerPlay, IconWorldDownload } from "@tabler/icons-vue";
@@ -35,8 +35,12 @@ export interface ModSeed {
 
 const props = defineProps<{
   gameId: number;
+  /** The other parts and versions, each with a folder and mods of its own. */
   versions: LaunchTarget[];
+  /** The version of the default target. */
   gameVersion: string;
+  /** The name of the default target, "" when it has none. */
+  defaultLabel?: string;
   /** Game Detail is open: the list loads for the tab label and badge. */
   open: boolean;
   /** The Mods tab shows: it drops the badge. */
@@ -421,9 +425,9 @@ const cancelJob = () => {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="detail-group-heading !mb-0">Mods</h3>
       <label v-if="versions.length" class="flex items-center gap-2 text-sm">
-        Version
-        <select v-model="targetId" class="settings-input" aria-label="Mod version" @keydown.down.stop @keydown.up.stop :disabled="running || !!inspectResult">
-          <option :value="undefined">{{ defaultTargetLabel({version: gameVersion, launch_targets: versions}) }}</option>
+        {{ versions.some(isPartLaunchTarget) ? "Part" : "Version" }}
+        <select v-model="targetId" class="settings-input" :aria-label="versions.some(isPartLaunchTarget) ? 'Part with the mods' : 'Mod version'" @keydown.down.stop @keydown.up.stop :disabled="running || !!inspectResult">
+          <option :value="undefined">{{ defaultTargetLabel({default_target_label: defaultLabel ?? "", version: gameVersion, launch_targets: versions}) }}</option>
           <option v-for="version in versions" :key="version.id" :value="version.id">{{ launchTargetDisplayLabel(version) }}</option>
         </select>
       </label>

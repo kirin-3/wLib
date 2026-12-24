@@ -2,6 +2,7 @@
 import { compareBySeries } from "./series.ts";
 import type { GameRecord, LaunchTarget, LaunchTargetVersionKind } from "../services/api.ts";
 import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
+import { comparePartNames } from "./gameParts.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { ratingSiteName } from "./gameSources.ts";
 import { automaticTags } from "./threadDetails.ts";
@@ -680,7 +681,7 @@ export interface EffectiveLaunchTarget {
   version?: string;
   versionKind?: LaunchTargetVersionKind;
   installRoot?: string;
-  /** True on the first ordinary target when version targets precede it. */
+  /** True on the first ordinary target when parts or version targets precede it. */
   separatorBefore?: boolean;
 }
 
@@ -743,6 +744,15 @@ export const isVersionLaunchTarget = (
   target: Pick<LaunchTarget, "version_kind"> | null | undefined,
 ): boolean => Boolean(target?.version_kind?.trim());
 
+/** A season, episode or chapter of the game, installed beside the default target. */
+export const isPartLaunchTarget = (
+  target: Pick<LaunchTarget, "version_kind"> | null | undefined,
+): boolean => target?.version_kind === "part";
+
+/** The game holds several parts, so its default target is a part too. */
+export const hasPartTargets = (game: Partial<Pick<GameRecord, "launch_targets">> | null | undefined): boolean =>
+  (game?.launch_targets ?? []).some(isPartLaunchTarget);
+
 export const formatVersionTargetLabel = (version: string | null | undefined): string => {
   const text = String(version ?? "").trim();
   if (!text) return "Previous version";
@@ -758,11 +768,20 @@ export const launchTargetDisplayLabel = (
   return isVersionLaunchTarget(target) ? formatVersionTargetLabel(target.version) : "";
 };
 
+/** The version beside the name of a part; "" when it has none or the name already says it. */
+export const partVersionText = (name: string, version: string | null | undefined): string => {
+  const text = version?.trim() ?? "";
+  if (!text || text.toLowerCase() === name.trim().toLowerCase()) return "";
+  return /^\d/.test(text) ? `v${text}` : text;
+};
+
 /** The version beside the name of a kept or added version; "" when the name already says it. */
 export const launchTargetVersionBadge = (
   target: Pick<LaunchTarget, "label" | "version" | "version_kind">,
 ): string => {
   if (!isVersionLaunchTarget(target)) return "";
+  // A part can have a version such as "S3 v0.19", which gets no "v"; with none, its name says enough.
+  if (isPartLaunchTarget(target)) return partVersionText(target.label, target.version);
   const plain = (text: string) => text.trim().replace(/^v(?=\d)/i, "").toLowerCase();
   const name = plain(launchTargetDisplayLabel(target));
   const version = target.version?.trim() ? formatVersionTargetLabel(target.version) : "Version";
@@ -778,12 +797,13 @@ export const forgetTargetText = (
   { fileFound, canUninstall }: { fileFound: boolean; canUninstall: boolean },
 ): { title: string; message: string } => {
   const isVersion = isVersionLaunchTarget(target);
+  const noun = isPartLaunchTarget(target) ? "part" : isVersion ? "version" : "launch target";
   const folder = fileFound ? (isVersion && target.install_root?.trim()) || gameFolder(target.exe_path) : "";
   return {
     title: `Remove "${launchTargetDisplayLabel(target)}" from the list?`,
     message: [
-      `wLib forgets this ${isVersion ? "version" : "launch target"}. It deletes no files${folder ? `: they stay in ${folder}` : "."}`,
-      canUninstall ? 'To delete the files too, choose "Uninstall this version…" instead.' : "",
+      `wLib forgets this ${noun}. It deletes no files${folder ? `: they stay in ${folder}` : "."}`,
+      canUninstall ? `To delete the files too, choose "Uninstall this ${noun}…" instead.` : "",
     ].filter(Boolean).join("\n\n"),
   };
 };
@@ -814,14 +834,17 @@ export const sortVersionLaunchTargets = (targets: readonly LaunchTarget[]): Laun
 
 export const splitLaunchTargets = (
   targets: readonly LaunchTarget[] | null | undefined,
-): { versions: LaunchTarget[]; ordinary: LaunchTarget[] } => {
+): { parts: LaunchTarget[]; versions: LaunchTarget[]; ordinary: LaunchTarget[] } => {
+  const parts: LaunchTarget[] = [];
   const versions: LaunchTarget[] = [];
   const ordinary: LaunchTarget[] = [];
   for (const target of targets ?? []) {
-    if (isVersionLaunchTarget(target)) versions.push(target);
+    if (isPartLaunchTarget(target)) parts.push(target);
+    else if (isVersionLaunchTarget(target)) versions.push(target);
     else ordinary.push(target);
   }
   return {
+    parts: parts.sort((a, b) => comparePartNames(a.label, b.label) || a.id - b.id),
     versions: sortVersionLaunchTargets(versions),
     ordinary: sortLaunchTargets(ordinary),
   };
@@ -831,15 +854,23 @@ export const getOrdinaryLaunchTargets = (
   targets: readonly LaunchTarget[] | null | undefined,
 ): LaunchTarget[] => splitLaunchTargets(targets).ordinary;
 
+/** The additional targets that an update can replace: parts and ordinary targets, never versions. */
+export const getUpdatableLaunchTargets = (
+  targets: readonly LaunchTarget[] | null | undefined,
+): LaunchTarget[] => {
+  const { parts, ordinary } = splitLaunchTargets(targets);
+  return [...parts, ...ordinary];
+};
+
 /** Name of the canonical default launch target.
  * When unnamed and the game has version targets, shows `v<version> (default)`, else "Default". */
 export const defaultTargetLabel = (
-  game: Partial<Pick<GameRecord, "default_target_label" | "version" | "launch_targets">> | null | undefined,
+  game: Partial<Pick<GameRecord, "default_target_label" | "version" | "default_target_version" | "launch_targets">> | null | undefined,
 ): string => {
   const custom = game?.default_target_label?.trim();
   if (custom) return custom;
   const hasVersions = (game?.launch_targets ?? []).some(isVersionLaunchTarget);
-  const installedVersion = game?.version?.trim() ?? "";
+  const installedVersion = (game?.default_target_version ?? game?.version)?.trim() ?? "";
   if (hasVersions && installedVersion) {
     return `${formatVersionTargetLabel(installedVersion)} (default)`;
   }
@@ -848,10 +879,10 @@ export const defaultTargetLabel = (
 
 export const getEffectiveLaunchTargets = (
   game: Pick<GameRecord, "id" | "exe_path" | "launch_targets" | "default_target_label"> &
-    Partial<Pick<GameRecord, "version">>,
+    Partial<Pick<GameRecord, "version" | "default_target_version">>,
 ): EffectiveLaunchTarget[] => {
-  const { versions, ordinary } = splitLaunchTargets(game.launch_targets);
-  const hasVersions = versions.length > 0;
+  const { parts, versions, ordinary } = splitLaunchTargets(game.launch_targets);
+  const installed = [...parts, ...versions];
   return [
     {
       id: `default-${game.id}`,
@@ -859,7 +890,7 @@ export const getEffectiveLaunchTargets = (
       exe_path: game.exe_path,
       isDefault: true,
     },
-    ...versions.map((target) => ({
+    ...installed.map((target) => ({
       id: `target-${target.id}`,
       label: launchTargetDisplayLabel(target),
       exe_path: target.exe_path,
@@ -875,7 +906,7 @@ export const getEffectiveLaunchTargets = (
       exe_path: target.exe_path,
       isDefault: false,
       isVersion: false,
-      ...(hasVersions && index === 0 ? { separatorBefore: true } : {}),
+      ...(installed.length > 0 && index === 0 ? { separatorBefore: true } : {}),
     })),
   ];
 };

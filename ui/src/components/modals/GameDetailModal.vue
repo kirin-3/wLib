@@ -136,6 +136,7 @@ import {
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { getSafeNotesLinkUrl, noteLinkUrl, noteLinkLabel, noteLinkHost, hasNoteLink } from "../../utils/notesLinks";
+import { offerGamePart } from "../../utils/gamePartOffer";
 import { openInstallArchive } from "../../utils/installArchive";
 import MenuButton, { type MenuButtonItem } from "../MenuButton.vue";
 import VersionText from "../VersionText.vue";
@@ -148,7 +149,7 @@ import { focusAfterRemoval, focusIfLost } from "../../utils/removalFocus";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
-import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isVersionLaunchTarget, forgetTargetText, launchTargetDisplayLabel, launchTargetVersionBadge, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, type GameOwnership } from "../../utils/libraryGames";
+import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isPartLaunchTarget, isVersionLaunchTarget, partVersionText, forgetTargetText, launchTargetDisplayLabel, launchTargetVersionBadge, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import {
   DEVELOPMENT_STATUS_LABELS,
@@ -1598,14 +1599,23 @@ let newRootDetectSeq = 0;
 let editRootDetectSeq = 0;
 
 const groupedLaunchTargets = computed(() => splitLaunchTargets(launchTargets.value));
+// Parts and versions have folders of their own; the user cannot order them.
+const installedLaunchTargets = computed(() => [...groupedLaunchTargets.value.parts, ...groupedLaunchTargets.value.versions]);
+const holdsParts = computed(() => groupedLaunchTargets.value.parts.length > 0);
+// The default can be an older part: then the installed version belongs to another one.
+const defaultTargetVersion = computed(() => {
+  const own = props.game?.default_target_version;
+  return own === undefined || own === (props.game?.version ?? "").trim() ? version.value : own;
+});
+const defaultPartVersion = computed(() => holdsParts.value ? partVersionText(defaultLabel.value, defaultTargetVersion.value) : "");
 const orderedLaunchTargets = computed(() => [
-  ...groupedLaunchTargets.value.versions,
+  ...installedLaunchTargets.value,
   ...groupedLaunchTargets.value.ordinary,
 ]);
 const defaultTargetDisplayLabel = computed(() =>
   defaultTargetLabel({
     default_target_label: defaultLabel.value,
-    version: version.value,
+    version: defaultTargetVersion.value,
     launch_targets: launchTargets.value,
   }),
 );
@@ -2472,6 +2482,8 @@ const quickSetters: Record<string, (value: unknown) => void> = {
 };
 
 class FieldSaveError extends Error {}
+/** The library game that already has the thread the user entered here. */
+const threadOwner = ref<{ field: "f95_url" | "lc_url"; gameId: number; title: string } | null>(null);
 const persistField = async (gameId: number, key: PendingField, value: unknown): Promise<UpdateGameResponse | undefined> => {
   if (key === "collections") {
     const result = await api.setGameCollections(gameId, value as string[]);
@@ -2493,6 +2505,12 @@ const persistField = async (gameId: number, key: PendingField, value: unknown): 
     fields.ownership = "owned";
   }
   const result = await api.updateGame(gameId, fields);
+  if (key === "f95_url" || key === "lc_url") {
+    // Another library game has this thread: this file can become a part of it.
+    threadOwner.value = result?.success === false && result.same_thread && typeof result.existing_game_id === "number" && exePath.value.trim() && isCurrentGame(gameId)
+      ? { field: key, gameId: result.existing_game_id, title: result.existing_title || "that game" }
+      : null;
+  }
   if (!result || result.success === false) throw new FieldSaveError(result?.error || "Could not save");
   if (autoOwnFromWish && isCurrentGame(gameId)) {
     ownership.value = "owned";
@@ -2580,6 +2598,22 @@ function setBaseline(key: PendingField, value: unknown) {
 
 const commitText = (key: TextField) => { void textSavers[key].commit(); };
 
+const addToThreadOwner = async () => {
+  const owner = threadOwner.value;
+  const ownId = props.game?.id;
+  if (!owner || typeof ownId !== "number") return;
+  const ownTitle = title.value;
+  const name = await offerGamePart({ gameId: owner.gameId, title: owner.title, exePath: exePath.value.trim(), version: version.value });
+  if (name === null) return;
+  if (isCurrentGame(ownId)) {
+    // This game keeps no link: the thread belongs to the other one.
+    threadOwner.value = null;
+    TEXT_RULES[owner.field].value.value = String(savedFields[owner.field] ?? "");
+    commitText(owner.field);
+  }
+  notify(`${name} is now a part of ${owner.title}. You can now remove “${ownTitle}” from the library; its files stay in use.`, "success");
+};
+
 const LIST_FIELDS: ReadonlySet<InstantField> = new Set(["links", "personal_bookmarks", "collections", "note_links"]);
 /**
  * Save a switch, select or list at once. Resolves false when the save failed:
@@ -2620,6 +2654,7 @@ const invalidAttr = (key: PendingField): "true" | undefined => (hasError(key) ? 
 
 // A new game: its loaded values are the saved ones, and no old state shows.
 const resetFieldSaves = () => {
+  threadOwner.value = null;
   savedFields = copyValue(formFields());
   for (const key of TEXT_FIELDS) {
     const saver = textSavers[key];
@@ -3183,6 +3218,8 @@ const closeAndNavigate = async (hash: string) => {
 };
 // This game's in-app download, as a status that opens the Downloads page.
 const downloadJob = computed(() => (props.game ? updateDownloads.jobFor(props.game.id) : undefined));
+// The download that the update button follows; an older part is not the update.
+const updateJob = computed(() => (props.game ? updateDownloads.updateJobFor(props.game.id) : undefined));
 const downloadStatusText = computed(() => gameDownloadStatus(downloadJob.value));
 
 const modalRef = useTemplateRef<HTMLElement>("modalRef");
@@ -3454,7 +3491,7 @@ const canDownloadUpdate = computed(() => !!props.game && downloadSites(props.gam
   lc_plus: lcPlus.value,
   sites_off: sitesOff.value,
 }).length > 0);
-const hasUnfinishedDownload = computed(() => !!downloadJob.value && isUnfinished(downloadJob.value));
+const hasUnfinishedDownload = computed(() => !!updateJob.value && isUnfinished(updateJob.value));
 // "Get mod from thread" on the Mods tab: the build picker lists only mods and extras.
 const getModFromThread = () => {
   if (props.game && canDownloadUpdate.value) updateDownloads.open(props.game, null, "", "mod");
@@ -3464,9 +3501,9 @@ const downloadBlockedReason = computed(() =>
   hasUnfinishedDownload.value ? downloadStatusText.value : props.isRunning ? "Stop the game to update" : "");
 // A finished download that waits for the install. A torrent can still wait for
 // the answer about seeding, which the Downloads page asks.
-const needsSeedAnswer = computed(() => !!downloadJob.value && awaitsSeedAnswer(downloadJob.value));
+const needsSeedAnswer = computed(() => !!updateJob.value && awaitsSeedAnswer(updateJob.value));
 const readyJob = computed(() =>
-  downloadJob.value?.state === "ready" && !needsSeedAnswer.value ? downloadJob.value : undefined);
+  updateJob.value?.state === "ready" && !needsSeedAnswer.value ? updateJob.value : undefined);
 // The new version itself is downloaded: the update button installs it. An older one does not count.
 const updateAction = computed<UpdateKind>(() => updateKind({
   canDownload: canDownloadUpdate.value,
@@ -3816,7 +3853,7 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
   const targetVersion = editTargetVersion.value.trim();
   const label =
     editTargetLabel.value.trim() ||
-    (targetVersion || isVersionLaunchTarget(target) ? formatVersionTargetLabel(targetVersion) : "");
+    (!isPartLaunchTarget(target) && (targetVersion || isVersionLaunchTarget(target)) ? formatVersionTargetLabel(targetVersion) : "");
   const path = editTargetPath.value.trim();
   if (!label || !path) {
     notifyError("Launch target label and executable path are required.");
@@ -3850,13 +3887,18 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
   }
 };
 
-const unmarkLaunchTargetVersion = async (target: LaunchTarget) => {
+// Marks a season or episode added earlier as a part, with the name in the form.
+const markLaunchTargetPart = (target: LaunchTarget) => {
+  const label = editTargetLabel.value.trim() || launchTargetDisplayLabel(target);
+  void changeTargetKind(target, { version_kind: "part", label });
+};
+const changeTargetKind = async (target: LaunchTarget, fields: Parameters<typeof api.updateLaunchTarget>[1]) => {
   if (savingTargetId.value !== null) return;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
   savingTargetId.value = target.id;
   try {
-    const res = await api.updateLaunchTarget(target.id, { not_a_version: true });
+    const res = await api.updateLaunchTarget(target.id, fields);
     if (res && res.success === false) {
       notifyError("Failed to update launch target: " + (res.error || "Unknown error"));
       return;
@@ -3869,7 +3911,7 @@ const unmarkLaunchTargetVersion = async (target: LaunchTarget) => {
     }
     emit("targets-changed");
   } catch (e) {
-    console.error("Failed to unmark version target", e);
+    console.error("Failed to change the kind of a launch target", e);
     notifyError("Error updating launch target: " + String(e));
   } finally {
     savingTargetId.value = null;
@@ -3970,7 +4012,7 @@ const rollbackTrialVersion = async () => {
   );
   await makeVersionTargetDefault(
     target,
-    false,
+    null,
     skipOffer
       ? {
           action: {
@@ -4052,7 +4094,7 @@ const moveOrdinaryLaunchTarget = async (ordinaryIndex: number, direction: -1 | 1
   const [target] = ordinary.splice(ordinaryIndex, 1);
   if (!target) return;
   ordinary.splice(nextIndex, 0, target);
-  const fullOrder = [...groupedLaunchTargets.value.versions, ...ordinary];
+  const fullOrder = [...installedLaunchTargets.value, ...ordinary];
   launchTargets.value = fullOrder.map((item, sortOrder) => ({
     ...item,
     sort_order: sortOrder,
@@ -5729,7 +5771,9 @@ const removeAttachment = async (name: string) => {
                         </button>
                       </div>
                     </div>
-                    <div v-else class="launch-target-name" data-testid="default-target-label"><VersionText :text="defaultTargetDisplayLabel" :versions="[formatVersionTargetLabel(version)]" /></div>
+                    <div v-else class="launch-target-name" data-testid="default-target-label"><VersionText :text="defaultTargetDisplayLabel" :versions="[formatVersionTargetLabel(defaultTargetVersion)]" />
+                      <span v-if="defaultPartVersion" class="launch-target-version-badge ml-2" data-testid="default-part-version">{{ defaultPartVersion }}</span>
+                    </div>
                     <div class="launch-target-path" :title="exePath">
                       {{ exePath || "No executable selected" }}
                     </div>
@@ -5754,8 +5798,8 @@ const removeAttachment = async (name: string) => {
                 >
                   <div
                     v-if="
-                      groupedLaunchTargets.versions.length > 0 &&
-                      index === groupedLaunchTargets.versions.length
+                      installedLaunchTargets.length > 0 &&
+                      index === installedLaunchTargets.length
                     "
                     class="launch-target-separator"
                     role="separator"
@@ -5772,7 +5816,7 @@ const removeAttachment = async (name: string) => {
                           v-model="editTargetLabel"
                           type="text"
                           class="settings-input w-full"
-                          :placeholder="editTargetVersion.trim() ? formatVersionTargetLabel(editTargetVersion) : 'Part 2'"
+                          :placeholder="editTargetVersion.trim() && !isPartLaunchTarget(target) ? formatVersionTargetLabel(editTargetVersion) : 'Part 2'"
                         />
                       </label>
                       <div class="launch-target-field launch-target-field-path">
@@ -5814,12 +5858,24 @@ const removeAttachment = async (name: string) => {
                         <button
                           v-if="isVersionLaunchTarget(target)"
                           type="button"
-                          @click="unmarkLaunchTargetVersion(target)"
+                          @click="changeTargetKind(target, { not_a_version: true })"
                           :disabled="savingTargetId === target.id"
                           class="ui-card-btn mr-auto"
                           data-testid="not-a-version-btn"
                         >
-                          Not a version
+                          {{ isPartLaunchTarget(target) ? "Not a part" : "Not a version" }}
+                        </button>
+                        <button
+                          v-if="!isPartLaunchTarget(target)"
+                          type="button"
+                          @click="markLaunchTargetPart(target)"
+                          :disabled="savingTargetId === target.id"
+                          class="ui-card-btn"
+                          :class="{ 'mr-auto': !isVersionLaunchTarget(target) }"
+                          title="A season, episode or chapter of this game with its own folder"
+                          data-testid="mark-part-btn"
+                        >
+                          Mark as part
                         </button>
                         <button @click="cancelEditLaunchTarget" class="ui-card-btn">
                           Cancel
@@ -5850,8 +5906,8 @@ const removeAttachment = async (name: string) => {
                           class="launch-target-order-actions"
                         >
                           <button
-                            @click="moveOrdinaryLaunchTarget(index - groupedLaunchTargets.versions.length, -1)"
-                            :disabled="index === groupedLaunchTargets.versions.length || reorderingLaunchTargets"
+                            @click="moveOrdinaryLaunchTarget(index - installedLaunchTargets.length, -1)"
+                            :disabled="index === installedLaunchTargets.length || reorderingLaunchTargets"
                             class="launch-target-order-btn"
                             :aria-label="`Move ${target.label} up`"
                             title="Move up"
@@ -5859,7 +5915,7 @@ const removeAttachment = async (name: string) => {
                             <IconChevronUp class="ui-action-icon" />
                           </button>
                           <button
-                            @click="moveOrdinaryLaunchTarget(index - groupedLaunchTargets.versions.length, 1)"
+                            @click="moveOrdinaryLaunchTarget(index - installedLaunchTargets.length, 1)"
                             :disabled="index === orderedLaunchTargets.length - 1 || reorderingLaunchTargets"
                             class="launch-target-order-btn"
                             :aria-label="`Move ${target.label} down`"
@@ -5896,7 +5952,7 @@ const removeAttachment = async (name: string) => {
                         </button>
                         <template v-if="isVersionLaunchTarget(target)">
                           <span v-if="versionWarnings[target.id]" class="text-xs">{{ versionWarnings[target.id] }}</span>
-                          <button v-else class="launch-target-action launch-target-action--danger" @click="fileAction('uninstall', target.id)">Uninstall this version…</button>
+                          <button v-else class="launch-target-action launch-target-action--danger" @click="fileAction('uninstall', target.id)">Uninstall this {{ isPartLaunchTarget(target) ? "part" : "version" }}…</button>
                         </template>
                       </div>
                     </div>
@@ -6868,6 +6924,7 @@ const removeAttachment = async (name: string) => {
                 @keydown.enter.prevent="commitText('f95_url')"
               />
               <FieldSaveFeedback v-if="hasError('f95_url')" v-bind="feedbackOf('f95_url')" class="mt-1" />
+              <button v-if="hasError('f95_url') && threadOwner?.field === 'f95_url'" type="button" class="ui-card-btn mt-2" data-testid="offer-part" @click="addToThreadOwner">Add this game's file to {{ threadOwner.title }} as a part…</button>
             </div>
 
             <template v-if="showLc">
@@ -6888,6 +6945,7 @@ const removeAttachment = async (name: string) => {
                   @keydown.enter.prevent="commitText('lc_url')"
                 />
                 <FieldSaveFeedback v-if="hasError('lc_url')" v-bind="feedbackOf('lc_url')" class="mt-1" />
+              <button v-if="hasError('lc_url') && threadOwner?.field === 'lc_url'" type="button" class="ui-card-btn mt-2" data-testid="offer-part" @click="addToThreadOwner">Add this game's file to {{ threadOwner.title }} as a part…</button>
               </div>
             </template>
 
@@ -7269,9 +7327,10 @@ const removeAttachment = async (name: string) => {
           tabindex="0"
         >
           <GameModsTab
-            :versions="groupedLaunchTargets.versions"
+            :versions="installedLaunchTargets"
             :game-id="game.id"
-            :game-version="game.version || ''"
+            :game-version="defaultTargetVersion"
+            :default-label="defaultLabel"
             :open="isOpen"
             :active="isOpen && activeTab === 'Mods'"
             :is-running="!!isRunning"

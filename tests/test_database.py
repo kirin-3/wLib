@@ -4008,3 +4008,53 @@ def test_hidden_list_change_marks_a_local_sync_change():
     value = '{"games": [], "developers": ["Studio X"], "tags": []}'
     _ = modify_setting(DISCOVER_HIDDEN_SETTING, lambda _raw: value)
     assert get_setting("sync_local_modified_at") != "2000-01-01T00:00:00Z"
+
+
+def test_default_part_migration_runs_twice_and_is_device_local():
+    from core.database import SYNC_GAME_COLUMNS, encode_default_part, get_game
+
+    init_db()
+    game_id = add_game("Seasons", "/s1/game.sh", version="S3 v0.19")
+    assert game_id is not None
+    with get_connection() as conn:
+        conn.execute("ALTER TABLE games DROP COLUMN default_part")
+        conn.commit()
+    init_db()
+    init_db()
+    assert get_game(game_id)["default_part"] == ""
+    assert "default_part" not in SYNC_GAME_COLUMNS
+
+    before = get_setting("sync_local_modified_at")
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE games SET default_part = ? WHERE id = ?",
+            (encode_default_part("/s1/game.sh", "0.7"), game_id),
+        )
+        conn.commit()
+    assert get_setting("sync_local_modified_at") == before
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        "",
+        "not json",
+        "[]",
+        '{"version": "0.7"}',
+        '{"exe_path": "/other.sh", "version": "0.7"}',
+    ],
+)
+def test_default_part_that_does_not_fit_is_ignored(stored):
+    from core.database import default_target_version
+
+    game = {"exe_path": "/s1/game.sh", "version": "S3 v0.19", "default_part": stored}
+    assert default_target_version(game) == "S3 v0.19"
+
+
+def test_part_kind_is_stored_and_unknown_kinds_read_as_installed():
+    from core.database import is_part_target, normalize_launch_target_version_kind
+
+    assert normalize_launch_target_version_kind("part") == "part"
+    assert normalize_launch_target_version_kind("something new") == "installed"
+    assert is_part_target({"version_kind": "part"}) is True
+    assert is_part_target({"version_kind": "kept"}) is False

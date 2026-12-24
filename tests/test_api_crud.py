@@ -1475,3 +1475,46 @@ def test_launch_target_version_marking_root_detection_and_unmarking(tmp_path):
     )
     assert v07_exe.exists()
     assert v09_exe.exists()
+
+
+def test_thread_duplicates_name_the_other_game(tmp_path):
+    """The UI offers to add the file to that game as a part."""
+    from core import database
+    from core.api import Api
+
+    f95 = "https://f95zone.to/threads/134764/"
+    lc = "https://lewdcorner.com/threads/4321/"
+    api = Api()
+    first = database.add_game("Scion", str(tmp_path / "a.exe"), f95, lc_url=lc)
+    second = database.add_game("Scion 2", str(tmp_path / "b.exe"))
+    assert first is not None and second is not None
+    exe = str(tmp_path / "c.exe")
+
+    replies = [
+        api.update_game(second, {"f95_url": f95}),
+        api.update_game(second, {"lc_url": lc}),
+        api.update_game(second, {"links": [{"url": f95}]}),
+        api.add_game("New", exe, f95),
+        api.add_game("New", exe, "", lc_url=lc),
+    ]
+    for reply in replies:
+        assert reply["success"] is False, reply
+        assert reply["error_code"] == "duplicate_url", reply
+        assert (reply["existing_game_id"], reply["existing_title"]) == (first, "Scion")
+        assert reply["same_thread"] is True
+    assert (database.get_game(second) or {})["f95_url"] in ("", None)
+
+
+def test_a_shared_store_link_is_not_the_same_thread(tmp_path):
+    from core import database
+    from core.api import Api
+
+    api = Api()
+    link = {"url": "https://store.steampowered.com/app/1234560/"}
+    first = api.add_game("Scion", str(tmp_path / "a.exe"), "", links=[link])
+    assert first["success"], first
+    reply = api.add_game("Other", str(tmp_path / "b.exe"), "", links=[link])
+    assert reply["error_code"] == "duplicate_url"
+    assert reply["existing_game_id"] == first["id"]
+    assert reply["same_thread"] is False
+    assert len(database.get_all_games()) == 1

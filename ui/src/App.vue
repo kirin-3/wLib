@@ -78,6 +78,7 @@ import {
 } from "./utils/installArchive";
 import InstallArchiveModal from "./components/modals/InstallArchiveModal.vue";
 import ConfirmDialog from "./components/ConfirmDialog.vue";
+import AddGamePartDialog from "./components/modals/AddGamePartDialog.vue";
 import OnboardingOverlay from "./components/onboarding/OnboardingOverlay.vue";
 import UpdateDownloadModal from "./components/modals/UpdateDownloadModal.vue";
 import { useOnboarding } from "./composables/useOnboarding";
@@ -347,6 +348,8 @@ const installArchivePath = ref("");
 const installArchivePassword = ref("");
 const installVersion = ref("");
 const installAnotherVersion = ref(false);
+const installPart = ref("");
+const installPartCurrent = ref(false);
 const installSeed = ref<InstallArchiveSeed | undefined>();
 
 let installRequestId = 0;
@@ -373,6 +376,8 @@ const runInstallArchiveRequest = async (detail: InstallArchiveRequest) => {
   installArchivePassword.value = detail.archivePassword || "";
   installAnotherVersion.value = detail.anotherVersion === true;
   installVersion.value = detail.version || "";
+  installPart.value = detail.part || "";
+  installPartCurrent.value = detail.partCurrent === true;
   installSeed.value = detail.seed;
   showInstallModal.value = true;
 };
@@ -1431,6 +1436,7 @@ onUnmounted(() => {
       <UpdateDownloadModal />
       <OnboardingOverlay />
       <ConfirmDialog />
+      <AddGamePartDialog />
       <InstallArchiveModal
         ref="installModal"
         v-model="showInstallModal"
@@ -1440,6 +1446,8 @@ onUnmounted(() => {
         :archive-password="installArchivePassword"
         :another-version="installAnotherVersion"
         :download-version="installVersion"
+        :download-part="installPart"
+        :download-part-current="installPartCurrent"
         :seed="installSeed"
       />
     </main>

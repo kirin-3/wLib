@@ -15,6 +15,9 @@ import {
   formatLibraryFreeSpace,
   createInstallPreview,
   knownInstallVersion,
+  installVersionDefault,
+  planReasonText,
+  plannedChoice,
   type InstallArchiveRequest,
 } from "./installArchive.ts";
 
@@ -213,4 +216,31 @@ test("a collection that is gone sends the user back to Add game", () => {
     formatInstallError({ error: "The collection 'Backlog' does not exist.", error_code: "unknown_collection" }),
     "The collection 'Backlog' does not exist. Close this window to choose the collections again.",
   );
+});
+
+const plan = (over: object) => ({
+  mode: "update" as const, reason: "" as const, target_id: null, name: "", installed_name: "", installed_name_required: false, make_default: false, ...over,
+});
+
+test("the plan of a file preselects the install choice or nothing", () => {
+  assert.equal(plannedChoice(undefined), "update");
+  assert.equal(plannedChoice(plan({})), "update");
+  assert.equal(plannedChoice(plan({ mode: "part" })), "part");
+  assert.equal(plannedChoice(plan({ mode: "ask", reason: "file_unnamed" })), "");
+  assert.equal(planReasonText(plan({ mode: "part" })), "");
+  assert.match(planReasonText(plan({ mode: "ask", reason: "file_unnamed" })), /names no part/);
+  assert.match(planReasonText(plan({ mode: "ask", reason: "installed_unknown", name: "Part 4" })), /does not know which part is installed.*Part 4/);
+});
+
+test("only the current part starts with the thread's version", () => {
+  const base = { choice: "update" as const, part: "", partCurrent: false, replacesRelease: true, fileVersion: "0.7", threadVersion: "S3 v0.19" };
+  assert.equal(installVersionDefault(base), "S3 v0.19");
+  assert.equal(installVersionDefault({ ...base, choice: "version" }), "S3 v0.19");
+  assert.equal(installVersionDefault({ ...base, choice: "part", part: "Season 3", partCurrent: true }), "S3 v0.19");
+  assert.equal(installVersionDefault({ ...base, choice: "part", part: "Season 2" }), "0.7");
+  assert.equal(installVersionDefault({ ...base, choice: "part", part: "Season 2", fileVersion: "" }), "");
+  // The user adds a part from a file that names none.
+  assert.equal(installVersionDefault({ ...base, choice: "part", fileVersion: "" }), "");
+  // An update of an older part from such a file.
+  assert.equal(installVersionDefault({ ...base, replacesRelease: false, fileVersion: "" }), "");
 });

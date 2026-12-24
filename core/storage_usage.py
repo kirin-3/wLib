@@ -35,10 +35,12 @@ from core import power
 from core.catalog import package_data_files
 from core.archive_install import (
     absolute_game_path,
-    destination_forms,
+    default_part_folder,
     is_within_real,
+    part_destination_forms,
     real_path,
 )
+from core.database import default_target_version
 from core.save_backup_folder import (
     current_root,
     default_root,
@@ -808,15 +810,20 @@ def _pattern_root(
     if not title:
         return ""
     creator = str(game.get("developer") or "")
-    version = str(game.get("version") or "")
+    version = default_target_version(game)
+    targets = game.get("launch_targets")
+    part_folder = default_part_folder(
+        game,
+        cast(list[Mapping[str, object]], targets) if isinstance(targets, list) else [],
+    )
     engine = str(game.get("engine") or "")
     best = ""
     best_real = ""
     for folder in library_folders:
         if not folder:
             continue
-        for candidate in destination_forms(
-            folder, pattern, creator, title, version, engine
+        for candidate in part_destination_forms(
+            folder, pattern, creator, title, version, engine, part_folder
         ):
             cand_real = real_path(candidate)
             if not is_within_real(exe_real, cand_real):
@@ -1044,6 +1051,8 @@ class VersionReport(TypedDict):
     bytes: int
     # Measured as its own folder: false when its files count with an outer folder.
     measured: NotRequired[bool]
+    # A part of the game (season, episode), not another version of it.
+    part: NotRequired[bool]
 
 
 def _measure_unit(unit: ScanUnit, budget: MeasureBudget) -> Measure:
@@ -1288,6 +1297,8 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
                     "nested": item.nested,
                     "bytes": 0,
                 }
+                if item.part:
+                    version["part"] = True
                 versions.append(version)
                 # A covered version counts with its outer folder.
                 if item.covered or item.holds_default:

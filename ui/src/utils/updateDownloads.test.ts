@@ -343,3 +343,23 @@ test('a mixed batch queues the safe game and lists the other for review', () => 
   const second = decisions[1]?.[1];
   assert.match(second?.kind === 'needs-choice' ? second.reason : '', /^Needs review: Your DLsite purchase gives no version/);
 });
+
+test('builds of older parts sit under other builds and are never preselected', () => {
+  const part = (name: string, current: boolean, kind: string, inApp: boolean): UpdateBuild =>
+    ({...kindBuild(`${name} ${kind}`, 'windows/linux', kind, [['pixeldrain', inApp]]), part: name, part_current: current});
+  const builds = [
+    part('Part 4', true, 'full', false),
+    part('Part 4', true, 'compressed', false),
+    part('Part 1', false, 'episode', true),
+    part('Part 1', false, 'compressed', true),
+  ];
+  const ordered = orderBuilds(builds, 'linux', {installed: true});
+  assert.deepEqual(ordered.suitable.map(build => build.label), ['Part 4 full', 'Part 4 compressed']);
+  assert.deepEqual(ordered.variants.map(build => build.label), ['Part 1 episode', 'Part 1 compressed']);
+  assert.equal(preselect(builds, 'linux'), null);
+  const decision = bulkDownloadDecision({success: true, builds}, 'linux');
+  assert.equal(decision.kind, 'needs-choice');
+  // The current part's own compressed build still can be.
+  const usable = [part('Part 4', true, 'full', false), part('Part 4', true, 'compressed', true), builds[3]!];
+  assert.equal(preselect(usable, 'linux')?.build.label, 'Part 4 compressed');
+});

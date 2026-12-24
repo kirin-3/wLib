@@ -10,6 +10,15 @@ from html.parser import HTMLParser
 from urllib.parse import SplitResult, urlsplit
 
 from core import lewdcorner
+from core.game_parts import (
+    PartRef,
+    heading_parts,
+    label_part,
+    numbers_in_title,
+    part_key,
+    part_name,
+    part_refs,
+)
 from core.versions import normalize_version
 from typing import TypedDict, final, override
 
@@ -438,20 +447,20 @@ def _host_of_lc_favicon(style: str) -> str:
     return _host_of_domain(domain) or domain
 
 
-def _title_version(html: str) -> str:
+def _title_text(html: str) -> str:
     title = re.search(
         r"""<h1\b[^>]*class=["'][^"']*p-title-value[^"']*["'][^>]*>(.*?)</h1>""",
         html,
         re.I | re.S,
     )
-    version = (
-        re.search(
-            r"\[((?:v(?:ersion)?\s*)?\d[^\]]*|(?:chapter|ch\.|episode|ep\.|part)\s*\d[^\]]*)\]",
-            re.sub(r"<[^>]*>", "", title.group(1)),
-            re.I,
-        )
-        if title
-        else None
+    return re.sub(r"<[^>]*>", "", title.group(1)) if title else ""
+
+
+def _title_version(html: str) -> str:
+    version = re.search(
+        r"\[((?:v(?:ersion)?\s*)?\d[^\]]*|(?:chapter|ch\.|episode|ep\.|part)\s*\d[^\]]*)\]",
+        _title_text(html),
+        re.I,
     )
     return version.group(1) if version else "Unknown"
 
@@ -538,6 +547,10 @@ class Build(TypedDict):
     section: str
     platform: str
     kind: str
+    # The game part the build is ("Season 2"), when the thread has several.
+    part: str
+    # The build is of the part that has the thread's current release.
+    part_current: bool
     mirrors: list[Mirror]
 
 
@@ -802,12 +815,48 @@ class _Heading:
     divider: bool = False
     # Under an "Old versions" heading line.
     old_line: bool = False
+    # The heading that names the game part of the links below, or "".
+    part: str = ""
+    # `part` is a plain heading after a part's own links ("Kollege Days").
+    part_guess: bool = False
+    # The last heading that names a part, and whether links came right below it.
+    outer: str = ""
+    outer_linked: bool = False
+    # Inside a spoiler that belongs to `outer`: every heading there is in it.
+    enclosed: bool = False
+
+
+def _with_part(h: _Heading, line: str) -> _Heading:
+    """The heading state with the game part of a new section heading `line`."""
+    if heading_parts(line):
+        return replace(
+            h,
+            part=line,
+            part_guess=False,
+            outer=line,
+            outer_linked=False,
+            enclosed=False,
+        )
+    if (
+        not h.outer
+        # "Compressed" or "Steam version" is another build of the same part.
+        or classify_build(line)[1] != "full"
+        or _NOT_ADDON.search(line.lower())
+    ):
+        return replace(h, part=h.outer, part_guess=False)
+    if heading_parts(h.outer) > 1:
+        return replace(h, part=line, part_guess=False)
+    if h.outer_linked:
+        return replace(h, part=line, part_guess=True)
+    return replace(h, part=h.outer, part_guess=False)
 
 
 @dataclass
 class _BuildNote:
     """Parser-only facts about a build for the post-pass; never returned."""
 
+    # Label, section, platform and kind as the post gives them.
+    key: tuple[str, str, str, str]
     old: bool
     # A full build came before this one in the post.
     after_main: bool
@@ -816,6 +865,9 @@ class _BuildNote:
     heading: str
     # The heading text with the episode word, when the kind is episode.
     episode_text: str
+    # The text that names the build's game part, and whether it is a guess.
+    part: str = ""
+    part_guess: bool = False
     promoted: bool = False
 
 
@@ -882,6 +934,83 @@ def _settle_kinds(builds: list[Build], notes: list[_BuildNote], version: str) ->
     )
     for build, note in episodes:
         build["kind"] = "full" if _episode_key(note.episode_text) == main else "episode"
+
+
+_PART_KINDS = frozenset({"full", "compressed", "edition", "episode"})
+
+
+def _current_part(
+    texts: Sequence[str], title: str, version: str, main_first: bool
+) -> tuple[str, int | str] | None:
+    """The key of the part that has the current release; `texts` are in post order.
+
+    `main_first` says that a full build without a part comes before them: that
+    build is the current release, so only a number in the title beats it.
+    """
+    in_brackets = " ".join(re.findall(r"\[([^\]]*)\]", title))
+    for source in (in_brackets, title, version):
+        named = numbers_in_title(source)
+        exact: list[tuple[int, int, str]] = []
+        for text in texts:
+            refs = set[PartRef](part_refs(part_name(text)))
+            if refs and refs <= set(named):
+                exact.append((-len(refs), min(map(named.index, refs)), text))
+        if exact:
+            return part_key(part_name(min(exact, key=lambda item: item[:2])[2]))
+        for text in texts:
+            if set(named) & set(part_refs(part_name(text))):
+                return part_key(part_name(text))
+    versions = _versions_in(version)
+    for text in texts:
+        if versions & _versions_in(text):
+            return part_key(part_name(text))
+    return None if main_first else part_key(part_name(texts[0]))
+
+
+def _join_same_builds(builds: list[Build], notes: list[_BuildNote]) -> None:
+    """Without parts, builds that only their part heading kept apart are one."""
+    kept: dict[tuple[str, str, str, str], Build] = {}
+    for build, note in zip(list(builds), list(notes), strict=True):
+        first = kept.setdefault(note.key, build)
+        if first is not build:
+            first["mirrors"].extend(build["mirrors"])
+            index = next(i for i, item in enumerate(builds) if item is build)
+            del builds[index], notes[index]
+
+
+def _name_parts(
+    builds: list[Build], notes: list[_BuildNote], title: str, version: str
+) -> None:
+    """Name the game part of each current build when the post has several parts."""
+    pairs = [
+        (build, note)
+        for build, note in zip(builds, notes, strict=True)
+        if not note.old and build["kind"] in _PART_KINDS
+    ]
+    for build, note in pairs:
+        note.part = note.part or label_part(build["label"])
+    sure = [note.part for _, note in pairs if note.part and not note.part_guess]
+    if len({part_key(part_name(text)) for text in sure}) < 2:
+        _join_same_builds(builds, notes)
+        return
+    first = pairs[0]
+    main_first = not first[1].part and any(
+        build["kind"] == "full"
+        for build, _ in pairs[: next(i for i, p in enumerate(pairs) if p[1].part)]
+    )
+    current = _current_part(sure, title, version, main_first)
+    names: dict[tuple[str, int | str], str] = {}
+    for build, note in pairs:
+        if not note.part:
+            continue
+        name = part_name(note.part)
+        key = part_key(name)
+        build["part"] = names.setdefault(key, name)
+        build["part_current"] = key == current
+        if build["kind"] == "full" and key != current:
+            build["kind"] = "episode"
+        elif build["kind"] == "episode" and key == current:
+            build["kind"] = "full"
 
 
 def parse_download_links(
@@ -964,6 +1093,9 @@ def parse_download_links(
             saved.append((replace(h), pending_part, glue, old, active, scope_kind))
             glue = False
             spoiler_kind = spoiler_kinds[index]
+            if spoiler_kind == "ignore" and heading_parts(value):
+                h = _with_part(h, value.strip())
+            h.outer_linked, h.enclosed = False, bool(h.outer)
             if h.section_kind in ("compressed", "edition", "episode"):
                 scope_kind = h.section_kind
             if spoiler_kind != "download":
@@ -1042,13 +1174,14 @@ def parse_download_links(
                     # A platform right after an unused part line makes that part a build name.
                     if pending_part:
                         if not part_linked:
+                            h = _with_part(h, pending_part)
                             h.section, h.section_kind = pending_part, scope_kind
                         pending_part = ""
                     h.label = f"{h.label}/{line}" if glue and h.label else line
                 else:
                     pending_part = ""
                     h = replace(
-                        h,
+                        _with_part(h, line),
                         section=line,
                         label="",
                         section_kind=kind if kind != "full" else scope_kind,
@@ -1092,6 +1225,8 @@ def parse_download_links(
             else:
                 host = known or domain.removeprefix("www.")
             line_scoped = line_scoped or line_section
+            if h.section == h.outer and not h.enclosed:
+                h.outer_linked = True
             platform, own_kind = classify_build(h.label)
             # The build's own words win over the words of the heading above it.
             kind = own_kind if own_kind != "full" else h.section_kind
@@ -1116,22 +1251,26 @@ def parse_download_links(
                 part = ""
             build_label = h.label or h.section or "Unknown"
             key = (build_label, h.section, platform, kind)
+            # "Compressed" below "Part 4" and below "Part 3" are two builds.
             build = next(
                 (
                     b
-                    for b in builds
-                    if (b["label"], b["section"], b["platform"], b["kind"]) == key
+                    for b, note in zip(builds, notes, strict=True)
+                    if note.key == key and note.part == h.part
                 ),
                 None,
             )
             if build is None:
                 notes.append(
                     _BuildNote(
+                        key=key,
                         old=in_old,
                         after_main=any(b["kind"] == "full" for b in builds),
                         from_heading=from_heading,
                         heading=h.section,
                         episode_text=episode_text,
+                        part=h.part,
+                        part_guess=h.part_guess,
                     )
                 )
                 build = Build(
@@ -1139,6 +1278,8 @@ def parse_download_links(
                     section=h.section,
                     platform=platform,
                     kind=kind,
+                    part="",
+                    part_current=False,
                     mirrors=[],
                 )
                 builds.append(build)
@@ -1153,6 +1294,7 @@ def parse_download_links(
             )
             glue = False
     _settle_kinds(builds, notes, version)
+    _name_parts(builds, notes, _title_text(html), version)
     return {
         "version": version,
         "signed_in": signed_in,

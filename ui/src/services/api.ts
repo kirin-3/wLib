@@ -364,6 +364,8 @@ export interface AddGameResponse extends ApiBasicResponse {
   /** The existing game when `error_code` is `duplicate_url`. */
   existing_game_id?: number | undefined;
   existing_title?: string | undefined;
+  /** The existing game has the same F95 or LC thread, not only a store link. */
+  same_thread?: boolean | undefined;
   /** Candidate bookmark returned when `error_code` is `unknown_site`. */
   bookmark_candidate?: BookmarkCandidate | undefined;
   /** The missing collection when `error_code` is `unknown_collection`. */
@@ -377,6 +379,10 @@ export interface UpdateGameResponse extends ApiBasicResponse {
   skipped_version?: string;
   update_checks_off?: boolean;
   bookmark_candidate?: BookmarkCandidate | undefined;
+  /** The other library game that has the thread (`duplicate_url`). */
+  existing_game_id?: number | undefined;
+  existing_title?: string | undefined;
+  same_thread?: boolean | undefined;
 }
 
 export type ManualLinkKind =
@@ -1153,8 +1159,12 @@ export interface PruneVersionPreview {
 }
 
 interface InstallModeOptions {
-  mode?: "new" | "update" | "version";
+  mode?: "new" | "update" | "version" | "part";
   version_name?: string;
+  /** The part (season, episode) of the new files: the name of a new part, or the part that an update brings. */
+  part_name?: string;
+  /** The name of the installed part, when the default target has none yet. */
+  installed_part_name?: string;
 }
 
 export interface InstallDestinationOptions extends InstallModeOptions {
@@ -1180,6 +1190,21 @@ export interface InstallDestinationResponse {
   engine_pending: boolean;
   can_keep_old_version?: boolean;
   mismatched_mods?: UpdateModMismatch[];
+  /** Why the names of a new part cannot be used, or "". */
+  part_name_problem?: string;
+}
+
+/** What the install dialog preselects for a file (`plan_part_install()`). */
+export interface PartInstallPlan {
+  mode: "new" | "update" | "part" | "ask";
+  /** Why nothing is preselected. */
+  reason: "" | "installed_unknown" | "file_unnamed";
+  /** The additional target to update; null is the default target. */
+  target_id: number | null;
+  name: string;
+  installed_name: string;
+  installed_name_required: boolean;
+  make_default: boolean;
 }
 
 export interface ArchiveInspectResponse extends ApiBasicResponse {
@@ -1212,10 +1237,27 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   torrent_source?: boolean;
   /** Its torrent is still sharing the files, so install copies them and keeps them. */
   torrent_seeding?: boolean;
+  /** The version in the name of a file the user chose; "" for a wLib download. */
+  file_version?: string;
+  latest_version?: string;
+  /** The part that the download or the file name names, or "". */
+  part_name?: string;
+  part_current?: boolean;
+  part_plan?: PartInstallPlan;
 }
 
 export interface UpdateMirror { link_id: string; host: string; label: string; part: string; split: boolean; /** True when wLib can download it itself (the backend decides: host, link form, split parts). */ in_app: boolean }
-export interface UpdateBuild { label: string; section: string; platform: string; kind: string; mirrors: UpdateMirror[] }
+export interface UpdateBuild {
+  label: string;
+  section: string;
+  platform: string;
+  kind: string;
+  /** The game part this build is ("Season 2"); empty when the thread has one part only. */
+  part?: string | undefined;
+  /** The part has the thread's current release. */
+  part_current?: boolean | undefined;
+  mirrors: UpdateMirror[];
+}
 /** A provider with builds, in provider order (design D5). */
 export type DownloadSite = "f95" | "lc" | "dlsite" | "ryuugames";
 /**
@@ -1342,12 +1384,14 @@ export interface DownloadJobDetails {
   candidate?: string;
   detection_disabled?: boolean;
 }
-export interface DownloadJobSource { site?: DownloadSite; label?: string; section?: string; platform?: string; host?: string; part?: string; rpdl_id?: number; archive_password?: string; /** "mod": a mod download (Mods tab), added as a mod when it is ready. */ purpose?: "mod" }
+export interface DownloadJobSource { site?: DownloadSite; label?: string; section?: string; platform?: string; host?: string; part?: string; rpdl_id?: number; archive_password?: string; /** "mod": a mod download (Mods tab), added as a mod when it is ready. */ purpose?: "mod"; /** The part of the game (season, episode); `part` is the piece of a split archive. */ game_part?: string; /** The part has the thread's current release. */ game_part_current?: boolean }
 export interface DownloadQueueJob {
   job_id: string;
   kind: "host" | "torrent" | "browser";
   game_id: number;
   game_wishlisted?: boolean;
+  /** The download is a part that the installed game does not have. */
+  installs_part?: boolean;
   title: string;
   version: string;
   state: DownloadQueueState;
@@ -1421,6 +1465,10 @@ export interface DownloadQueueStatus extends ApiBasicResponse {
 }
 
 export interface ArchiveInstallOptions extends InstallModeOptions {
+  /** `part_name` has the thread's current release. */
+  part_current?: boolean | undefined;
+  /** Start the new part with Play. */
+  make_default?: boolean | undefined;
   expected_destination?: string | undefined;
   dropped_cover_stage?: string | undefined;
   ownership?: GameOwnership | undefined;
@@ -1508,7 +1556,8 @@ export interface DownloadOffersResponse extends ApiBasicResponse {
   offers?: DownloadOffer[];
 }
 
-export type LaunchTargetVersionKind = "" | "kept" | "installed";
+/** `part` is a part of the game (season, episode); `label` is its name. */
+export type LaunchTargetVersionKind = "" | "kept" | "installed" | "part";
 
 export interface LaunchTarget {
   id: number;
@@ -1554,6 +1603,24 @@ export interface MakeVersionDefaultResponse extends ApiBasicResponse {
   target?: LaunchTarget;
   targets?: LaunchTarget[];
   relocated_targets?: number;
+  /** The kind that the new default had, and the name of the old default. */
+  previous_kind?: LaunchTargetVersionKind;
+  previous_default_label?: string;
+}
+
+/** An executable on disk that becomes a part of a library game. */
+export interface GamePartFields {
+  name: string;
+  exe_path: string;
+  version?: string;
+  /** For a default target without a name. */
+  installed_name?: string;
+}
+
+export interface AddGamePartResponse extends ApiBasicResponse {
+  success: boolean;
+  /** With `installed_name_required`: the suggested name of the installed part. */
+  installed_name?: string;
 }
 
 export interface GameAttachment {
@@ -2279,6 +2346,8 @@ export interface GameRecord {
   save_path_override?: string;
   /** Name of the default launch target; empty shows "Default". */
   default_target_label?: string;
+  /** Version of the default target. It differs from `version` when the default is a part that does not hold the installed release. */
+  default_target_version?: string;
   launch_mode?: LaunchMode;
   is_favorite?: boolean;
   rating_graphics?: number;
@@ -3072,7 +3141,7 @@ export interface StorageGameParts {
 }
 
 export interface StorageGameRow {
-  versions?: { target_id: number; label: string; root: string; nested: string; bytes: number }[];
+  versions?: { target_id: number; label: string; root: string; nested: string; bytes: number; /** A season or episode of the game, not another version. */ part?: boolean }[];
   game_id: number;
   title: string;
   root: string;
@@ -5397,12 +5466,20 @@ class ApiService {
   async makeVersionDefault(
     game_id: number,
     target_id: number,
+    /** Undo sends back what the first reply said, so both targets are as before. */
+    previous: { kind: LaunchTargetVersionKind; defaultLabel: string } | null = null,
   ): Promise<MakeVersionDefaultResponse> {
     return this.invokeLibraryChange<MakeVersionDefaultResponse>(
       "make_version_default",
       game_id,
       target_id,
+      ...(previous ? [previous.kind, previous.defaultLabel] : []),
     );
+  }
+
+  /** Adds an executable on disk to a library game as a part. Changes no files. */
+  async addGamePart(game_id: number, fields: GamePartFields): Promise<AddGamePartResponse> {
+    return this.invokeLibraryChange<AddGamePartResponse>("add_game_part", game_id, fields);
   }
 
   async closeUpdateTrial(
@@ -5986,8 +6063,9 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("reopen_browser_download", jobId);
   }
 
-  async inspectArchive(archivePath: string, gameId: number | null = null, targetId: number | null = null, libraryFolder: string | null = null): Promise<ArchiveInspectResponse> {
-    return this.invoke<ArchiveInspectResponse>("inspect_archive", archivePath, gameId, targetId, libraryFolder);
+  /** `part` and `partCurrent` come from the download; without them the file name is read. */
+  async inspectArchive(archivePath: string, gameId: number | null = null, targetId: number | null = null, libraryFolder: string | null = null, part: string | null = null, partCurrent: boolean | null = null): Promise<ArchiveInspectResponse> {
+    return this.invoke<ArchiveInspectResponse>("inspect_archive", archivePath, gameId, targetId, libraryFolder, part, partCurrent);
   }
 
   async installArchive(options: ArchiveInstallOptions): Promise<ArchiveInstallResponse> {

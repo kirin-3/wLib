@@ -34,18 +34,25 @@ def _session_launch_version(
 ) -> tuple[str, bool]:
     """(session_version, other_version) for a tracked launch.
 
-    `other_version` is True for a version target whose version differs from
-    the installed one: its sessions must not move the last played version.
+    `other_version` is True for a target whose version differs from the
+    installed one: its sessions must not move the last played version. A part
+    without a version is recorded under its name.
     """
+    from core.database import (
+        default_part_version,
+        default_target_version,
+        has_parts,
+        is_part_target,
+        is_version_launch_target,
+        list_game_launch_targets,
+    )
+    from core.game_parts import has_part_number
+
     default_version = str(stored_game.get("version") or "")
     if game_id is None or not target_path:
         return default_version, False
     normalized_target = _normalize_compare_path(target_path)
     canonical = _normalize_compare_path(stored_game.get("exe_path"))
-    if canonical and normalized_target == canonical:
-        return default_version, False
-    from core.database import is_version_launch_target, list_game_launch_targets
-
     raw_targets = stored_game.get("launch_targets")
     targets: list[Mapping[str, object]]
     if isinstance(raw_targets, list):
@@ -58,6 +65,13 @@ def _session_launch_version(
         targets = [
             cast(Mapping[str, object], t) for t in list_game_launch_targets(game_id)
         ]
+    if canonical and normalized_target == canonical:
+        name = str(stored_game.get("default_target_label") or "").strip()
+        own = default_target_version(stored_game)
+        other = default_part_version(stored_game) is not None
+        if not own and name and (other or has_parts(targets) or has_part_number(name)):
+            return name, True
+        return (own, True) if other else (default_version, False)
     for target in targets:
         if not is_version_launch_target(target):
             continue
@@ -68,6 +82,8 @@ def _session_launch_version(
             other = normalize_version(target_version) != normalize_version(
                 default_version
             )
+            if not target_version.strip() and is_part_target(target):
+                return str(target.get("label") or ""), True
             return target_version, other
     return default_version, False
 

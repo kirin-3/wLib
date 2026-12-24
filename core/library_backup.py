@@ -672,6 +672,10 @@ def build_library_backup(
             exported_game["default_target_label"] = _coerce_text(
                 game.get("default_target_label")
             ).strip()
+            # Only while the default is a part without the installed release.
+            part_version = database.default_part_version(game)
+            if part_version is not None:
+                exported_game["default_part_version"] = part_version
         games.append(exported_game)
 
     backup: dict[str, object] = {
@@ -2323,6 +2327,22 @@ def _replace_launch_targets(
         )
 
 
+def _import_default_part(
+    cursor: sqlite3.Cursor, game_id: int, imported_game: Mapping[str, object]
+) -> None:
+    """Set the default part's own version when its executable came with it."""
+    part_version = imported_game.get("default_part_version")
+    paths = _coerce_mapping(imported_game.get(SECTION_EXECUTABLE_PATHS))
+    exe_path = _coerce_text(paths.get("exe_path")).strip()
+    if not isinstance(part_version, str) or not exe_path:
+        return
+    # A kept local executable differs, so its version stays as it is.
+    _ = cursor.execute(
+        "UPDATE games SET default_part = ? WHERE id = ? AND TRIM(COALESCE(exe_path, '')) = ?",
+        (database.encode_default_part(exe_path, part_version), game_id, exe_path),
+    )
+
+
 def _play_session_row(raw: object) -> tuple[object, str, str | None, int] | None:
     """(version, started_at, ended_at, duration) for a valid session, else None."""
     session = _coerce_mapping(raw)
@@ -3441,6 +3461,8 @@ def apply_library_backup(
                                 "UPDATE games SET default_target_label = ? WHERE id = ?",
                                 (imported_label, game_id),
                             )
+                    if SECTION_EXECUTABLE_PATHS in sections:
+                        _import_default_part(cursor, game_id, imported_game)
                     if merge_mode == "fill_missing" and local_id is not None:
                         # Read through the import cursor so targets written
                         # earlier in this uncommitted transaction count.

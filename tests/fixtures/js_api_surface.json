@@ -50,6 +50,10 @@
     "options",
     "target_id"
   ],
+  "add_game_part": [
+    "game_id",
+    "fields"
+  ],
   "add_rpgm_plugin": [
     "game_id",
     "source",
@@ -586,7 +590,9 @@
     "path",
     "game_id",
     "target_id",
-    "library_folder"
+    "library_folder",
+    "part_name",
+    "part_current"
   ],
   "inspect_external_library": [
     "source",
@@ -698,7 +704,9 @@
   ],
   "make_version_default": [
     "game_id",
-    "target_id"
+    "target_id",
+    "previous_kind",
+    "previous_default_label"
   ],
   "mark_game_mods_seen": [
     "game_id",

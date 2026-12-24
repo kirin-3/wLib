@@ -339,7 +339,8 @@ def test_part_spoilers_give_two_builds():
     builds = parse_download_links(html)["builds"]
     assert [(b["section"], b["platform"], b["kind"]) for b in builds] == [
         ("Part 7", "windows", "full"),
-        ("Part 8", "windows", "full"),
+        # Another part than the current one is not the thread's release.
+        ("Part 8", "windows", "episode"),
     ]
 
 
@@ -1085,4 +1086,221 @@ def test_title_chapter_range_does_not_promote_an_older_chapter():
         ("", "full"),
         ("Chapter 1", "episode"),
         ("Chapter 2", "episode"),
+    ]
+
+
+def _parts(html):
+    return [
+        (b["section"], b["part"], b["part_current"], b["kind"])
+        for b in parse_download_links(html)["builds"]
+    ]
+
+
+def _seasons(*headings):
+    return "<b>DOWNLOAD</b><br>" + "".join(
+        f"<b>{heading}</b><br>" + _row("Win/Linux", f"k{index}")
+        for index, heading in enumerate(headings)
+    )
+
+
+def test_seasons_and_a_spin_off_in_a_shared_spoiler():
+    # Like thread 119199: the current season, then a spoiler with the older ones.
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Season 3 (v0.15+)</b><br>"
+        + _row("Win/Linux", "s3")
+        + _row("Mac", "s3m")
+        + _spoiler(
+            "Season 1 &amp; 2 + Spin Off",
+            "<b>Season 2 (v0.8 - v0.14)</b><br>"
+            + _row("Win/Linux", "s2")
+            + "<b>Season 1 (v0.1 - v0.7)</b><br>"
+            + _row("Win/Linux", "s1")
+            + "<b>Kollege Days</b><br>"
+            + _row("Win/Linux", "kd"),
+        ),
+        version="S3 v0.19",
+    )
+    assert _parts(html) == [
+        ("Season 3 (v0.15+)", "Season 3", True, "full"),
+        ("Season 3 (v0.15+)", "Season 3", True, "full"),
+        ("Season 2 (v0.8 - v0.14)", "Season 2", False, "episode"),
+        ("Season 1 (v0.1 - v0.7)", "Season 1", False, "episode"),
+        ("Kollege Days", "Kollege Days", False, "episode"),
+    ]
+
+
+def test_seasons_and_a_spin_off_in_one_list():
+    html = _post(
+        _seasons(
+            "Season 3 (v0.15+)",
+            "Season 2 (v0.8 - v0.14)",
+            "Season 1 (v0.1 - v0.7)",
+            "Kollege Days",
+        ),
+        version="S3 v0.19",
+    )
+    assert [p[1] for p in _parts(html)] == [
+        "Season 3",
+        "Season 2",
+        "Season 1",
+        "Kollege Days",
+    ]
+
+
+def test_numbered_parts_with_compressed_builds():
+    # Like thread 134764: "PART N" headings, each with a compressed row.
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + "".join(
+            f"<b>PART {n}</b><br>"
+            + _row("Win/Linux", f"p{n}")
+            + "<b>Compressed</b><br>"
+            + _row("Win/Linux", f"c{n}")
+            for n in (4, 3, 2, 1)
+        ),
+        version="P.4 v33a Public",
+    )
+    assert [p[1:] for p in _parts(html)] == [
+        ("Part 4", True, "full"),
+        ("Part 4", True, "compressed"),
+        ("Part 3", False, "episode"),
+        ("Part 3", False, "compressed"),
+        ("Part 2", False, "episode"),
+        ("Part 2", False, "compressed"),
+        ("Part 1", False, "episode"),
+        ("Part 1", False, "compressed"),
+    ]
+
+
+def test_oldest_season_first():
+    html = _post(_seasons("Season 1", "Season 2", "Season 3"), version="S3 v0.19")
+    assert [p[1:] for p in _parts(html)] == [
+        ("Season 1", False, "episode"),
+        ("Season 2", False, "episode"),
+        ("Season 3", True, "full"),
+    ]
+
+
+def test_title_that_names_no_part_uses_the_first_one():
+    html = _post(_seasons("Chapter 2", "Chapter 1"), version="v1.2")
+    assert [p[1:] for p in _parts(html)] == [
+        ("Chapter 2", True, "full"),
+        ("Chapter 1", False, "episode"),
+    ]
+
+
+def test_one_part_only_gives_no_part():
+    html = _post(_seasons("Episode 5", "Mirror list"), version="Ep.5")
+    assert {p[1] for p in _parts(html)} == {""}
+
+
+def test_side_story_is_a_part():
+    html = _post(_seasons("Season 1", "Side story"), version="v1")
+    assert [p[1] for p in _parts(html)] == ["Season 1", "Side story"]
+
+
+def test_plain_heading_inside_a_part():
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Chapter 2</b><br><b>Sandbox</b><br>"
+        + _row("Win", "sb")
+        + "<b>VN</b><br>"
+        + _row("Win", "vn")
+        + "<b>Chapter 1</b><br>"
+        + _row("Win", "c1"),
+        version="Ch.2",
+    )
+    assert [(p[0], p[1], p[2]) for p in _parts(html)] == [
+        ("Sandbox", "Chapter 2", True),
+        ("VN", "Chapter 2", True),
+        ("Chapter 1", "Chapter 1", False),
+    ]
+
+
+def test_heading_that_names_no_part():
+    html = _post(_seasons("Uncensored", "Steam version"))
+    assert {(p[1], p[2]) for p in _parts(html)} == {("", False)}
+
+
+def test_other_version_of_a_part_belongs_to_it():
+    html = _post(_seasons("Season 2", "Steam version", "Season 1"), version="S2")
+    assert [p[1] for p in _parts(html)] == ["Season 2", "Season 2", "Season 1"]
+
+
+def test_spoilers_named_after_parts():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _spoiler("Season 2", _row("Win", "2"))
+        + _spoiler("Season 1", _row("Win", "1")),
+        version="S2 v0.3",
+    )
+    assert [p[1:3] for p in _parts(html)] == [("Season 2", True), ("Season 1", False)]
+
+
+def test_part_in_the_label():
+    html = _post(
+        "<b>DOWNLOAD</b><br>" + _row("Season 2 Win", "2") + _row("Season 1 Win", "1"),
+        version="S2 v0.3",
+    )
+    assert [p[1:3] for p in _parts(html)] == [("Season 2", True), ("Season 1", False)]
+
+
+def test_split_archive_is_no_part():
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Win</b>: "
+        '<a href="https://gofile.io/d/1">Part 1</a> - '
+        '<a href="https://gofile.io/d/2">Part 2</a><br>'
+        + _row("Win Part 1", "a")
+        + _row("Win Part 2", "b")
+    )
+    builds = parse_download_links(html)["builds"]
+    assert {b["part"] for b in builds} == {""}
+    assert [m["part"] for m in builds[0]["mirrors"]] == ["Part 1", "Part 2"]
+
+
+def test_old_patch_and_extra_builds_have_no_part():
+    html = _post(
+        _seasons("Season 2", "Season 1")
+        + _row("Win - Update Only", "u")
+        + _spoiler("Old versions", "<b>Season 2</b><br>" + _row("Win", "o"))
+        + "<b>Extras</b><br>"
+        + _row("Walkthrough mod", "x"),
+        version="S2",
+    )
+    assert [(p[1], p[3]) for p in _parts(html)] == [
+        ("Season 2", "full"),
+        ("Season 1", "episode"),
+        ("", "patch"),
+        ("", "old"),
+        ("", "extra"),
+    ]
+
+
+def test_main_build_without_a_part_stays_the_current_release():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "main")
+        + "<b>Part 2</b><br>"
+        + _row("Win", "p2")
+        + "<b>Part 1</b><br>"
+        + _row("Win", "p1")
+    )
+    assert [p[1:] for p in _parts(html)] == [
+        ("", False, "full"),
+        ("Part 2", False, "episode"),
+        ("Part 1", False, "episode"),
+    ]
+
+
+def test_same_label_below_one_part_stays_one_build():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Compressed", "c1")
+        + "<b>Season 1</b><br>"
+        + _row("Win", "w")
+        + _row("Compressed", "c2")
+    )
+    builds = parse_download_links(html)["builds"]
+    assert [(b["label"], len(b["mirrors"])) for b in builds] == [
+        ("Compressed", 2),
+        ("Win", 1),
     ]

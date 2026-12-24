@@ -38,6 +38,8 @@ from core.downloads.hosts import mega, pixeldrain
 from core.downloads.manager import DownloadManager, Resolve
 from core.downloads.queue import (
     BROWSER_KIND,
+    GAME_PART_CURRENT_KEY,
+    GAME_PART_KEY,
     MOD_PURPOSE,
     READY,
     DownloadQueue,
@@ -100,6 +102,10 @@ class _Link:
     version_fallback: bool = False
     listing: str = ""
     target: tuple[str, str] | None = None
+    # The part of the game (season, episode) that the build is, if the thread
+    # has several. Not in the key: jobs of older wLib versions have no part.
+    game_part: str = ""
+    game_part_current: bool = False
 
     @property
     def site(self) -> BuildSite:
@@ -634,6 +640,8 @@ class UpdateDownloads:
                         str(game.get("latest_version") or ""),
                         str(game.get("latest_site") or ""),
                     ),
+                    build.get("part", ""),
+                    build.get("part_current", False),
                 )
                 mirrors.append(
                     {
@@ -650,6 +658,9 @@ class UpdateDownloads:
                 )
             output.append(
                 {
+                    # Only forum threads list several parts of one game.
+                    "part": "",
+                    "part_current": False,
                     **{k: v for k, v in build.items() if k != "mirrors"},
                     "mirrors": mirrors,
                 }
@@ -1002,6 +1013,14 @@ class UpdateDownloads:
             with self.lock:
                 links = self._matches(job.game_id, similar, job.version)
             if len({link.key for link in links}) > 1:
+                # The same row below another heading is another part's build.
+                links = [
+                    link
+                    for link in links
+                    if link.key.section == fields["section"]
+                    and (copy is None or link.key.copy == copy)
+                ] or links
+            if len({link.key for link in links}) > 1:
                 raise DownloadError(
                     "Mirror no longer available: the thread has more than one such mirror; choose another mirror"
                 )
@@ -1184,6 +1203,9 @@ def _link_source(link: _Link) -> dict[str, object]:
     source: dict[str, object] = dict(zip(KEY_FIELDS, link.key, strict=True))
     if link.password:
         source["archive_password"] = link.password
+    if link.game_part:
+        source[GAME_PART_KEY] = link.game_part
+        source[GAME_PART_CURRENT_KEY] = link.game_part_current
     return source
 
 

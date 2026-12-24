@@ -2866,14 +2866,18 @@ class ApiBase:
     ) -> dict[str, object] | None:
         """Resolve only stored versions of this game, leaving its default unchanged."""
         from core.database import (
+            default_target_version,
             get_game,
             get_game_launch_target,
             is_version_launch_target,
         )
 
         game = get_game(game_id)
-        if game is None or target_id is None:
-            return game
+        if game is None:
+            return None
+        if target_id is None:
+            # The default can be an older part than the installed release.
+            return {**game, "version": default_target_version(game)}
         tid = self._coerce_db_id(target_id)
         target = get_game_launch_target(tid) if tid else None
         if (

@@ -70,6 +70,7 @@ import {
   f95ThreadId,
   f95UrlError,
   findMatchingTitles,
+  hasThread,
   keepKnownCollections,
   launchOptionsChanged,
   launchOptionsSummary,
@@ -175,6 +176,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   save: [payload: AddGamePayload];
   "open-game": [gameId: number];
+  /** The file becomes a part of the game that has the thread. */
+  "add-part": [game: { gameId: number; title: string }, exePath: string];
 }>();
 
 const route = useRoute();
@@ -437,6 +440,9 @@ const shownError = computed(() => {
   if (error.field === "lc" && error.value !== undefined && normalizeLcThreadUrl(lcUrl.value) !== error.value) return null;
   return error;
 });
+const offerPart = (error: Pick<AddGameError, "partOf"> | null) => {
+  if (error?.partOf) emit("add-part", error.partOf, exePath.value.trim());
+};
 const fieldError = (field: AddGameError["field"]) => (shownError.value?.field === field ? shownError.value : null);
 const activeBookmarkCandidate = computed<BookmarkCandidate | null>(() => {
   if (bookmarkOffer.value) return bookmarkOffer.value;
@@ -459,6 +465,13 @@ const exeError = ref("");
 const matchCandidates = ref<GameMatchCandidate[]>([]);
 const matchReasons = ref<GameMatchReason[]>([]);
 const matchConflict = ref<GameMatchConflict | null>(null);
+type ThreadOwner = { gameId: number; title: string };
+const ownerOfThread = (game: { id: number; title: string }, keys: readonly string[]): ThreadOwner | undefined =>
+  hasThread(gamesStore.games.value.find((entry) => entry.id === game.id), keys) ? { gameId: game.id, title: game.title } : undefined;
+/** The game with the thread that the catalog found for the file. */
+const matchOwner = ref<ThreadOwner | undefined>();
+/** Offers the file of the form to the library game that has its thread. */
+const partOwner = computed(() => (exePath.value.trim() ? lookupOwner.value ?? matchOwner.value : undefined));
 // The applied match: its selected identities and the field values it filled,
 // so a changed selection replaces only what the match filled.
 // `origin`: "file" for a match of the chosen file, "search" for a choice in the shared input.
@@ -1072,6 +1085,7 @@ function resetForm() {
   matchCandidates.value = [];
   matchReasons.value = [];
   matchConflict.value = null;
+  matchOwner.value = undefined;
   appliedMatch.value = null;
   acknowledgedTitleKey.value = "";
 }
@@ -1259,6 +1273,7 @@ const applyMatchCandidate = (
   matchCandidates.value = [];
   matchReasons.value = [];
   matchConflict.value = null;
+  matchOwner.value = undefined;
   if (fill.filledF95) {
     void lookupPartner("f95");
   } else if (fill.filledLc) {
@@ -1272,11 +1287,14 @@ const inspectExePath = async () => {
   const path = exePath.value.trim();
   const request = ++inspectRequest;
   const revision = selectionRevision;
-  // A previous query must not reopen the suggestions over a file choice.
-  resetLookup();
+  // A previous query must not reopen the suggestions over a file choice. A thread
+  // that a library game has stays: this file can be a part of that game.
+  if (lookupOwner.value) listOpen.value = false;
+  else resetLookup();
   matchCandidates.value = [];
   matchReasons.value = [];
   matchConflict.value = null;
+  matchOwner.value = undefined;
   // A choice in the shared input stays; only a match of the last file goes.
   const searchChoice = appliedMatch.value?.origin === "search";
   if (!searchChoice) clearMatchFill();
@@ -1303,6 +1321,7 @@ const inspectExePath = async () => {
         const conflict = result.conflict ?? result.match.conflict;
         if (conflict) {
           matchConflict.value = conflict;
+          matchOwner.value = ownerOfThread(conflict, candidateIdentities(result.match).map((item) => item.key));
         } else {
           applyMatchCandidate(result.match);
         }
@@ -1468,7 +1487,7 @@ let lookupTimer: ReturnType<typeof setTimeout> | undefined;
 const listOpen = ref(false);
 const activeOption = ref(-1);
 // Why the last choice was refused, with the game to open when it is a duplicate.
-const lookupMessage = ref<{ text: string; gameId?: number | undefined } | null>(null);
+const lookupMessage = ref<{ text: string; gameId?: number | undefined; owner?: ThreadOwner | undefined } | null>(null);
 // Only a reply for the text in the field counts.
 const currentReply = computed(() => (lookupReplyFor.value === lookupInputText().trim() ? lookupReply.value : null));
 const options = computed(() => lookupOptions(currentReply.value, lookupInputText()));
@@ -1476,6 +1495,12 @@ const shownOptions = computed(() => (listOpen.value ? options.value : []));
 const lookupStatusText = computed(() =>
   lookupMessage.value?.text || lookupStatus(currentReply.value, lookupLooking.value, lookupInputText()),
 );
+/** The library game that has the thread the user looked up. A file can be added to it as a part. */
+const lookupOwner = computed(() => {
+  const reply = currentReply.value;
+  if (reply?.kind === "identity" && reply.identity && reply.existing) return ownerOfThread(reply.existing, [reply.identity.key]);
+  return lookupMessage.value?.owner;
+});
 const activeOptionId = computed(() => {
   const option = shownOptions.value[activeOption.value];
   return option ? `add-game-option-${option.id}` : undefined;
@@ -1636,7 +1661,11 @@ const selectIdentity = (identity: AddGameLookupIdentity | { key: string; site: s
   lookupMessage.value = null;
   listOpen.value = false;
   if (candidate?.conflict) {
-    lookupMessage.value = { text: `Already in your library as ${candidate.conflict.title}.`, gameId: candidate.conflict.id };
+    lookupMessage.value = {
+      text: `Already in your library as ${candidate.conflict.title}.`,
+      gameId: candidate.conflict.id,
+      owner: ownerOfThread(candidate.conflict, candidateIdentities(candidate).map((item) => item.key)),
+    };
     return;
   }
   if (siteTaken(identity.site, identity.id, draftIdentities(!candidate))) {
@@ -2139,10 +2168,12 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
               >
                 Open the game
               </button>
+              <button v-if="partOwner && lookupOwner" type="button" class="ui-card-btn" data-testid="lookup-offer-part" @click="offerPart({ partOf: partOwner })">Add the file below to it as a part…</button>
             </p>
             <div v-if="fieldError('site')" id="add-game-site-error" class="add-game-error" role="alert">
               <span>{{ fieldError('site')?.message }}</span>
               <button v-if="fieldError('site')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('site')?.gameId ?? 0)">Open the game</button>
+              <button v-if="fieldError('site')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('site'))">Add this file to it as a part…</button>
             </div>
           </div>
 
@@ -2284,11 +2315,13 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             <div v-else-if="fieldError('f95')" id="add-game-f95-error" class="add-game-error" role="alert">
               <span>{{ fieldError('f95')?.message }}</span>
               <button v-if="fieldError('f95')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('f95')?.gameId ?? 0)">Open the game</button>
+              <button v-if="fieldError('f95')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('f95'))">Add this file to it as a part…</button>
             </div>
             <p v-if="shownLcError" id="add-game-lc-error" class="add-game-error" role="alert">{{ shownLcError }}</p>
             <div v-else-if="fieldError('lc')" id="add-game-lc-error" class="add-game-error" role="alert">
               <span>{{ fieldError('lc')?.message }}</span>
               <button v-if="fieldError('lc')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('lc')?.gameId ?? 0)">Open the game</button>
+              <button v-if="fieldError('lc')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('lc'))">Add this file to it as a part…</button>
             </div>
           </div>
 
@@ -2577,6 +2610,11 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             </div>
             <PathStatus :path="exePath" kind="file" />
             <p v-if="exeError || fieldError('exe')" id="add-game-exe-error" class="add-game-error" role="alert">{{ exeError || fieldError('exe')?.message }}</p>
+            <!-- The thread belongs to a library game: the file can be another season or episode of it. -->
+            <div v-if="partOwner" class="add-game-match-conflict mt-2" data-testid="exe-offer-part">
+              <span>{{ partOwner.title }} already has this thread.</span>
+              <button type="button" class="ui-card-btn" @click="offerPart({ partOf: partOwner })">Add this file to it as a part…</button>
+            </div>
             <p id="add-game-exe-hint" class="add-game-hint mt-2">
               The .exe or .sh file that launches the game.
               <span>Leave empty to keep it not installed.</span>
@@ -2772,6 +2810,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
         <div v-if="fieldError('form')" class="add-game-error basis-full" role="alert">
           <span>{{ fieldError('form')?.message }}</span>
           <button v-if="fieldError('form')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('form')?.gameId ?? 0)">Open the game</button>
+              <button v-if="fieldError('form')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('form'))">Add this file to it as a part…</button>
         </div>
         <!-- An archive on disk: the install dialog adds the game with these details. -->
         <button

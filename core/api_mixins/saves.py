@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import closing
 from typing import Literal, cast
 
+from core.database import default_target_version
 from core.host_platform import (
     is_windows,
 )
@@ -45,7 +46,7 @@ def _read_source_note(backup_dir: str, name: str) -> str:
 
 
 def _row_version(row: Mapping[str, object]) -> str:
-    return str(row.get("version") or "").strip()
+    return default_target_version(row)
 
 
 def _row_title(row: Mapping[str, object]) -> str:

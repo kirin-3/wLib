@@ -197,13 +197,13 @@ function onMenuSelect(row: StorageGameRow, id: string) {
               </span>
             </div>
             <details v-if="row.versions?.length" class="text-xs">
-              <summary class="cursor-pointer py-1" data-controller-focusable>Other versions · {{ formatStorageBytes(otherVersionBytes(row)) }}</summary>
+              <summary class="cursor-pointer py-1" data-controller-focusable>{{ row.versions.some((version) => version.part) ? 'Other parts and versions' : 'Other versions' }} · {{ formatStorageBytes(otherVersionBytes(row)) }}</summary>
               <div v-for="version in row.versions" :key="version.target_id" class="flex flex-wrap items-center gap-2 py-1">
                 <strong>{{ version.label }}</strong>
                 {{ formatStorageBytes(version.bytes) }}
                 <button class="ui-card-btn" type="button" @click="emit('open-folder', row, version.target_id)">Open folder</button>
                 <span v-if="version.nested">{{ version.nested }}</span>
-                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">Uninstall this version…</button>
+                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">Uninstall this {{ version.part ? 'part' : 'version' }}…</button>
               </div>
             </details>
           </div>

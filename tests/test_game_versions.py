@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+
+import pytest
 
 from core import database
 from core.api import Api
@@ -487,3 +490,370 @@ def test_close_update_trial_and_rollback_undo_uninstall_lifecycle(
     assert not v07_root.exists()
     assert database.get_game_launch_target(kept2["id"]) is None
     assert database.get_games_by_ids([gid])[0]["update_trial"] is None
+
+
+# ── Parts: the database rules of games.version and games.default_part ──
+
+
+def _seasons(tmp_path, *, default_version="S3 v0.19", latest="S3 v0.19"):
+    """A game with default "Season 3" that holds the installed release."""
+    database.init_db()
+    gid = database.add_game(
+        "Projekt", str(tmp_path / "S3" / "Game.sh"), version=default_version
+    )
+    assert gid is not None
+    database.update_game(
+        gid, {"latest_version": latest, "default_target_label": "Season 3"}
+    )
+    return gid
+
+
+def _row(gid):
+    game = database.get_game(gid)
+    assert game is not None
+    return game["version"], database.default_part_version(game)
+
+
+def _part(gid, tmp_path, name, version="", **kwargs):
+    root = tmp_path / name
+    return database.add_game_part(
+        gid,
+        label=name,
+        exe_path=str(root / "Game.sh"),
+        version=version,
+        install_root=str(root),
+        default_root=str(tmp_path / "S3"),
+        **kwargs,
+    )
+
+
+def test_part_add_current_part_as_default(tmp_path):
+    gid = _seasons(tmp_path, default_version="S3 v0.24", latest="S4 v0.25")
+    database.update_game(gid, {"skipped_version": "S4 v0.25"})
+    row = _part(
+        gid, tmp_path, "Season 4", "S4 v0.25", make_default=True, is_release=True
+    )
+    assert _row(gid) == ("S4 v0.25", None)
+    game = database.get_game(gid)
+    assert game["default_target_label"] == "Season 4"
+    assert game["exe_path"] == str(tmp_path / "Season 4" / "Game.sh")
+    assert game["skipped_version"] == ""
+    # The old default is a part with its own files and version.
+    assert (row["label"], row["version_kind"], row["version"]) == (
+        "Season 3",
+        "part",
+        "S3 v0.24",
+    )
+    assert row["exe_path"] == str(tmp_path / "S3" / "Game.sh")
+    assert row["install_root"] == str(tmp_path / "S3")
+
+
+def test_part_add_current_part_without_play(tmp_path):
+    gid = _seasons(tmp_path, default_version="S3 v0.24", latest="S4 v0.25")
+    _part(gid, tmp_path, "Season 4", "S4 v0.25", is_release=True)
+    assert _row(gid) == ("S4 v0.25", "S3 v0.24")
+    assert database.default_target_version(database.get_game(gid)) == "S3 v0.24"
+
+
+def test_part_add_older_part(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1")
+    assert _row(gid) == ("S3 v0.19", None)
+    # An older part that Play starts keeps the installed release.
+    _part(gid, tmp_path, "Season 2", "S2 v0.14", make_default=True)
+    assert _row(gid) == ("S3 v0.19", "S2 v0.14")
+    game = database.get_games_by_ids([gid])[0]
+    assert game["default_target_version"] == "S2 v0.14"
+    assert has_update(game["version"], game["latest_version"]) is False
+
+
+def test_part_names_an_unnamed_default(tmp_path):
+    gid = _seasons(tmp_path)
+    database.update_game(gid, {"default_target_label": ""})
+    _part(gid, tmp_path, "Season 1", default_label="Season 3")
+    assert database.get_game(gid)["default_target_label"] == "Season 3"
+
+
+def test_part_add_changes_nothing_on_a_failure(tmp_path):
+    gid = _seasons(tmp_path)
+    before = database.get_game(gid)
+    # The last write of the transaction fails.
+    with database.get_connection() as conn:
+        conn.execute(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON games BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+        conn.commit()
+    with pytest.raises(sqlite3.Error):
+        _part(gid, tmp_path, "Season 4", "S4", make_default=True, is_release=True)
+    with pytest.raises(sqlite3.Error):
+        _part(gid, tmp_path, "Season 4", "S4", is_release=True)
+    assert database.get_game(gid) == before
+    assert database.list_game_launch_targets(gid) == []
+
+
+def test_part_removed_newest_settles_the_installed_version(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1", "0.7", make_default=True)
+    newest = database.list_game_launch_targets(gid)[0]
+    assert newest["label"] == "Season 3"
+    assert database.delete_game_launch_target(newest["id"]) is True
+    assert _row(gid) == ("0.7", None)
+    assert has_update("0.7", "S3 v0.19") is True
+
+
+def test_part_unmarked_newest_settles_to_an_empty_version(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1", make_default=True)
+    newest = database.list_game_launch_targets(gid)[0]
+    database.update_game_launch_target(
+        newest["id"], {"version_kind": "", "version": "", "install_root": ""}
+    )
+    assert _row(gid) == ("", None)
+
+
+def test_part_removed_older_keeps_the_installed_version(tmp_path):
+    gid = _seasons(tmp_path)
+    older = _part(gid, tmp_path, "Season 1", "0.7")
+    database.delete_game_launch_target(older["id"])
+    assert _row(gid) == ("S3 v0.19", None)
+    # Another target still has the release.
+    _part(gid, tmp_path, "Season 2", "0.9", make_default=True)
+    twin = database.add_game_launch_target(
+        gid, "Copy", str(tmp_path / "copy.sh"), version="S3 v0.19", version_kind="part"
+    )
+    database.delete_game_launch_target(twin["id"])
+    assert _row(gid) == ("S3 v0.19", "0.9")
+
+
+def test_part_version_edit_keeps_the_release_in_step(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1", "0.7", make_default=True)
+    newest = database.list_game_launch_targets(gid)[0]
+    database.update_game_launch_target(newest["id"], {"version": "S3 v0.20"})
+    assert _row(gid) == ("S3 v0.20", "0.7")
+
+
+def test_part_default_version_is_ignored_for_another_executable(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1", "0.7", make_default=True)
+    database.update_game(gid, {"exe_path": str(tmp_path / "other.sh")})
+    game = database.get_game(gid)
+    assert database.default_part_version(game) is None
+    assert database.default_target_version(game) == "S3 v0.19"
+
+
+def test_part_uninstall_of_the_whole_game_keeps_the_version(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1", "0.7", make_default=True)
+    database.clear_game_install(gid)
+    game = database.get_game(gid)
+    assert (game["version"], game["default_part"]) == ("S3 v0.19", "")
+
+
+def test_part_move_keeps_the_default_version(tmp_path):
+    gid = _seasons(tmp_path)
+    _part(gid, tmp_path, "Season 1", "0.7", make_default=True)
+    database.repoint_game_paths(
+        gid, str(tmp_path / "Season 1"), str(tmp_path / "moved")
+    )
+    game = database.get_game(gid)
+    assert game["exe_path"] == str(tmp_path / "moved" / "Game.sh")
+    assert database.default_part_version(game) == "0.7"
+
+
+# ── Parts: "Make default" ──
+
+
+def _parts_game(tmp_path, monkeypatch, *, label="Season 1"):
+    """Default "Season 1" (0.7), part "Season 3" with the release, kept v0.18."""
+    api, library = _setup_api(tmp_path, monkeypatch)
+    roots = {
+        folder: _make_build(library, "Projekt", folder, {"Game.exe": b"x"})
+        for folder in ("0.7", "S3 v0.19", "0.18")
+    }
+    gid = database.add_game(
+        "Projekt", str(roots["S3 v0.19"] / "Game.exe"), version="S3 v0.19"
+    )
+    assert gid is not None
+    database.update_game(
+        gid,
+        {
+            "latest_version": "S3 v0.19",
+            "skipped_version": "S3 v0.20",
+            "finished_version": "S2",
+            "default_target_label": "Season 3",
+        },
+    )
+    season3 = database.add_game_part(
+        gid,
+        label=label,
+        exe_path=str(roots["0.7"] / "Game.exe"),
+        version="0.7",
+        make_default=True,
+        default_root=str(roots["S3 v0.19"]),
+    )
+    kept = database.add_game_launch_target(
+        gid,
+        "v0.18",
+        str(roots["0.18"] / "Game.exe"),
+        version="0.18",
+        install_root=str(roots["0.18"]),
+        version_kind="kept",
+    )
+    assert season3 is not None
+    return api, gid, season3["id"], kept["id"], roots
+
+
+def _snapshot(gid):
+    game = database.get_game(gid)
+    assert game is not None
+    keys = (
+        "exe_path",
+        "version",
+        "default_target_label",
+        "default_part",
+        "latest_version",
+        "skipped_version",
+        "finished_version",
+    )
+    targets = [
+        {k: v for k, v in t.items() if k != "updated_at"}
+        for t in database.list_game_launch_targets(gid)
+    ]
+    return {key: game[key] for key in keys}, targets
+
+
+def _undo(api, gid, target_id, reply):
+    result = api.make_version_default(
+        gid, target_id, reply["previous_kind"], reply["previous_default_label"]
+    )
+    assert result["success"], result
+    return result
+
+
+def test_part_make_default_and_undo(tmp_path, monkeypatch):
+    api, gid, season3, _kept, roots = _parts_game(tmp_path, monkeypatch)
+    before = _snapshot(gid)
+    reply = api.make_version_default(gid, season3)
+    assert reply["success"], reply
+    assert reply["previous_kind"] == "part"
+    game, targets = _snapshot(gid)
+    assert game == {
+        **before[0],
+        "exe_path": str(roots["S3 v0.19"] / "Game.exe"),
+        "default_target_label": "Season 3",
+        "default_part": "",
+    }
+    demoted = next(t for t in targets if t["id"] == season3)
+    assert (demoted["label"], demoted["version"], demoted["version_kind"]) == (
+        "Season 1",
+        "0.7",
+        "part",
+    )
+    assert reply["game"]["default_target_version"] == "S3 v0.19"
+    _undo(api, gid, season3, reply)
+    assert _snapshot(gid) == before
+
+
+def test_kept_version_as_default_turns_the_old_default_into_a_part(
+    tmp_path, monkeypatch
+):
+    api, gid, _season3, kept, _roots = _parts_game(tmp_path, monkeypatch)
+    before = _snapshot(gid)
+    reply = api.make_version_default(gid, kept)
+    assert (reply["previous_kind"], reply["previous_default_label"]) == (
+        "kept",
+        "Season 1",
+    )
+    game, targets = _snapshot(gid)
+    assert (game["version"], game["default_target_label"]) == ("S3 v0.19", "v0.18")
+    assert reply["game"]["default_target_version"] == "0.18"
+    assert next(t for t in targets if t["id"] == kept)["version_kind"] == "part"
+    _undo(api, gid, kept, reply)
+    assert _snapshot(gid) == before
+
+
+def test_demoted_default_survives_the_keep_limit(tmp_path, monkeypatch):
+    from core.game_files import plan_kept_versions_to_prune
+
+    api, gid, _season3, kept, roots = _parts_game(tmp_path, monkeypatch)
+    assert api.make_version_default(gid, kept)["success"]
+    database.add_game_launch_target(
+        gid,
+        "v0.17",
+        str(tmp_path / "0.17" / "Game.exe"),
+        version="0.17",
+        version_kind="kept",
+    )
+    pruned = plan_kept_versions_to_prune(
+        database.list_game_launch_targets(gid), 1, adding=1
+    )
+    assert [p["label"] for p in pruned] == ["v0.17"]
+    assert (roots["0.7"] / "Game.exe").exists()
+
+
+def test_unnamed_default_gets_a_name_and_undo_removes_it(tmp_path, monkeypatch):
+    api, gid, season3, _kept, _roots = _parts_game(tmp_path, monkeypatch)
+    assert api.make_version_default(gid, season3)["success"]
+    # A part marked by hand can sit beside a default without a name.
+    database.update_game(gid, {"default_target_label": ""})
+    before = _snapshot(gid)
+    reply = api.make_version_default(gid, season3)
+    label = next(t for t in _snapshot(gid)[1] if t["id"] == season3)["label"]
+    assert label == "Season 3"
+    assert reply["previous_default_label"] == ""
+    _undo(api, gid, season3, reply)
+    assert _snapshot(gid) == before
+
+
+def test_going_back_closes_the_question_in_a_game_with_parts(tmp_path, monkeypatch):
+    api, gid, season3, _kept, roots = _parts_game(tmp_path, monkeypatch)
+    assert api.make_version_default(gid, season3)["success"]
+    tried = database.add_game_launch_target(
+        gid,
+        "v0.18b",
+        str(tmp_path / "0.18b" / "Game.exe"),
+        version="0.18b",
+        version_kind="kept",
+        trial_root=str(roots["S3 v0.19"]),
+    )
+    assert database.get_open_update_trial(gid) is not None
+    back = api.make_version_default(gid, tried["id"])
+    assert back["success"] and back["game"]["update_trial"] is None
+    undone = _undo(api, gid, tried["id"], back)
+    assert undone["game"]["update_trial"]["target_id"] == tried["id"]
+    # Without Undo the question stays closed.
+    assert api.make_version_default(gid, tried["id"])["success"]
+    again = api.make_version_default(gid, tried["id"])
+    assert again["success"] and again["game"]["update_trial"] is None
+
+
+def test_make_default_checks_the_undo_values(tmp_path, monkeypatch):
+    api, gid, season3, _kept, _roots = _parts_game(tmp_path, monkeypatch)
+    before = _snapshot(gid)
+    for bad in (("other", None), (5, None), ("part", 5)):
+        reply = api.make_version_default(gid, season3, *bad)
+        assert reply["error_code"] == "invalid_target"
+    assert _snapshot(gid) == before
+
+
+def test_a_target_can_be_marked_and_unmarked_as_a_part(tmp_path, monkeypatch):
+    api, library = _setup_api(tmp_path, monkeypatch)
+    root = _make_build(library, "Projekt", "Season 2", {"bin/Game.exe": b"x"})
+    gid = _seasons(tmp_path)
+    exe = str(root / "bin" / "Game.exe")
+    target = database.add_game_launch_target(gid, "Season 2", exe)
+    marked = api.update_launch_target(target["id"], {"version_kind": "part"})
+    assert marked["success"], marked
+    assert marked["target"]["version_kind"] == "part"
+    assert marked["target"]["label"] == "Season 2"
+    assert marked["target"]["install_root"]
+    assert os.path.isfile(exe)
+    plain = api.update_launch_target(target["id"], {"not_a_version": True})["target"]
+    assert (plain["version_kind"], plain["label"], plain["exe_path"]) == (
+        "",
+        "Season 2",
+        exe,
+    )
+    unnamed = api.create_launch_target(gid, "", exe, None, "", "part")
+    assert unnamed["error_code"] == "invalid_target"

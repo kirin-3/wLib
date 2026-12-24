@@ -1591,9 +1591,7 @@ class LibraryMixin(ApiBase):
                     f"LewdCorner thread already in the library: {normalized_lc}"
                 )
             )
-            resp["existing_game_id"] = existing_lc["id"]
-            resp["existing_title"] = str(existing_lc.get("title") or "")
-            return resp
+            return self._with_existing_game(resp, existing_lc)
         partner_id = f95_for_lc(lc_id) if lc_id else None
         partner_url = f"https://f95zone.to/threads/{partner_id}/" if partner_id else ""
         partner_game = find_game_by_f95_url(partner_url) if partner_url else None
@@ -1612,9 +1610,7 @@ class LibraryMixin(ApiBase):
                         f"LewdCorner partner is already in the library: {normalized_lc}"
                     )
                 )
-                resp["existing_game_id"] = candidate["id"]
-                resp["existing_title"] = str(candidate.get("title") or "")
-                return resp
+                return self._with_existing_game(resp, candidate)
 
         lc_entry = (
             lc_thread_entries([lc_id]).get(lc_id, {}) if attach_lc_id is None else {}
@@ -1744,10 +1740,19 @@ class LibraryMixin(ApiBase):
                     "error": "A game with this URL is already in your library",
                     "error_code": "duplicate_url",
                 }
-                if dup_game is not None:
-                    dup_resp["existing_game_id"] = dup_game["id"]
-                    dup_resp["existing_title"] = str(dup_game.get("title") or "")
-                return dup_resp
+                # A store link can belong to several games; a thread cannot.
+                return self._with_existing_game(
+                    dup_resp,
+                    dup_game,
+                    same_thread=existing_thread is not None
+                    or (
+                        bool(partner_url)
+                        and dup_game is not None
+                        and thread_urls_match(
+                            str(dup_game.get("f95_url") or ""), partner_url
+                        )
+                    ),
+                )
 
         try:
             if attach_lc_id is not None:
@@ -1789,17 +1794,23 @@ class LibraryMixin(ApiBase):
                     # since the first check.
                     linked = get_game(attach_id)
                     if not linked or has_identity(linked, "f95"):
-                        return {
-                            "success": False,
-                            "error": "A game with this URL is already in your library",
-                            "error_code": "duplicate_url",
-                        }
+                        return self._with_existing_game(
+                            {
+                                "success": False,
+                                "error": "A game with this URL is already in your library",
+                                "error_code": "duplicate_url",
+                            },
+                            find_game_by_f95_url(normalized_url),
+                        )
                     if normalized_lc:
                         if has_identity(linked, "lc"):
-                            return self._integrity_error_response(
-                                sqlite3.IntegrityError(
-                                    f"LewdCorner thread already in the library: {normalized_lc}"
-                                )
+                            return self._with_existing_game(
+                                self._integrity_error_response(
+                                    sqlite3.IntegrityError(
+                                        f"LewdCorner thread already in the library: {normalized_lc}"
+                                    )
+                                ),
+                                find_game_by_lc_url(normalized_lc),
                             )
                         attach_fields["lc_url"] = normalized_lc
                     if validated_bookmarks:
@@ -1945,6 +1956,133 @@ class LibraryMixin(ApiBase):
                 "error_code": "duplicate_url",
             }
         return {"success": False, "error": str(exc)}
+
+    @staticmethod
+    def _with_existing_game(
+        response: dict[str, object],
+        existing: Mapping[str, object] | None,
+        *,
+        same_thread: bool = True,
+    ) -> dict[str, object]:
+        """Name the library game that has the link already.
+
+        `same_thread` lets the UI offer to add the file to it as a part.
+        """
+        if existing is not None:
+            response["existing_game_id"] = existing["id"]
+            response["existing_title"] = str(existing.get("title") or "")
+            response["same_thread"] = same_thread
+        return response
+
+    def add_game_part(
+        self, game_id: object = None, fields: object = None
+    ) -> dict[str, object]:
+        """Add an executable on disk to a game as a part. Changes no files.
+
+        `fields`: `name`, `exe_path`, optional `version`, and `installed_name`
+        for a default target without a name. A game without an executable gets
+        the file as its default target.
+        """
+        import sqlite3
+
+        from core.api_mixins.launch import detect_part_root
+        from core.archive_install import (
+            absolute_game_path,
+            is_latest_version,
+            part_names_problem,
+            real_path,
+        )
+        from core.game_parts import installed_part_name
+
+        def refused(error: str, code: str, **extra: object) -> dict[str, object]:
+            return {"success": False, "error": error, "error_code": code, **extra}
+
+        coerced_id = self._coerce_db_id(game_id)
+        if coerced_id is None:
+            return refused("Game was not found", "game_not_found")
+        if not isinstance(fields, Mapping):
+            return refused("Fields must be an object", "invalid_fields")
+        values = cast(Mapping[str, object], fields)
+        texts: dict[str, str] = {}
+        for key in ("name", "exe_path", "version", "installed_name"):
+            value = values.get(key, "")
+            if not isinstance(value, str):
+                return refused("Part details must be text", "invalid_fields")
+            texts[key] = value.strip()
+        exe_path = absolute_game_path(texts["exe_path"])
+        if not exe_path or not os.path.isfile(exe_path):
+            return refused("The file was not found.", "missing_file")
+        name, version = texts["name"], texts["version"]
+        if not name:
+            return refused("Enter a name for the new part.", "invalid_part_name")
+
+        with self._status_lock:
+            busy = self._game_busy_reason(coerced_id)
+            if busy:
+                return refused(busy, "game_busy")
+            game = database.get_game(coerced_id)
+            if game is None:
+                return refused("Game was not found", "game_not_found")
+            targets = database.list_game_launch_targets(coerced_id)
+            key = os.path.normcase(real_path(exe_path))
+            if any(
+                path and os.path.normcase(real_path(absolute_game_path(path))) == key
+                for path in (
+                    str(game.get("exe_path") or ""),
+                    *(t["exe_path"] for t in targets),
+                )
+            ):
+                return refused(
+                    "The game already has this executable.", "duplicate_executable"
+                )
+            release = is_latest_version(game, version)
+            try:
+                if not str(game.get("exe_path") or "").strip():
+                    changes: dict[str, object] = {
+                        "exe_path": exe_path,
+                        "default_target_label": name,
+                    }
+                    if release:
+                        changes["version"] = version
+                    if database.is_game_wishlisted(game):
+                        changes["ownership"] = database.OWNERSHIP_OWNED
+                    _ = database.update_game(
+                        coerced_id,
+                        changes,
+                        default_part=""
+                        if release
+                        else database.encode_default_part(exe_path, version),
+                    )
+                else:
+                    default_name = str(game.get("default_target_label") or "").strip()
+                    if not default_name and not texts["installed_name"]:
+                        return refused(
+                            "Enter the name of the installed part.",
+                            "installed_name_required",
+                            installed_name=installed_part_name(
+                                game, database.default_target_version(game)
+                            ),
+                        )
+                    problem = part_names_problem(
+                        game, targets, name, texts["installed_name"]
+                    )
+                    if problem:
+                        return refused(problem, "invalid_part_name")
+                    _ = database.add_game_part(
+                        coerced_id,
+                        label=name,
+                        exe_path=exe_path,
+                        version=version,
+                        install_root=detect_part_root(game, exe_path, version, None),
+                        is_release=release,
+                        default_label=default_name or texts["installed_name"],
+                    )
+            except (sqlite3.Error, ValueError) as exc:
+                return refused(str(exc) or "Could not add the part", "invalid_fields")
+
+        self._schedule_steam_sync()
+        self._refresh_synced_library()
+        return {"success": True, "changed_game_ids": [coerced_id]}
 
     def delete_game(self, game_id: object = None) -> dict[str, object]:
         import sqlite3
@@ -2179,7 +2317,7 @@ class LibraryMixin(ApiBase):
                     game_id,
                     get_save_backup_keep(),
                     reason=BackupReason(
-                        "uninstall", str(game.get("version") or "").strip()
+                        "uninstall", database.default_target_version(game)
                     ),
                     title=str(game.get("title") or ""),
                 )
@@ -2583,9 +2721,22 @@ class LibraryMixin(ApiBase):
                 "error_code": "invalid_launch_command",
             }
         except sqlite3.IntegrityError as exc:
-            return self._integrity_error_response(exc)
+            return self._with_existing_game(
+                self._integrity_error_response(exc),
+                database.find_game_by_f95_url(
+                    str(updated_fields.get("f95_url") or ""), exclude_id=coerced_id
+                )
+                or database.find_game_by_lc_url(
+                    str(updated_fields.get("lc_url") or ""), exclude_id=coerced_id
+                ),
+            )
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not update game"}
+
+        if "version" in applied_fields:
+            database.rename_installed_release(
+                coerced_id, stored.get("version"), applied_fields["version"]
+            )
 
         if BASELINE_COLUMN not in updated_fields and (
             METADATA_LOCKED_COLUMN in applied_fields

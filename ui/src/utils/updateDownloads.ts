@@ -45,7 +45,7 @@ export interface OrderedBuilds {
   suitable: UpdateBuild[];
   /** Full, compressed and patch builds for other platforms ("Other platforms"). */
   other: UpdateBuild[];
-  /** Editions and other episodes, any platform ("Other builds and episodes"). */
+  /** Editions, other episodes and every build of an older part, any platform ("Other builds and episodes"). */
   variants: UpdateBuild[];
   /** Older versions, any platform. */
   old: UpdateBuild[];
@@ -58,6 +58,9 @@ export interface OrderOptions {
   installed?: boolean | undefined;
 }
 const VARIANT_KINDS = ["edition", "episode"];
+/** A build of another part than the one with the thread's current release. */
+export const isOtherPart = (build: UpdateBuild): boolean => !!build.part && !build.part_current;
+const isVariant = (build: UpdateBuild): boolean => VARIANT_KINDS.includes(build.kind) || isOtherPart(build);
 // Inside a platform: the full build, then the compressed one, then patches.
 const KIND_ORDER = ["full", "compressed", "patch"];
 const kindRank = (build: UpdateBuild): number => {
@@ -66,7 +69,7 @@ const kindRank = (build: UpdateBuild): number => {
 };
 /**
  * Groups the thread's builds for the picker. Old builds are kept apart whatever
- * their platform. In game mode, editions and episodes get their own group and
+ * their platform. In game mode, editions, episodes and older parts get their own group and
  * extras show only for an installed game; mod mode lists every current build
  * by platform, as `pickerBuilds()` already chose them.
  */
@@ -74,19 +77,19 @@ export function orderBuilds(builds: UpdateBuild[], host: HostPlatform, options: 
   const order = host === "linux" ? ["linux", "windows/linux", "windows", "all", "unknown"] : ["windows", "windows/linux", "all", "unknown"];
   const game = (options.mode ?? "game") === "game";
   const current = builds.filter(build => build.kind !== "old"
-    && (!game || (!VARIANT_KINDS.includes(build.kind) && build.kind !== "extra")));
+    && (!game || (!isVariant(build) && build.kind !== "extra")));
   const byKind = (list: UpdateBuild[]) => list.slice().sort((a, b) => kindRank(a) - kindRank(b));
   return {
     suitable: byKind(current.filter(build => suitable(build, host))).sort((a,b) => order.indexOf(a.platform) - order.indexOf(b.platform)),
     other: byKind(current.filter(build => !suitable(build, host))),
-    variants: game ? builds.filter(build => VARIANT_KINDS.includes(build.kind)) : [],
+    variants: game ? builds.filter(isVariant) : [],
     old: builds.filter(build => build.kind === "old"),
     extras: game && options.installed ? builds.filter(build => build.kind === "extra") : [],
   };
 }
 const firstInAppMirror = (build: UpdateBuild): UpdateMirror | undefined =>
   build.mirrors.filter(inAppMirror).sort((a,b) => hostRank(a) - hostRank(b))[0];
-/** A suitable full build with an in-app mirror; else a suitable compressed one. Never an edition, episode, extra, old build or patch. */
+/** A suitable full build with an in-app mirror; else a suitable compressed one. Never an edition, episode, older part, extra, old build or patch. */
 export function preselect(builds: UpdateBuild[], host: HostPlatform): { build: UpdateBuild; mirror: UpdateMirror } | null {
   const ordered = orderBuilds(builds, host).suitable;
   for (const kind of ["full", "compressed"]) {

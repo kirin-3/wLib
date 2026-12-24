@@ -82,11 +82,13 @@ Usage: python scripts/compat_check.py [--baseline v2.0.0] [--only NAME ...]
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import logging
 import re
 import shutil
+import sqlite3
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -2183,6 +2185,49 @@ def _event_tuples(state: object) -> list[tuple[str, str, str]]:
     ]
 
 
+PART_LABEL = "Season 1"
+
+
+def _add_part(home: Home) -> str:
+    """Add a part and an older default part to the seeded game; returns the marker."""
+    db_path = home.data_dir / "wlib.db"
+    with contextlib.closing(sqlite3.connect(db_path)) as conn, conn:
+        game_id, exe_path = conn.execute(
+            "SELECT id, exe_path FROM games WHERE title = ?", (GAME_VERSIONS_TITLE,)
+        ).fetchone()
+        part_exe, part_root = conn.execute(
+            "SELECT exe_path, install_root FROM game_launch_targets WHERE game_id = ? AND label = 'v0.8'",
+            (game_id,),
+        ).fetchone()
+        marker = json.dumps({"exe_path": exe_path, "version": "0.7"})
+        _ = conn.execute(
+            "UPDATE games SET default_part = ? WHERE id = ?", (marker, game_id)
+        )
+        _ = conn.execute(
+            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind) VALUES (?, ?, ?, 9, '', ?, 'part')",
+            (game_id, PART_LABEL, part_exe, part_root),
+        )
+    return marker
+
+
+def _part_problems(home: Home, marker: str) -> list[str]:
+    """The part and the default's own version survive the older wLib."""
+    with contextlib.closing(sqlite3.connect(home.data_dir / "wlib.db")) as conn:
+        kind = conn.execute(
+            "SELECT version_kind FROM game_launch_targets WHERE label = ?",
+            (PART_LABEL,),
+        ).fetchone()
+        stored = conn.execute(
+            "SELECT default_part FROM games WHERE title = ?", (GAME_VERSIONS_TITLE,)
+        ).fetchone()
+    problems: list[str] = []
+    if kind != ("part",):
+        problems.append(f"game parts: reopened part has kind {kind!r}")
+    if stored != (marker,):
+        problems.append(f"game parts: reopened default_part is {stored!r}")
+    return problems
+
+
 def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     """Game versions across releases (verify-game-version-integration).
 
@@ -2196,7 +2241,9 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
        kept "v0.8", installed "JP 0.9" and plain "Config", launches "v0.8"
        as an ordinary target, deletes "Config", and when this tree reopens
        the database, "v0.8" and "JP 0.9" keep their version, install folder
-       and kind, along with version events and both settings.
+       and kind, along with version events and both settings. A part ("Season
+       1") starts in the baseline and is still a part afterwards, and so is
+       the default part's own version.
     """
     problems: list[str] = []
     here = new_home(scratch, "versions-current")
@@ -2307,34 +2354,38 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
     down = new_home(scratch, "versions-downgrade")
     shutil.rmtree(down.data_dir)
     _ = shutil.copytree(here.data_dir, down.data_dir)
+    part_marker = _add_part(down)
     try:
         base_state = probe_json(baseline, down, "versions-state")
         base_targets = _targets_by_label(base_state)
-        if set(base_targets) != {"v0.8", "JP 0.9", "Config"}:
+        if set(base_targets) != {"v0.8", "JP 0.9", "Config", PART_LABEL}:
             problems.append(
                 f"game versions: downgrade: {baseline.name} sees {sorted(base_targets)}"
             )
-        launched = probe_json(
-            baseline,
-            down,
-            "launch-target",
-            "--title",
-            GAME_VERSIONS_TITLE,
-            "--label",
-            "v0.8",
-        )
-        if not isinstance(launched, Mapping) or not isinstance(
-            launched.get("launch_result"), Mapping
-        ):
-            problems.append(f"game versions: downgrade launch returned {launched!r}")
-        elif (
-            cast(Mapping[str, object], launched["launch_result"]).get("success")
-            is not True
-        ):
-            problems.append(
-                f"game versions: {baseline.name} failed to launch v0.8: "
-                + repr(launched["launch_result"])
+        for target_label in ("v0.8", PART_LABEL):
+            launched = probe_json(
+                baseline,
+                down,
+                "launch-target",
+                "--title",
+                GAME_VERSIONS_TITLE,
+                "--label",
+                target_label,
             )
+            if not isinstance(launched, Mapping) or not isinstance(
+                launched.get("launch_result"), Mapping
+            ):
+                problems.append(
+                    f"game versions: downgrade launch returned {launched!r}"
+                )
+            elif (
+                cast(Mapping[str, object], launched["launch_result"]).get("success")
+                is not True
+            ):
+                problems.append(
+                    f"game versions: {baseline.name} failed to launch {target_label}: "
+                    + repr(launched["launch_result"])
+                )
         deleted = probe_json(
             baseline,
             down,
@@ -2356,11 +2407,12 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
     except (RuntimeError, CheckFailed) as exc:
         return [*problems, f"game versions: downgrade: {exc}"]
 
+    problems.extend(_part_problems(down, part_marker))
     reopened_targets = _targets_by_label(reopened)
-    if set(reopened_targets) != {"v0.8", "JP 0.9"}:
+    if set(reopened_targets) != {"v0.8", "JP 0.9", PART_LABEL}:
         problems.append(
             f"game versions: reopened targets {sorted(reopened_targets)}, "
-            + "expected ['JP 0.9', 'v0.8']"
+            + f"expected ['JP 0.9', '{PART_LABEL}', 'v0.8']"
         )
     else:
         for name in ("v0.8", "JP 0.9"):

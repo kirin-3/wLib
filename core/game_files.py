@@ -458,6 +458,8 @@ class GameRoot:
     covered: bool = False
     # Holds the default folder: actions on the whole game refuse it.
     holds_default: bool = False
+    # A part of the game (season, episode), not another version of it.
+    part: bool = False
 
 
 def game_roots(
@@ -468,7 +470,7 @@ def game_roots(
     target_id: int | None = None,
 ) -> list[GameRoot]:
     """Keep overlapping entries for display, never act on them separately."""
-    from core.database import LaunchTarget, list_game_launch_targets
+    from core.database import LaunchTarget, is_part_target, list_game_launch_targets
 
     root, source = (
         (override, "override")
@@ -496,7 +498,16 @@ def game_roots(
             )
         if override and target_id == target["id"]:
             folder, origin = override, "override"
-        roots.append(GameRoot(folder, origin, exe, target["id"], target["label"]))
+        roots.append(
+            GameRoot(
+                folder,
+                origin,
+                exe,
+                target["id"],
+                target["label"],
+                part=is_part_target(target),
+            )
+        )
     keys = [
         os.path.normcase(real_path(item.root)) if item.root else "" for item in roots
     ]
@@ -631,6 +642,7 @@ def _plan_folder(
         label=selected.label,
         nested=selected.nested,
         covered=selected.covered,
+        part=selected.part,
     )
     # A whole-game action takes a covered version with its outer folder.
     if selected.nested and (alone or selected.holds_default):
@@ -1371,14 +1383,21 @@ def run_uninstall(
                     from core.database import (
                         delete_game_launch_target,
                         get_game_launch_target,
+                        is_part_target,
                     )
 
                     removed_target = get_game_launch_target(target_id)
                     if not delete_game_launch_target(target_id):
                         raise ValueError("Version not found.")
                     if removed_target is not None:
+                        # A part without a version is known by its name.
                         removed_target_version = str(
-                            removed_target.get("version") or ""
+                            removed_target["version"]
+                            or (
+                                removed_target["label"]
+                                if is_part_target(removed_target)
+                                else ""
+                            )
                         )
                 elif remove_from_library:
                     hooks.remove_entry(game_id)

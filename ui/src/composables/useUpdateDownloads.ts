@@ -24,9 +24,12 @@ import {
   installSource,
   isModJob,
   jobForGame,
+  jobName,
+  jobPart,
   runQueueCommand,
   shouldAutoOpen,
   sidebarBadge,
+  updateJobForGame,
 } from '../utils/downloadQueue';
 import {seedPromptText} from '../utils/torrentDownloads';
 import {notify} from '../utils/toast';
@@ -111,11 +114,11 @@ function offerFinished(job: DownloadQueueJob, running: number[]): void {
   if (isModJob(job)) {
     notify(`The mod ${job.source.label || 'download'} for ${job.title || 'the game'} is ready.`, 'info', '', toastActions(job));
   } else if (awaitsSeedAnswer(job)) {
-    notify(`${job.title || 'A torrent'} finished. Choose whether to keep seeding on the Downloads page.`, 'info', '', open);
+    notify(`${jobName(job, 'A torrent')} finished. Choose whether to keep seeding on the Downloads page.`, 'info', '', open);
   } else if (running.includes(job.game_id)) {
-    notify('Download complete. Close the game to install the update.', 'info', '', toastActions(job));
+    notify(`Download complete. Close the game to install ${jobPart(job) || 'the update'}.`, 'info', '', toastActions(job));
   } else {
-    notify(`${job.title || 'A download'} is ready to install.`, 'info', '', toastActions(job));
+    notify(`${jobName(job, 'A download')} is ready to install.`, 'info', '', toastActions(job));
   }
 }
 
@@ -174,7 +177,7 @@ export function useUpdateDownloads() {
         if (jobs.value.some((item) => item.job_id === job.job_id)) {
           const message = job.game_wishlisted
             ? 'The downloaded game is still in Downloads.'
-            : 'The downloaded update was not installed. It stays in Downloads.';
+            : `The downloaded ${job.installs_part ? 'part' : 'update'} was not installed. It stays in Downloads.`;
           notify(message, 'info', '', toastActions(job));
         }
       }
@@ -192,7 +195,10 @@ export function useUpdateDownloads() {
      *  downloads it had offered, so that a new one is offered and an old one is not. */
     offeredIds: () => (loaded.value ? [...handled] : null),
     restoreOffered(ids: string[]) { for (const id of ids) handled.add(id); loaded.value = true; },
+    /** For the status text of a game. */
     jobFor(gameId: number) { return jobForGame(jobs.value, gameId); },
+    /** For the update button: an older part is not the update of an installed game. */
+    updateJobFor(gameId: number) { return updateJobForGame(jobs.value, gameId); },
     install,
     startPolling() { if (!enabled) { enabled = true; void poll(); } },
     refresh,

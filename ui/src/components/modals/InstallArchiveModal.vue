@@ -9,6 +9,7 @@ import {
   type LibraryFolder,
   type InstallDestinationOptions,
   type OldVersionChoice,
+  type PartInstallPlan,
   type PruneVersionPreview,
   type UpdateOldVersionSetting,
   type UpdateModMismatch,
@@ -19,8 +20,9 @@ import { turnedOffText, updateModLines } from "../../utils/gameMods";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
-import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, type InstallArchiveSeed } from "../../utils/installArchive";
-import { defaultTargetLabel, formatVersionTargetLabel, getOrdinaryLaunchTargets, isInstalled } from "../../utils/libraryGames";
+import { choicesAfterInspect, createInstallPreview, formatInstallError, installVersionDefault, knownInstallVersion, mergeArchiveFields, openInstallArchive, planReasonText, plannedChoice, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, type InstallArchiveSeed, type InstallChoice } from "../../utils/installArchive";
+import { samePart } from "../../utils/gameParts";
+import { defaultTargetLabel, formatVersionTargetLabel, getUpdatableLaunchTargets, isInstalled } from "../../utils/libraryGames";
 import PathStatus from "../PathStatus.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
@@ -31,6 +33,9 @@ const props = defineProps<{
   archivePassword?: string;
   /** The version a queued download fetched; it wins over the game's latest version. */
   downloadVersion?: string;
+  /** The part (season, episode) that a queued download names, and whether it has the current release. */
+  downloadPart?: string;
+  downloadPartCurrent?: boolean;
   seed?: InstallArchiveSeed | undefined;
 }>();
 const emit = defineEmits<{ installed: [archivePath: string] }>();
@@ -44,7 +49,24 @@ const archive = ref("");
 const archivePassword = ref("");
 const title = ref("");
 const version = ref("");
-const addingVersion = ref(false);
+const installChoice = ref<InstallChoice>("update");
+const addingVersion = computed(() => installChoice.value === "version");
+const addingPart = computed(() => installChoice.value === "part");
+// Another part or version goes into a folder of its own and replaces nothing.
+const adding = computed(() => addingPart.value || addingVersion.value);
+// The user chose before the first file was read; the plan of that file does not change it.
+let choiceEdited = false;
+const partPlan = ref<PartInstallPlan | undefined>();
+/** The part that the download or the file name names, and whether it is the thread's current one. */
+const filePart = ref("");
+const filePartCurrent = ref(false);
+const fileVersion = ref("");
+const partName = ref("");
+const installedPartName = ref("");
+const makeDefault = ref(false);
+const partNameProblem = ref("");
+const planReason = computed(() => installChoice.value === "" ? planReasonText(partPlan.value) : "");
+const asksInstalledName = computed(() => addingPart.value && partPlan.value?.installed_name_required === true);
 const customVersionName = ref<string | null>(null);
 const versionName = computed({
   get: () => customVersionName.value ?? (version.value.trim() ? formatVersionTargetLabel(version.value) : ""),
@@ -112,7 +134,16 @@ const libraryFolder = ref("");
 const libraryFolders = ref<LibraryFolder[]>([]);
 const folderEdited = ref(false);
 const targetId = ref<number | null>(null);
-const updatableTargets = computed(() => getOrdinaryLaunchTargets(target.value?.launch_targets));
+const updatableTargets = computed(() => getUpdatableLaunchTargets(target.value?.launch_targets));
+const replacedTarget = computed(() => updatableTargets.value.find((item) => item.id === targetId.value));
+// The update replaces a part with another one, which is easy to do by mistake.
+const replacedPart = computed(() => {
+  if (installChoice.value !== "update" || !filePart.value || isUninstalledTarget.value) return "";
+  const name = targetId.value === null
+    ? target.value?.default_target_label?.trim() || partPlan.value?.installed_name || ""
+    : replacedTarget.value?.label ?? "";
+  return name && !samePart(name, filePart.value) ? name : "";
+});
 const ownTargetsInside = ref<string[]>([]);
 const libraryFolderMissing = ref(false);
 // The game being updated lies outside every listed library folder.
@@ -184,19 +215,33 @@ const target = ref<GameRecord | null>(null);
 const seededArchive = ref("");
 const seededArchivePassword = ref("");
 const seededVersion = ref("");
+const seededPart = ref("");
+const seededPartCurrent = ref(false);
 let seededAnotherVersion = false;
 const isUpdate = computed(() => !!target.value);
 // An uninstalled game has no installed files: the archive installs it, not an update.
 const isUninstalledTarget = computed(() => !!target.value && !isInstalled(target.value));
+// The user still has to say what the files are.
+const undecided = computed(() => isUpdate.value && !isUninstalledTarget.value && installChoice.value === "");
 const selectedFolderUnavailable = computed(() =>
   libraryFolders.value.some((folder) => folder.path === libraryFolder.value && !folder.available),
 );
+// The backend checks used names; an empty field needs no answer from it.
+const partNameError = computed(() => {
+  if (!addingPart.value) return "";
+  if (!partName.value.trim()) return "Enter a name for the new part.";
+  if (asksInstalledName.value && !installedPartName.value.trim()) return "Enter the name of the installed part.";
+  return partNameProblem.value;
+});
 const canInstall = computed(
   () =>
     phase.value === "ready" &&
     archive.value.trim() !== "" &&
     title.value.trim() !== "" &&
+    !undecided.value &&
     (!addingVersion.value || !!versionName.value.trim()) &&
+    (!addingPart.value || (!!partName.value.trim() && !partNameProblem.value)) &&
+    (!asksInstalledName.value || !!installedPartName.value.trim()) &&
     (!isUpdate.value || isUninstalledTarget.value || !!destination.value) &&
     !toolError.value &&
     !libraryFolderMissing.value &&
@@ -252,6 +297,16 @@ const reset = () => {
   creator.value = "";
   f95Url.value = "";
   destination.value = "";
+  installChoice.value = "update";
+  choiceEdited = false;
+  partPlan.value = undefined;
+  filePart.value = "";
+  filePartCurrent.value = false;
+  fileVersion.value = "";
+  partName.value = "";
+  installedPartName.value = "";
+  makeDefault.value = false;
+  partNameProblem.value = "";
   toolError.value = "";
   oldFolder.value = "";
   removable.value = false;
@@ -299,6 +354,7 @@ const preview = createInstallPreview(
     if (Array.isArray(info.mismatched_mods)) {
       mismatchedMods.value = info.mismatched_mods;
     }
+    partNameProblem.value = info.part_name_problem || "";
     previewError.value = info.error || "";
   },
   () => {
@@ -306,14 +362,27 @@ const preview = createInstallPreview(
     previewError.value = "Could not preview the destination folder.";
   },
 );
-const installMode = (): Pick<InstallDestinationOptions, "mode" | "version_name"> =>
-  addingVersion.value
-    ? { mode: "version", version_name: versionName.value.trim() }
-    : { mode: target.value ? "update" : "new" };
+const installMode = (): Pick<InstallDestinationOptions, "mode" | "version_name" | "part_name" | "installed_part_name"> => {
+  if (addingVersion.value) return { mode: "version", version_name: versionName.value.trim() };
+  if (addingPart.value) {
+    return {
+      mode: "part",
+      part_name: partName.value.trim(),
+      ...(asksInstalledName.value ? { installed_part_name: installedPartName.value.trim() } : {}),
+    };
+  }
+  return { mode: target.value ? "update" : "new", ...(filePart.value ? { part_name: filePart.value } : {}) };
+};
 
 const updatePreview = () => {
   if (!isOpen.value || phase.value === "installing" || phase.value === "done") return;
-  if (addingVersion.value) destination.value = "";
+  // Nothing installs before the new folder and the names were checked.
+  if (adding.value) destination.value = "";
+  if (installChoice.value === "") {
+    preview.cancel();
+    destination.value = "";
+    return;
+  }
   preview.schedule({
     ...installMode(),
     title: title.value,
@@ -326,14 +395,39 @@ const updatePreview = () => {
     library_folder: libraryFolder.value,
   });
 };
-watch([title, version, creator, engine, libraryFolder, addingVersion, versionName], updatePreview);
-watch(addingVersion, (adding) => {
+watch([title, version, creator, engine, libraryFolder, installChoice, versionName, partName, installedPartName], updatePreview);
+
+/** The version field follows the part and the choice until the user types a version. */
+const applyVersionDefault = () => {
+  if (!target.value || edited.has("version")) return;
+  const installedVersion = target.value.version?.trim() ?? "";
+  const replacedVersion = targetId.value === null ? target.value.default_target_version ?? installedVersion : replacedTarget.value?.version?.trim() ?? "";
+  version.value = installVersionDefault({
+    choice: installChoice.value,
+    part: filePart.value,
+    partCurrent: filePartCurrent.value,
+    // An ordinary target has no version of its own: its update is the game's update.
+    replacesRelease: isUninstalledTarget.value || replacedVersion.trim() === installedVersion || (replacedTarget.value ? !replacedTarget.value.version_kind : false),
+    fileVersion: fileVersion.value,
+    threadVersion: knownInstallVersion(seededVersion.value, target.value.latest_version),
+  });
+};
+/** Selects the target an update replaces; true when the archive must be inspected again for it. */
+const selectTarget = (id: number | null): boolean => {
+  if (targetId.value === id) return false;
+  targetId.value = id;
+  return !!archive.value.trim();
+};
+const onChoice = () => {
+  choiceEdited = true;
   destination.value = "";
-  if (adding && targetId.value !== null) {
-    targetId.value = null;
-    if (archive.value.trim()) void inspect();
-  }
-});
+  const id = installChoice.value === "update" ? partPlan.value?.target_id ?? null : null;
+  if (selectTarget(id)) void inspect();
+  else applyVersionDefault();
+};
+const onTargetChange = () => {
+  void inspect();
+};
 
 const lookupDetails = async () => {
   const url = f95Url.value.trim();
@@ -410,7 +504,7 @@ const inspect = async () => {
       await releaseHeldArchive();
       if (requestId !== inspectRequestId || !isOpen.value) return;
     }
-    const info = await api.inspectArchive(path, target.value?.id ?? null, targetId.value, folderEdited.value ? libraryFolder.value : null);
+    const info = await api.inspectArchive(path, target.value?.id ?? null, targetId.value, folderEdited.value ? libraryFolder.value : null, seededPart.value || null, seededPart.value ? seededPartCurrent.value : null);
     const staged = info?.downloaded_by_wlib || info?.torrent_source;
     if (requestId !== inspectRequestId || !isOpen.value) {
       if (staged && path !== heldArchive) void api.releaseDownloadArchive(path);
@@ -434,8 +528,10 @@ const inspect = async () => {
     torrentSeeding.value = !!info.torrent_seeding;
     // Defaults apply only to a new source; a re-inspection keeps the user's choices.
     // Torrent files are removed with the torrent, never by the install checkbox.
+    const firstFile = inspectedArchive === "";
+    const newSource = path !== inspectedArchive;
     const choices = choicesAfterInspect(
-      path === inspectedArchive
+      !newSource
         ? {
             removeOld: removeOld.value,
             oldVersionChoice: oldVersionChoice.value,
@@ -454,12 +550,25 @@ const inspect = async () => {
     const replaceable = (field: "title" | "version", value: string) =>
       !edited.has(field) && (!value.trim() || value === archiveGuess[field]);
     if (replaceable("title", title.value)) title.value = isUpdate.value ? (target.value?.title || info.title || "") : (info.title || "");
-    const knownVersion = target.value ? knownInstallVersion(seededVersion.value, target.value.latest_version) : "";
-    if (knownVersion && !edited.has("version")) {
-      version.value = knownVersion;
-    } else if (replaceable("version", version.value)) {
-      version.value = info.version || "";
+    if (newSource) {
+      partPlan.value = info.part_plan;
+      filePart.value = info.part_name || "";
+      filePartCurrent.value = info.part_current === true;
+      fileVersion.value = info.file_version ?? info.version ?? "";
+      partName.value = info.part_plan?.name || filePart.value;
+      installedPartName.value = info.part_plan?.installed_name || "";
+      makeDefault.value = info.part_plan?.make_default === true;
+      if (target.value && !isUninstalledTarget.value) {
+        if (!seededAnotherVersion && !(firstFile && choiceEdited)) installChoice.value = plannedChoice(info.part_plan);
+        if (selectTarget(installChoice.value === "update" ? info.part_plan?.target_id ?? null : null)) {
+          // The folder, saves and mods of the part that is replaced.
+          void inspect();
+          return;
+        }
+      }
     }
+    if (target.value) applyVersionDefault();
+    else if (replaceable("version", version.value)) version.value = info.version || "";
     archiveGuess = { title: info.title || "", version: info.version || "" };
     if (!engine.value.trim() && !edited.has("engine")) engine.value = info.engine || "";
     if (!creator.value.trim() && !edited.has("creator")) creator.value = isUpdate.value ? (target.value?.developer || info.creator || "") : (info.creator || "");
@@ -630,7 +739,9 @@ const install = async (exeRelpath = "") => {
   try {
     const res = await api.installArchive({
       ...installMode(),
-      expected_destination: addingVersion.value ? destination.value : undefined,
+      ...(filePart.value ? { part_current: filePartCurrent.value } : {}),
+      make_default: addingPart.value ? makeDefault.value : undefined,
+      expected_destination: adding.value ? destination.value : undefined,
       archive_path: archive.value.trim(),
       game_id: target.value?.id ?? undefined,
       title: title.value.trim(),
@@ -641,7 +752,7 @@ const install = async (exeRelpath = "") => {
       dropped_cover_stage: target.value ? undefined : requestSeed.value?.droppedCoverStage,
       tags: tags.value,
       rating: rating.value,
-      f95_url: addingVersion.value ? "" : f95Url.value.trim(),
+      f95_url: adding.value ? "" : f95Url.value.trim(),
       ownership: target.value ? undefined : requestSeed.value?.ownership,
       collections: target.value ? undefined : requestSeed.value?.collections,
       lc_url: target.value ? undefined : requestSeed.value?.lcUrl,
@@ -655,8 +766,8 @@ const install = async (exeRelpath = "") => {
       personal_bookmarks: target.value ? undefined : requestSeed.value?.personalBookmarks,
       library_folder: libraryFolder.value || undefined,
       target_id: targetId.value,
-      old_version: addingVersion.value ? "leave" : effectiveOldVersion.value,
-      remove_old: !addingVersion.value && effectiveOldVersion.value === "remove",
+      old_version: adding.value ? "leave" : effectiveOldVersion.value,
+      remove_old: !adding.value && effectiveOldVersion.value === "remove",
       delete_archive: !torrentSource.value && !browserFile.value && deleteArchive.value,
       source_kind: sourceKind.value,
       exe_relpath: exeRelpath || undefined,
@@ -669,7 +780,7 @@ const install = async (exeRelpath = "") => {
       duplicateGameId.value =
         typeof payload?.game_id === "number" ? payload.game_id : null;
       phase.value = "ready";
-      if (addingVersion.value) updatePreview();
+      if (adding.value) updatePreview();
       return;
     }
     if (res.cover_error) notify(`The game was installed without its local cover. ${res.cover_error}`, "error");
@@ -712,11 +823,13 @@ const seedForm = () => {
   target.value = props.game ?? null;
   customVersionName.value = null;
   seededAnotherVersion = !!props.anotherVersion;
-  addingVersion.value = seededAnotherVersion && !!target.value && isInstalled(target.value);
+  installChoice.value = seededAnotherVersion && !!target.value && isInstalled(target.value) ? "version" : "update";
   seededArchive.value = props.preselectedArchive || "";
   seededArchivePassword.value = props.archivePassword || "";
   archivePassword.value = seededArchivePassword.value;
   seededVersion.value = props.downloadVersion || "";
+  seededPart.value = props.downloadPart || "";
+  seededPartCurrent.value = props.downloadPartCurrent === true;
   requestSeed.value = props.seed;
   if (target.value) {
     title.value = target.value.title || "";
@@ -725,7 +838,7 @@ const seedForm = () => {
     f95Url.value = target.value.f95_url || "";
     // The installed version is never the update's version. A queued download's own
     // version comes first, so a newer version found later does not label these files.
-    version.value = knownInstallVersion(seededVersion.value, target.value.latest_version);
+    version.value = seededPart.value && !seededPartCurrent.value ? "" : knownInstallVersion(seededVersion.value, target.value.latest_version);
   }
   else if (requestSeed.value) {
     const values = requestSeed.value;
@@ -754,6 +867,7 @@ const hasPendingRequest = () =>
   (props.preselectedArchive || "") !== seededArchive.value ||
   (props.archivePassword || "") !== seededArchivePassword.value ||
   (props.downloadVersion || "") !== seededVersion.value ||
+  (props.downloadPart || "") !== seededPart.value ||
   !!props.anotherVersion !== seededAnotherVersion ||
   props.seed !== requestSeed.value;
 
@@ -761,7 +875,7 @@ const hasPendingRequest = () =>
 // while it is open; a superseded inspection is cheap to cancel. A running install
 // owns the form, so the request waits until the install ends (see below).
 watch(
-  () => [isOpen.value, props.game?.id ?? null, props.preselectedArchive, props.archivePassword, props.downloadVersion, props.anotherVersion, props.seed] as const,
+  () => [isOpen.value, props.game?.id ?? null, props.preselectedArchive, props.archivePassword, props.downloadVersion, props.downloadPart, props.anotherVersion, props.seed] as const,
   ([open]) => {
     if (!open) {
       stopPolling();
@@ -770,6 +884,8 @@ watch(
       seededArchive.value = "";
       seededArchivePassword.value = "";
       seededVersion.value = "";
+      seededPart.value = "";
+      seededPartCurrent.value = false;
       requestSeed.value = undefined;
       return;
     }
@@ -815,12 +931,16 @@ watch(phase, (next, prev) => {
       >
         <div>
           <h3 id="install-archive-title" class="text-xl font-bold" style="color: var(--text-primary)">
-            {{ addingVersion ? `Install another version of ${target?.title}` : isUninstalledTarget ? `Install ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
+            {{ addingPart ? `Install another part of ${target?.title}` : addingVersion ? `Install another version of ${target?.title}` : isUninstalledTarget ? `Install ${target?.title}` : undecided ? `Install files for ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
             {{
-              addingVersion
+              addingPart
+                ? "Installs in a separate folder. Your other parts, their saves and mods stay where they are."
+                : addingVersion
                 ? "Installs in a separate folder. Your default version stays selected, and saves and mods stay where they are."
+                : undecided
+                ? "Extracts the archive into your library folder. Choose first whether it replaces the installed files."
                 : isUninstalledTarget
                 ? "Extracts the game into your library folder and sets it up on this computer."
                 : isUpdate
@@ -883,25 +1003,41 @@ watch(phase, (next, prev) => {
           </div>
         </div>
         <fieldset v-if="isUpdate && !isUninstalledTarget && phase !== 'done'" class="flex flex-wrap gap-x-6 gap-y-2 text-sm"
+          :aria-describedby="planReason ? 'install-choice-reason' : undefined"
           :disabled="phase === 'installing' || inspecting">
           <legend class="sr-only">Install mode</legend>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input v-model="addingVersion" type="radio" name="install-mode" :value="false" />
+            <input v-model="installChoice" type="radio" name="install-mode" value="update" @change="onChoice" />
             Update this game
           </label>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input v-model="addingVersion" type="radio" name="install-mode" :value="true" />
+            <input v-model="installChoice" type="radio" name="install-mode" value="part" @change="onChoice" />
+            Add as another part
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input v-model="installChoice" type="radio" name="install-mode" value="version" @change="onChoice" />
             Add as another version
           </label>
         </fieldset>
-        <div v-if="!addingVersion && updatableTargets.length" class="space-y-2">
+        <div v-if="planReason && phase !== 'done'" id="install-choice-reason" class="install-warning" data-testid="install-choice-reason">
+          <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <p class="min-w-0">{{ planReason }}</p>
+        </div>
+        <div v-if="replacedPart && phase !== 'done'" class="install-warning" data-testid="install-replaces-part">
+          <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <p class="min-w-0">This replaces {{ replacedPart }} with {{ filePart }}. To keep both, choose “Add as another part”.</p>
+        </div>
+        <p v-if="isUninstalledTarget && filePart && phase !== 'done'" class="text-sm" style="color: var(--text-secondary)" data-testid="install-first-part">
+          This is {{ filePart }} of the game.{{ filePartCurrent ? "" : " The newest part stays available as an update." }}
+        </p>
+        <div v-if="installChoice === 'update' && updatableTargets.length" class="space-y-2">
           <label for="install-part" class="text-sm">Part to update</label>
-          <select id="install-part" v-model="targetId" @change="inspect()" :disabled="phase === 'installing'" class="modal-input w-full text-sm">
+          <select id="install-part" v-model="targetId" @change="onTargetChange" :disabled="phase === 'installing'" class="modal-input w-full text-sm">
             <option :value="null">{{ defaultTargetLabel(target) }}</option>
             <option v-for="part in updatableTargets" :key="part.id" :value="part.id">{{ part.label }}</option>
           </select>
         </div>
-        <p v-if="!addingVersion && ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>
+        <p v-if="installChoice === 'update' && ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>
 
         <div>
         <label for="install-archive-file" class="field-label">Archive file</label>
@@ -955,6 +1091,25 @@ watch(phase, (next, prev) => {
               Enter a version name.
             </p>
           </div>
+          <template v-else-if="addingPart">
+            <label class="block" :class="{ 'sm:col-span-2': !asksInstalledName }">
+              <span class="field-label">Name of this part</span>
+              <input id="install-part-name" v-model="partName" type="text" placeholder="Season 2" class="modal-input w-full text-sm"
+                required :aria-invalid="!partName.trim() || !!partNameProblem" aria-describedby="part-name-error"
+                :disabled="phase === 'installing' || phase === 'done'" @keydown.enter="canInstall && install()" />
+            </label>
+            <label v-if="asksInstalledName" class="block">
+              <span class="field-label">Name of the installed part</span>
+              <input id="install-installed-part-name" v-model="installedPartName" type="text" placeholder="Season 1" class="modal-input w-full text-sm"
+                required :aria-invalid="!installedPartName.trim()" aria-describedby="part-name-error"
+                :disabled="phase === 'installing' || phase === 'done'" @keydown.enter="canInstall && install()" />
+            </label>
+            <p id="part-name-error" class="text-xs sm:col-span-2" :class="{ 'sr-only': !partNameError }" style="color: var(--error-text)" aria-live="polite">{{ partNameError }}</p>
+            <label class="flex items-center gap-2 text-sm sm:col-span-2 cursor-pointer" style="color: var(--text-primary)">
+              <input id="install-make-default" v-model="makeDefault" type="checkbox" :disabled="phase === 'installing' || phase === 'done'" />
+              Start this part with Play
+            </label>
+          </template>
           <label v-else class="block sm:col-span-2">
             <span class="field-label">F95Zone thread URL</span>
             <input v-model="f95Url" @change="lookupDetails" type="text" placeholder="https://f95zone.to/threads/…" class="modal-input w-full text-sm font-mono" :disabled="phase === 'installing'" @keydown.enter.prevent="lookupDetails" />
@@ -982,7 +1137,7 @@ watch(phase, (next, prev) => {
           Installs to: {{ destination }}
         </p>
 
-        <div v-if="isUpdate && !addingVersion && oldFolder" class="space-y-2">
+        <div v-if="isUpdate && installChoice === 'update' && oldFolder" class="space-y-2">
           <div
             v-if="mismatchedMods.length"
             class="install-warning"
@@ -1270,7 +1425,7 @@ watch(phase, (next, prev) => {
           class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
-          {{ phase === "installing" ? "Installing…" : addingVersion ? "Install version" : isUpdate && !isUninstalledTarget ? "Install update" : "Install game" }}
+          {{ phase === "installing" ? "Installing…" : addingPart ? "Install part" : addingVersion ? "Install version" : undecided ? "Install" : isUpdate && !isUninstalledTarget ? "Install update" : "Install game" }}
         </button>
       </div>
     </div>

@@ -24,6 +24,8 @@ import {
   groupDownloads,
   holdText,
   jobForGame,
+  jobName,
+  updateJobForGame,
   pauseNeedsConfirm,
   progressText,
   removeNeedsConfirm,
@@ -477,4 +479,37 @@ test("a finished download holds the new version, or does not say which one it ho
   assert.equal(jobHasVersion(job({ version: "0.8" }), "0.9.1"), false);
   assert.equal(jobHasVersion(job({ version: "Unknown" }), "0.9.1"), true);
   assert.equal(jobHasVersion(job({ version: "" }), "0.9.1"), true);
+});
+
+test("downloads of parts name the part and offer Install part", () => {
+  const older = { game_part: "Season 2", game_part_current: false };
+  const season = job({ title: "Passion", state: "ready", version: "S3 v0.19", source: older, installs_part: true, details: { archive_path: "/tmp/s2.zip" } });
+  assert.equal(jobName(season), "Passion (Season 2)");
+  assert.equal(jobName(job({ title: "Passion" })), "Passion");
+  assert.equal(installLabel(season), "Install part");
+  // The game has the part, or it is not installed at all.
+  assert.equal(installLabel(job({ source: older, installs_part: false })), "Install update");
+  assert.equal(installLabel(job({ source: older, installs_part: true, game_wishlisted: true })), "Install game");
+  // The thread's version belongs to its current part.
+  assert.deepEqual(installRequestForJob(season), { gameId: season.game_id, archivePath: "/tmp/s2.zip", part: "Season 2", partCurrent: false });
+  assert.deepEqual(installRequestForJob(job({ version: "S4 v1", source: { game_part: "Season 4", game_part_current: true }, details: { archive_path: "/tmp/s4.zip" } })), {
+    gameId: 1, archivePath: "/tmp/s4.zip", version: "S4 v1", part: "Season 4", partCurrent: true,
+  });
+  const asking = job({ kind: "browser", title: "Passion", state: "attention", reason: "browser_download", source: older, details: { stage: "ask", candidate: "p.zip" } });
+  assert.equal(stateText(asking), "Is p.zip the download for Passion (Season 2)?");
+});
+
+test("an older part is not the update of an installed game", () => {
+  const older = { game_part: "Season 2", game_part_current: false };
+  const ready = job({ job_id: "old", state: "ready", version: "S3 v0.19", source: older });
+  const current = job({ job_id: "new", state: "ready", version: "S3 v0.19", source: { game_part: "Season 3", game_part_current: true } });
+  assert.equal(jobHasVersion(ready, "S3 v0.19"), false);
+  assert.equal(updateJobForGame([ready], 1), undefined);
+  assert.equal(updateJobForGame([job({ ...ready, state: "running" })], 1), undefined);
+  // The game's status still names it, and the current part comes first.
+  assert.equal(jobForGame([ready], 1)?.job_id, "old");
+  assert.equal(jobForGame([job({ ...ready, state: "running" }), current], 1)?.job_id, "new");
+  assert.equal(updateJobForGame([ready, current], 1)?.job_id, "new");
+  // A game that is not installed can start with any part.
+  assert.equal(updateJobForGame([job({ ...ready, game_wishlisted: true })], 1)?.job_id, "old");
 });

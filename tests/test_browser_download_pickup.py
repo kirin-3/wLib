@@ -189,3 +189,96 @@ def test_mod_row_does_not_ask_about_the_game_build(tmp_path, name, asked):
         assert result["asked_path"] == str(path)
     else:
         assert result == row.source
+
+
+# --- Rows of parts ------------------------------------------------------------
+
+
+def _season_rows(*seasons, order=1):
+    rows = [
+        QueueJob(
+            season,
+            "browser",
+            1,
+            title="Projekt: Passion",
+            created_at=NOW + index,
+            source={"opened_at": NOW, "game_part": season},
+        )
+        for index, season in enumerate(seasons)
+    ]
+    return rows[::order]
+
+
+def _new_file(folder, name, age=20):
+    path = folder / name
+    path.write_bytes(name.encode())
+    os.utime(path, (NOW - age, NOW - age))
+    return str(path)
+
+
+def _match(rows):
+    return match_browser_downloads(read_download_folder(now=NOW), rows)
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_two_seasons_wait_and_one_arrives(tmp_path, order):
+    path = _new_file(tmp_path, "ProjektPassion-S2-pc.zip")
+    rows = _season_rows("Season 1", "Season 2", order=order)
+    results = _match(rows)
+    assert results["Season 2"]["found_path"] == path
+    assert "asked_path" not in results["Season 1"]
+    assert "found_path" not in results["Season 1"]
+
+
+def test_one_season_never_takes_the_file_of_another(tmp_path):
+    _new_file(tmp_path, "ProjektPassion-S2-pc.zip")
+    (row,) = _season_rows("Season 1")
+    assert _match([row])["Season 1"] == row.source
+
+
+def test_one_season_alone_takes_a_file_that_names_no_part(tmp_path):
+    path = _new_file(tmp_path, "ProjektPassion-pc.zip")
+    assert _match(_season_rows("Season 1"))["Season 1"]["found_path"] == path
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_file_without_a_part_asks_the_oldest_row_then_the_next(tmp_path, order):
+    path = _new_file(tmp_path, "ProjektPassion-pc.zip")
+    _new_file(tmp_path, "Something-else.zip", age=10)
+    rows = _season_rows("Season 1", "Season 2", order=order)
+    results = _match(rows)
+    assert results["Season 1"]["asked_path"] == path
+    assert "found_path" not in results["Season 2"]
+    assert results["Season 2"].get("asked_path") != path
+
+    key = next(
+        archive.key
+        for archive in read_download_folder(now=NOW).archives
+        if archive.path == path
+    )
+    first = next(row for row in rows if row.id == "Season 1")
+    first.source = {**first.source, "rejected": [key]}
+    results = _match(rows)
+    assert results["Season 2"]["asked_path"] == path
+    assert results["Season 1"].get("asked_path") != path
+
+
+def test_a_part_without_a_number_matches_by_its_name(tmp_path):
+    path = _new_file(tmp_path, "ProjektPassion-KollegeDays-pc.zip")
+    results = _match(_season_rows("Season 1", "Kollege Days"))
+    assert results["Kollege Days"]["found_path"] == path
+    assert "asked_path" not in results["Season 1"]
+
+
+def test_ready_rows_of_two_parts_do_not_replace_each_other(tmp_path):
+    clock = NOW
+    queue = DownloadQueue([BrowserWorker()], clock=lambda: clock, run_thread=False)
+    one = queue.add("browser", 1, "Wanted", "1", {"game_part": "Season 1"})
+    path = _new_file(tmp_path, "Wanted-S1.zip")
+    _scan(queue, clock)
+    assert one.state == READY
+    two = queue.add("browser", 1, "Wanted", "1", {"game_part": "Season 2"})
+    os.remove(path)
+    _scan(queue, clock)
+    assert queue.jobs() == [one, two]
+    assert one.state == ATTENTION

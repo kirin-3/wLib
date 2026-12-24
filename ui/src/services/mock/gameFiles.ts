@@ -4,6 +4,7 @@
 import type { GameFilePlanEntry, GameRecord, MoveStatus, MoveSummary, UninstallOptions, UninstallResult } from "../api";
 import { isRecord, readMockGames } from "./games";
 import { readMockLaunchTargets, writeMockLaunchTargets } from "./launchTargets";
+import { settleMockVersion } from "./gameParts";
 import { readMockSettings } from "./settings";
 
 const dirname = (path: string): string => path.replace(/[/\\][^/\\]*$/, "");
@@ -96,7 +97,9 @@ export class MockGameFiles {
     if (!options.target_id) writeMockGames(options.remove_from_library
       ? games.filter((g) => !done.has(g.id))
       : games.map((g) => (done.has(g.id) ? { ...g, exe_path: "", ownership: "owned" as const } : g)));
+    const gone = readMockLaunchTargets().find((t) => t.id === options.target_id && done.has(t.game_id));
     writeMockLaunchTargets(readMockLaunchTargets().filter((t) => !done.has(t.game_id) || (!!options.target_id && t.id !== options.target_id)));
+    if (gone) settleMockVersion(gone.game_id, gone.version ?? "");
     const failed = results.filter((r) => !r.success);
     return { success: !failed.length, mock: true, results, uninstalled: done.size, failed: failed.length, ...(failed.length ? { error: failed[0]!.error } : {}) };
   }

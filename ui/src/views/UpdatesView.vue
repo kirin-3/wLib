@@ -114,9 +114,9 @@ const loadDownloadOffers = async () => {
 };
 
 // The game's download, as a short status that opens the Downloads page.
-const downloadStatus = (gameId: number): string => gameDownloadStatus(updateDownloads.jobFor(gameId));
+const downloadStatus = (gameId: number): string => gameDownloadStatus(updateDownloads.updateJobFor(gameId));
 const hasUnfinishedDownload = (gameId: number): boolean => {
-  const job = updateDownloads.jobFor(gameId);
+  const job = updateDownloads.updateJobFor(gameId);
   return !!job && isUnfinished(job);
 };
 const openDownloads = () => { void router.push("/downloads"); };
@@ -571,7 +571,7 @@ const applyDownloadReview = async () => {
   const ids = downloadReviewIds(persistedUpdates.value, game => ({
     canDownload: hasDownloadSite(game),
     running: updateDownloads.runningGames.value.includes(game.id),
-    downloadJob: updateDownloads.jobFor(game.id),
+    downloadJob: updateDownloads.updateJobFor(game.id),
   }), review);
   review = undefined;
   if (!ids.size) {

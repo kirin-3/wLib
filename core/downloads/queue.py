@@ -42,6 +42,7 @@ from typing import Protocol, cast, final
 
 from core.downloads import failures, queue_settings, roots
 from core.downloads.pacing import split_limit
+from core.game_parts import same_part
 from core.network_policy import explicit_network_scope, provider_display_name
 from core.source_choices import BUILTIN_PROVIDER_ORDER, local_only, site_enabled
 
@@ -71,6 +72,11 @@ REASON_PREPARING = "preparing"
 MOD_PURPOSE = "mod"
 # The source keys that name a build of the thread, without its mirror.
 BUILD_KEYS = ("site", "label", "section", "platform", "kind")
+
+# The part (season, episode) of a game download, and whether it is the thread's
+# current one. The key `part` was taken: it is the piece of a split archive.
+GAME_PART_KEY = "game_part"
+GAME_PART_CURRENT_KEY = "game_part_current"
 
 # Worker phases (`WorkerState.phase`)
 PHASE_IDLE = "idle"
@@ -221,21 +227,24 @@ def build_key(source: Mapping[str, object]) -> tuple[str, ...]:
 def _blocks(job: QueueJob, game_id: int, source: Mapping[str, object]) -> bool:
     """Whether the unfinished `job` stops a new download with `source` for `game_id`.
 
-    A game has one unfinished game download, and one unfinished mod download
-    for each build. Mod downloads and game downloads do not block each other.
+    A game has one unfinished game download for each part (season, episode); a
+    download that names no part counts for every part. It has one unfinished
+    mod download for each build. Mod and game downloads do not block each other.
     """
     if job.game_id != game_id or job.state == READY:
         return False
     if is_mod_job(job) != is_mod_source(source):
         return False
-    return not is_mod_source(source) or build_key(job.source) == build_key(source)
+    if is_mod_source(source):
+        return build_key(job.source) == build_key(source)
+    old_part, new_part = job_part(job.source), job_part(source)
+    return not old_part or not new_part or same_part(old_part, new_part)
 
 
-def _unfinished_key(job: QueueJob) -> tuple[object, ...]:
-    """Unfinished downloads with the same key block each other (see `_blocks`)."""
-    if is_mod_job(job):
-        return ("mod", job.game_id, *build_key(job.source))
-    return ("game", job.game_id)
+def job_part(source: Mapping[str, object]) -> str:
+    """The part of the game that a download is for, or "". wLib 2.0.0 saved none."""
+    part = source.get(GAME_PART_KEY)
+    return part.strip() if isinstance(part, str) else ""
 
 
 class Worker(Protocol):
@@ -1042,7 +1051,14 @@ class DownloadQueue:
                     if kind == "host" and key == "site"
                     else replaced.source.get(key) == value
                     for key, value in source.items()
-                    if key not in ("archive_password", "staging_root", "f95_handoff")
+                    if key
+                    not in (
+                        "archive_password",
+                        "staging_root",
+                        "f95_handoff",
+                        GAME_PART_KEY,
+                        GAME_PART_CURRENT_KEY,
+                    )
                 )
             )
             carry_part = ""
@@ -1555,6 +1571,7 @@ class DownloadQueue:
                 "game_id": job.game_id,
                 "title": job.title,
                 "mod": is_mod_job(job),
+                "part": "" if is_mod_job(job) else job_part(job.source),
                 "reason": job.reason,
                 "error_code": job.error_code,
             }
@@ -1609,29 +1626,27 @@ class DownloadQueue:
             rows = [job for job in self._ordered() if job.kind == BROWSER_KIND]
             updates = results(rows) if callable(results) else results
             now = self._clock()
-            # A ready row that loses its file becomes unfinished again, so it
-            # goes when another unfinished download takes its place: a game
-            # download for a game row, a mod download of the same build for a
-            # mod row (the rule `_blocks` keeps for new downloads).
-            unfinished = {
-                _unfinished_key(job)
-                for job in self._jobs.values()
-                if job.state != READY
-            }
             removed = False
             for job in rows:
                 source = updates.get(job.id)
                 if source is None or source == job.source:
                     continue
-                if job.state == READY and not source.get("found_path"):
-                    key = _unfinished_key(job)
-                    if key in unfinished:
-                        del self._jobs[job.id]
-                        self._store.delete(job.id)
-                        removed = True
-                        closed.append(job.id)
-                        continue
-                    unfinished.add(key)
+                # A ready row that loses its file becomes unfinished again, so
+                # it goes when another unfinished download takes its place (the
+                # rule `_blocks` keeps for new downloads).
+                if (
+                    job.state == READY
+                    and not source.get("found_path")
+                    and any(
+                        other is not job and _blocks(other, job.game_id, job.source)
+                        for other in self._jobs.values()
+                    )
+                ):
+                    del self._jobs[job.id]
+                    self._store.delete(job.id)
+                    removed = True
+                    closed.append(job.id)
+                    continue
                 job.source = dict(source)
                 state = self._worker(job).snapshot(job)
                 job.details = dict(state.details)
@@ -2025,6 +2040,8 @@ _PUBLIC_SOURCE_KEYS = (
     "rpdl_id",
     "archive_password",
     "purpose",
+    GAME_PART_KEY,
+    GAME_PART_CURRENT_KEY,
 )
 
 

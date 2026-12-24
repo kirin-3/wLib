@@ -49,7 +49,7 @@ async (page) => {
           window.dispatchEvent(new CustomEvent("wlib-controller-presence", { detail: { present: true } }));
           window.dispatchEvent(new Event("gamepadconnected"));
           const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
-          for (const index of [15, 0]) {
+          for (const index of [15, 15, 0]) {
             pad.buttons[index].pressed = true;
             await frame(); await frame();
             pad.buttons[index].pressed = false;
@@ -57,6 +57,8 @@ async (page) => {
           }
         });
       } else {
+        // "Add as another part" is between the two.
+        await page.keyboard.press("ArrowRight");
         await page.keyboard.press("ArrowRight");
         await page.keyboard.press("Space");
       }

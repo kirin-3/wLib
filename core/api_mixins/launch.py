@@ -37,6 +37,33 @@ def _detect_launch_target_root(
     )
 
 
+def detect_part_root(
+    game: Mapping[str, object], exe_path: str, version: str, target_id: int | None
+) -> str:
+    """The install folder of a part. The folder of all seasons is not one of them."""
+    from core.archive_install import absolute_game_path, is_within_real, real_path
+    from core.database import is_version_launch_target, list_game_launch_targets
+
+    root, _source = _detect_launch_target_root(game, exe_path, version)
+    if not root:
+        return ""
+    others = [
+        str(game.get("exe_path") or ""),
+        *(
+            t["exe_path"]
+            for t in list_game_launch_targets(int(str(game["id"])))
+            if t["id"] != target_id and is_version_launch_target(t)
+        ),
+    ]
+    root_real = real_path(root)
+    if any(
+        other and is_within_real(real_path(absolute_game_path(other)), root_real)
+        for other in others
+    ):
+        return os.path.dirname(absolute_game_path(exe_path))
+    return root
+
+
 def _optional_target_text(value: object, field_name: str) -> str:
     if value is None:
         return ""
@@ -421,6 +448,7 @@ class LaunchMixin(ApiBase):
         import sqlite3
 
         from core.database import (
+            LAUNCH_TARGET_PART_KIND,
             add_game_launch_target,
             format_version_target_label,
             validate_launch_target_version_kind,
@@ -448,6 +476,14 @@ class LaunchMixin(ApiBase):
             clean_install_root = ""
 
         effective_label = label
+        if clean_kind == LAUNCH_TARGET_PART_KIND and not (
+            isinstance(effective_label, str) and effective_label.strip()
+        ):
+            return {
+                "success": False,
+                "error": "Enter a name for the part.",
+                "error_code": "invalid_target",
+            }
         if clean_kind and (
             effective_label is None
             or (isinstance(effective_label, str) and not effective_label.strip())
@@ -455,15 +491,19 @@ class LaunchMixin(ApiBase):
             effective_label = format_version_target_label(clean_version)
 
         if (
-            clean_kind == "installed"
+            clean_kind in ("installed", LAUNCH_TARGET_PART_KIND)
             and not clean_install_root
             and isinstance(exe_path, str)
             and exe_path.strip()
         ):
             game = database.get_game(coerced_game_id)
             if game is not None:
-                clean_install_root, _source = _detect_launch_target_root(
-                    game, exe_path.strip(), clean_version
+                clean_install_root = (
+                    detect_part_root(game, exe_path.strip(), clean_version, None)
+                    if clean_kind == LAUNCH_TARGET_PART_KIND
+                    else _detect_launch_target_root(
+                        game, exe_path.strip(), clean_version
+                    )[0]
                 )
 
         try:
@@ -500,6 +540,7 @@ class LaunchMixin(ApiBase):
         import sqlite3
 
         from core.database import (
+            LAUNCH_TARGET_PART_KIND,
             get_game_launch_target,
             update_game_launch_target,
             validate_launch_target_version_kind,
@@ -519,6 +560,8 @@ class LaunchMixin(ApiBase):
                 "error_code": "invalid_target",
             }
 
+        # A kept version's folder is known; these find theirs from the executable.
+        own_folder_kinds = ("installed", LAUNCH_TARGET_PART_KIND)
         existing = get_game_launch_target(coerced_id)
         if existing is None:
             return {
@@ -595,7 +638,7 @@ class LaunchMixin(ApiBase):
                 db_fields["version"] = clean_version
                 if has_root:
                     db_fields["install_root"] = clean_root
-                elif clean_kind == "installed" and (
+                elif clean_kind in own_folder_kinds and (
                     not existing["version_kind"]
                     or not existing["install_root"]
                     or has_version
@@ -631,7 +674,7 @@ class LaunchMixin(ApiBase):
                 if has_root:
                     db_fields["install_root"] = clean_root
                 elif (
-                    cur_kind == "installed"
+                    cur_kind in own_folder_kinds
                     or not existing["install_root"]
                     or exe_changed
                 ):
@@ -643,13 +686,25 @@ class LaunchMixin(ApiBase):
                         db_fields["install_root"] = detected
         elif has_root:
             db_fields["install_root"] = clean_root if existing["version_kind"] else ""
-        elif exe_changed and existing["version_kind"] == "installed":
+        elif exe_changed and existing["version_kind"] in own_folder_kinds:
             game = database.get_game(existing["game_id"])
             if game is not None:
                 detected, _source = _detect_launch_target_root(
                     game, next_exe, existing["version"]
                 )
                 db_fields["install_root"] = detected
+
+        if (
+            db_fields.get("version_kind", existing["version_kind"])
+            == LAUNCH_TARGET_PART_KIND
+            and db_fields.get("install_root")
+            and not has_root
+        ):
+            game = database.get_game(existing["game_id"])
+            if game is not None:
+                db_fields["install_root"] = detect_part_root(
+                    game, next_exe, clean_version, coerced_id
+                )
 
         try:
             target = update_game_launch_target(coerced_id, db_fields)
@@ -752,8 +807,19 @@ class LaunchMixin(ApiBase):
         return {"success": True, "targets": targets}
 
     def make_version_default(
-        self, game_id: object = None, target_id: object = None
+        self,
+        game_id: object = None,
+        target_id: object = None,
+        previous_kind: object = None,
+        previous_default_label: object = None,
     ) -> dict[str, object]:
+        """Swap the default target with a version target or a part.
+
+        In a game with parts the old default becomes a part and the installed
+        version stays. Undo sends back `previous_kind` and
+        `previous_default_label` from the reply, so both targets get back the
+        kind and name they had.
+        """
         import sqlite3
 
         from core.archive_install import (
@@ -762,14 +828,33 @@ class LaunchMixin(ApiBase):
             relocate_launch_targets,
         )
         from core.database import (
+            LAUNCH_TARGET_PART_KIND,
             build_update_trial,
+            default_target_version,
             format_version_target_label,
             get_game,
             get_game_launch_target,
+            has_parts,
             is_version_launch_target,
             list_game_launch_targets,
             swap_default_with_launch_target,
+            validate_launch_target_version_kind,
         )
+        from core.game_parts import installed_part_name
+
+        try:
+            undo_kind = (
+                validate_launch_target_version_kind(previous_kind)
+                if previous_kind is not None
+                else ""
+            )
+            undo_label = (
+                _optional_target_text(previous_default_label, "name")
+                if previous_default_label is not None
+                else None
+            )
+        except ValueError as exc:
+            return {"success": False, "error": str(exc), "error_code": "invalid_target"}
 
         coerced_game_id = self._coerce_db_id(game_id)
         if coerced_game_id is None:
@@ -829,7 +914,9 @@ class LaunchMixin(ApiBase):
                     "error": "This game has no default executable to swap with.",
                     "error_code": "not_installed",
                 }
-            old_version = str(game.get("version") or "").strip()
+            all_targets = list_game_launch_targets(coerced_game_id)
+            with_parts = has_parts(all_targets)
+            old_version = default_target_version(game)
             old_default_label = str(game.get("default_target_label") or "").strip()
 
             target_exe = str(target["exe_path"] or "").strip()
@@ -837,15 +924,22 @@ class LaunchMixin(ApiBase):
             target_label = str(target["label"] or "").strip()
             target_kind = str(target["version_kind"] or "")
 
-            new_default_label = (
-                ""
-                if _is_auto_version_label(target_label, target_version)
-                else target_label
-            )
+            if undo_label is not None:
+                new_default_label = undo_label
+            elif not with_parts and _is_auto_version_label(
+                target_label, target_version
+            ):
+                new_default_label = ""
+            else:
+                # In a game with parts the default always has a name.
+                new_default_label = target_label
             new_target_label = (
                 old_default_label
-                if old_default_label
-                else format_version_target_label(old_version)
+                or (installed_part_name(game, old_version) if with_parts else "")
+                or format_version_target_label(old_version)
+            )
+            new_target_kind = undo_kind or (
+                LAUNCH_TARGET_PART_KIND if with_parts else target_kind
             )
             old_default_root, _source = _detect_launch_target_root(
                 game, old_exe, old_version
@@ -855,7 +949,6 @@ class LaunchMixin(ApiBase):
                 or (_detect_launch_target_root(game, target_exe, target_version)[0])
             )
 
-            all_targets = list_game_launch_targets(coerced_game_id)
             ordinary: list[dict[str, object]] = [
                 {"id": t["id"], "label": t["label"], "exe_path": t["exe_path"]}
                 for t in all_targets
@@ -904,8 +997,9 @@ class LaunchMixin(ApiBase):
                     new_target_exe=old_exe,
                     new_target_version=old_version,
                     new_target_install_root=old_default_root,
-                    new_target_version_kind=target_kind,
+                    new_target_version_kind=new_target_kind,
                     relocated_targets=list(relocated_map.items()),
+                    keep_installed_version=with_parts,
                 )
             except (ValueError, sqlite3.Error, TypeError, OverflowError) as exc:
                 return {
@@ -920,8 +1014,11 @@ class LaunchMixin(ApiBase):
                     "error_code": "target_not_found",
                 }
             updated_targets = list_game_launch_targets(coerced_game_id)
+            updated_game["default_target_version"] = default_target_version(
+                updated_game
+            )
             updated_game["update_trial"] = build_update_trial(
-                updated_game.get("version"),
+                updated_game["default_target_version"],
                 updated_game.get("exe_path"),
                 updated_targets,
             )
@@ -934,6 +1031,8 @@ class LaunchMixin(ApiBase):
             "target": updated_target,
             "targets": updated_targets,
             "relocated_targets": len(relocated_map),
+            "previous_kind": target_kind,
+            "previous_default_label": old_default_label,
         }
 
     def close_update_trial(

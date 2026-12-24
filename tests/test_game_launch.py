@@ -258,6 +258,69 @@ def test_launch_tracked_records_version_target_and_ordinary_target_sessions(tmp_
     assert get_all_games()[0]["playtime_seconds"] == 960
 
 
+def _seasons_game(tmp_path):
+    """Default "Season 1" without a version; "Season 3" has the release."""
+    from core import database
+
+    paths = {name: tmp_path / name / "Game.sh" for name in ("s1", "s2", "s3")}
+    for path in paths.values():
+        path.parent.mkdir(parents=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+    game_id = database.add_game("Projekt", str(paths["s3"]), version="S3 v0.19")
+    assert game_id is not None
+    database.update_game(game_id, {"default_target_label": "Season 3"})
+    _ = database.add_game_part(
+        game_id, label="Season 1", exe_path=str(paths["s1"]), make_default=True
+    )
+    _ = database.add_game_part(
+        game_id, label="Season 2", exe_path=str(paths["s2"]), version="0.9"
+    )
+    return game_id, paths
+
+
+def test_sessions_of_parts_have_the_name_of_the_part(tmp_path):
+    from core.database import get_game, get_play_sessions
+
+    game_id, paths = _seasons_game(tmp_path)
+
+    def play(path) -> None:
+        launcher = MagicMock()
+
+        def fake_launch(*_args, **kwargs):
+            kwargs["on_exit_callback"](600, True)
+            return {"success": True}
+
+        launcher.launch.side_effect = fake_launch
+        assert launch_tracked(launcher, game_id, {"exe_path": str(path)})["success"]
+
+    play(paths["s1"])
+    play(paths["s2"])
+    assert (get_game(game_id) or {})["last_played_version"] in ("", None)
+    play(paths["s3"])
+    game = get_game(game_id) or {}
+    assert game["last_played_version"] == "S3 v0.19"
+    play(paths["s1"])
+    game = get_game(game_id) or {}
+    assert game["last_played_version"] == "S3 v0.19"
+    assert [s["version"] for s in get_play_sessions(game_id)] == [
+        "Season 1",
+        "S3 v0.19",
+        "0.9",
+        "Season 1",
+    ]
+    assert game["playtime_seconds"] == 2400
+
+
+def test_a_missing_default_does_not_start_another_part(tmp_path):
+    game_id, paths = _seasons_game(tmp_path)
+    paths["s1"].unlink()
+    launcher = MagicMock()
+    launcher.launch.return_value = {"success": False, "error": "Executable not found"}
+    result = launch_tracked(launcher, game_id, {"exe_path": str(paths["s1"])})
+    assert result["success"] is False
+    assert launcher.launch.call_args.args[0] == str(paths["s1"])
+
+
 def test_missing_default_does_not_fall_back_to_version_target(tmp_path):
     """Missing default exe skips version targets and still falls back to ordinary targets."""
     from core.database import add_game, add_game_launch_target

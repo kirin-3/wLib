@@ -12,7 +12,14 @@ from typing import Literal, cast
 
 from core import database
 from core.api_mixins.base import ApiBase, normalize_thread_url
-from core.downloads.queue import BROWSER_KIND, READY, QueueError, QueueJob
+from core.downloads.queue import (
+    BROWSER_KIND,
+    READY,
+    QueueError,
+    QueueJob,
+    is_mod_source,
+    job_part,
+)
 
 
 _NOT_FOUND = "The download was not found"
@@ -20,6 +27,25 @@ _NOT_FOUND = "The download was not found"
 
 def _is_uninstalled(game: dict[str, object] | None) -> bool:
     return game is not None and not database.is_game_installed(game)
+
+
+def _installs_another_part(game_id: int, source: Mapping[str, object]) -> bool:
+    """Whether a download is for a part that the installed game does not have."""
+    from core.game_parts import plan_part_install
+
+    part = job_part(source)
+    if not part or is_mod_source(source):
+        return False
+    game = database.get_game(game_id)
+    if game is None or not str(game.get("exe_path") or "").strip():
+        return False
+    plan = plan_part_install(
+        game,
+        database.list_game_launch_targets(game_id),
+        part,
+        default_version=database.default_target_version(game),
+    )
+    return plan["mode"] != "update"
 
 
 def _save_wishlist_download_version(job: QueueJob) -> None:
@@ -68,18 +94,36 @@ class DownloadsMixin(ApiBase):
         folders, default = get_library_folders()
         return [library_folder_status(path, path == default) for path in folders]
 
+    def _part_name_problem(self, game_id: int, name: str, installed: object) -> str:
+        """Why a new part cannot have this name, or ""."""
+        from core.archive_install import part_names_problem
+        from core.database import get_game, list_game_launch_targets
+
+        return part_names_problem(
+            get_game(game_id) or {},
+            list_game_launch_targets(game_id),
+            name,
+            installed if isinstance(installed, str) else "",
+        )
+
     def preview_install_destination(
         self, options: Mapping[str, object] | None = None
     ) -> dict[str, object]:
         """Recompute the install path without touching the filesystem."""
         from core.archive_install import (
             ArchiveInstallError,
+            absolute_game_path,
             build_destination,
             can_keep_old_version,
+            pattern_destination,
             preview_update_mismatched_mods,
-            version_destination,
         )
-        from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
+        from core.database import (
+            DEFAULT_LIBRARY_FOLDER_PATTERN,
+            get_game,
+            get_game_launch_target,
+            get_setting,
+        )
 
         payload = dict(options or {})
         folder = str(
@@ -90,21 +134,24 @@ class DownloadsMixin(ApiBase):
         )
         engine = str(payload.get("engine") or "").strip()
         title = str(payload.get("title") or "").strip()
+        creator = str(payload.get("creator") or "")
+        version = str(payload.get("version") or "")
+        mode = payload.get("mode")
+        raw_part = payload.get("part_name")
+        part = raw_part.strip() if isinstance(raw_part, str) else ""
         destination = (
-            build_destination(
-                folder,
-                pattern,
-                str(payload.get("creator") or ""),
-                title,
-                str(payload.get("version") or ""),
-                engine,
-            )
+            build_destination(folder, pattern, creator, title, version or part, engine)
             if folder.strip() and title
             else ""
         )
-        if payload.get("mode") == "version":
+        if mode in ("version", "part"):
             game_id = self._coerce_db_id(payload.get("game_id"))
-            name = payload.get("version_name")
+            name = part if mode == "part" else payload.get("version_name")
+            problem = ""
+            if mode == "part" and game_id is not None:
+                problem = self._part_name_problem(
+                    game_id, part, payload.get("installed_part_name")
+                )
             if (
                 destination
                 and game_id is not None
@@ -112,15 +159,17 @@ class DownloadsMixin(ApiBase):
                 and name.strip()
             ):
                 try:
-                    destination = version_destination(
-                        destination,
-                        game_id,
-                        name,
+                    destination = pattern_destination(
                         folder,
                         pattern,
-                        str(payload.get("creator") or ""),
+                        creator,
                         title,
+                        version,
                         engine,
+                        game_id=game_id,
+                        mode=str(mode),
+                        name=name,
+                        part=part if mode == "part" else "",
                     )
                 except (ArchiveInstallError, OSError) as exc:
                     return {
@@ -136,6 +185,7 @@ class DownloadsMixin(ApiBase):
                 "engine_pending": False,
                 "can_keep_old_version": False,
                 "mismatched_mods": [],
+                "part_name_problem": problem,
             }
         game_id = self._coerce_db_id(payload.get("game_id"))
         target_id_raw = payload.get("target_id")
@@ -145,6 +195,32 @@ class DownloadsMixin(ApiBase):
                 target_id = int(str(target_id_raw))
             except ValueError:
                 target_id = None
+        if destination and game_id is not None:
+            # The folder of an update depends on the target it replaces.
+            game = get_game(game_id) or {}
+            target = get_game_launch_target(target_id) if target_id else None
+            if target is not None and target["game_id"] != game_id:
+                target = None
+            destination = pattern_destination(
+                folder,
+                pattern,
+                creator,
+                title,
+                version,
+                engine,
+                game_id=game_id,
+                mode="update",
+                name=part
+                or str(
+                    target["label"]
+                    if target
+                    else game.get("default_target_label") or ""
+                ),
+                part=part,
+                replacing=absolute_game_path(
+                    target["exe_path"] if target else game.get("exe_path")
+                ),
+            )
         old_folder = str(payload.get("old_folder") or "").strip()
         result: dict[str, object] = {
             "destination": destination,
@@ -315,6 +391,9 @@ class DownloadsMixin(ApiBase):
             if game_id not in uninstalled:
                 uninstalled[game_id] = _is_uninstalled(database.get_game(game_id))
             job["game_wishlisted"] = uninstalled[game_id]
+            job["installs_part"] = _installs_another_part(
+                game_id, cast(Mapping[str, object], job["source"])
+            )
         seeding = [
             job
             for job in supervisor.status()
@@ -1070,18 +1149,25 @@ class DownloadsMixin(ApiBase):
         game_id: int | None = None,
         target_id: int | None = None,
         library_folder: str | None = None,
+        part_name: object = None,
+        part_current: object = None,
     ) -> dict[str, object]:
-        """Read-only preview for the install-from-archive dialog."""
+        """Read-only preview for the install-from-archive dialog.
+
+        `part_name` and `part_current` come from the download. For a file that
+        wLib did not download, the part is read from the file name.
+        """
         from core.archive_install import (
             UNSUPPORTED_FORMAT_MESSAGE,
             archive_format,
             archive_stem,
-            build_destination,
             can_keep_old_version,
             can_remove_old_folder,
             detect_archive_tool,
             old_install_root,
+            pattern_destination,
             preview_update_mismatched_mods,
+            replaced_install_root,
         )
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
         from core.game_scan import guess_title_and_version
@@ -1152,14 +1238,24 @@ class DownloadsMixin(ApiBase):
             )
 
         from core.database import (
+            default_target_version,
             find_open_update_trial_target,
             get_library_folders,
             get_previous_versions_keep,
             get_update_old_version,
+            is_part_target,
             is_version_launch_target,
             list_game_launch_targets,
         )
+        from core.downloads import roots as download_roots
+        from core.downloads.torrents import supervisor as torrent_supervisor
         from core.game_files import plan_kept_versions_to_prune
+        from core.game_parts import (
+            file_part_is_current,
+            part_in_file_name,
+            part_is_outdated,
+            plan_part_install,
+        )
         from core.game_saves import is_within
 
         folders, default = get_library_folders()
@@ -1175,7 +1271,7 @@ class DownloadsMixin(ApiBase):
         engine = ""
         old_folder = ""
         old_exe = ""
-        old_title = old_version = ""
+        old_title = old_version = latest_version = ""
         old_game: dict[str, object] = {}
         if game_id is not None:
             from core.database import get_all_games
@@ -1196,12 +1292,13 @@ class DownloadsMixin(ApiBase):
 
                 tracked = effective_game(int(game_id))
                 latest = str((tracked or game).get("latest_version") or "").strip()
+                latest_version = latest
                 if latest:
                     version = latest
                 creator = str(game.get("developer") or "")
                 engine = str(game.get("engine") or "")
                 old_title = str(game.get("title") or "")
-                old_version = str(game.get("version") or "")
+                old_version = default_target_version(game)
                 break
             if old_exe:
                 old_folder = old_install_root(
@@ -1215,6 +1312,7 @@ class DownloadsMixin(ApiBase):
                 )
 
         targets = list_game_launch_targets(game_id) if game_id is not None else []
+        chosen = None
         if target_id is not None:
             chosen = next((t for t in targets if t["id"] == target_id), None)
             if chosen is None:
@@ -1222,13 +1320,62 @@ class DownloadsMixin(ApiBase):
                     "success": False,
                     "error": "The launch target does not belong to this game.",
                 }
-            if is_version_launch_target(chosen):
+            if is_version_launch_target(chosen) and not is_part_target(chosen):
                 return {
                     "success": False,
                     "error": "Version targets cannot be replaced by an update.",
                 }
             old_exe = os.path.abspath(os.path.expanduser(str(chosen["exe_path"])))
-            old_folder = os.path.dirname(old_exe)
+            old_folder = (
+                replaced_install_root(
+                    chosen,
+                    old_exe,
+                    old_game,
+                    folders,
+                    pattern,
+                    [(creator, title)],
+                    engine,
+                    game_id,
+                )
+                if is_part_target(chosen)
+                else os.path.dirname(old_exe)
+            )
+        in_torrents = in_torrent_area(archive_path)
+        browser_file = self._is_browser_archive(archive_path)
+        downloaded_by_wlib = (
+            download_roots.is_inside_known_area(archive_path, "staging")
+            and not browser_file
+        )
+        # The file name says something only about a file the user chose.
+        file_version = "" if downloaded_by_wlib or in_torrents else guessed_version
+        part = part_name.strip() if isinstance(part_name, str) else ""
+        current = part_current is True
+        # A download from the picker says when it is a part. Without one, the
+        # thread has a single growing build: "Ch.3" in its name is an update.
+        if not part and old_game and not downloaded_by_wlib:
+            names = [
+                old_game.get("default_target_label"),
+                *(t["label"] for t in targets),
+            ]
+            part = part_in_file_name(
+                os.path.basename(archive_path.rstrip("/\\")),
+                old_title,
+                [str(name or "") for name in names],
+            )
+            current = bool(part) and file_part_is_current(
+                part, latest_version, guessed_version
+            )
+        part_plan = plan_part_install(
+            old_game,
+            targets,
+            part,
+            current=current and not part_is_outdated(part, latest_version),
+            installed=bool(str(old_game.get("exe_path") or "").strip()),
+            default_version=default_target_version(old_game),
+        )
+        if part and not current:
+            # The thread's version belongs to its current part.
+            version = file_version
         if not requested_folder:
             matches = [
                 p
@@ -1275,8 +1422,23 @@ class DownloadsMixin(ApiBase):
             )
         destination = ""
         if library_folder.strip() and title.strip():
-            destination = build_destination(
-                library_folder, pattern, creator, title, version, engine
+            destination = pattern_destination(
+                library_folder,
+                pattern,
+                creator,
+                title,
+                version,
+                engine,
+                game_id=game_id,
+                mode="update",
+                name=part
+                or str(
+                    chosen["label"]
+                    if chosen
+                    else old_game.get("default_target_label") or ""
+                ),
+                part=part,
+                replacing=old_exe,
             )
 
         guard: dict[str, object] = {"removable": False, "reason": ""}
@@ -1293,16 +1455,6 @@ class DownloadsMixin(ApiBase):
                 old_exe,
             )
 
-        from core.downloads import roots as download_roots
-
-        browser_file = self._is_browser_archive(archive_path)
-        downloaded_by_wlib = (
-            download_roots.is_inside_known_area(archive_path, "staging")
-            and not browser_file
-        )
-        from core.downloads.torrents import supervisor as torrent_supervisor
-
-        in_torrents = in_torrent_area(archive_path)
         if downloaded_by_wlib:
             self._update_downloads.manager.mark_open(archive_path)
         if in_torrents:
@@ -1370,6 +1522,11 @@ class DownloadsMixin(ApiBase):
             "old_version_default": get_update_old_version(),
             "prune_versions": prune_versions,
             "mismatched_mods": mismatched_mods,
+            "file_version": file_version,
+            "latest_version": latest_version,
+            "part_name": part,
+            "part_current": current,
+            "part_plan": dict(part_plan),
         }
 
     def release_download_archive(self, path: str) -> dict[str, object]:
@@ -1487,6 +1644,8 @@ class DownloadsMixin(ApiBase):
             "folder" if str(payload.get("source_kind") or "") == "folder" else "archive"
         )
         mode = payload.get("mode")
+        # Another version or part leaves the game's own details alone.
+        adding = mode in ("version", "part")
         version_name = payload.get("version_name", "")
         expected_destination = payload.get("expected_destination", "")
         if not isinstance(expected_destination, str):
@@ -1495,6 +1654,10 @@ class DownloadsMixin(ApiBase):
             version_name, str
         ):
             return {"success": False, "error": "Invalid install mode or version name."}
+        part_name = payload.get("part_name", "")
+        installed_part = payload.get("installed_part_name", "")
+        if not isinstance(part_name, str) or not isinstance(installed_part, str):
+            return {"success": False, "error": "Invalid part name."}
         raw_password = payload.get("archive_password")
         archive_password = (
             raw_password
@@ -1667,7 +1830,7 @@ class DownloadsMixin(ApiBase):
 
             guessed_title, guessed_version = _guess(archive_stem(archive_path))
             title = title or guessed_title
-            if mode != "version":
+            if not adding and not part_name.strip():
                 version = version or guessed_version
 
         # One install at a time: each install starts by deleting leftover
@@ -1737,6 +1900,10 @@ class DownloadsMixin(ApiBase):
                 mode=mode,
                 version_name=version_name,
                 expected_destination=expected_destination,
+                part=part_name,
+                part_current=payload.get("part_current") is True,
+                make_default=payload.get("make_default") is True,
+                installed_part=installed_part,
                 remove_old=remove_old,
                 old_version=old_version_choice,
                 delete_archive=delete_archive,
@@ -1791,7 +1958,7 @@ class DownloadsMixin(ApiBase):
         self._prune_unused_download_roots()
         installed_id = result.get("game_id")
         if (
-            mode != "version"
+            not adding
             and incoming_links
             and not f95_url
             and isinstance(installed_id, int)
@@ -1833,7 +2000,7 @@ class DownloadsMixin(ApiBase):
             self.source_resolver.enqueue([installed_id])
 
         # New installs with a thread URL get the same metadata fetch as add_game.
-        if mode != "version" and f95_url and isinstance(installed_id, int):
+        if not adding and f95_url and isinstance(installed_id, int):
             from core.database import update_game
 
             try:

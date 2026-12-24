@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Multi-part archive detection, shared by archive installs and torrent downloads.
 
-It has no wLib imports, so `core.downloads.torrents` can use it without an
-import cycle through `core.archive_install`.
+Its only wLib import is `core.archive_formats`, so `core.downloads.torrents` can
+use it without an import cycle through `core.archive_install`.
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from core.archive_formats import split_archive_name
+
 # Multi-part archive names, matched against the lowercase file name. The
 # number of the first part is what install and offers start from.
 RAR_PART_RE = re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.rar$")
@@ -20,6 +22,26 @@ RAR_SFX_PART_RE = re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.exe$")
 SPLIT_RE = re.compile(r"^(?P<base>.+\.(?:7z|zip|rar))\.(?P<n>\d{3})$")
 RAR_OLD_RE = re.compile(r"^(?P<base>.+)\.r(?P<n>\d{2,3})$")
 ZIP_SPAN_RE = re.compile(r"^(?P<base>.+)\.z(?P<n>\d{2,3})$")
+
+
+_PART_SUFFIX_RE = re.compile(r"\.part\d+$", re.IGNORECASE)
+
+
+def archive_stem(archive_path: str) -> str:
+    """File name without the archive extension or multi-part suffix.
+
+    `Game-1.0.part1.rar` is the first part of `Game-1.0.rar` and
+    `Game-1.0.7z.001` the first of `Game-1.0.7z`; the part number is not part
+    of the game's name or version.
+    """
+    name = os.path.basename(str(archive_path or ""))
+    split = SPLIT_RE.match(name.lower())
+    if split:
+        name = name[: len(split.group("base"))]
+    stem, suffix = split_archive_name(name)
+    if not suffix:
+        stem = os.path.splitext(name)[0]
+    return _PART_SUFFIX_RE.sub("", stem)
 
 
 @dataclass(frozen=True)

@@ -138,3 +138,20 @@ def test_the_setting_and_the_focus_decide(monkeypatch):
     assert api.save_settings({"download_notifications": False})["success"]
     finish()
     assert len(sent) == 1
+
+
+def test_a_notification_names_the_part_of_the_game():
+    from core.download_notifications import change_from_job
+
+    ready = change_from_job({"state": "ready", "part": "Season 2"}, "Alpha")
+    assert build_notification([ready]) == (
+        "Download finished",
+        "Alpha (Season 2) is ready to install",
+    )
+    stuck = change_from_job(
+        {"state": "attention", "part": "Season 1", "error_code": "network"}, "Alpha"
+    )
+    assert build_notification([stuck]) == (
+        "Download needs you",
+        "Alpha (Season 1): the host stopped responding",
+    )

@@ -71,6 +71,8 @@ export interface AddGameError {
   message: string;
   /** The game that already has this thread or link, for "Open the game". */
   gameId?: number | undefined;
+  /** That game has the same thread and the form has an executable: it can become a part of it. */
+  partOf?: { gameId: number; title: string } | undefined;
   /** The field value that failed; the error hides when the user changes it. */
   value?: string | undefined;
   /** Unknown host candidate offered for explicit bookmark confirmation. */
@@ -109,6 +111,16 @@ export function findExistingGame(
   return linkGame ? { game: linkGame, field: "form" } : null;
 }
 
+/**
+ * Whether a library game has one of these F95 or LC threads (`site:id`). Only then
+ * can a file of the same thread be a part of it; a shared store page says less.
+ */
+export const hasThread = (game: Pick<GameRecord, "f95_url" | "lc_url"> | undefined, keys: readonly string[]): boolean => {
+  const f95 = f95ThreadId(game?.f95_url);
+  const lc = /\/threads\/(\d+)\//.exec(normalizeLcThreadUrl(game?.lc_url))?.[1];
+  return (!!f95 && keys.includes(`f95:${f95}`)) || (!!lc && keys.includes(`lc:${lc}`));
+};
+
 /** Where and how to show a failed `add_game` result. */
 export function addGameErrorFromResult(
   result: {
@@ -116,6 +128,7 @@ export function addGameErrorFromResult(
     error_code?: string | undefined;
     existing_game_id?: number | undefined;
     existing_title?: string | undefined;
+    same_thread?: boolean | undefined;
     bookmark_candidate?: BookmarkCandidate | undefined;
     collection?: string | undefined;
   },
@@ -170,6 +183,9 @@ export function addGameErrorFromResult(
       field,
       message,
       gameId,
+      ...(result.same_thread && typeof result.existing_game_id === "number" && attempt.exe_path?.trim()
+        ? { partOf: { gameId: result.existing_game_id, title: result.existing_title || "that game" } }
+        : {}),
       value: field === "f95" ? (attempt.f95_url ?? "").trim() : field === "lc" ? normalizeLcThreadUrl(attempt.lc_url) : undefined,
     };
   }

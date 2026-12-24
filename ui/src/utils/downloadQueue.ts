@@ -42,8 +42,27 @@ export const isUnfinished = (job: DownloadQueueJob): boolean => job.state !== "r
 export const isModJob = (job: { source?: { purpose?: string | undefined } | undefined }): boolean =>
   job.source?.purpose === "mod";
 
-export const installLabel = (job: Pick<DownloadQueueJob, "game_wishlisted"> & Partial<Pick<DownloadQueueJob, "kind" | "source">>): string =>
-  isModJob(job) ? "Add as mod" : job.game_wishlisted || job.kind === "browser" ? "Install game" : "Install update";
+/** The part (season, episode) that a game download is for, or "". */
+export const jobPart = (job: { source?: { purpose?: string | undefined; game_part?: string | undefined } | undefined }): string =>
+  isModJob(job) ? "" : job.source?.game_part?.trim() ?? "";
+
+/** A download of a part that does not have the thread's current release. */
+export const isOlderPartJob = (job: Pick<DownloadQueueJob, "source">): boolean =>
+  jobPart(job) !== "" && job.source.game_part_current !== true;
+
+/** The game of a download, with its part: "Projekt: Passion (Season 2)". */
+export const jobName = (job: Pick<DownloadQueueJob, "title" | "source">, fallback = ""): string => {
+  const part = jobPart(job);
+  const name = job.title || fallback;
+  return part && name ? `${name} (${part})` : name || part;
+};
+
+export const installLabel = (job: Pick<DownloadQueueJob, "game_wishlisted"> & Partial<Pick<DownloadQueueJob, "kind" | "source" | "installs_part">>): string => {
+  if (isModJob(job)) return "Add as mod";
+  if (job.game_wishlisted) return "Install game";
+  if (job.installs_part) return "Install part";
+  return job.kind === "browser" ? "Install game" : "Install update";
+};
 
 export function sectionOf(job: DownloadQueueJob): Exclude<SectionId, "seeding"> {
   switch (job.state) {
@@ -160,7 +179,7 @@ export function stateText(job: DownloadQueueJob): string {
           const file = job.details.candidate || "this file";
           return isModJob(job)
             ? `Is ${file} the mod ${job.source.label || "download"} for ${job.title}?`
-            : `Is ${file} the download for ${job.title}?`;
+            : `Is ${file} the download for ${jobName(job)}?`;
         }
         return "Waiting for your browser download";
       }
@@ -411,11 +430,25 @@ export function gameDownloadStatus(job: DownloadQueueJob | undefined): string {
   }
 }
 
-/** The job a game's status follows: an unfinished one first, else a finished one. */
+const firstJob = (jobs: DownloadQueueJob[]): DownloadQueueJob | undefined => jobs.find(isUnfinished) ?? jobs[0];
+
+/**
+ * The job a game's status follows: the current release before an older part, and
+ * an unfinished download before a finished one.
+ */
 export function jobForGame(jobs: DownloadQueueJob[], gameId: number): DownloadQueueJob | undefined {
   // The game's own download; mod downloads do not change the game's status.
   const own = jobs.filter((job) => job.game_id === gameId && !isModJob(job));
-  return own.find(isUnfinished) ?? own[0];
+  return firstJob(own.filter((job) => !isOlderPartJob(job))) ?? firstJob(own);
+}
+
+/**
+ * The job that the update button follows. An older part is not the update of an
+ * installed game; a game that is not installed can start with any part.
+ */
+export function updateJobForGame(jobs: DownloadQueueJob[], gameId: number): DownloadQueueJob | undefined {
+  const job = jobForGame(jobs, gameId);
+  return job && isOlderPartJob(job) && !job.game_wishlisted ? undefined : job;
 }
 
 /**
@@ -461,22 +494,28 @@ export function installRequestForJob(job: DownloadQueueJob): {
   archivePath: string;
   archivePassword?: string;
   version?: string;
+  part?: string;
+  partCurrent?: boolean;
 } | null {
   const source = installSource(job);
   if (!source) return null;
   // Older jobs saved a placeholder such as "Unknown"; that must not label the files.
   const saved = job.version?.trim() || "";
-  const version = NO_VERSION.has(saved.toLowerCase()) ? "" : saved;
+  // The thread's version belongs to its current part, not to an older one.
+  const version = NO_VERSION.has(saved.toLowerCase()) || isOlderPartJob(job) ? "" : saved;
+  const part = jobPart(job);
   return {
     gameId: job.game_id,
     archivePath: source.archivePath,
     ...(source.archivePassword ? { archivePassword: source.archivePassword } : {}),
     ...(version ? { version } : {}),
+    ...(part ? { part, partCurrent: !isOlderPartJob(job) } : {}),
   };
 }
 
 /** The finished download holds this version, or does not say which one it holds. */
 export function jobHasVersion(job: DownloadQueueJob, version: string): boolean {
+  if (isOlderPartJob(job)) return false;
   const saved = job.version?.trim() || "";
   return NO_VERSION.has(saved.toLowerCase()) || sameVersion(saved, version);
 }
@@ -503,7 +542,7 @@ export function chartSummary(history: number[]): string {
 /** The message for an assistive-technology live region when a download changes state. */
 export function stateChangeAnnouncement(previous: DownloadQueueJob | undefined, job: DownloadQueueJob): string {
   if (!previous || (previous.state === job.state && sectionOf(previous) === sectionOf(job))) return "";
-  const name = job.title || "A download";
+  const name = jobName(job, "A download");
   switch (job.state) {
     case "running": return `${name} is downloading.`;
     case "paused": return `${name} is paused.`;

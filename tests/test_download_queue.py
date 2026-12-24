@@ -1226,3 +1226,68 @@ def test_change_listener_hears_state_changes_only(worker, clock):
     assert len(changes) == before
     queue.pause(a)
     assert len(changes) == before + 1
+
+
+# --- Parts of one game (seasons, episodes) ------------------------------------
+
+
+def _part(queue, game_id, part="", kind="host", **source):
+    if part:
+        source.update(game_part=part, game_part_current=False)
+    job = queue.add(kind, game_id, "Game", "1.0", {"host": "pixeldrain", **source})
+    queue.tick()
+    return job
+
+
+def test_two_parts_of_one_game_download_together(worker, clock):
+    queue = make_queue(worker, clock)
+    first = _part(queue, 1, "Season 1")
+    second = _part(queue, 1, "Season 2")
+    assert order(queue) == [first.id, second.id]
+    with pytest.raises(QueueError, match="already in the downloads"):
+        _part(queue, 1, "S1")
+    # A download without a part counts for every part.
+    with pytest.raises(QueueError, match="already in the downloads"):
+        _part(queue, 1)
+    payload = queue.status()["jobs"][0]["source"]
+    assert (payload["game_part"], payload["game_part_current"]) == ("Season 1", False)
+    assert queue.attention_info(first.id)["part"] == "Season 1"
+
+
+def test_a_job_without_a_part_blocks_every_part_after_a_restart(worker, clock):
+    # wLib 2.0.0 saved no part; its `part` is the piece of a split archive.
+    queue = make_queue(worker, clock)
+    old = queue.add("host", 1, "Game", "1.0", {"host": "mega", "part": "Part 2"})
+    _part(queue, 2, "Season 1")
+    restored = make_queue(FakeWorker(), clock)
+    restored.load()
+    assert restored.get(old.id) is not None
+    with pytest.raises(QueueError, match="already in the downloads"):
+        _part(restored, 1, "Season 2")
+    with pytest.raises(QueueError, match="already in the downloads"):
+        _part(restored, 2, "Season 1")
+    _part(restored, 2, "Season 2")
+
+
+def test_browser_rows_follow_the_limit_per_part(clock):
+    queue = make_queue(FakeWorker("browser"), clock, FakeWorker())
+    _part(queue, 1, "Season 1", kind="browser")
+    _part(queue, 1, "Season 2", kind="browser")
+    with pytest.raises(QueueError):
+        _part(queue, 1, "Season 2")
+    assert len(queue.jobs()) == 2
+
+
+def test_the_same_mirror_of_an_older_job_keeps_its_partial_file(worker, clock):
+    queue = make_queue(worker, clock)
+    saved = queue.add("host", 1, "Game", "1.0", {"host": "mega", "label": "Win"})
+    saved.source["part_file"] = "game.zip.part"
+    new = queue.add(
+        "host",
+        1,
+        "Game",
+        "1.0",
+        {"host": "mega", "label": "Win", "game_part": "S1", "game_part_current": True},
+        replaces=saved.id,
+    )
+    assert new.source["part_file"] == "game.zip.part"

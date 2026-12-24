@@ -180,7 +180,7 @@ export function buildMockStorageReport(optionalBytes = 0, targets: LaunchTarget[
     // Like the backend: a version inside the default folder counts with it.
     const inside = !!row.root && (root === row.root || root.startsWith(`${row.root}/`));
     const bytes = inside ? 0 : GB;
-    (row.versions ??= []).push({ target_id: t.id, label: t.label, root, nested: inside ? "This folder is inside the default version's folder." : "", bytes });
+    (row.versions ??= []).push({ target_id: t.id, label: t.label, root, nested: inside ? "This folder is inside the default version's folder." : "", bytes, ...(t.version_kind === "part" ? { part: true } : {}) });
     row.parts.game += bytes;
     row.total_bytes += bytes;
   }

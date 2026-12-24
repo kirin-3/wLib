@@ -49,6 +49,12 @@ class Change:
     ready: bool
     mod: bool = False
     reason: str = ""
+    # The part of the game ("Season 2"), when the download names one.
+    part: str = ""
+
+    @property
+    def name(self) -> str:
+        return f"{self.title} ({self.part})" if self.part else self.title
 
 
 def change_from_job(info: Mapping[str, object], title: str) -> Change:
@@ -60,11 +66,18 @@ def change_from_job(info: Mapping[str, object], title: str) -> Change:
         reason = BROWSER_CHECK_REASON
     else:
         reason = REASONS.get(code, OTHER_REASON)
-    return Change(title or "A game", ready, info.get("mod") is True, reason)
+    part = info.get("part")
+    return Change(
+        title or "A game",
+        ready,
+        info.get("mod") is True,
+        reason,
+        part if isinstance(part, str) else "",
+    )
 
 
 def _names(changes: Sequence[Change]) -> str:
-    titles = list(dict.fromkeys(change.title for change in changes))
+    titles = list(dict.fromkeys(change.name for change in changes))
     text = ", ".join(titles[:2])
     return text + (f" and {len(titles) - 2} more" if len(titles) > 2 else "")
 
@@ -75,7 +88,7 @@ def _ready_text(changes: Sequence[Change]) -> str:
         return (
             f"A mod for {change.title} is ready"
             if change.mod
-            else f"{change.title} is ready to install"
+            else f"{change.name} is ready to install"
         )
     if all(change.mod for change in changes):
         return f"{len(changes)} mods are ready"
@@ -90,14 +103,14 @@ def build_notification(changes: Sequence[Change]) -> tuple[str, str] | None:
     if stuck and not ready:
         if len(stuck) == 1:
             change = stuck[0]
-            name = f"A mod for {change.title}" if change.mod else change.title
+            name = f"A mod for {change.title}" if change.mod else change.name
             return "Download needs you", f"{name}: {change.reason}"
         return f"{len(stuck)} downloads need you", _names(stuck)
     if not ready:
         return None
     if stuck:
         more = (
-            f"{stuck[0].title} needs you: {stuck[0].reason}"
+            f"{stuck[0].name} needs you: {stuck[0].reason}"
             if len(stuck) == 1
             else f"{len(stuck)} downloads need you: {_names(stuck)}"
         )

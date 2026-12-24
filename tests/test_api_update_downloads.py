@@ -1637,6 +1637,26 @@ def test_saved_job_finds_its_build_after_the_kind_changed(monkeypatch):
     assert resolve(lambda _stage: None, None)["url"] == "https://buzzheavier.com/small"
 
 
+def test_saved_job_finds_its_part_after_the_kind_changed(monkeypatch):
+    # wLib 2.0.0 saved "PART 1" as a full build; now it is an episode, and the
+    # other parts have the same row label.
+    _read_builds(
+        monkeypatch,
+        [
+            _build("Win", "PART 2", "windows", "full", "https://buzzheavier.com/two"),
+            _build(
+                "Win", "PART 1", "windows", "episode", "https://buzzheavier.com/one"
+            ),
+        ],
+    )
+    service = UpdateDownloads(DownloadManager())
+    resolve = service.relink(
+        _saved_full_job("Win", "buzzheavier", "BZZHR", section="PART 1"),
+        user_action=True,
+    )
+    assert resolve(lambda _stage: None, None)["url"] == "https://buzzheavier.com/one"
+
+
 def test_saved_job_does_not_fall_back_to_an_old_build(monkeypatch):
     from core.downloads.transfer import DownloadError
 
@@ -1951,3 +1971,45 @@ def test_queue_refuses_changed_source_or_target(monkeypatch, change):
     with pytest.raises(DownloadError, match="Reload the download list"):
         service.start(gid, link_id)
     service.queue.add.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("label", "part", "expected"),
+    [
+        ("Season 3", "Season 2", True),
+        ("Season 3", "S3", False),
+        # The installed part is unknown, so the file may be another one.
+        ("", "Season 2", True),
+        ("Season 3", "", False),
+    ],
+)
+def test_the_queue_says_which_downloads_install_another_part(
+    browser_download_api, label, part, expected
+):
+    api, game_id, _, _ = browser_download_api
+    database.update_game(
+        game_id, {"exe_path": "/games/Wanted/game.exe", "default_target_label": label}
+    )
+    source = {"game_part": part, "game_part_current": False} if part else {}
+    _ = api._download_queue.add("browser", game_id, "Wanted", "v2", source)
+    (job,) = api.get_download_queue()["jobs"]
+    assert job["installs_part"] is expected
+
+
+def test_the_part_of_a_build_goes_into_its_download(monkeypatch, browser_download_api):
+    api, game_id, _, response = browser_download_api
+    response["builds"][0].update(part="Season 2", part_current=False)
+    links = api._update_downloads.get_links(game_id)
+    assert (links["builds"][0]["part"], links["builds"][0]["part_current"]) == (
+        "Season 2",
+        False,
+    )
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _url, kind="page": {"success": True}
+    )
+    link_id = links["builds"][0]["mirrors"][0]["link_id"]
+    result = api.open_update_download_in_browser(game_id, link_id)
+    source = api._download_queue.get(result["job_id"]).source
+    assert (source["game_part"], source["game_part_current"]) == ("Season 2", False)
+    # The piece of a split archive keeps its own key.
+    assert source["part"] == ""

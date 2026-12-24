@@ -254,6 +254,7 @@ import { localeEmulatorLaunchError } from "../utils/localeEmulator";
 import { launchCommandLaunchError } from "../utils/launchCommands";
 import { randomPickPool } from "../utils/randomPick";
 import RandomPickDialog from "../components/library/RandomPickDialog.vue";
+import { offerGamePart } from "../utils/gamePartOffer";
 import { openInstallArchive } from "../utils/installArchive";
 import {
   LIBRARY_SOURCES,
@@ -1979,7 +1980,7 @@ const eligibleUpdates = computed(() => selectedGames.value.filter((game) => hasA
 const eligibleDownloads = computed(() => downloadReviewIds(eligibleUpdates.value, game => ({
   canDownload: canDownloadGameUpdate(game),
   running: runningGameIds.value.has(game.id) || updateDownloads.runningGames.value.includes(game.id),
-  downloadJob: updateDownloads.jobFor(game.id),
+  downloadJob: updateDownloads.updateJobFor(game.id),
 })));
 const eligibleChecks = computed(() => selectedGames.value.filter(canCheckGame));
 const eligibleF95Refreshes = computed(() => selectedGames.value.filter((game) => !!game.f95_url));
@@ -4029,17 +4030,31 @@ const openExistingFromAdd = (gameId: number) => {
   openDetail(game);
 };
 
+// The thread belongs to another library game: the file becomes a part of it.
+// Cancel leaves the form as it is.
+const addPartFromAdd = async (existing: { gameId: number; title: string }, exePath: string) => {
+  const name = await offerGamePart({ ...existing, exePath });
+  if (name === null) return;
+  showAddModal.value = false;
+  void router.replace({ path: "/", query: {} });
+  await loadGames();
+  notify(`${name} is now a part of ${existing.title}.`, "success", "", {
+    label: "Open",
+    run: () => openExistingFromAdd(existing.gameId),
+  });
+};
+
 const canDownloadGameUpdate = (game: GameRecord): boolean =>
   downloadSites(game, { lc_plus: lcPlus.value, sites_off: sitesOff.value }).length > 0;
 
 const downloadStatusForGame = (gameId: number): string =>
-  gameDownloadStatus(updateDownloads.jobFor(gameId));
+  gameDownloadStatus(updateDownloads.updateJobFor(gameId));
 
 const isDownloadRunningForGame = (gameId: number): boolean =>
-  updateDownloads.jobFor(gameId)?.state === "running";
+  updateDownloads.updateJobFor(gameId)?.state === "running";
 
 const isDownloadReadyForGame = (gameId: number): boolean => {
-  const job = updateDownloads.jobFor(gameId);
+  const job = updateDownloads.updateJobFor(gameId);
   return !!job && job.state === "ready" && !awaitsSeedAnswer(job);
 };
 
@@ -4050,12 +4065,12 @@ const contextUpdateAction = computed(() => {
     version: game.latest_version,
     canDownload: canDownloadGameUpdate(game),
     running: runningGameIds.value.has(game.id),
-    downloadJob: updateDownloads.jobFor(game.id),
+    downloadJob: updateDownloads.updateJobFor(game.id),
   });
 });
 
 const startGameUpdate = (game: GameRecord) => {
-  const job = updateDownloads.jobFor(game.id);
+  const job = updateDownloads.updateJobFor(game.id);
   const action = resolveLibraryUpdateAction({
     version: game.latest_version,
     canDownload: canDownloadGameUpdate(game),
@@ -6670,6 +6685,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         :error="addGameError"
         @save="handleAddGame"
         @open-game="openExistingFromAdd"
+        @add-part="addPartFromAdd"
       />
       <FindLinksReviewDialog
         v-model="matchReviewOpen"

@@ -99,7 +99,7 @@ from core.store_links import (
     normalize_store_links,
 )
 from core import display_server, gamescope, lewdcorner
-from core.versions import normalize_version
+from core.versions import normalize_version, same_version
 from core.series import normalize_series_name, normalize_series_order
 from core.launch_commands import normalize_command
 from core.manual_details import (
@@ -435,7 +435,8 @@ _CANONICAL_LAUNCH_MODE_SET = set(CANONICAL_LAUNCH_MODES)
 
 
 LAUNCH_TARGET_VERSION_COLUMNS = ("version", "install_root", "version_kind")
-LAUNCH_TARGET_VERSION_KINDS = ("", "kept", "installed")
+LAUNCH_TARGET_PART_KIND = "part"
+LAUNCH_TARGET_VERSION_KINDS = ("", "kept", "installed", LAUNCH_TARGET_PART_KIND)
 VERSION_EVENT_KINDS = ("installed", "kept", "added", "made_default", "removed")
 
 _log = logging.getLogger(__name__)
@@ -782,7 +783,7 @@ def normalize_launch_target_version_kind(value: object) -> str:
     normalized = str(value or "").strip()
     if not normalized:
         return ""
-    if normalized in ("kept", "installed"):
+    if normalized in LAUNCH_TARGET_VERSION_KINDS:
         return normalized
     return "installed"
 
@@ -796,14 +797,127 @@ def validate_launch_target_version_kind(value: object) -> str:
     normalized = value.strip()
     if normalized not in LAUNCH_TARGET_VERSION_KINDS:
         raise ValueError(
-            "Launch target version kind must be empty, 'kept', or 'installed'"
+            "Launch target version kind must be empty, 'kept', 'installed', or 'part'"
         )
     return normalized
 
 
 def is_version_launch_target(target: Mapping[str, object]) -> bool:
-    """Whether a launch target represents an installed or kept game version."""
+    """Whether a launch target has its own install folder: a version or a part."""
     return bool(normalize_launch_target_version_kind(target.get("version_kind")))
+
+
+def is_part_target(target: Mapping[str, object]) -> bool:
+    """Whether a launch target is a part of its game ("Season 2")."""
+    return target.get("version_kind") == LAUNCH_TARGET_PART_KIND
+
+
+def has_parts(targets: Iterable[Mapping[str, object]]) -> bool:
+    return any(is_part_target(target) for target in targets)
+
+
+def encode_default_part(exe_path: object, version: object) -> str:
+    """The `games.default_part` value of a default that is an older part."""
+    return json.dumps(
+        {"exe_path": str(exe_path or ""), "version": str(version or "").strip()}
+    )
+
+
+def _stored_default_part(raw: object) -> tuple[str, str] | None:
+    """(exe_path, version) of a `games.default_part` value, or None."""
+    try:
+        data = cast(object, json.loads(str(raw or "")))
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    fields = cast(dict[str, object], data)
+    return (
+        str(fields.get("exe_path") or "").strip(),
+        str(fields.get("version") or "").strip(),
+    )
+
+
+def default_part_version(game: Mapping[str, object]) -> str | None:
+    """The default target's own version when it is not `games.version`, else None.
+
+    `games.version` stays the thread's installed release, which another part can
+    hold. The stored value counts only for the executable it was written for, so
+    a default changed by hand or by an older wLib never uses a wrong version.
+    """
+    stored = _stored_default_part(game.get("default_part"))
+    if stored is None or not stored[0]:
+        return None
+    if stored[0] != str(game.get("exe_path") or "").strip():
+        return None
+    return stored[1]
+
+
+def _name_pending_default_part(conn: sqlite3.Connection, game_id: int) -> None:
+    """Give a first installed part its version once the user chose its file.
+
+    The archive had no launch file, so the version was stored without one.
+    """
+    row = cast(
+        tuple[object, object] | None,
+        conn.execute(
+            "SELECT exe_path, default_part FROM games WHERE id = ?", (game_id,)
+        ).fetchone(),
+    )
+    stored = _stored_default_part(row[1]) if row is not None else None
+    if row is not None and stored is not None and not stored[0]:
+        _ = conn.execute(
+            "UPDATE games SET default_part = ? WHERE id = ?",
+            (encode_default_part(row[0], stored[1]), game_id),
+        )
+
+
+def default_target_version(game: Mapping[str, object]) -> str:
+    """The version of the default target: its own, else the installed version."""
+    own = default_part_version(game)
+    return str(game.get("version") or "").strip() if own is None else own
+
+
+def _settle_installed_version(
+    conn: sqlite3.Connection, game_id: int, gone: str, replacement: str = ""
+) -> None:
+    """Correct `games.version` after a target lost the version `gone`.
+
+    Only when the default is an older part and no other target has the version:
+    the installed release is then the default's version, or `replacement` when
+    the target got another version. Otherwise the newest part would never show
+    as available again.
+    """
+    row = cast(
+        tuple[object, object, object] | None,
+        conn.execute(
+            "SELECT version, exe_path, default_part FROM games WHERE id = ?",
+            (game_id,),
+        ).fetchone(),
+    )
+    if row is None:
+        return
+    game = {"version": row[0], "exe_path": row[1], "default_part": row[2]}
+    own = default_part_version(game)
+    if own is None or not gone.strip() or not same_version(row[0], gone):
+        return
+    others = cast(
+        list[tuple[object]],
+        conn.execute(
+            "SELECT version FROM game_launch_targets WHERE game_id = ? AND version_kind != ''",
+            (game_id,),
+        ).fetchall(),
+    )
+    if any(same_version(other[0], gone) for other in others):
+        return
+    if replacement.strip():
+        _ = conn.execute(
+            "UPDATE games SET version = ? WHERE id = ?", (replacement.strip(), game_id)
+        )
+        return
+    _ = conn.execute(
+        "UPDATE games SET version = ?, default_part = '' WHERE id = ?", (own, game_id)
+    )
 
 
 def format_version_target_label(version: object) -> str:
@@ -2501,6 +2615,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("save_path_override", "TEXT DEFAULT ''"),
         # Optional name of the canonical default launch target ("" shows "Default").
         ("default_target_label", "TEXT DEFAULT ''"),
+        # Device-local, never synced: {"exe_path", "version"} while the default
+        # target is a part that does not hold the installed release (`version`).
+        ("default_part", "TEXT DEFAULT ''"),
         ("sync_uid", "TEXT"),
         # F95 first-post details (core/thread_details.py); lists are JSON text.
         ("overview", "TEXT DEFAULT ''"),
@@ -3367,9 +3484,7 @@ def add_game_launch_target(
     return target
 
 
-def update_game_launch_target(
-    target_id: int, fields: Mapping[str, object]
-) -> LaunchTarget | None:
+def _checked_launch_target_fields(fields: Mapping[str, object]) -> dict[str, object]:
     safe_fields: dict[str, object] = {}
     if "label" in fields:
         safe_fields["label"] = _normalize_launch_target_label(fields["label"])
@@ -3389,39 +3504,169 @@ def update_game_launch_target(
         safe_fields["version_kind"] = validate_launch_target_version_kind(
             fields["version_kind"]
         )
+    if safe_fields:
+        safe_fields["updated_at"] = local_now_iso()
+    return safe_fields
 
+
+def update_game_launch_target(
+    target_id: int, fields: Mapping[str, object]
+) -> LaunchTarget | None:
+    safe_fields = _checked_launch_target_fields(fields)
     if not safe_fields:
         return get_game_launch_target(target_id)
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        return _update_launch_target_row(conn, target_id, safe_fields)
 
-    safe_fields["updated_at"] = local_now_iso()
-    set_clause = ", ".join([f"{key} = ?" for key in safe_fields.keys()])
-    values = tuple(safe_fields.values()) + (target_id,)
 
-    with closing(get_connection()) as conn:
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        _ = cursor.execute(
-            f"UPDATE game_launch_targets SET {set_clause} WHERE id = ?",
-            values,
-        )
-        if cursor.rowcount == 0:
-            return None
-        _ = cursor.execute(
-            "SELECT * FROM game_launch_targets WHERE id = ?",
-            (target_id,),
-        )
-        target = _row_to_launch_target(cast(sqlite3.Row, cursor.fetchone()))
-        conn.commit()
-    return target
+def _launch_target_in(conn: sqlite3.Connection, target_id: int) -> LaunchTarget | None:
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    row = cast(
+        sqlite3.Row | None,
+        cursor.execute(
+            "SELECT * FROM game_launch_targets WHERE id = ?", (target_id,)
+        ).fetchone(),
+    )
+    return _row_to_launch_target(row) if row is not None else None
+
+
+def _update_launch_target_row(
+    conn: sqlite3.Connection, target_id: int, safe_fields: Mapping[str, object]
+) -> LaunchTarget | None:
+    """Write checked fields; `games.version` follows a changed or removed version."""
+    before = _launch_target_in(conn, target_id)
+    if before is None:
+        return None
+    set_clause = ", ".join(f"{key} = ?" for key in safe_fields)
+    _ = conn.execute(
+        f"UPDATE game_launch_targets SET {set_clause} WHERE id = ?",
+        (*safe_fields.values(), target_id),
+    )
+    after = _launch_target_in(conn, target_id)
+    if after is not None and before["version_kind"]:
+        if not after["version_kind"]:
+            _settle_installed_version(conn, before["game_id"], before["version"])
+        elif after["version"] != before["version"]:
+            _settle_installed_version(
+                conn, before["game_id"], before["version"], after["version"]
+            )
+    return after
 
 
 def delete_game_launch_target(target_id: int) -> bool:
-    with closing(get_connection()) as conn:
-        cursor = conn.cursor()
-        _ = cursor.execute("DELETE FROM game_launch_targets WHERE id = ?", (target_id,))
-        deleted = cursor.rowcount > 0
-        conn.commit()
-    return deleted
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        before = _launch_target_in(conn, target_id)
+        if before is None:
+            return False
+        _ = conn.execute("DELETE FROM game_launch_targets WHERE id = ?", (target_id,))
+        if before["version_kind"]:
+            _settle_installed_version(conn, before["game_id"], before["version"])
+    return True
+
+
+def rename_installed_release(game_id: int, old: object, new: object) -> None:
+    """The user corrected `games.version`: the part that holds it follows.
+
+    Only while the default is another part; otherwise the default holds it.
+    """
+    old_text, new_text = str(old or "").strip(), str(new or "").strip()
+    if not old_text or same_version(old_text, new_text):
+        return
+    with closing(get_connection()) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN IMMEDIATE")
+        game = get_game(game_id, connection=conn)
+        if game is None or default_part_version(game) is None:
+            return
+        rows = _list_launch_targets_for_games(conn, [game_id]).get(game_id, [])
+        for target in rows:
+            if is_part_target(target) and same_version(target["version"], old_text):
+                _ = _update_launch_target_row(
+                    conn,
+                    target["id"],
+                    _checked_launch_target_fields({"version": new_text}),
+                )
+
+
+def add_game_part(
+    game_id: int,
+    *,
+    label: object,
+    exe_path: object,
+    version: object = "",
+    install_root: object = "",
+    make_default: bool = False,
+    is_release: bool = False,
+    default_label: object = None,
+    default_root: object = "",
+    last_installed_at: str = "",
+) -> LaunchTarget | None:
+    """Add a part to an installed game in one transaction.
+
+    `is_release` says that the part has the thread's installed release, so
+    `games.version` becomes its version. `make_default` makes the new files the
+    default and turns the old default (in `default_root`) into a part;
+    `default_label` names the old default. Returns the new target row: the new
+    part, or the old default. None when the game does not exist.
+    """
+    part_label = _normalize_launch_target_label(label)
+    part_exe = _normalize_launch_target_path(exe_path)
+    part_version = _normalize_launch_target_optional_text(version, "version")
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        game = get_game(game_id, connection=conn)
+        if game is None:
+            return None
+        old_exe = _normalize_launch_target_path(game.get("exe_path"))
+        old_version = default_target_version(game)
+        old_label = _normalize_launch_target_label(
+            game.get("default_target_label") if default_label is None else default_label
+        )
+        changes: dict[str, object] = {}
+        if last_installed_at:
+            changes["last_installed_at"] = last_installed_at
+        if is_release:
+            changes["version"] = part_version
+            if normalize_version(part_version) != normalize_version(
+                game.get("version")
+            ):
+                changes["skipped_version"] = ""
+        if make_default:
+            changes["exe_path"] = part_exe
+            changes["default_target_label"] = part_label
+            changes["default_part"] = (
+                "" if is_release else encode_default_part(part_exe, part_version)
+            )
+            target = _insert_game_launch_target(
+                conn,
+                game_id,
+                old_label,
+                old_exe,
+                version=old_version,
+                install_root=default_root,
+                version_kind=LAUNCH_TARGET_PART_KIND,
+            )
+        else:
+            changes["default_target_label"] = old_label
+            if is_release:
+                changes["default_part"] = encode_default_part(old_exe, old_version)
+            target = _insert_game_launch_target(
+                conn,
+                game_id,
+                part_label,
+                part_exe,
+                version=part_version,
+                install_root=install_root,
+                version_kind=LAUNCH_TARGET_PART_KIND,
+            )
+        _ = conn.execute(
+            f"UPDATE games SET {', '.join(f'{key} = ?' for key in changes)} WHERE id = ?",
+            (*changes.values(), game_id),
+        )
+    return target
 
 
 def swap_default_with_launch_target(
@@ -3437,10 +3682,13 @@ def swap_default_with_launch_target(
     new_target_install_root: object,
     new_target_version_kind: object,
     relocated_targets: Sequence[tuple[int, str]] = (),
+    keep_installed_version: bool = False,
 ) -> tuple[dict[str, object] | None, LaunchTarget | None]:
     """Atomically swap a game's default executable/version/label with a version target.
 
-    Leaves latest_version, skipped_version, and finished_version untouched.
+    Leaves latest_version, skipped_version, and finished_version untouched. With
+    `keep_installed_version` (a game with parts) `games.version` stays too, and
+    `default_part` holds the new default's version when it is another one.
     """
     default_exe = _normalize_launch_target_path(new_default_exe)
     default_version = _normalize_launch_target_optional_text(
@@ -3466,9 +3714,24 @@ def swap_default_with_launch_target(
 
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[object] | None,
+            cursor.execute(
+                "SELECT version FROM games WHERE id = ?", (game_id,)
+            ).fetchone(),
+        )
+        installed_version = default_version
+        default_part = ""
+        if keep_installed_version and row is not None:
+            installed_version = str(row[0] or "")
+            if normalize_version(installed_version) != normalize_version(
+                default_version
+            ):
+                default_part = encode_default_part(default_exe, default_version)
         _ = cursor.execute(
-            "UPDATE games SET exe_path = ?, version = ?, default_target_label = ? WHERE id = ?",
-            (default_exe, default_version, default_label, game_id),
+            "UPDATE games SET exe_path = ?, version = ?, default_target_label = ?, default_part = ? WHERE id = ?",
+            (default_exe, installed_version, default_label, default_part, game_id),
         )
         if cursor.rowcount == 0:
             conn.rollback()
@@ -3496,7 +3759,11 @@ def swap_default_with_launch_target(
             )
         conn.commit()
         _ = record_version_event(
-            game_id, default_version, "made_default", at=now_iso, conn=conn
+            game_id,
+            default_version or (default_label if keep_installed_version else ""),
+            "made_default",
+            at=now_iso,
+            conn=conn,
         )
 
     return get_game(game_id), get_game_launch_target(target_id)
@@ -3780,8 +4047,11 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         game_id = int(cast(int, row[id_index]))
         game_targets = targets_by_game.get(game_id, [])
         game_dict["launch_targets"] = game_targets
+        game_dict["default_target_version"] = default_target_version(game_dict)
         game_dict["update_trial"] = build_update_trial(
-            game_dict.get("version"), game_dict.get("exe_path"), game_targets
+            game_dict["default_target_version"],
+            game_dict.get("exe_path"),
+            game_targets,
         )
         game_dict["links"] = links_by_game.get(game_id, [])
         result.append(game_dict)
@@ -4309,12 +4579,13 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
         row = cast(
             sqlite3.Row | None,
             conn.execute(
-                f"SELECT {', '.join(_REPOINT_GAME_COLUMNS)} FROM games WHERE id = ?",
+                f"SELECT {', '.join(_REPOINT_GAME_COLUMNS)}, default_part FROM games WHERE id = ?",
                 (game_id,),
             ).fetchone(),
         )
         if row is None:
             raise sqlite3.IntegrityError("The game was not found.")
+        own_version = default_part_version(dict(row))
         changed: dict[str, object] = {}
         for column in _REPOINT_GAME_COLUMNS:
             moved = _moved_path(cast(object, row[column]), old_root, new_root)
@@ -4325,6 +4596,11 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
             _ = conn.execute(
                 f"UPDATE games SET {set_clause} WHERE id = ?",
                 (*changed.values(), game_id),
+            )
+        if own_version is not None and "exe_path" in changed:
+            _ = conn.execute(
+                "UPDATE games SET default_part = ? WHERE id = ?",
+                (encode_default_part(changed["exe_path"], own_version), game_id),
             )
         targets = cast(
             list[sqlite3.Row],
@@ -4396,7 +4672,7 @@ def clear_game_install(game_id: int) -> None:
                 ).fetchall(),
             )
             cursor = conn.execute(
-                "UPDATE games SET exe_path = '', ownership = ? WHERE id = ?",
+                "UPDATE games SET exe_path = '', default_part = '', ownership = ? WHERE id = ?",
                 (OWNERSHIP_OWNED, game_id),
             )
             if cursor.rowcount == 0:
@@ -5105,12 +5381,16 @@ def update_game(
     kept_version_target: Mapping[str, object] | None = None,
     kept_target_out: list[LaunchTarget] | None = None,
     update_trial_action: Mapping[str, object] | None = None,
+    default_part: str | None = None,
+    target_update: tuple[int, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
     """Update arbitrary fields on a game row. `fields` is a dict of column->value.
 
     Returns the fields actually applied, including a `finished_version` the
     caller never sent when a move to `Completed` auto-filled it. When setting
     an F95 URL, any supplied first-post links belong to the new thread.
+    An install passes `default_part` (see `encode_default_part`; "" clears it)
+    and `target_update`, the fields of the launch target it replaced.
     """
     if not fields and user_links is None:
         return {}
@@ -5772,6 +6052,18 @@ def update_game(
         set_clause = ", ".join([f"{k} = ?" for k in safe_fields.keys()])
         values: tuple[object, ...] = tuple(safe_fields.values()) + (game_id,)
         _ = cursor.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
+        updated_rows = cursor.rowcount
+        if updated_rows and default_part is not None:
+            _ = conn.execute(
+                "UPDATE games SET default_part = ? WHERE id = ?",
+                (default_part, game_id),
+            )
+        elif updated_rows and str(safe_fields.get("exe_path") or "").strip():
+            _name_pending_default_part(conn, game_id)
+        if updated_rows and target_update is not None:
+            _ = _update_launch_target_row(
+                conn, target_update[0], _checked_launch_target_fields(target_update[1])
+            )
         if cursor.rowcount and safe_fields.get("f95_url") and f95_post_links:
             replace_game_links(game_id, "f95_post", f95_post_links, connection=conn)
         if cursor.rowcount:
@@ -6134,7 +6426,8 @@ def record_update_trial_tick(
         game_row = cast(
             sqlite3.Row | None,
             conn.execute(
-                "SELECT version, exe_path FROM games WHERE id = ?", (game_id,)
+                "SELECT version, exe_path, default_part FROM games WHERE id = ?",
+                (game_id,),
             ).fetchone(),
         )
         if game_row is None:
@@ -6156,7 +6449,7 @@ def record_update_trial_tick(
         if before < PLAYED_THRESHOLD_SECONDS <= after:
             return {
                 "target_id": open_target["id"],
-                "version": str(cast(object, game_row["version"]) or "").strip(),
+                "version": default_target_version(dict(game_row)),
                 "old_version": str(open_target["version"] or "").strip(),
                 "old_label": str(open_target["label"] or "").strip(),
             }
@@ -6169,7 +6462,9 @@ def get_open_update_trial(game_id: int) -> UpdateTrial | None:
     if game is None:
         return None
     return build_update_trial(
-        game.get("version"), game.get("exe_path"), list_game_launch_targets(game_id)
+        default_target_version(game),
+        game.get("exe_path"),
+        list_game_launch_targets(game_id),
     )
 
 

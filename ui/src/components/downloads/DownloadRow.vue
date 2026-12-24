@@ -10,7 +10,7 @@ import {
 import type {DownloadQueueJob, GameRecord} from '../../services/api';
 import RowCover from '../RowCover.vue';
 import {
-  FAILURE_ACTION_LABELS, awaitsSeedAnswer, failureInfo, installLabel, percentOf, progressText, rowActions,
+  FAILURE_ACTION_LABELS, awaitsSeedAnswer, failureInfo, installLabel, isOlderPartJob, jobName, jobPart, percentOf, progressText, rowActions,
   sectionOf, sourceLabel, stateText, type RowAction,
 } from '../../utils/downloadQueue';
 
@@ -91,7 +91,8 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap min-w-0">
           <span class="font-semibold truncate" style="color: var(--text-primary)" :title="job.title">{{ job.title || 'Unknown game' }}</span>
-          <span v-if="job.version" class="chip font-mono shrink-0">{{ job.version }}</span>
+          <span v-if="jobPart(job)" class="chip shrink-0" data-testid="download-part">{{ jobPart(job) }}</span>
+          <span v-if="job.version && !isOlderPartJob(job)" class="chip font-mono shrink-0">{{ job.version }}</span>
         </div>
         <p class="text-xs mt-0.5 truncate" style="color: var(--text-muted)">{{ sourceLine }}</p>
         <p class="text-sm mt-1 flex items-center gap-1.5" :style="{ color: needsAttention ? 'var(--danger-text)' : 'var(--text-secondary)' }" data-testid="download-state">
@@ -100,13 +101,13 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
         </p>
         <p v-if="failure?.sentence" class="text-sm mt-1" style="color: var(--text-secondary)" data-testid="download-failure">{{ failure.sentence }}</p>
         <p v-if="job.state === 'paused' && !job.can_continue && job.bytes_done === 0 && job.kind === 'host'" class="text-xs mt-1" style="color: var(--text-muted)">This host cannot continue a download. Resume starts it over.</p>
-        <div v-if="barShown" class="bar mt-2" role="progressbar" :aria-label="`${job.title} progress`" :aria-valuenow="percent ?? undefined" aria-valuemin="0" aria-valuemax="100">
+        <div v-if="barShown" class="bar mt-2" role="progressbar" :aria-label="`${jobName(job)} progress`" :aria-valuenow="percent ?? undefined" aria-valuemin="0" aria-valuemax="100">
           <div class="bar-fill" :class="{ indeterminate, idle: job.state !== 'running' }" :style="!indeterminate && percent !== null ? { width: percent + '%' } : undefined"></div>
         </div>
         <p v-if="progress || finished" class="text-xs mt-1.5 font-mono" style="color: var(--text-muted)">
           {{ progress }}<template v-if="progress && finished"> · </template><time v-if="finished" :datetime="finished.toISOString()">{{ finished.toLocaleString() }}</time>
         </p>
-        <p v-if="job.state === 'ready' && gameRunning && !seedQuestion" class="text-xs mt-1.5" style="color: var(--text-muted)">Close the game to install the update.</p>
+        <p v-if="job.state === 'ready' && gameRunning && !seedQuestion" class="text-xs mt-1.5" style="color: var(--text-muted)">Close the game to install {{ job.installs_part ? 'the part' : 'the update' }}.</p>
 
         <div v-if="seedQuestion" class="mt-2 space-y-2" data-testid="seed-question">
           <p class="text-sm" style="color: var(--text-primary)">Keep seeding this torrent{{ job.details.ratio_target ? ` until ratio ${job.details.ratio_target.toFixed(1)}` : '' }}?</p>
@@ -129,8 +130,8 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
         :class="{ 'icon-only': iconOnly(action), primary: isPrimary(action) }"
         :data-action="action"
         :data-controller-primary="isPrimary(action) && !disabled(action) ? '' : undefined"
-        :aria-label="iconOnly(action) ? `${actionLabel(action)}: ${job.title}` : actionLabel(action)"
-        :title="disabled(action) ? 'Close the game to install the update' : actionLabel(action)"
+        :aria-label="iconOnly(action) ? `${actionLabel(action)}: ${jobName(job)}` : actionLabel(action)"
+        :title="disabled(action) ? `Close the game to install the ${job.installs_part ? 'part' : 'update'}` : actionLabel(action)"
         :disabled="disabled(action)"
         @click="emit('action', action)"
       >

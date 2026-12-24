@@ -362,6 +362,37 @@ def test_steam_runner_counts_update_trial_playtime(monkeypatch, tmp_path):
     assert refreshed["trial_seconds"] == 320
 
 
+def test_steam_runner_records_an_older_default_part(monkeypatch, tmp_path):
+    from core import database, launcher
+
+    exes = {}
+    for name in ("s1", "s3"):
+        exes[name] = tmp_path / name / "game.sh"
+        exes[name].parent.mkdir()
+        exes[name].write_text("#!/bin/sh\n", encoding="utf-8")
+    game_id = database.add_game("SteamParts", str(exes["s3"]), version="S3 v0.19")
+    assert game_id is not None
+    database.update_game(game_id, {"default_target_label": "Season 3"})
+    _ = database.add_game_part(
+        game_id, label="Season 1", exe_path=str(exes["s1"]), make_default=True
+    )
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+
+    class FakeLauncher:
+        def launch(self, exe_path, *_args, **kwargs):
+            assert exe_path == str(exes["s1"])
+            kwargs["on_exit_callback"](600, True)
+            return {"success": True}
+
+    monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
+    assert steam_runner.run(game_id) == 0
+    assert [s["version"] for s in database.get_play_sessions(game_id)] == ["Season 1"]
+    game = database.get_game(game_id) or {}
+    assert game["last_played_version"] in ("", None)
+    assert game["playtime_seconds"] == 600
+
+
 @pytest.mark.parametrize("command", ["", "after-command"])
 @pytest.mark.parametrize("fails", [False, True])
 def test_steam_runner_makes_the_automatic_save_backup(

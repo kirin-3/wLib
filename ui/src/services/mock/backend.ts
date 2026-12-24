@@ -42,12 +42,16 @@ import {
   buildMockUpdateTrial,
   detectMockLaunchTargetRoot,
   findOpenMockUpdateTrialTarget,
+  mockDefaultTargetVersion,
+  normalizeMockLaunchTargetVersionKind,
+  withMockDefaultPart,
   formatMockVersionTargetLabel,
   nextMockLaunchTargetId,
   readMockLaunchTargets,
   sortMockLaunchTargets,
   writeMockLaunchTargets,
 } from "./launchTargets";
+import { addMockGamePart, addMockPart, mockInstalledPartName, mockPartNameProblem, mockPartPlan, nameMockUpdatedTarget, settleMockVersion } from "./gameParts";
 import { mockRpgmSaves } from "./rpgm";
 import { MockRpgmPlugins } from "./rpgmPlugins";
 import { MockWebMedia } from "./webMedia";
@@ -228,21 +232,22 @@ function mockInstallDestination(options: Record<string, unknown>) {
   const pattern = settings.library_folder_pattern || DEFAULT_MOCK_SETTINGS.library_folder_pattern;
   const segments = pattern.split(/[/\\]+/).map((part) => {
     for (const key of ["creator", "title", "version", "engine"]) {
-      part = part.split(`{${key}}`).join(String(options[key] || "").trim());
+      const value = String(options[key] || "").trim() || (key === "version" ? String(options.part_name || "").trim() : "");
+      part = part.split(`{${key}}`).join(value);
     }
     return part.replace(/\{[^{}]*\}/g, "").replace(/[<>:"|?*\x00-\x1f]/g, "_").trim();
   }).filter(Boolean);
   const folder = String(options.library_folder || settings.library_folder);
   let destination = folder && String(options.title || "").trim()
     ? `${folder.replace(/[/\\]+$/, "")}/${(segments.length ? segments : [String(options.title || "game")]).join("/")}` : "";
-  if (options.mode === "version" && destination) {
+  if ((options.mode === "version" || options.mode === "part") && destination) {
     const game = readMockGames().find(item => item.id === options.game_id);
     const parent = (path: string) => path.split(/[/\\]/).slice(0, -1).join("/");
     const roots = new Set([parent(game?.exe_path || ""), ...readMockLaunchTargets()
       .filter(item => item.game_id === options.game_id && item.version_kind)
       .map(item => item.install_root || parent(item.exe_path))]);
     if (roots.has(destination)) {
-      const name = String(options.version_name || "").replace(/[<>:"/\\|?*]/g, "_").replace(/_+/g, "_").trim();
+      const name = String((options.mode === "part" ? options.part_name : options.version_name) || "").replace(/[<>:"/\\|?*]/g, "_").replace(/_+/g, "_").trim();
       const base = destination + " (" + (name || "version") + ")";
       destination = base;
       for (let n = 2; roots.has(destination); n++) destination = base + " " + n;
@@ -274,16 +279,30 @@ const mockLocaleEmulatorStatus = (saved: string): LocaleEmulatorStatus => {
 // The "wlib-mock-thread-sections" thread: full, compressed, two episodes, a 4K
 // edition, an "Old versions" line with two builds and three extras.
 const MOCK_EXTRA_LABELS: Array<[string, string]> = [["walkthrough", "Walkthrough mod"], ["save", "Save file"], ["ost", "OST"]];
+// With "wlib-mock-thread-sections" = "parts" the thread has three seasons, each
+// with a full and a compressed build; Season 3 is the current part.
+function mockPartBuilds(prefix: string): UpdateBuild[] {
+  return [3, 2, 1].flatMap(number => {
+    const part = `Season ${number}`;
+    const current = number === 3;
+    const mirrors = (id: string): UpdateBuild["mirrors"] =>
+      [{link_id:`${prefix}-s${number}-${id}`, host:"pixeldrain", label:"Pixeldrain", part:"", split:false, in_app:true}];
+    return [
+      {label:"Win/Linux", section:part, platform:"windows/linux", kind:current ? "full" : "episode", part, part_current:current, mirrors:mirrors("full")},
+      {label:"Compressed", section:"Compressed", platform:"windows/linux", kind:"compressed", part, part_current:current, mirrors:mirrors("small")},
+    ];
+  });
+}
 function mockSectionBuilds(prefix: string): UpdateBuild[] {
   const mirror = (id: string, host: string, label: string, inApp: boolean) =>
     ({link_id:`${prefix}-${id}-${host}`, host, label, part:"", split:false, in_app:inApp});
-  const build = (label: string, section: string, platform: string, kind: string, mirrors: UpdateBuild["mirrors"]): UpdateBuild =>
-    ({label, section, platform, kind, mirrors});
+  const build = (label: string, section: string, platform: string, kind: string, mirrors: UpdateBuild["mirrors"], part = ""): UpdateBuild =>
+    ({label, section, platform, kind, part, part_current:false, mirrors});
   return [
     build("Win/Linux", "", "windows/linux", "full", [mirror("full", "pixeldrain", "Pixeldrain", true), mirror("full", "gofile", "Gofile", false)]),
     build("Compressed", "Compressed", "unknown", "compressed", [mirror("compressed", "pixeldrain", "Pixeldrain", true)]),
-    build("Win", "Episode 1", "windows", "episode", [mirror("ep1", "mega", "MEGA", true)]),
-    build("Win", "Episode 2", "windows", "episode", [mirror("ep2", "mega", "MEGA", true)]),
+    build("Win", "Episode 1", "windows", "episode", [mirror("ep1", "mega", "MEGA", true)], "Episode 1"),
+    build("Win", "Episode 2", "windows", "episode", [mirror("ep2", "mega", "MEGA", true)], "Episode 2"),
     build("4K Edition", "4K Edition", "unknown", "edition", [mirror("4k", "pixeldrain", "Pixeldrain", true)]),
     build("v0.5", "Old versions", "unknown", "old", [mirror("old05", "mega", "MEGA", true)]),
     build("v0.4", "Old versions", "unknown", "old", [mirror("old04", "mega", "MEGA", true)]),
@@ -928,7 +947,8 @@ export class MockBackend {
           return {
             ...applyMockTracking(game, trackingPolicy),
             launch_targets: gameTargets,
-            update_trial: buildMockUpdateTrial(game.version || "", game.exe_path || "", gameTargets),
+            default_target_version: mockDefaultTargetVersion(game),
+            update_trial: buildMockUpdateTrial(mockDefaultTargetVersion(game), game.exe_path || "", gameTargets),
             ...(this._mockPendingMetadata.has(game.id) ? { metadata_pending: true } : {}),
           };
         });
@@ -995,6 +1015,7 @@ export class MockBackend {
             error: "LewdCorner thread is already in your library",
             existing_game_id: existingLc.id,
             existing_title: existingLc.title,
+            same_thread: true,
           };
         }
         const matches = games.filter((game) => (game.f95_url && f95ThreadId(game.f95_url) === f95ThreadId(f95Url)) ||
@@ -1031,6 +1052,7 @@ export class MockBackend {
             error: "A game with this URL is already in your library",
             existing_game_id: game.id,
             existing_title: game.title,
+            same_thread: !!f95Url && f95ThreadId(game.f95_url) === f95ThreadId(f95Url),
           };
         }
         const id = games.reduce((max, game) => Math.max(max, game.id), 0) + 1;
@@ -1112,10 +1134,18 @@ export class MockBackend {
         if ("lc_url" in fields) {
           const url = normalizeLcThreadUrl(fields.lc_url);
           if (fields.lc_url && !url) return { success: false, error: "The URL is not a LewdCorner thread" };
-          if (url && games.some(game => game.id !== Number(args[0]) && normalizeLcThreadUrl(game.lc_url) === url)) {
-            return { success: false, error_code: "duplicate_url", error: "LewdCorner thread is already in your library" };
+          const owner = url ? games.find(game => game.id !== Number(args[0]) && normalizeLcThreadUrl(game.lc_url) === url) : undefined;
+          if (owner) {
+            return { success: false, error_code: "duplicate_url", error: "LewdCorner thread is already in your library", existing_game_id: owner.id, existing_title: owner.title, same_thread: true };
           }
           fields.lc_url = url;
+        }
+        if (fields.f95_url) {
+          const id = f95ThreadId(String(fields.f95_url));
+          const owner = id ? games.find(game => game.id !== Number(args[0]) && f95ThreadId(game.f95_url) === id) : undefined;
+          if (owner) {
+            return { success: false, error_code: "duplicate_url", error: "A game with this URL is already in your library", existing_game_id: owner.id, existing_title: owner.title, same_thread: true };
+          }
         }
         if ("ownership" in fields) {
           if (fields.ownership === null || fields.ownership === undefined) {
@@ -2728,10 +2758,11 @@ export class MockBackend {
         const { destination, pattern } = mockInstallDestination(options);
         const oldFolder = String(options.old_folder || "").replace(/[/\\]+$/, "");
         const targetId = typeof options.target_id === "number" ? options.target_id : null;
-        const canKeep = options.mode !== "version" && targetId === null && !!oldFolder && !!destination && destination.replace(/[/\\]+$/, "") !== oldFolder;
+        const adding = options.mode === "version" || options.mode === "part";
+        const canKeep = !adding && targetId === null && !!oldFolder && !!destination && destination.replace(/[/\\]+$/, "") !== oldFolder;
         const gameId = typeof options.game_id === "number" ? options.game_id : null;
         const game = gameId !== null ? readMockGames().find((entry) => entry.id === gameId) : undefined;
-        let replacesModFolder = options.mode !== "version" && !!game;
+        let replacesModFolder = !adding && !!game;
         if (replacesModFolder && targetId !== null && game) {
           const chosen = readMockLaunchTargets().find((t) => t.game_id === gameId && t.id === targetId && !t.version_kind);
           const gameDir = String(game.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
@@ -2740,11 +2771,14 @@ export class MockBackend {
         }
         return {
           destination,
-          engine_pending: options.mode !== "version" && pattern.includes("{engine}") && !String(options.engine || "").trim(),
+          engine_pending: !adding && pattern.includes("{engine}") && !String(options.engine || "").trim(),
           can_keep_old_version: canKeep,
           mismatched_mods: replacesModFolder
             ? this._mockGameMods.mismatchedEnabledMods(game, String(options.version || ""))
             : [],
+          part_name_problem: options.mode === "part" && game
+            ? mockPartNameProblem(game, readMockLaunchTargets().filter((t) => t.game_id === game.id), options.part_name, options.installed_part_name)
+            : "",
         };
       }
       case "get_update_download_links": {
@@ -2770,6 +2804,9 @@ export class MockBackend {
         // "wlib-mock-thread-sections" = "on": a thread with every picker group.
         // Use it with a wishlisted game in "wlib-mock-games" (no exe_path) to see
         // the "Install the game first" line instead of Additional files.
+        if (localStorage.getItem("wlib-mock-thread-sections") === "parts") {
+          return {success:true, site, ...decision, version:option.version || "S3 v0.19", archive_password:"", changelog:pickerChangelog, builds:mockPartBuilds(prefix)};
+        }
         if (localStorage.getItem("wlib-mock-thread-sections") === "on") {
           return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"", changelog:pickerChangelog, builds:mockSectionBuilds(prefix)};
         }
@@ -2913,7 +2950,7 @@ export class MockBackend {
         const gameTargets = readMockLaunchTargets().filter((t) => t.game_id === gameId);
         const chosen = gameTargets.find((t) => t.id === targetId);
         if (targetId !== null && !chosen) return { success: false, error: "The launch target does not belong to this game." };
-        if (targetId !== null && chosen?.version_kind) return { success: false, error: "Version targets cannot be replaced by an update." };
+        if (targetId !== null && chosen?.version_kind && chosen.version_kind !== "part") return { success: false, error: "Version targets cannot be replaced by an update." };
         const oldFolder = (chosen?.exe_path || game?.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
         const matches = settings.library_folders.filter((p) => oldFolder === p || oldFolder.startsWith(`${p.replace(/[/\\]+$/, "")}/`)).sort((a, b) => b.length - a.length);
         const folder = typeof args[3] === "string" && args[3] ? args[3] : matches[0] || settings.library_folder;
@@ -2922,7 +2959,8 @@ export class MockBackend {
         // stored game only fills blanks (and overwrites the version when it has
         // a known latest_version).
         const title = guessedTitle || (game?.title ?? "");
-        const version = game?.latest_version?.trim() ? game.latest_version : guessedVersion;
+        const { part, current: partCurrent, plan: partPlan } = mockPartPlan(game, gameTargets, stem, args[4], args[5]);
+        const version = game?.latest_version?.trim() && (!part || partCurrent) ? game.latest_version : guessedVersion;
         const creator = game?.developer ?? "";
         const engine = game?.engine ?? "";
         // build_destination substitutes the pattern tokens and drops segments
@@ -2997,6 +3035,11 @@ export class MockBackend {
           old_version_default: settings.update_old_version,
           prune_versions: pruneVersions,
           mismatched_mods: replacesModFolder ? this._mockGameMods.mismatchedEnabledMods(game, version) : [],
+          file_version: guessedVersion,
+          latest_version: game?.latest_version ?? "",
+          part_name: part,
+          part_current: partCurrent,
+          part_plan: partPlan,
         };
       }
       case "cancel_archive_install":
@@ -3079,6 +3122,25 @@ export class MockBackend {
                 installed_target: target, removed_old: false, unmoved_targets: [] });
               return;
             }
+            if (options.mode === "part") {
+              const game = readMockGames().find((entry) => entry.id === gameId);
+              const gameTargets = readMockLaunchTargets().filter((entry) => entry.game_id === gameId);
+              const problem = game ? mockPartNameProblem(game, gameTargets, options.part_name, options.installed_part_name) : "Choose an installed game.";
+              const { destination } = mockInstallDestination(options);
+              if (!game || problem || (options.expected_destination && options.expected_destination !== destination)) {
+                resolve({ success: false, error: problem || "The destination changed. Review the new folder and install again." });
+                return;
+              }
+              const exePath = `${destination}/${options.exe_relpath || "Game.exe"}`;
+              const added = addMockPart(game, {
+                name: String(options.part_name).trim(), installedName: String(options.installed_part_name || ""), exePath,
+                version: String(options.version || ""), installRoot: destination,
+                current: options.part_current === true, makeDefault: options.make_default === true,
+              });
+              window.dispatchEvent(new Event("wlib-refresh-library"));
+              resolve({ success: true, game_id: gameId, destination, exe_path: exePath, installed_target: added, removed_old: false, unmoved_targets: [] });
+              return;
+            }
             const oldVersionChoice =
               typeof options.old_version === "string" && options.old_version
                 ? options.old_version
@@ -3159,6 +3221,17 @@ export class MockBackend {
                   });
                   writeMockLaunchTargets(nextTargets);
                 }
+              }
+            }
+            if (typeof options.game_id === "number") {
+              const part = String(options.part_name || "").trim();
+              const replaced = typeof options.target_id === "number" ? options.target_id : null;
+              if (replaced !== null) {
+                installedDestination = mockInstallDestination(options).destination;
+                installedExe = `${installedDestination}/${options.exe_relpath || "Game.exe"}`;
+              }
+              if (part || replaced !== null) {
+                nameMockUpdatedTarget(options.game_id, replaced, installedExe, part, String(options.version || ""), options.part_current === true);
               }
             }
             window.dispatchEvent(new Event("wlib-refresh-library"));
@@ -3800,15 +3873,15 @@ export class MockBackend {
         }
         let version = typeof rawVersion === "string" ? rawVersion.trim() : "";
         const kindText = typeof rawKind === "string" ? rawKind.trim() : "";
-        if (kindText !== "" && kindText !== "kept" && kindText !== "installed") {
+        if (kindText !== "" && kindText !== "kept" && kindText !== "installed" && kindText !== "part") {
           return {
             success: false,
             mock: true,
-            error: "Launch target version kind must be empty, 'kept', or 'installed'",
+            error: "Launch target version kind must be empty, 'kept', 'installed' or 'part'",
             error_code: "invalid_target",
           };
         }
-        let versionKind: "" | "kept" | "installed" = kindText;
+        let versionKind: "" | "kept" | "installed" | "part" = kindText;
         let installRoot = typeof rawRoot === "string" ? rawRoot.trim() : "";
         if (version && !versionKind) {
           versionKind = "installed";
@@ -3817,10 +3890,10 @@ export class MockBackend {
           version = "";
           installRoot = "";
         } else {
-          if (!label) {
+          if (!label && versionKind !== "part") {
             label = formatMockVersionTargetLabel(version);
           }
-          if (versionKind === "installed" && !installRoot && exePath) {
+          if (versionKind !== "kept" && !installRoot && exePath) {
             installRoot = detectMockLaunchTargetRoot(exePath).install_root;
           }
         }
@@ -3913,8 +3986,8 @@ export class MockBackend {
           nextTarget.install_root = "";
         } else if (hasKind) {
           const rawKind = typeof fields.version_kind === "string" ? fields.version_kind.trim() : "";
-          if (rawKind !== "" && rawKind !== "kept" && rawKind !== "installed") {
-            return { success: false, mock: true, error: "Launch target version kind must be empty, 'kept', or 'installed'", error_code: "invalid_target" };
+          if (rawKind !== "" && rawKind !== "kept" && rawKind !== "installed" && rawKind !== "part") {
+            return { success: false, mock: true, error: "Launch target version kind must be empty, 'kept', 'installed' or 'part'", error_code: "invalid_target" };
           }
           if (!rawKind) {
             nextTarget.version = "";
@@ -3925,7 +3998,7 @@ export class MockBackend {
             nextTarget.version = cleanVersion;
             nextTarget.install_root = hasRoot
               ? cleanRoot
-              : rawKind === "installed"
+              : rawKind === "installed" || rawKind === "part"
                 ? detectMockLaunchTargetRoot(nextTarget.exe_path).install_root
                 : (existingTarget.install_root ?? "");
           }
@@ -3958,6 +4031,7 @@ export class MockBackend {
         nextTarget.updated_at = new Date().toISOString();
         targets[index] = nextTarget;
         writeMockLaunchTargets(targets);
+        if (curKind === "part" && nextTarget.version_kind !== "part") settleMockVersion(nextTarget.game_id, existingTarget.version ?? "");
         return { success: true, mock: true, target: nextTarget };
       }
       case "delete_launch_target": {
@@ -3973,6 +4047,8 @@ export class MockBackend {
           };
         }
         writeMockLaunchTargets(nextTargets);
+        const gone = targets.find((target) => target.id === targetId);
+        if (gone?.version_kind) settleMockVersion(gone.game_id, gone.version ?? "");
         return { success: true, mock: true };
       }
       case "make_version_default": {
@@ -4005,7 +4081,8 @@ export class MockBackend {
         if (!oldExe) {
           return { success: false, mock: true, error: "This game has no default executable to swap with.", error_code: "not_installed" };
         }
-        const oldVer = (game.version || "").trim();
+        const withParts = targets.some((item) => item.game_id === gameId && item.version_kind === "part");
+        const oldVer = mockDefaultTargetVersion(game);
         const oldDefaultLabel = (game.default_target_label || "").trim();
         const targetExe = (target.exe_path || "").trim();
         const targetVer = (target.version || "").trim();
@@ -4016,25 +4093,24 @@ export class MockBackend {
           return /^v\d/i.test(clean) ? `v${clean.slice(1)}` : `v${clean}`;
         };
         const isAuto = targetLabel === formatAuto(targetVer) || targetLabel === "Previous version";
-        const newDefaultLabel = isAuto ? "" : targetLabel;
-        const newTargetLabel = oldDefaultLabel || formatAuto(oldVer);
+        const undoLabel = typeof args[3] === "string" ? args[3].trim() : null;
+        const newDefaultLabel = undoLabel ?? (isAuto && !withParts ? "" : targetLabel);
+        const newTargetLabel = oldDefaultLabel || (withParts ? mockInstalledPartName(game) : "") || formatAuto(oldVer);
+        const undoKind = normalizeMockLaunchTargetVersionKind(args[2]);
         const oldDir = oldExe.split(/[/\\]/).slice(0, -1).join("/");
         const newDir = targetExe.split(/[/\\]/).slice(0, -1).join("/");
         const nowIso = new Date().toISOString();
 
-        const updatedGame: GameRecord = {
-          ...game,
-          exe_path: targetExe,
-          version: targetVer,
-          default_target_label: newDefaultLabel,
-        };
+        // In a game with parts the installed version stays.
+        const swapped: GameRecord = { ...game, exe_path: targetExe, version: withParts ? game.version ?? "" : targetVer, default_target_label: newDefaultLabel };
+        const updatedGame = withMockDefaultPart(swapped, withParts && (game.version || "").trim() !== targetVer ? targetVer : null);
         const updatedTarget: LaunchTarget = {
           ...target,
           label: newTargetLabel,
           exe_path: oldExe,
           version: oldVer,
           install_root: oldDir,
-          version_kind: target.version_kind,
+          version_kind: undoKind || (withParts ? "part" : target.version_kind),
           updated_at: nowIso,
         };
         let relocated = 0;
@@ -4062,7 +4138,8 @@ export class MockBackend {
         const gameTargets = nextTargets.filter((item) => item.game_id === gameId);
         const gameWithTrial: GameRecord = {
           ...updatedGame,
-          update_trial: buildMockUpdateTrial(updatedGame.version || "", updatedGame.exe_path || "", gameTargets),
+          default_target_version: targetVer,
+          update_trial: buildMockUpdateTrial(targetVer, updatedGame.exe_path || "", gameTargets),
         };
         return {
           success: true,
@@ -4071,8 +4148,12 @@ export class MockBackend {
           target: updatedTarget,
           targets: gameTargets,
           relocated_targets: relocated,
+          previous_kind: target.version_kind,
+          previous_default_label: oldDefaultLabel,
         };
       }
+      case "add_game_part":
+        return addMockGamePart(args[0], args[1]);
       case "close_update_trial": {
         const gameId = Number(args[0]);
         const targetId = Number(args[1]);

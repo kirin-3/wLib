@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref } from "vue";
-import { api, type LaunchTarget, type MakeVersionDefaultResponse } from "../services/api";
-import { launchTargetDisplayLabel } from "../utils/libraryGames";
+import { api, type LaunchTarget, type LaunchTargetVersionKind, type MakeVersionDefaultResponse } from "../services/api";
+import { isPartLaunchTarget, launchTargetDisplayLabel } from "../utils/libraryGames";
 import { notifyError, notifyUndo, type ToastAction } from "../utils/toast";
 import { gamesStore } from "./useGamesStore";
 import { useEventListener } from "./useEventListener";
 
 const changed = "wlib-default-version-changed";
 const makingDefaultTargetId = ref<number | null>(null);
+
+/** What the two targets were before the swap: Undo sends it back. */
+type PreviousDefault = { kind: LaunchTargetVersionKind; defaultLabel: string };
 
 export interface MakeVersionDefaultOptions {
   action?: ToastAction | undefined;
@@ -25,14 +28,14 @@ export function useVersionDefault(onChange?: (gameId: number, result: MakeVersio
 
 async function makeVersionTargetDefault(
   target: LaunchTarget,
-  undo = false,
+  previous: PreviousDefault | null = null,
   options?: MakeVersionDefaultOptions,
 ): Promise<void> {
   if (makingDefaultTargetId.value !== null) return;
   const gameId = target.game_id;
   makingDefaultTargetId.value = target.id;
   try {
-    const result = await api.makeVersionDefault(gameId, target.id);
+    const result = await api.makeVersionDefault(gameId, target.id, previous);
     if (!result?.success) {
       notifyError(result?.error || "Could not change the default version.");
       return;
@@ -41,15 +44,19 @@ async function makeVersionTargetDefault(
     gamesStore.patch(gameId, {
       ...(typeof game?.exe_path === "string" ? { exe_path: game.exe_path } : {}),
       ...(typeof game?.version === "string" ? { version: game.version } : {}),
+      ...(typeof game?.default_target_version === "string" ? { default_target_version: game.default_target_version } : {}),
       ...(typeof game?.default_target_label === "string" ? { default_target_label: game.default_target_label } : {}),
       ...(game && "update_trial" in game ? { update_trial: game.update_trial ?? null } : {}),
       launch_targets: result.targets || [],
     });
     window.dispatchEvent(new CustomEvent(changed, { detail: { gameId, result } }));
-    if (!undo) {
+    if (!previous) {
+      const before: PreviousDefault = { kind: result.previous_kind ?? "", defaultLabel: result.previous_default_label ?? "" };
       notifyUndo(
-        `Default version switched to ${launchTargetDisplayLabel(target)}.`,
-        () => makeVersionTargetDefault(target, true),
+        isPartLaunchTarget(target)
+          ? `Play now starts ${launchTargetDisplayLabel(target)}.`
+          : `Default version switched to ${launchTargetDisplayLabel(target)}.`,
+        () => makeVersionTargetDefault(target, before),
         options?.action ? { action: options.action } : {},
       );
     }
