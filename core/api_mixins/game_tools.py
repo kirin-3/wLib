@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, cast
 
 from core.game_tools import CancelFn, ProgressFn
@@ -60,6 +60,7 @@ class GameToolsMixin(ApiBase):
         import sqlite3
         import tempfile
 
+        from core.added_files import tool_writes
         from core.database import get_setting
         from core.game_tools import GameToolError
 
@@ -82,12 +83,12 @@ class GameToolsMixin(ApiBase):
         try:
             # The same checks as the other tools: not while the game runs, is
             # updated, moved or uninstalled, or another tool is busy with it.
-            with self._tool_run(game_id, "urm"):
-                target = os.path.join(
-                    self._get_urm_game_dir(game_id, target_id=target_id),
-                    "game",
-                    "0x52_URM.rpa",
-                )
+            folder = self._get_urm_game_dir(game_id, target_id=target_id)
+            target = os.path.join(folder, "game", "0x52_URM.rpa")
+            with (
+                self._tool_run(game_id, "urm"),
+                tool_writes(folder, only=(target,)),
+            ):
                 if installed:
                     with tempfile.NamedTemporaryFile(
                         dir=os.path.dirname(target), delete=False
@@ -320,10 +321,18 @@ class GameToolsMixin(ApiBase):
         action: str,
         body: Callable[[str, ProgressFn, CancelFn], dict[str, object]],
         target_id: object = None,
+        writes: Callable[[str], Sequence[str]] | None = None,
     ) -> dict[str, object]:
-        """Shared guard for every tool action: resolve, check engine, run once."""
+        """Shared guard for every tool action: resolve, check engine, run once.
+
+        The files that the action writes are not the user's own files (see
+        `tool_writes()` in core/added_files.py), so the folder is scanned
+        before and after it. An action that writes at most a few known files
+        names them with `writes(folder)`, and then nothing is scanned.
+        """
         import sqlite3
 
+        from core.added_files import tool_writes
         from core.game_tools import GameToolError, detect_engine
         from core.archive_install import ArchiveSafetyError
         from zipfile import BadZipFile
@@ -342,7 +351,11 @@ class GameToolsMixin(ApiBase):
             }.get(engine, engine)
             return {"success": False, "error": f"This game is not a {label} game"}
         try:
-            with self._tool_run(coerced_id, action):
+            only = writes(folder) if writes is not None else None
+            with (
+                self._tool_run(coerced_id, action),
+                nullcontext() if only == () else tool_writes(folder, only=only),
+            ):
                 result = body(
                     folder,
                     self._tool_progress(coerced_id),
@@ -720,7 +733,12 @@ class GameToolsMixin(ApiBase):
             return {"scan": result.to_dict(), "cancelled": result.cancelled}
 
         return self._run_game_tool(
-            game_id, "unity", "decensor_scan", body, target_id=target_id
+            game_id,
+            "unity",
+            "decensor_scan",
+            body,
+            target_id=target_id,
+            writes=lambda _folder: (),
         )
 
     def get_unity_decensor_state(
@@ -1076,6 +1094,7 @@ class GameToolsMixin(ApiBase):
         game_id: object,
         write: Callable[[str, str], dict[str, object]],
         target_id: object = None,
+        writes: Callable[[str], Sequence[str]] | None = None,
     ) -> dict[str, object]:
         """Run a plugin list write under the tool guard; typed errors get a code."""
         from core.game_tools import GameToolError, rpgm_data_root
@@ -1109,12 +1128,20 @@ class GameToolsMixin(ApiBase):
                 raise
 
         result = self._run_game_tool(
-            game_id, "rpgm", "plugins", body, target_id=target_id
+            game_id, "rpgm", "plugins", body, target_id=target_id, writes=writes
         )
         if error_code:
             result["code"] = error_code
             result["error_code"] = error_code
         return result
+
+    @staticmethod
+    def _plugin_list_files(folder: str) -> Sequence[str]:
+        """The one game file that a plugin switch writes, beside its backup."""
+        from core.game_tools import rpgm_data_root
+
+        root = rpgm_data_root(folder)
+        return (os.path.join(root, "js", "plugins.js"),) if root else ()
 
     def set_rpgm_plugin_enabled(
         self,
@@ -1138,6 +1165,7 @@ class GameToolsMixin(ApiBase):
                 root, index, enabled, revision, sync_uid=sync_uid
             ),
             target_id=target_id,
+            writes=self._plugin_list_files,
         )
 
     def restore_rpgm_plugins(
@@ -1159,6 +1187,7 @@ class GameToolsMixin(ApiBase):
                 root, revision, replace_changed, sync_uid=sync_uid
             ),
             target_id=target_id,
+            writes=self._plugin_list_files,
         )
 
     def browse_rpgm_plugin_file(self, start_path: object = "") -> str:
@@ -1324,6 +1353,8 @@ class GameToolsMixin(ApiBase):
                 live_sync_uids=database.get_all_game_sync_uids(),
             ),
             target_id=target_id,
+            # Changes the plugin shelf in wLib's data folder only.
+            writes=lambda _folder: (),
         )
 
     def delete_shelf_rpgm_plugin(self, name: object = None) -> dict[str, object]:

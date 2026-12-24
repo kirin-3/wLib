@@ -32,7 +32,10 @@ from typing import TYPE_CHECKING, NamedTuple, Self, cast, override
 from core import filesystems, unpack_memory
 from core.archive_formats import ARCHIVE_SUFFIXES, TAR_COMPRESSION_MODULES
 from core.archive_formats import archive_family as _archive_family
+from core.archive_formats import JUNK_NAMES as _JUNK_NAMES
 from core.archive_formats import archive_suffix as archive_suffix
+from core.archive_formats import fixed_junk_path as _fixed_junk_path
+from core.archive_formats import junk_paths as junk_paths
 from core.archive_volumes import RAR_OLD_RE as _RAR_OLD_RE
 from core.archive_volumes import RAR_PART_RE as _RAR_PART_RE
 from core.archive_volumes import SPLIT_RE as _SPLIT_RE
@@ -52,8 +55,8 @@ from core.game_saves import (
     INFOLDER_SAVE_DIRS as INFOLDER_SAVE_DIRS,
     LOOSE_SAVE_PATTERNS as LOOSE_SAVE_PATTERNS,
     copy_folder_contents,
+    infolder_save_relpaths as infolder_save_relpaths,
     is_within,
-    loose_save_files,
 )
 from core.filesystems import NETWORK_FS_TYPES as NETWORK_FS_TYPES
 from core.host_platform import (
@@ -67,11 +70,11 @@ from core.versions import compare_versions, has_update
 
 if TYPE_CHECKING:
     from core.database import LaunchTarget
+    from core.added_files import ReplacedInstall
     from core.game_mods import UpdateCarry
     from core.downloads.queue import QueueJob
 
 _INVALID_SEGMENT_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
-_JUNK_NAMES = (".ds_store", "thumbs.db", "desktop.ini", "__macosx")
 
 ARCHIVE_EXTENSIONS = ARCHIVE_SUFFIXES
 UNSUPPORTED_FORMAT_MESSAGE = (
@@ -707,27 +710,6 @@ def _run_parallel[T](func: Callable[[T], None], items: list[T], workers: int) ->
             exc = fut.exception()
             if exc is not None:
                 raise exc
-
-
-def _fixed_junk_path(path: str) -> bool:
-    return any(part in _JUNK_NAMES for part in path.casefold().split("/"))
-
-
-def junk_paths(paths: Sequence[str]) -> set[str]:
-    """Find junk among relative POSIX names. Directory names end in `/`."""
-    entries = [(path, posixpath.normpath(path).casefold()) for path in paths]
-    names = {name for _, name in entries}
-    junk: set[str] = set()
-    for path, name in entries:
-        parent, basename = posixpath.split(name)
-        if _fixed_junk_path(name) or (
-            not path.endswith("/")
-            and basename.startswith("._")
-            and basename[2:]
-            and posixpath.join(parent, basename[2:]) in names
-        ):
-            junk.add(path)
-    return junk
 
 
 def copy_tree_parallel(
@@ -3026,17 +3008,6 @@ def uncompressed_size(
     return None
 
 
-def infolder_save_relpaths(root: str) -> list[str]:
-    """Relative in-folder save paths under root (dirs + loose save files)."""
-    found: list[str] = []
-    for rel in INFOLDER_SAVE_DIRS:
-        if os.path.isdir(os.path.join(root, rel)):
-            found.append(rel)
-    for path in loose_save_files(root):
-        found.append(os.path.relpath(path, root))
-    return found
-
-
 def copy_infolder_saves(
     old_root: str,
     new_root: str,
@@ -4487,6 +4458,55 @@ def preview_update_mismatched_mods(
     return mismatched_enabled_mods(old_root, new_version)
 
 
+def find_replaced_install(
+    game_id: int, target_id: int | None
+) -> ReplacedInstall | None:
+    """What `install_archive()` replaces, or None when nothing is installed.
+
+    Raises ArchiveInstallError when an update cannot replace the target.
+    """
+    from core.added_files import ReplacedInstall
+    from core.database import get_game, get_library_folders, get_setting, is_part_target
+
+    game = get_game(game_id)
+    if game is None:
+        raise ArchiveInstallError("The game to update was not found.")
+    default_exe = _absolute_game_path(game.get("exe_path"))
+    target = _target_to_update(game_id, target_id) if target_id is not None else None
+    exe = _absolute_game_path(target["exe_path"]) if target else default_exe
+    exe_dir = os.path.dirname(exe) if exe else ""
+    if not exe_dir or not os.path.isdir(exe_dir):
+        return None
+    root = replaced_install_root(
+        target,
+        exe,
+        game,
+        get_library_folders()[0],
+        str(get_setting("library_folder_pattern") or DEFAULT_LIBRARY_FOLDER_PATTERN),
+        [(str(game.get("developer") or ""), str(game.get("title") or ""))],
+        str(game.get("engine") or ""),
+        game_id,
+    )
+    is_part = target is not None and is_part_target(target)
+    return ReplacedInstall(
+        exe_dir,
+        root,
+        bool(_replaced_mods_folder(exe_dir, default_exe, is_part)),
+        _absolute_game_path(game.get("save_path_override")),
+    )
+
+
+def _replaced_mods_folder(old_root: str, default_exe: str, is_part: bool) -> str:
+    """The replaced executable's folder when it has a Mods tab, or "".
+
+    Only the default target and a part have one.
+    """
+    if not old_root or not default_exe or not os.path.isdir(old_root):
+        return ""
+    default_root = os.path.dirname(os.path.abspath(default_exe))
+    return old_root if is_part or _real(default_root) == _real(old_root) else ""
+
+
 def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> str:
     """Turn the same mods on again in the previous install. Returns error or ""."""
     if carry is None or not root or not os.path.isdir(root):
@@ -4588,6 +4608,7 @@ def install_archive(
     source_kind: str = "archive",
     exe_relpath: str = "",
     password: str = "",
+    keep_added_files: bool = True,
 ) -> dict[str, object]:
     """Full install orchestration per design §7 (filesystem + DB).
 
@@ -4610,13 +4631,17 @@ def install_archive(
     `exe_relpath` is the launch file inside the extracted archive that an
     update uses when the automatic pick found none (see NoLauncherChosenError).
 
+    `keep_added_files` copies the files that the user added to the replaced
+    folder into the new version, as a mod that is off (core/added_files.py).
+
     Returns {"game_id", "exe_path", "destination", "unmoved_targets",
-    "kept_old_folder_reason", "removed_old", "old_folder"}.
+    "kept_old_folder_reason", "removed_old", "old_folder", ...}.
     Raises ArchiveInstallError on failure; staging is always cleaned and the
     previous install is untouched until the new tree is in place.
     """
     import time
 
+    from core.added_files import InstallFiles
     from core.game_mods import (
         ModError,
         changed_mod_files,
@@ -4900,6 +4925,8 @@ def install_archive(
     # Where old_root is inside old_install, to find the mods in an in-place
     # update's .wlib-old-* backup.
     mods_rel = ""
+    # The new version's file list, and the files the user added to the old one.
+    install_files = InstallFiles(lambda: _check_cancel(cancel), keep_added_files)
     try:
         if not folder_source:
             _progress("extracting")
@@ -5054,6 +5081,8 @@ def install_archive(
         # what relative symlinks resolve to (staging/Game/link -> ../x means
         # something different at staging/link). Re-check after the move.
         check_symlinks_inside_staging(staging)
+        # Before saves and mods are carried in: those did not come with the game.
+        install_files.scan_new_version(staging)
 
         # The archive root is not always the game folder: an archive can keep
         # the game one level down (e.g. readme.txt + Game/). Saves must land in
@@ -5122,18 +5151,8 @@ def install_archive(
 
         _save_added_rpgm_plugins(old_game, old_root, default_exe, adding_version)
 
-        if (
-            game_id is not None
-            and old_root
-            and default_exe
-            and os.path.isdir(old_root)
-            and (
-                replacing_part
-                or _real(os.path.dirname(os.path.abspath(default_exe)))
-                == _real(old_root)
-            )
-            and has_mod_state(old_root)
-        ):
+        mods_folder = _replaced_mods_folder(old_root, default_exe, replacing_part)
+        if mods_folder and game_id is not None and has_mod_state(mods_folder):
             # The update replaces the mods' folder: turn them off first, so
             # save carry-over and the file comparison read the game's own files.
             _check_cancel(cancel)
@@ -5151,6 +5170,10 @@ def install_archive(
                 raise ArchiveInstallError(
                     f"Could not turn the game's mods off: {exc} Nothing was changed."
                 ) from exc
+
+        install_files.find_added(
+            mods_folder, old_install, library_folders, old_override, _progress
+        )
 
         override_rel: str | None = None
         # Whether override_rel is relative to the install folder (the archive
@@ -5312,6 +5335,7 @@ def install_archive(
         raise
 
     # Destination is in place from here on; failures below keep the update.
+    install_files.save_list(destination)
     kept_reason = ""
     kept_mods_restore_error = ""
     kept_version_target: LaunchTarget | None = None
@@ -5686,6 +5710,15 @@ def install_archive(
             guard = {"removable": False, "reason": mods_reason}
             if not removing_old:
                 kept_reason = mods_reason
+        install_files.keep_added(
+            old_backup or old_install,
+            game_id,
+            target_id if replacing_part else None,
+            from_version=old_version_text,
+            to_version=version.strip(),
+            progress=_progress,
+        )
+        guard = install_files.guard_old_folder(guard, old_backup or old_install)
 
         _progress("cleaning up")
         removed_old = False
@@ -5763,6 +5796,9 @@ def install_archive(
             "needs_executable": needs_executable,
             "mods_moved": mods_moved,
             "mods_turned_off": mods_turned_off,
+            "added_files_kept": install_files.kept,
+            "added_files_mod": install_files.mod_name,
+            "added_files_error": install_files.error,
         }
     except Exception as exc:
         # Step 5 failure after the move: the previous install was renamed aside

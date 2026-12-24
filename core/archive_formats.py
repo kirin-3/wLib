@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The archive formats wLib accepts: file name suffixes and file signatures.
+"""The archive formats wLib accepts: suffixes, signatures, and junk file names.
 
 This module has no heavy imports, so the download code can use it too.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
+from collections.abc import Sequence
 
 # Longest first, so `.tar.bz2` matches before a shorter suffix could.
 ARCHIVE_SUFFIX_FAMILIES: tuple[tuple[str, str], ...] = (
@@ -137,3 +139,28 @@ def _tar_checksum_ok(head: bytes) -> bool:
     unsigned = sum(block)
     signed = sum(c - 256 if c > 127 else c for c in block)
     return stored in (unsigned, signed)
+
+
+# Files that operating systems and archivers leave behind.
+JUNK_NAMES = (".ds_store", "thumbs.db", "desktop.ini", "__macosx")
+
+
+def fixed_junk_path(path: str) -> bool:
+    return any(part in JUNK_NAMES for part in path.casefold().split("/"))
+
+
+def junk_paths(paths: Sequence[str]) -> set[str]:
+    """Find junk among relative POSIX names. Directory names end in `/`."""
+    entries = [(path, posixpath.normpath(path).casefold()) for path in paths]
+    names = {name for _, name in entries}
+    junk: set[str] = set()
+    for path, name in entries:
+        parent, basename = posixpath.split(name)
+        if fixed_junk_path(name) or (
+            not path.endswith("/")
+            and basename.startswith("._")
+            and basename[2:]
+            and posixpath.join(parent, basename[2:]) in names
+        ):
+            junk.add(path)
+    return junk

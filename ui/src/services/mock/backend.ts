@@ -24,6 +24,7 @@ import {
   isLockableField,
   validateLockedFieldsInput,
 } from "../../utils/metadataLocks";
+import { mockAddedGameFiles, mockKeptFiles } from "./addedFiles";
 import { mockAttachmentList, readMockAttachments, writeMockAttachments } from "./attachments";
 import { checkMockNewGameCollections, rewriteMockGameCollections, validateMockCollectionList, writeMockCollections } from "./collections";
 import { readMockCompanions, writeMockCompanions } from "./companions";
@@ -3042,6 +3043,8 @@ export class MockBackend {
           part_plan: partPlan,
         };
       }
+      case "get_added_game_files":
+        return mockAddedGameFiles(args[1]);
       case "cancel_archive_install":
         if (!this._mockArchiveStatus.running) return { success: false, mock: true, error: "No install is running.", error_code: "not_running" };
         this._mockArchiveStatus = { ...this._mockArchiveStatus, stage: "cancelling", cancellable: false };
@@ -3152,6 +3155,10 @@ export class MockBackend {
             let prunedVersions: Array<{ id: number; label: string; version: string; exe_path: string; install_root: string }> = [];
             let installedDestination = "";
             let installedExe = String(options.archive_path || "");
+            const replacedVersion = readMockGames().find((entry) => entry.id === options.game_id)?.version ?? "";
+            const keptFiles = typeof options.game_id === "number"
+              ? mockKeptFiles(options.target_id, options.keep_added_files, replacedVersion)
+              : {};
             if (typeof options.game_id === "number" && options.target_id == null) {
               const games = readMockGames();
               const existingGame = games.find((entry) => entry.id === options.game_id);
@@ -3254,6 +3261,7 @@ export class MockBackend {
               ...(typeof options.game_id === "number" && installMods
                 ? { mods_moved: 3, mods_turned_off: Number(installMods) || 0 }
                 : {}),
+              ...keptFiles,
             });
           };
           setTimeout(tick, 600);

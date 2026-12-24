@@ -2,7 +2,7 @@
 
 The Mods tab in Game Detail keeps a list of mods, patches and translations for each installed game. Each mod has a switch, and the list order decides which mod wins when two mods give the same file. Mods survive game updates. The same code runs on Linux and Windows.
 
-Code: `core/game_mods.py` (store, planner, executor, recovery, root detection, preview, update helpers), `core/game_mods_staging.py` (staging), `core/api_mixins/mods.py` (bridge), `ui/src/components/GameModsTab.vue`, `GameModRow.vue`, `ModPreviewDialog.vue`, `ui/src/utils/gameMods.ts`, `ui/src/services/mock/gameMods.ts`.
+Code: `core/game_mods.py` (store, planner, executor, recovery, root detection, preview, update helpers), `core/added_files.py` (files added by hand), `core/game_mods_staging.py` (staging), `core/api_mixins/mods.py` (bridge), `ui/src/components/GameModsTab.vue`, `GameModRow.vue`, `ModPreviewDialog.vue`, `ui/src/utils/gameMods.ts`, `ui/src/services/mock/gameMods.ts`.
 
 ## Where mods live
 
@@ -40,6 +40,8 @@ Each version keeps its own mod data beside its executable. The Mods tab starts w
   "change": "<id of the change that wrote this file>"
 }
 ```
+
+A mod that an update made from files the user had put into the game also has `"added_by_hand": true`. The key is optional, and an older wLib ignores it. The file is escaped ASCII, so it can hold file names that are not valid UTF-8.
 
 `files` are relative to `mods/<id>/`, as the mod spells them. `target` is the game folder they go to (`""` is the game folder). A damaged `state.json` or `journal.json` raises `ModStateDamaged`; wLib never overwrites it.
 
@@ -113,7 +115,8 @@ See [backend.md](backend.md), "`core/archive_install.py` (Install From Archive)"
 3. `changed_mod_files()`: for each mod that was on, the game files it replaced are compared with the new version (size, then SHA-256). A different or missing file goes into the mod's note as `changed`.
 4. After the library row is updated, `move_mods_folder()` moves `.wlib-mods` into the folder of the new default executable: a rename on the same drive, else a copy to `.wlib-mods-partial`, a rename and a delete. For an in-place update it moves out of the `<destination>.wlib-old-*` backup.
 5. `finish_update()` writes the new state: all mods off, `restore_set` = the mods that were on, a note on each of them and `badge` set.
-6. If a step fails or is cancelled before the library row is updated, `undo_update()` turns the earlier set on again in the previous install. If the move fails, the update stays, the earlier set is turned on in the previous folder and that folder is kept.
+6. `add_carried_mod()` copies the files that the user added to the previous version by hand into a new mod (see "List of installed files" and "Files added by hand" in [backend.md](backend.md)). The mod is named "Added files from <version>" (`carried_mod_name()`), is last in the list, off, and part of `restore_set`. A file that the new version has with the same content is left out; one with other content goes into the note as `changed`. This also runs for a game that had no mods. The next update carries this mod like any other, and files added since then become a second one. An error removes the partial copy, and the previous folder is kept.
+7. If a step fails or is cancelled before the library row is updated, `undo_update()` turns the earlier set on again in the previous install. If the move fails, the update stays, the earlier set is turned on in the previous folder and that folder is kept.
 
 `core/game_mods_staging.py` holds `stage_archive()` and `stage_folder()`, apart from `core/game_mods.py`, because they use the archive-install extractor and the archive install uses `core/game_mods.py`.
 
@@ -136,4 +139,6 @@ An update of an additional launch target in another folder does not touch the mo
 - `tests/test_api_game_mods.py`: bridge, busy rules, startup recovery, scan skip.
 - `tests/test_mod_downloads.py` (queue rule), mod tests in `tests/test_api_update_downloads.py` (mod rows, matching) and `tests/test_api_game_mods.py` (Add as mod, handled archives).
 - `tests/test_game_mods_update.py`: updates into a new folder, in place, onto another drive, of another launch target, and failures in save carry-over, cancel and the move.
-- `ui/src/utils/gameMods.test.ts` and `tests/game_mods_ui_check.js` (Playwright, Vite mocks: `wlib-mock-mods` = `demo` or `updated`, `wlib-mock-mod-preview` = `clear`, `unclear` or `patcher`, `wlib-mock-mod-notices` = `repaired`, `wlib-mock-install-mods` = the number of mods an update turned off, `wlib-mock-thread-mods` = `extras` for a thread with mod builds).
+- `tests/test_added_files.py` (the list, the comparison, the skip rules, `tool_writes()`) and `tests/test_api_added_files.py` (`get_added_game_files()`, `keep_added_files`).
+- `ui/src/utils/addedFiles.test.ts` and `tests/added_files_ui_check.js` (Playwright, Vite mocks: `wlib-mock-added-files` = `files`, `one`, `mixed`, `no-list`, `unavailable`, `slow` or `error`).
+- `ui/src/utils/gameMods.test.ts` and `tests/game_mods_ui_check.js` (Playwright, Vite mocks: `wlib-mock-mods` = `demo`, `updated`, `added` or `added-only`, `wlib-mock-mod-preview` = `clear`, `unclear` or `patcher`, `wlib-mock-mod-notices` = `repaired`, `wlib-mock-install-mods` = the number of mods an update turned off, `wlib-mock-thread-mods` = `extras` for a thread with mod builds).

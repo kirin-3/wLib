@@ -16,7 +16,7 @@ import {
 } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
 import { confirmAction } from "../utils/confirm";
-import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods, restoreWarnings } from "../utils/gameMods";
+import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods, restoreNotice, restoreWarnings } from "../utils/gameMods";
 import { focusAfterRemoval } from "../utils/removalFocus";
 import { errorReason } from "../utils/toast";
 import GameModRow from "./GameModRow.vue";
@@ -494,8 +494,7 @@ const cancelJob = () => {
 
     <div v-if="restoreList.length" class="mods-restore rounded-lg p-3 space-y-2" data-mods-restore>
       <p class="text-sm" style="color: var(--text-primary)">
-        The game update turned off {{ restoreList.length === 1 ? "1 mod" : `${restoreList.length} mods` }}:
-        {{ restoreList.map((mod) => mod.name).join(", ") }}.
+        {{ restoreNotice(restoreList) }}
       </p>
       <button type="button" class="ui-card-btn ui-card-btn--primary !text-xs" :disabled="locked" @click="restore">
         <IconPlayerPlay class="ui-action-icon" />

@@ -152,6 +152,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Allowed extension token hashes | `~/.local/share/wLib/extension-pairing.json` | `%LOCALAPPDATA%\wLib\extension-pairing.json` |
 | Uninstall and move job records (device-local, never exported or synced) | `~/.local/share/wLib/game-file-jobs.json` | `%LOCALAPPDATA%\wLib\game-file-jobs.json` |
 | Game mods: mod list, mod files and replaced game files (device-local, never exported or synced) | `<game folder>/.wlib-mods/` (folder of the default executable) | `<game folder>\.wlib-mods\` |
+| List of the files that came with an install: path, size and date (`core/added_files.py`; device-local, never exported or synced) | `<install folder>/.wlib-files.json` | `<install folder>\.wlib-files.json` |
 | EasyRPG Player copy that wLib installed, one folder per pinned version (device-local download cache) | `~/.local/share/wLib/easyrpg/<version>/easyrpg-player` | `%LOCALAPPDATA%\wLib\easyrpg\<version>\Player.exe` |
 | Install recipes, one `<recipe id>.json` each (device-local, never exported or synced) | `~/.local/share/wLib/recipes/` | `%LOCALAPPDATA%\wLib\recipes\` |
 | RPG Maker plugin shelf (`shelf.json` and `files/<sha256>.js`) and per-game added plugin records (device-local, never exported or synced) | `~/.local/share/wLib/rpgm-plugins/` | `%LOCALAPPDATA%\wLib\rpgm-plugins\` |

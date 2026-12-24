@@ -8,6 +8,7 @@ import time
 import pytest
 
 import core.archive_install as ai
+from core.added_files import LIST_FILE
 from core.archive_install import InstallCancelled, install_archive
 from core.downloads import torrents
 from core.downloads.torrents import TorrentSupervisor
@@ -151,4 +152,4 @@ def test_successful_moved_update_carries_saves_and_drops_the_undo_folder(tmp_pat
     assert result["success"] is True
     assert (dest / "slot1.sav").read_text() == "player save"
     assert (dest / "game" / "saves" / "1-1.save").read_text() == "renpy save"
-    assert [p.name for p in dest.iterdir() if p.name.startswith(".wlib")] == []
+    assert [p.name for p in dest.iterdir() if p.name.startswith(".wlib")] == [LIST_FILE]

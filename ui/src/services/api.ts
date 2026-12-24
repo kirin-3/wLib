@@ -583,6 +583,8 @@ export interface GameMod {
   added_at: string;
   note: GameModNote | null;
   shares: GameModShare[];
+  /** A game update made the mod from files the user had put into the game. */
+  added_by_hand?: boolean;
   /** The mod was added from a file whose size and SHA-256 wLib recorded. */
   has_source_hash?: boolean;
   /** The install recipe that added the mod. */
@@ -1505,6 +1507,26 @@ export interface ArchiveInstallOptions extends InstallModeOptions {
   exe_relpath?: string | undefined;
   /** Optional archive password for encrypted archives; never stored. */
   archive_password?: string | undefined;
+  /** `false` does not keep the files the user added to the replaced version. */
+  keep_added_files?: boolean | undefined;
+}
+
+/** Files the user added to or changed in the folder that an update replaces. */
+export interface AddedGameFilesResponse extends ApiBasicResponse {
+  success: boolean;
+  /** `no_list`: added files cannot be detected; `unavailable`: the folder could not be checked. */
+  status: "ok" | "no_list" | "unavailable";
+  timed_out: boolean;
+  /** The replaced target has a Mods tab, which can hold the files. */
+  can_keep: boolean;
+  /** Added files that can be kept, and their size. Each list holds at most 200 paths. */
+  count: number;
+  size: number;
+  files: string[];
+  changed_count: number;
+  changed: string[];
+  not_kept_count: number;
+  not_kept: string[];
 }
 
 export interface ArchiveInstallResponse extends ApiBasicResponse {
@@ -1528,6 +1550,10 @@ export interface ArchiveInstallResponse extends ApiBasicResponse {
   /** Mods that moved into the new version (all off), and how many of them were on. */
   mods_moved?: number;
   mods_turned_off?: number;
+  /** Added files that are now a mod (off), its name, and why they could not be kept. */
+  added_files_kept?: number;
+  added_files_mod?: string;
+  added_files_error?: string;
 }
 
 export interface ArchiveInstallStatus {
@@ -6066,6 +6092,10 @@ class ApiService {
   /** `part` and `partCurrent` come from the download; without them the file name is read. */
   async inspectArchive(archivePath: string, gameId: number | null = null, targetId: number | null = null, libraryFolder: string | null = null, part: string | null = null, partCurrent: boolean | null = null): Promise<ArchiveInspectResponse> {
     return this.invoke<ArchiveInspectResponse>("inspect_archive", archivePath, gameId, targetId, libraryFolder, part, partCurrent);
+  }
+
+  async getAddedGameFiles(gameId: number, targetId: number | null = null): Promise<AddedGameFilesResponse> {
+    return this.invoke<AddedGameFilesResponse>("get_added_game_files", gameId, targetId);
   }
 
   async installArchive(options: ArchiveInstallOptions): Promise<ArchiveInstallResponse> {

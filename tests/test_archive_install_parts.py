@@ -707,6 +707,32 @@ def test_mods_move_with_the_updated_part_only(tmp_path, library):
     assert [m.name for m in kept.mods] == ["Mod of Season 1"]
 
 
+def test_added_files_stay_with_the_updated_part(tmp_path, library):
+    from core import added_files, game_mods
+
+    game_id = _game_with_older_default(library)
+    target = db.list_game_launch_targets(game_id)[0]
+    folders = [library / "Dev/Title/0.7", library / "Dev/Title/S3 v0.19"]
+    for folder in folders:
+        scan = added_files.scan_files(str(folder))
+        assert added_files.save_installed_list(str(folder), scan)
+        (folder / "patch.dll").write_text(folder.name)
+    result = _install(
+        tmp_path,
+        library,
+        game_id,
+        "Season 3",
+        "S3 v0.20",
+        mode="update",
+        target_id=target["id"],
+    )
+    assert result["added_files_kept"] == 1
+    mod = game_mods.read_state(str(result["destination"])).mods[0]
+    assert (mod.name, mod.files) == ("Added files from S3 v0.19", ["patch.dll"])
+    assert (folders[0] / "patch.dll").read_text() == "0.7"
+    assert not game_mods.has_mod_state(str(folders[0]))
+
+
 # --- First install ---------------------------------------------------------
 
 

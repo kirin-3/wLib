@@ -75,6 +75,11 @@ def fold(path: str) -> str:
     return path.casefold()
 
 
+def shown_path(path: str) -> str:
+    """A path as text for the interface: a name can hold bytes that are not UTF-8."""
+    return path.encode("utf-8", "replace").decode("utf-8")
+
+
 def join_rel(*parts: str) -> str:
     """Join game-relative POSIX paths, skipping empty parts."""
     return "/".join(part.strip("/") for part in parts if part and part.strip("/"))
@@ -148,6 +153,8 @@ class Mod:
     # The folder in the archive that became the mod root (recipes need it).
     source_root: str = ""
     recipe: RecipeRef | None = None
+    # A game update made this mod from files the user had put into the game.
+    added_by_hand: bool = False
 
 
 @dataclass
@@ -231,6 +238,7 @@ def _parse_mod(value: object) -> Mod | None:
         source_sha256=_str(data.get("source_sha256")).lower(),
         source_root=_str(data.get("source_root")),
         recipe=recipe,
+        added_by_hand=data.get("added_by_hand") is True,
     )
 
 
@@ -295,6 +303,8 @@ def state_to_json(state: ModState) -> dict[str, object]:
             result["source_root"] = mod.source_root
         if mod.recipe is not None:
             result["recipe"] = {"id": mod.recipe.id, "name": mod.recipe.name}
+        if mod.added_by_hand:
+            result["added_by_hand"] = True
         if mod.note is not None:
             result["note"] = {
                 "from": mod.note.from_version,
@@ -318,13 +328,17 @@ def state_to_json(state: ModState) -> dict[str, object]:
     }
 
 
-def write_json_atomic(path: str, payload: object) -> None:
-    """Write JSON through a temp file, fsync and a rename."""
+def write_json_atomic(path: str, payload: object, *, indent: int | None = 2) -> None:
+    """Write JSON through a temp file, fsync and a rename.
+
+    A file name that is not valid UTF-8 has no UTF-8 form, so only escaped
+    text can hold every path.
+    """
     os.makedirs(os.path.dirname(path), exist_ok=True)
     temporary = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, ensure_ascii=False)
+            json.dump(payload, handle, indent=indent)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -1706,7 +1720,9 @@ def mods_payload(state: ModState) -> list[dict[str, object]]:
                 "id": other_id,
                 "name": names.get(other_id, other_id),
                 "count": len(paths),
-                "paths": sorted(paths)[:SHARED_PATHS_SHOWN],
+                "paths": [
+                    shown_path(path) for path in sorted(paths)[:SHARED_PATHS_SHOWN]
+                ],
             }
             for other_id, paths in sorted(
                 shares.get(mod.id, {}).items(),
@@ -1728,12 +1744,13 @@ def mods_payload(state: ModState) -> list[dict[str, object]]:
                 "recipe": None
                 if mod.recipe is None
                 else {"id": mod.recipe.id, "name": mod.recipe.name},
+                "added_by_hand": mod.added_by_hand,
                 "note": None
                 if mod.note is None
                 else {
                     "from_version": mod.note.from_version,
                     "to_version": mod.note.to_version,
-                    "changed": list(mod.note.changed),
+                    "changed": [shown_path(path) for path in mod.note.changed],
                 },
                 "shares": mod_shares,
             }
@@ -2029,3 +2046,88 @@ def undo_update(carry: UpdateCarry, root: str | None = None) -> None:
     mods = [replace(mod, enabled=mod.id in enabled) for mod in state.mods]
     state.restore_set = list(carry.previous_restore)
     _ = _apply(folder, carry.game_id, state, mods)
+
+
+def carried_mod_name(from_version: str) -> str:
+    return f"Added files from {from_version.strip() or 'the previous version'}"
+
+
+def add_carried_mod(
+    root: str,
+    source_root: str,
+    files: Sequence[str],
+    *,
+    from_version: str,
+    to_version: str,
+    added_at: str,
+) -> Mod | None:
+    """Copy files that the user added to the previous version into a new mod.
+
+    `files` are POSIX paths below `source_root`. The mod goes last in the list
+    of `root`, turned off, and joins the restore set of the update. A file that
+    the new version has with the same content is left out; None when no file is
+    left. Raises ModError after it removed a partial copy.
+    """
+    tree = _Planner(DiskTree(root), ModState(), [], "carry")
+    # With the old version kept, its mods are on again, and one of them can
+    # cover an added file.
+    covered: dict[str, str] = {}
+    if has_mod_state(source_root):
+        covered = read_state(source_root).originals
+    sources: dict[str, str] = {}
+    changed: list[str] = []
+    mod_id = new_mod_id()
+    staging = staging_dir(root, mod_id)
+    destination = to_os(root, mod_files_rel(mod_id))
+    try:
+        for rel in files:
+            original = covered.get(fold(rel))
+            source = to_os(
+                source_root, join_rel(originals_rel(), original) if original else rel
+            )
+            existing = tree.existing_file(rel)
+            if existing is not None:
+                if _same_file_content(source, to_os(root, existing), None):
+                    continue
+                changed.append(existing)
+            sources[rel] = source
+        if not sources:
+            return None
+        size = sum(os.path.getsize(source) for source in sources.values())
+        if shutil.disk_usage(root).free < size:
+            raise ModError("There is not enough free space for the added files.")
+        for rel, source in sources.items():
+            target = to_os(staging, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            _ = shutil.copy2(source, target, follow_symlinks=False)
+        state = _ensure_ready(root)
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        _rename(staging, destination)
+        mod = Mod(
+            id=mod_id,
+            name=carried_mod_name(from_version),
+            made_for=from_version.strip(),
+            files=sorted(sources),
+            size=size,
+            added_at=added_at,
+            note=UpdateNote(from_version, to_version, changed),
+            added_by_hand=True,
+        )
+        state.mods.append(mod)
+        state.restore_set.append(mod_id)
+        state.badge = True
+        write_state(root, state)
+    except (OSError, ValueError, ModError) as exc:
+        delete_tree(destination)
+        discard_staged(root, mod_id)
+        for rel in (join_rel(MODS_DIR, "mods"), MODS_DIR):
+            try:
+                os.rmdir(to_os(root, rel))
+            except OSError:
+                break
+        if isinstance(exc, ModError):
+            raise
+        reason = exc.strerror if isinstance(exc, OSError) else ""
+        raise ModError(f"{reason or exc}.") from exc
+    discard_staged(root, mod_id)
+    return mod

@@ -361,6 +361,10 @@
   "forget_download_root": [
     "path"
   ],
+  "get_added_game_files": [
+    "game_id",
+    "target_id"
+  ],
   "get_app_update_status": [],
   "get_app_version": [],
   "get_archive_install_status": [],

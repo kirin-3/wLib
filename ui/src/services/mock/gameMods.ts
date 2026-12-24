@@ -6,6 +6,8 @@
 //   two that share files, one made for an older version).
 // - "wlib-mock-mods" = "updated": as "demo", after an update turned the mods
 //   off (tab badge, notes, changed files, "Turn the same mods on").
+// - "wlib-mock-mods" = "added": as "updated", and the update kept the user's
+//   added files as a mod. "added-only": that mod alone.
 // - "wlib-mock-mod-preview" = "clear" (default), "unclear" or "patcher": what
 //   the next "Add mod from file/folder" finds.
 // - "wlib-mock-mod-notices" = "repaired": at start, game 1 had an unfinished
@@ -48,6 +50,7 @@ export interface MockMod {
   /** Added from a file: wLib knows its size and SHA-256. */
   hasHash?: boolean;
   recipe?: { id: string; name: string } | null;
+  addedByHand?: boolean;
 }
 
 export interface MockModGame {
@@ -82,7 +85,8 @@ const idle = (): GameModStatus => ({
   result: null,
 });
 
-const demoMods = (version: string, updated: boolean): MockModGame => {
+const demoMods = (version: string, state: string): MockModGame => {
+  const updated = state !== "demo";
   // The same version with its last number one lower: 1.0.8s -> 1.0.7s.
   const older = version ? version.replace(/(\d+)(?!.*\d)/, (n) => String(Math.max(0, Number(n) - 1))) : "0.4";
   const note = (changed: string[]): GameMod["note"] =>
@@ -127,7 +131,23 @@ const demoMods = (version: string, updated: boolean): MockModGame => {
       note: null,
     },
   ];
-  return { mods, badge: updated, restore_set: updated ? ["a1b2c3d4e5f6", "0f1e2d3c4b5a"] : [] };
+  const result: MockModGame = { mods, badge: updated, restore_set: updated ? ["a1b2c3d4e5f6", "0f1e2d3c4b5a"] : [] };
+  if (!state.startsWith("added")) return result;
+  const carried: MockMod = {
+    id: "c0ffee123456",
+    name: `Added files from ${older}`,
+    enabled: false,
+    made_for: older,
+    source: "",
+    target: "",
+    files: ["www/data/German.json", "www/fonts/german.ttf"],
+    size: 220_800,
+    added_at: "2026-12-24T10:00:00",
+    note: note([]),
+    addedByHand: true,
+  };
+  if (state === "added-only") return { mods: [carried], badge: true, restore_set: [carried.id] };
+  return { ...result, mods: [...mods, carried], restore_set: [...result.restore_set, carried.id] };
 };
 
 const key = (path: string): string => path.toLowerCase();
@@ -147,8 +167,8 @@ export class MockGameMods {
     let entry = this.games.get(key);
     if (!entry) {
       const mode = readSwitch("wlib-mock-mods");
-      entry = mode === "demo" || mode === "updated"
-        ? demoMods(game.version ?? "", mode === "updated")
+      entry = ["demo", "updated", "added", "added-only"].includes(mode)
+        ? demoMods(game.version ?? "", mode)
         : { mods: [], badge: false, restore_set: [] };
       this.games.set(key, entry);
     }
@@ -188,6 +208,7 @@ export class MockGameMods {
         shares,
         has_source_hash: mod.hasHash ?? /\.(zip|7z|rar)$/i.test(mod.source),
         recipe: mod.recipe ?? null,
+        added_by_hand: mod.addedByHand === true,
       };
     });
   }

@@ -4,7 +4,7 @@ import type { GameMod, GameModAction, GameModPreview, GameModRestoreWarning, Gam
 import { formatBytes } from "./gameFiles.ts";
 import { normalizeVersion, sameVersion } from "./versionOrder.ts";
 
-export type ModNoteKind = "version" | "update" | "changed";
+export type ModNoteKind = "version" | "update" | "changed" | "added";
 
 export interface ModNote {
   kind: ModNoteKind;
@@ -21,13 +21,18 @@ export function isMadeForMismatch(madeFor: string, folderVersion: string): boole
 }
 
 /** The notes a mod shows under its name. */
-export function modNotes(mod: Pick<GameMod, "made_for" | "note">, gameVersion: string): ModNote[] {
+export function modNotes(mod: Pick<GameMod, "made_for" | "note" | "added_by_hand">, gameVersion: string): ModNote[] {
   const notes: ModNote[] = [];
+  if (mod.added_by_hand) {
+    const from = mod.note?.from_version.trim() || mod.made_for.trim();
+    notes.push({ kind: "added", text: `Files added by hand to ${from || "an earlier version"}` });
+  }
   if (mod.note) {
     const to = mod.note.to_version || gameVersion;
     notes.push({
       kind: "update",
-      text: to ? `Turned off after the update to ${to}` : "Turned off after the game update",
+      // A mod made from added files was never on.
+      text: `${mod.added_by_hand ? "Off" : "Turned off"} after ${to ? `the update to ${to}` : "the game update"}`,
     });
     const changed = mod.note.changed.length;
     if (changed) {
@@ -96,6 +101,17 @@ export function restoreConfirmMessage(
 export function restoreMods(list: GameMod[], restoreSet: string[]): GameMod[] {
   const wanted = new Set(restoreSet);
   return list.filter((mod) => wanted.has(mod.id));
+}
+
+/** The Mods tab's notice after an update, for the mods of the restore set. */
+export function restoreNotice(list: Pick<GameMod, "name" | "added_by_hand">[]): string {
+  const names = (part: typeof list) => part.map((mod) => mod.name).join(", ");
+  const off = list.filter((mod) => !mod.added_by_hand);
+  const added = list.filter((mod) => mod.added_by_hand);
+  return [
+    ...(off.length ? [`The game update turned off ${mods(off.length)}: ${names(off)}.`] : []),
+    ...(added.length ? [`Files you added by hand were kept as ${added.length === 1 ? "a mod that is" : `${added.length} mods that are`} off: ${names(added)}.`] : []),
+  ].join(" ");
 }
 
 /** The tab text: "Mods", "Mods (3)". */

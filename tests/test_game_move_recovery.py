@@ -94,6 +94,39 @@ def test_same_device_move_leaves_no_rename_record(ctx, tmp_path):
     assert gf.list_renames() == []
 
 
+@pytest.mark.parametrize("copy", [False, True])
+def test_the_list_of_installed_files_still_matches_after_a_move(
+    ctx, tmp_path, monkeypatch, copy
+):
+    from core import added_files
+
+    root = tmp_path / "Library" / "Game"
+    game_id = _game(root)
+    (root / "data").mkdir()
+    for number in range(5):
+        (root / "data" / f"{number}.dat").write_bytes(b"x")
+    assert added_files.save_installed_list(str(root), added_files.scan_files(str(root)))
+    dest = tmp_path / "new"
+    dest.mkdir()
+    if copy:
+        monkeypatch.setattr(gf, "_same_device", lambda _a, _b: False)
+        time.sleep(0.01)
+    outcome = gf.run_move_job(
+        gf.MoveJob(game_id, str(dest)),
+        threading.Event(),
+        lambda _n: None,
+        lambda _n: None,
+        _hooks(),
+        ctx,
+    )
+    assert outcome.status == "moved", outcome
+    moved = dest / "Game"
+    assert added_files.read_list(str(moved)) == added_files.scan_files(str(moved)).files
+    (moved / "added.txt").write_bytes(b"x")
+    found = added_files.find_added_files(str(moved), str(moved), [str(dest)])
+    assert found == added_files.AddedFiles(keep=[added_files.FoundFile("added.txt", 1)])
+
+
 def test_rename_record_without_the_rename_is_dropped(ctx, tmp_path):
     src = tmp_path / "Library" / "Game"
     src.mkdir(parents=True)

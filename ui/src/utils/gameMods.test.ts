@@ -12,6 +12,7 @@ import {
   previewCounts,
   restoreConfirmMessage,
   restoreMods,
+  restoreNotice,
   restoreWarnings,
   shareSummaries,
   targetLabel,
@@ -62,6 +63,30 @@ test("update notes: turned off and changed files", () => {
   ]);
   const plural = modNotes(mod({ note: { from_version: "", to_version: "", changed: ["a", "b"] } }), "");
   assert.deepEqual(plural.map((n) => n.text), ["Turned off after the game update", "Replaces 2 files that the update changed"]);
+});
+
+test("a mod made from added files says where they came from", () => {
+  const added = mod({ added_by_hand: true, made_for: "0.8", note: { from_version: "0.8", to_version: "0.9", changed: ["a"] } });
+  assert.deepEqual(modNotes(added, "0.9"), [
+    { kind: "added", text: "Files added by hand to 0.8" },
+    { kind: "update", text: "Off after the update to 0.9" },
+    { kind: "changed", text: "Replaces 1 file that the update changed" },
+    { kind: "version", text: "Made for 0.8, game is 0.9" },
+  ]);
+  // Turned on: the update's note is gone, where the files came from is not.
+  assert.deepEqual(modNotes(mod({ added_by_hand: true, made_for: "0.8" }), "0.8").map((n) => n.text), ["Files added by hand to 0.8"]);
+  assert.deepEqual(modNotes(mod({ added_by_hand: true }), "").map((n) => n.text), ["Files added by hand to an earlier version"]);
+});
+
+test("the notice after an update names both kinds of mods", () => {
+  const off = [mod({ name: "Walkthrough" }), mod({ name: "Uncensor" })];
+  const added = mod({ name: "Added files from 0.8", added_by_hand: true });
+  assert.equal(restoreNotice(off), "The game update turned off 2 mods: Walkthrough, Uncensor.");
+  assert.equal(restoreNotice([added]), "Files you added by hand were kept as a mod that is off: Added files from 0.8.");
+  assert.equal(
+    restoreNotice([off[0]!, added]),
+    "The game update turned off 1 mod: Walkthrough. Files you added by hand were kept as a mod that is off: Added files from 0.8.",
+  );
 });
 
 test("shared-file summaries", () => {

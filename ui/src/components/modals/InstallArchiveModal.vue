@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { IconAlertTriangle, IconCheck, IconFolderOpen, IconLoader2, IconX } from "@tabler/icons-vue";
 import {
   api,
+  type AddedGameFilesResponse,
   type ArchiveInstallResponse,
   type GameRecord,
   type LibraryFolder,
@@ -16,13 +17,15 @@ import {
 } from "../../services/api";
 import { notify, notifyError } from "../../utils/toast";
 import { formatVersionTag } from "../../utils/updateTrial";
-import { turnedOffText, updateModLines } from "../../utils/gameMods";
+import { addedFilesResultLines, updateModsToast } from "../../utils/addedFiles";
+import { updateModLines } from "../../utils/gameMods";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { choicesAfterInspect, createInstallPreview, formatInstallError, installVersionDefault, knownInstallVersion, mergeArchiveFields, openInstallArchive, planReasonText, plannedChoice, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, type InstallArchiveSeed, type InstallChoice } from "../../utils/installArchive";
 import { samePart } from "../../utils/gameParts";
 import { defaultTargetLabel, formatVersionTargetLabel, getUpdatableLaunchTargets, isInstalled } from "../../utils/libraryGames";
+import AddedFilesSection from "../AddedFilesSection.vue";
 import PathStatus from "../PathStatus.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
@@ -233,9 +236,48 @@ const partNameError = computed(() => {
   if (asksInstalledName.value && !installedPartName.value.trim()) return "Enter the name of the installed part.";
   return partNameProblem.value;
 });
+// The install that an update replaces ("" when it replaces none). Its added
+// files are looked up apart from the archive, because a slow drive can need long.
+const replacedInstall = computed(() =>
+  isOpen.value && target.value && !isUninstalledTarget.value && installChoice.value === "update" &&
+  (phase.value === "ready" || phase.value === "installing")
+    ? `${target.value.id}:${targetId.value ?? ""}`
+    : "",
+);
+const addedFiles = ref<{ install: string; answer: AddedGameFilesResponse } | null>(null);
+const keepAddedFiles = ref(true);
+let keepChosenFor = "";
+/** The answer for the install that is replaced now; null while wLib looks. */
+const addedFilesAnswer = computed(() =>
+  addedFiles.value?.install === replacedInstall.value ? addedFiles.value.answer : null,
+);
+const ADDED_FILES_UNKNOWN: AddedGameFilesResponse = {
+  success: false, status: "unavailable", timed_out: false, can_keep: true,
+  count: 0, size: 0, files: [], changed_count: 0, changed: [], not_kept_count: 0, not_kept: [],
+};
+watch(replacedInstall, async (install) => {
+  addedFiles.value = null;
+  const gameId = target.value?.id;
+  if (!install || gameId === undefined) return;
+  if (install !== keepChosenFor) {
+    keepChosenFor = install;
+    keepAddedFiles.value = true;
+  }
+  let answer = ADDED_FILES_UNKNOWN;
+  try {
+    const result = await api.getAddedGameFiles(gameId, targetId.value);
+    if (result.success) answer = result;
+  } catch (e) {
+    console.error("Failed to look for added files", e);
+  }
+  // An answer for a target that is not selected any more is dropped.
+  if (install === replacedInstall.value) addedFiles.value = { install, answer };
+});
 const canInstall = computed(
   () =>
     phase.value === "ready" &&
+    // The user sees the added files before the update can remove them.
+    (!replacedInstall.value || addedFilesAnswer.value !== null) &&
     archive.value.trim() !== "" &&
     title.value.trim() !== "" &&
     !undecided.value &&
@@ -325,6 +367,9 @@ const reset = () => {
   libraryFolders.value = [];
   folderEdited.value = false;
   targetId.value = null;
+  addedFiles.value = null;
+  keepAddedFiles.value = true;
+  keepChosenFor = "";
   ownTargetsInside.value = [];
   libraryFolderMissing.value = false;
   outsideLibraryFolders.value = false;
@@ -768,6 +813,7 @@ const install = async (exeRelpath = "") => {
       target_id: targetId.value,
       old_version: adding.value ? "leave" : effectiveOldVersion.value,
       remove_old: !adding.value && effectiveOldVersion.value === "remove",
+      keep_added_files: addedFilesAnswer.value?.count && !keepAddedFiles.value ? false : undefined,
       delete_archive: !torrentSource.value && !browserFile.value && deleteArchive.value,
       source_kind: sourceKind.value,
       exe_relpath: exeRelpath || undefined,
@@ -794,10 +840,10 @@ const install = async (exeRelpath = "") => {
         run: () => void makeVersionTargetDefault(installed),
       });
     }
-    const turnedOff = res.mods_turned_off ?? 0;
-    if (turnedOff && typeof res.game_id === "number") {
+    const modsMessage = updateModsToast(res);
+    if (modsMessage && typeof res.game_id === "number") {
       const modsGameId = res.game_id;
-      notify(`${turnedOffText(turnedOff)} after the update.`, "info", title.value.trim(), {
+      notify(modsMessage, "info", title.value.trim(), {
         label: "Review mods",
         run: () => void openGameMods(modsGameId),
       });
@@ -1164,6 +1210,14 @@ watch(phase, (next, prev) => {
               </ul>
             </div>
           </div>
+          <AddedFilesSection
+            v-if="replacedInstall"
+            v-model:keep="keepAddedFiles"
+            :check="addedFilesAnswer"
+            :old-version="effectiveOldVersion"
+            :can-keep-old-version="canKeepOldVersion"
+            :disabled="phase === 'installing'"
+          />
           <fieldset
             v-if="canKeepOldVersion"
             class="space-y-2"
@@ -1365,6 +1419,7 @@ watch(phase, (next, prev) => {
             </template>
           </div>
           <p v-for="line in updateModLines(result)" :key="line" class="text-xs" data-install-mods>{{ line }}</p>
+          <p v-for="line in addedFilesResultLines(result)" :key="line" class="text-xs" data-testid="added-files-result">{{ line }}</p>
           <p v-if="result.kept_version_target" class="text-xs" data-testid="kept-version-result">
             Previous version kept as {{ result.kept_version_target.label }}.
           </p>

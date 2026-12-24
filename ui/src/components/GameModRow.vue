@@ -195,7 +195,7 @@ const onDrop = (event: DragEvent) => {
                   <li v-for="path in mod.note.changed" :key="path">{{ path }}</li>
                 </ul>
               </details>
-              <VersionText v-else :text="note.text" :versions="[mod.made_for, gameVersion, mod.note?.to_version]" />
+              <VersionText v-else :text="note.text" :versions="[mod.made_for, gameVersion, mod.note?.from_version, mod.note?.to_version]" />
             </li>
           </ul>
           <details v-for="(share, shareIndex) in mod.shares" :key="share.id" class="mod-share text-xs">

@@ -60,12 +60,14 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../utils/installArchive": load(fs.readFileSync("src/utils/installArchive.ts", "utf8")),
   "../../utils/toast": {},
   "../../utils/updateTrial": { formatVersionTag: (value) => (value ? "v" + value : "") },
-  "../../utils/gameMods": { updateModLines: () => [], turnedOffText: () => "" },
+  "../../utils/gameMods": { updateModLines: () => [] },
+  "../../utils/addedFiles": { addedFilesResultLines: () => [], updateModsToast: () => "" },
   "../../composables/useOpenGameMods": { useOpenGameMods: () => () => {} },
   "../../composables/useVersionDefault": { useVersionDefault: () => ({ makeVersionTargetDefault() {} }) },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../../utils/libraryGames": {},
   "../../utils/gameParts": load(fs.readFileSync("src/utils/gameParts.ts", "utf8")),
+  "../AddedFilesSection.vue": {},
   "../PathStatus.vue": {},
 }).default;
 component.render = () => null;
@@ -167,12 +169,14 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../utils/installArchive": load(fs.readFileSync("src/utils/installArchive.ts", "utf8")),
   "../../utils/toast": { notifyError() {} },
   "../../utils/updateTrial": { formatVersionTag: (value) => (value ? "v" + value : "") },
-  "../../utils/gameMods": { updateModLines: () => [], turnedOffText: () => "" },
+  "../../utils/gameMods": { updateModLines: () => [] },
+  "../../utils/addedFiles": { addedFilesResultLines: () => [], updateModsToast: () => "" },
   "../../composables/useOpenGameMods": { useOpenGameMods: () => () => {} },
   "../../composables/useVersionDefault": { useVersionDefault: () => ({ makeVersionTargetDefault() {} }) },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../../utils/gameParts": load(fs.readFileSync("src/utils/gameParts.ts", "utf8")),
   "../../utils/libraryGames": { formatVersionTargetLabel: (value) => "v" + value, isInstalled: () => true, isWishlisted: () => false, defaultTargetLabel: () => "" },
+  "../AddedFilesSection.vue": {},
   "../PathStatus.vue": {},
 }).default;
 component.render = () => null;

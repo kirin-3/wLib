@@ -9,6 +9,7 @@ import zipfile
 
 import pytest
 
+import core.added_files as af
 import core.archive_install as ai
 import core.game_mods as gm
 import core.game_mods_staging as gms
@@ -749,3 +750,326 @@ def test_update_saves_plugin_entries_from_mod_plugins_js_before_turning_mods_off
     assert len(mod_state.mods) == 1
     assert mod_state.mods[0].enabled is False
     assert mod_state.mods[0].id == mod_id
+
+
+# --- Files that the user added by hand -------------------------------------
+
+
+GERMAN = "game/tl/german/script.rpy"
+
+
+def _listed(library, folder="Game/0.5", version="0.5"):
+    game_id, root = _installed(library, folder, version)
+    assert af.save_installed_list(root, af.scan_files(root))
+    return game_id, root
+
+
+def _new_root(game_id):
+    return os.path.dirname(str(get_game(game_id)["exe_path"]))
+
+
+@pytest.mark.parametrize("old_version", ["remove", "try", "keep", "leave"])
+def test_added_files_become_a_mod_that_is_off(tmp_path, library, old_version):
+    game_id, old = _listed(library)
+    _write(old, GERMAN, "hallo")
+
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        old_version=old_version,
+    )
+
+    assert result["added_files_kept"] == 1
+    assert result["added_files_mod"] == "Added files from 0.5"
+    assert result["added_files_error"] == ""
+    assert result["mods_turned_off"] == 0
+    assert result["removed_old"] is (old_version == "remove")
+    new = _new_root(game_id)
+    state = gm.read_state(new)
+    (mod,) = state.mods
+    assert (mod.name, mod.made_for, mod.enabled) == (
+        "Added files from 0.5",
+        "0.5",
+        False,
+    )
+    assert mod.added_by_hand is True and mod.files == [GERMAN] and mod.size == 5
+    assert mod.note == gm.UpdateNote("0.5", "0.6", [])
+    assert state.restore_set == [mod.id] and state.badge is True
+    assert not os.path.exists(os.path.join(new, *GERMAN.split("/")))
+    if old_version != "remove":
+        assert _read(old, GERMAN) == "hallo"
+        assert not gm.has_mod_state(old)
+    _ = gm.restore_after_update(new, game_id)
+    assert _read(new, GERMAN) == "hallo"
+
+
+@pytest.mark.parametrize("remove_old", [True, False])
+def test_added_files_of_a_same_folder_update(tmp_path, library, remove_old):
+    game_id, root = _listed(library, folder="Game")
+    _write(root, GERMAN, "hallo")
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        pattern="{title}",
+        remove_old=remove_old,
+    )
+    assert result["added_files_kept"] == 1
+    assert [mod.files for mod in gm.read_state(root).mods] == [[GERMAN]]
+    backups = [name for name in os.listdir(library) if ".wlib-old-" in name]
+    assert len(backups) == (0 if remove_old else 1)
+
+
+def test_added_files_are_not_kept_when_the_user_says_so(tmp_path, library):
+    game_id, old = _listed(library)
+    _write(old, GERMAN)
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        keep_added_files=False,
+    )
+    assert result["added_files_kept"] == 0 and result["removed_old"] is True
+    assert not gm.has_mod_state(_new_root(game_id))
+
+
+def test_a_game_without_a_list_keeps_nothing_and_gets_a_list(tmp_path, library):
+    game_id, old = _installed(library)
+    _write(old, GERMAN)
+    result = _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id)
+    assert result["added_files_kept"] == 0 and result["removed_old"] is True
+    new = _new_root(game_id)
+    assert sorted(af.read_list(new) or {}) == sorted(NEW_FILES)
+
+
+def test_added_files_beside_mods_that_are_on(tmp_path, library):
+    game_id, old = _listed(library)
+    _write(old, "game/mine.rpy", "by hand")
+    mod_id = _add_mod(
+        tmp_path, old, game_id, {"game/mine.rpy": "modded", "game/extra.rpy": "e"}
+    )
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, old_version="keep"
+    )
+    assert (result["added_files_kept"], result["mods_turned_off"]) == (1, 1)
+    # The kept version runs its mods again, which cover the user's file.
+    assert _read(old, "game/mine.rpy") == "modded"
+    new = _new_root(game_id)
+    state = gm.read_state(new)
+    first, carried = state.mods
+    assert first.id == mod_id and state.restore_set == [mod_id, carried.id]
+    assert carried.files == ["game/mine.rpy"]
+    assert _read(new, f".wlib-mods/mods/{carried.id}/game/mine.rpy") == "by hand"
+    assert [w["name"] for w in gm.restore_warnings(state, "0.6")] == [
+        "Mod",
+        "Added files from 0.5",
+    ]
+
+
+def test_an_ordinary_launch_target_keeps_no_added_files(tmp_path, library):
+    game_id, _root = _listed(library)
+    other = str(library / "Other" / "0.5")
+    for rel, text in GAME_FILES.items():
+        _write(other, rel, text)
+    assert af.save_installed_list(other, af.scan_files(other))
+    _write(other, GERMAN)
+    target = add_game_launch_target(game_id, "Other", os.path.join(other, "Game.sh"))
+    result = ai.install_archive(
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        library_folder=str(library),
+        pattern="Other/{version}",
+        title="Game",
+        version="0.6",
+        game_id=game_id,
+        target_id=int(target["id"]),
+    )
+    assert result["added_files_kept"] == 0
+    assert not gm.has_mod_state(str(result["destination"]))
+
+
+def test_files_that_the_new_version_also_has(tmp_path, library):
+    game_id, old = _listed(library)
+    _write(old, GERMAN, "mine")
+    _write(old, "game/same.rpy", "same")
+    files = {**NEW_FILES, GERMAN: "official", "game/same.rpy": "same"}
+    result = _update(library, _zip(tmp_path / "u.zip", files), game_id)
+    new = _new_root(game_id)
+    assert result["added_files_kept"] == 1
+    assert _read(new, GERMAN) == "official"
+    (mod,) = gm.read_state(new).mods
+    assert mod.files == [GERMAN]
+    assert mod.note is not None and mod.note.changed == [GERMAN]
+    _ = gm.set_enabled(new, game_id, mod.id, True)
+    assert _read(new, GERMAN) == "mine"
+    _ = gm.set_enabled(new, game_id, mod.id, False)
+    assert _read(new, GERMAN) == "official"
+
+
+def test_no_mod_when_the_new_version_has_every_file(tmp_path, library):
+    game_id, old = _listed(library)
+    _write(old, GERMAN, "same")
+    result = _update(
+        library, _zip(tmp_path / "u.zip", {**NEW_FILES, GERMAN: "same"}), game_id
+    )
+    assert result["added_files_kept"] == 0 and result["added_files_mod"] == ""
+    assert result["added_files_error"] == "" and result["removed_old"] is True
+    assert not os.path.exists(os.path.join(_new_root(game_id), gm.MODS_DIR))
+
+
+@pytest.mark.parametrize("folder", ["Game/0.5", "Game"])
+def test_a_failed_copy_keeps_the_old_folder(tmp_path, library, monkeypatch, folder):
+    game_id, old = _listed(library, folder=folder)
+    _write(old, "game/a.rpy")
+    _write(old, "game/b.rpy")
+    real_copy = gm.shutil.copy2
+
+    def full(src, dst, **kwargs):
+        if str(src).endswith("b.rpy") and gm.MODS_DIR in str(dst):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_copy(src, dst, **kwargs)
+
+    monkeypatch.setattr(gm.shutil, "copy2", full)
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        pattern="Game/{version}" if "/" in folder else "{title}",
+    )
+    assert result["success"] is True and get_game(game_id)["version"] == "0.6"
+    assert result["added_files_kept"] == 0 and result["removed_old"] is False
+    assert "No space left on device" in str(result["added_files_error"])
+    kept = str(result["kept_old_folder_reason"])
+    assert "No space left on device" in kept
+    if folder == "Game":
+        (name,) = [n for n in os.listdir(library) if ".wlib-old-" in n]
+        old = str(library / name)
+    assert old in kept and _read(old, "game/b.rpy") == "x"
+    assert not os.path.exists(os.path.join(_new_root(game_id), gm.MODS_DIR))
+
+
+def test_no_free_space_keeps_the_old_folder(tmp_path, library, monkeypatch):
+    game_id, old = _listed(library)
+    _write(old, GERMAN)
+    archive = _zip(tmp_path / "u.zip", NEW_FILES)
+    real_usage = gm.shutil.disk_usage
+    real_carry = gm.add_carried_mod
+
+    def carry(*args, **kwargs):
+        monkeypatch.setattr(
+            gm.shutil, "disk_usage", lambda path: real_usage(path)._replace(free=0)
+        )
+        return real_carry(*args, **kwargs)
+
+    monkeypatch.setattr(gm, "add_carried_mod", carry)
+    result = _update(library, archive, game_id)
+    assert "not enough free space" in str(result["added_files_error"])
+    assert os.path.isdir(old) and not gm.has_mod_state(_new_root(game_id))
+
+
+def test_a_failed_state_write_leaves_no_partial_mod(tmp_path, library, monkeypatch):
+    game_id, old = _listed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/z.rpy": "z"}, enable=False)
+
+    def refuse(*_args):
+        raise OSError(5, "Input/output error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(gm, "write_state", refuse)
+        with pytest.raises(gm.ModError, match="Input/output error"):
+            gm.add_carried_mod(
+                old,
+                str(tmp_path / "src-Mod"),
+                ["game/z.rpy"],
+                from_version="",
+                to_version="",
+                added_at="",
+            )
+    assert [mod.id for mod in gm.read_state(old).mods] == [mod_id]
+    assert os.listdir(os.path.join(old, gm.MODS_DIR, "mods")) == [mod_id]
+    assert not os.path.exists(os.path.join(old, gm.MODS_DIR, "staging"))
+
+
+def test_a_failed_scan_keeps_the_old_folder(tmp_path, library, monkeypatch):
+    game_id, old = _listed(library)
+    _write(old, GERMAN)
+
+    def broken(*_args, **_kwargs):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(af, "find_added_files", broken)
+    result = _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id)
+    assert result["success"] is True and result["removed_old"] is False
+    assert "Input/output error" in str(result["added_files_error"])
+    assert _read(old, GERMAN) == "x"
+
+
+def test_cancel_while_looking_for_added_files(tmp_path, library):
+    import threading
+
+    game_id, old = _listed(library)
+    _write(old, GERMAN)
+    cancel = threading.Event()
+
+    def on_stage(stage):
+        if stage == "looking for added files":
+            cancel.set()
+
+    with pytest.raises(ai.InstallCancelled):
+        _update(
+            library,
+            _zip(tmp_path / "u.zip", NEW_FILES),
+            game_id,
+            progress_cb=on_stage,
+            cancel=cancel,
+        )
+    assert get_game(game_id)["version"] == "0.5"
+    assert _read(old, GERMAN) == "x" and not gm.has_mod_state(old)
+    assert os.listdir(library / "Game") == ["0.5"]
+
+
+def test_a_second_update_carries_the_mod_and_makes_another(tmp_path, library):
+    game_id, old = _listed(library)
+    _write(old, GERMAN, "hallo")
+    archive = _zip(tmp_path / "u.zip", NEW_FILES)
+    _ = _update(library, archive, game_id)
+    _write(_new_root(game_id), "game/more.rpy", "more")
+    result = ai.install_archive(
+        archive,
+        library_folder=str(library),
+        pattern="Game/{version}",
+        title="Game",
+        version="1.0",
+        game_id=game_id,
+    )
+    assert result["added_files_kept"] == 1
+    state = gm.read_state(_new_root(game_id))
+    assert [(mod.name, mod.files, mod.enabled) for mod in state.mods] == [
+        ("Added files from 0.5", [GERMAN], False),
+        ("Added files from 0.6", ["game/more.rpy"], False),
+    ]
+    assert state.restore_set == [mod.id for mod in state.mods]
+
+
+@pytest.mark.parametrize("version", ["", "0.5"])
+def test_carried_mod_of_a_single_program(tmp_path, library, version):
+    """The installer check of "Add mod" is not for files that were in the game."""
+    game_id, old = _listed(library, version=version)
+    _write(old, "Trainer.exe")
+    _ = _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id)
+    (mod,) = gm.read_state(_new_root(game_id)).mods
+    assert mod.files == ["Trainer.exe"] and mod.made_for == version
+    assert mod.name == f"Added files from {version or 'the previous version'}"
+
+
+def test_added_by_hand_is_an_optional_key(tmp_path, library):
+    game_id, old = _listed(library)
+    _ = _add_mod(tmp_path, old, game_id, {"game/z.rpy": "z"}, enable=False)
+    _write(old, GERMAN)
+    _ = _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id)
+    new = _new_root(game_id)
+    raw = json.loads(_read(new, ".wlib-mods/state.json"))
+    assert raw["format"] == 1
+    assert [mod.get("added_by_hand") for mod in raw["mods"]] == [None, True]
+    payload = gm.mods_payload(gm.read_state(new))
+    assert [mod["added_by_hand"] for mod in payload] == [False, True]

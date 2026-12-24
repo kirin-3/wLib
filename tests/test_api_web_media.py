@@ -243,3 +243,17 @@ def test_play_anyway_needs_a_check_first(env):
     _ = web_video.scan_game(game_id, str(folder))
     assert api.set_web_media_play_anyway(game_id)["success"] is True
     assert web_video.scan_game(game_id, str(folder))["play_anyway"] is True
+
+
+def test_converted_videos_are_not_changed_by_hand(env, monkeypatch):
+    from core import added_files
+
+    api, game_id, folder = env
+    scan = added_files.scan_files(str(folder))
+    assert added_files.save_installed_list(str(folder), scan)
+    (folder / "mine.txt").write_text("x")
+    monkeypatch.setattr(web_video.Converter, "convert", FakeConvert().method())
+    assert api.start_web_media_conversion(game_id)["success"] is True
+    assert _wait_done(api, game_id)["converted"] == 4
+    found = added_files.find_added_files(str(folder), str(folder), [str(folder.parent)])
+    assert found == added_files.AddedFiles(keep=[added_files.FoundFile("mine.txt", 1)])

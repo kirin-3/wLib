@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import core.archive_install as ai
+from core.added_files import LIST_FILE
 from core.archive_install import ArchiveInstallError, check_volume_set, volume_set
 from core.downloads import torrents
 from core.downloads.torrents import TorrentSupervisor
@@ -216,7 +217,7 @@ def test_successful_install_after_carrying_saves_keeps_them(tmp_path, env):
     assert result["success"] is True
     assert (dest / "slot1.sav").read_text() == "player save"
     assert (dest / "game" / "saves" / "1-1.save").read_text() == "renpy save"
-    assert [p.name for p in dest.iterdir() if p.name.startswith(".wlib")] == []
+    assert [p.name for p in dest.iterdir() if p.name.startswith(".wlib")] == [LIST_FILE]
     assert ai.cleanup_stale_staging(str(tmp_path / "lib")) == 0
     assert (dest / "slot1.sav").read_text() == "player save"
     assert sorted(p.name for p in (tmp_path / "lib").iterdir()) == ["Game"]

@@ -1529,6 +1529,27 @@ class DownloadsMixin(ApiBase):
             "part_plan": dict(part_plan),
         }
 
+    def get_added_game_files(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
+        """Files the user added to the folder that an update replaces; read only."""
+        import sqlite3
+
+        from core.added_files import check_added_files
+        from core.archive_install import ArchiveInstallError, find_replaced_install
+
+        coerced_id = self._coerce_db_id(game_id)
+        if coerced_id is None:
+            return {"success": False, "error": "Game not found"}
+        coerced_target = self._coerce_db_id(target_id)
+        if target_id is not None and coerced_target is None:
+            return {"success": False, "error": "Invalid launch target id."}
+        try:
+            install = find_replaced_install(coerced_id, coerced_target)
+            return {"success": True, **check_added_files(install)}
+        except (ArchiveInstallError, OSError, sqlite3.Error) as exc:
+            return {"success": False, "error": str(exc)}
+
     def release_download_archive(self, path: str) -> dict[str, object]:
         from core.downloads.torrents import supervisor as torrent_supervisor
 
@@ -1555,6 +1576,7 @@ class DownloadsMixin(ApiBase):
             "fixing permissions",
             # The mods go back on if the update stops here.
             "turning mods off",
+            "looking for added files",
             "carrying saves",
         }
     )
@@ -1913,6 +1935,7 @@ class DownloadsMixin(ApiBase):
                 source_kind=source_kind,
                 exe_relpath=str(payload.get("exe_relpath") or ""),
                 password=archive_password,
+                keep_added_files=payload.get("keep_added_files") is not False,
             )
         except InstallCancelled as exc:
             self._set_archive_install_status(running=False, stage="cancelled")

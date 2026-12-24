@@ -87,6 +87,17 @@ def loose_save_files(folder: str) -> list[str]:
     return found
 
 
+def infolder_save_relpaths(root: str) -> list[str]:
+    """Relative in-folder save paths under root (dirs + loose save files)."""
+    found: list[str] = []
+    for rel in INFOLDER_SAVE_DIRS:
+        if os.path.isdir(os.path.join(root, rel)):
+            found.append(rel)
+    for path in loose_save_files(root):
+        found.append(os.path.relpath(path, root))
+    return found
+
+
 BACKUP_NAME_PATTERN = re.compile(
     r"^(\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:-(\d+))?$", re.ASCII
 )

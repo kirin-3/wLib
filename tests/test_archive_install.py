@@ -5583,3 +5583,151 @@ def test_update_saves_added_rpgm_plugin_entries_and_never_fails(
         game_id=plain_gid,
     )
     assert shelf_path.read_bytes() == shelf_before
+
+
+# --- The list of installed files (core/added_files.py) ---
+
+
+_LISTED = {"Game.exe": b"exe", "game/script.rpy": b"s"}
+
+
+@pytest.fixture
+def listed_library(tmp_path):
+    import core.database as db
+
+    db.init_db()
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    db.update_setting("library_folder", str(lib))
+    return lib
+
+
+def _listed_archive(tmp_path, kind, monkeypatch):
+    import tarfile
+
+    import core.archive_install as ai
+
+    if kind == "tar":
+        path = tmp_path / "Game.tar"
+        with tarfile.open(path, "w") as archive:
+            for rel, data in _LISTED.items():
+                source = tmp_path / "source" / rel
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(data)
+                archive.add(source, f"Wrapper/{rel}")
+        return path
+    if kind == "zip":
+        path = tmp_path / "Game.zip"
+        _make_zip(path, {f"Wrapper/{rel}": data for rel, data in _LISTED.items()})
+        return path
+    path = tmp_path / "Game.7z"
+    path.write_bytes(b"7z\xbc\xaf\x27\x1c")
+
+    def extract(_tool, _archive, staging, *_args, **_kwargs):
+        for rel, data in _LISTED.items():
+            target = Path(staging, "Wrapper", rel)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        return []
+
+    monkeypatch.setattr(ai, "detect_archive_tool", lambda *_a, **_k: ("7z", None))
+    monkeypatch.setattr(ai, "uncompressed_size", lambda *_a, **_k: None)
+    monkeypatch.setattr(ai, "extract_with_tool", extract)
+    return path
+
+
+def _list_matches(folder, names):
+    from core import added_files
+
+    listed = added_files.read_list(str(folder))
+    on_disk = added_files.scan_files(str(folder)).files
+    assert listed is not None and sorted(listed) == sorted(names)
+    assert {name: on_disk[name] for name in listed} == listed
+
+
+@pytest.mark.parametrize("kind", ["zip", "tar", "7z"])
+def test_install_saves_a_list_of_the_files(tmp_path, listed_library, monkeypatch, kind):
+    from core.archive_install import install_archive
+
+    result = install_archive(
+        str(_listed_archive(tmp_path, kind, monkeypatch)),
+        library_folder=str(listed_library),
+        pattern="{title}/{version}",
+        title="Game",
+        version="1.0",
+    )
+    _list_matches(result["destination"], _LISTED)
+
+
+@pytest.mark.parametrize("pattern", ["{title}/{version}", "{title}"])
+def test_update_list_has_no_carried_saves(tmp_path, listed_library, pattern):
+    from core.archive_install import install_archive
+
+    archive = tmp_path / "Game.zip"
+    _make_zip(archive, _LISTED)
+    options = {
+        "library_folder": str(listed_library),
+        "pattern": pattern,
+        "title": "Game",
+    }
+    first = install_archive(str(archive), version="1.0", **options)
+    save = Path(str(first["destination"]), "game", "saves", "1-1-LT1.save")
+    save.parent.mkdir()
+    save.write_bytes(b"save")
+    second = install_archive(
+        str(archive), version="2.0", game_id=int(str(first["game_id"])), **options
+    )
+    folder = Path(str(second["destination"]))
+    assert (folder / "game" / "saves" / "1-1-LT1.save").is_file()
+    _list_matches(folder, _LISTED)
+    assert second["added_files_kept"] == 0 and second["added_files_error"] == ""
+
+
+@pytest.mark.parametrize("mode", ["version", "part"])
+def test_another_version_and_a_part_get_their_own_list(tmp_path, listed_library, mode):
+    from core.archive_install import install_archive
+
+    archive = tmp_path / "Game.zip"
+    _make_zip(archive, _LISTED)
+    options = {
+        "library_folder": str(listed_library),
+        "pattern": "{title}/{version}",
+        "title": "Game",
+    }
+    first = install_archive(str(archive), version="1.0", **options)
+    second = install_archive(
+        str(archive),
+        version="2.0",
+        game_id=int(str(first["game_id"])),
+        mode=mode,
+        version_name="Alt",
+        part="Season 2" if mode == "part" else "",
+        installed_part="Season 1" if mode == "part" else "",
+        **options,
+    )
+    assert first["destination"] != second["destination"]
+    _list_matches(first["destination"], _LISTED)
+    _list_matches(second["destination"], _LISTED)
+
+
+def test_install_succeeds_when_the_list_cannot_be_written(
+    tmp_path, listed_library, monkeypatch
+):
+    from core import added_files
+    from core.archive_install import install_archive
+
+    def refuse(*_args):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(added_files, "write_list", refuse)
+    archive = tmp_path / "Game.zip"
+    _make_zip(archive, _LISTED)
+    result = install_archive(
+        str(archive),
+        library_folder=str(listed_library),
+        pattern="{title}",
+        title="Game",
+        version="1.0",
+    )
+    assert result["success"] is True
+    assert not os.path.exists(os.path.join(result["destination"], ".wlib-files.json"))

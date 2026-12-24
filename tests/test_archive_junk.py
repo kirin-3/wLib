@@ -416,7 +416,7 @@ def test_install_and_remove_old_version_on_veto_share(
         output = veto_share / "Game" / version
         assert {
             p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()
-        } == {"Game.exe", "www/img.png"}
+        } == {"Game.exe", "www/img.png", ".wlib-files.json"}
         return result
 
     first = install("1.0")

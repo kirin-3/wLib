@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 import core.archive_install as ai
+from core.added_files import LIST_FILE
 from core.archive_install import (
     TRASH_PREFIX,
     apply_execute_bits,
@@ -59,6 +60,8 @@ def _snapshot(root):
     out = {}
     for dirpath, dirnames, filenames in os.walk(root):
         for name in dirnames + filenames:
+            if name == LIST_FILE:
+                continue  # what wLib adds to the archive's files
             path = os.path.join(dirpath, name)
             st = os.lstat(path)
             data = b""

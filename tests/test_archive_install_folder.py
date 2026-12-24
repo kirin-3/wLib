@@ -146,6 +146,44 @@ def test_not_seeding_same_drive_moves_the_folder(tmp_path, env):
     assert not (game / "Game.exe").exists()
 
 
+@pytest.mark.parametrize("phase", ["ended", "seeding"])
+def test_folder_install_saves_the_list_in_the_game_folder_only(tmp_path, env, phase):
+    from core import added_files
+
+    folder, game = make_download(tmp_path, phase=phase)
+    env.load()
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    dest = run(folder / "data", lib)["destination"]
+    listed = added_files.read_list(str(dest))
+    assert listed == added_files.scan_files(str(dest)).files
+    assert sorted(listed or {}) == ["Game.exe", "sub/readme.txt"]
+    assert list(folder.rglob(added_files.LIST_FILE)) == []
+
+
+def test_failed_install_leaves_no_list_in_a_moved_download(tmp_path, env, monkeypatch):
+    import core.archive_install as ai
+
+    folder, game = make_download(tmp_path, phase="ended")
+    env.load()
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    real_rename = ai.os.rename
+
+    def refuse(src, dst):
+        if str(dst) == str(lib / "Game" / "0.8"):
+            raise OSError(13, "Permission denied")
+        real_rename(src, dst)
+
+    monkeypatch.setattr(ai.os, "rename", refuse)
+    with pytest.raises(ArchiveInstallError, match="into place"):
+        run(folder / "data", lib)
+    names = sorted(
+        p.relative_to(game).as_posix() for p in game.rglob("*") if p.is_file()
+    )
+    assert names == ["Game.exe", "sub/readme.txt"]
+
+
 def test_failed_install_puts_a_moved_download_back(tmp_path, env, monkeypatch):
     folder, game = make_download(tmp_path, phase="ended")
     env.load()

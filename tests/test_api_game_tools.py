@@ -973,3 +973,136 @@ def test_rpgm_plugin_install_bridge_validation_running_stale_target_and_damaged_
     assert restored["shelf"]["available"] is False
     assert (root / "js" / "plugins.js").exists()
     assert (alt_root / "js" / "plugins.js").exists()
+
+
+# ── Files that tools write are not the user's (core/added_files.py) ──
+
+# Every method that runs a tool action in a game folder, and what the list of
+# installed files needs around it: "scan" the folder, look at a few "known"
+# files, or "nothing" because the action writes no game file. Other code that
+# writes to a game folder needs no entry: the install writes the list itself,
+# and saves, mods and `.wlib-*` files never count as added.
+TOOL_WRITERS = {
+    "install_bepinex": "scan",
+    "uninstall_bepinex": "scan",
+    "restore_bepinex": "scan",
+    "scan_unity_decensor": "nothing",
+    "install_unity_decensor": "scan",
+    "next_unity_decensor_option": "scan",
+    "remove_unity_decensor": "scan",
+    "set_renpy_console": "scan",
+    "extract_renpy_archives": "scan",
+    "decrypt_rpgm_assets": "scan",
+    "set_rpgm_use_decrypted": "scan",
+    "extract_rgss_archives": "scan",
+    "set_rgss_use_extracted": "scan",
+    "set_rpgm_plugin_enabled": "known",
+    "restore_rpgm_plugins": "known",
+    "add_rpgm_plugin": "scan",
+    "add_rpgm_plugins_again": "scan",
+    "remove_rpgm_plugin": "scan",
+    "dismiss_rpgm_plugins": "nothing",
+    "set_urm_installed": "known",
+    "_run_web_media_job": "scan",
+}
+
+
+def test_every_tool_action_handles_the_list_of_installed_files():
+    import ast
+
+    import core.api_mixins
+
+    runners = ("_run_game_tool", "_run_plugin_write", "tool_writes")
+    # The shared helpers pass the choice of their callers on.
+    helpers = ("_run_game_tool", "_run_plugin_write")
+    found: dict[str, str] = {}
+    for path in Path(core.api_mixins.__path__[0]).glob("*.py"):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef) or function.name in helpers:
+                continue
+            for call in ast.walk(function):
+                if not isinstance(call, ast.Call):
+                    continue
+                name = getattr(call.func, "attr", getattr(call.func, "id", ""))
+                if name not in runners:
+                    continue
+                chosen = next(
+                    (k.value for k in call.keywords if k.arg in ("writes", "only")),
+                    None,
+                )
+                if chosen is None:
+                    kind = "scan"
+                elif isinstance(chosen, ast.Lambda):
+                    assert ast.unparse(chosen.body) == "()"
+                    kind = "nothing"
+                else:
+                    kind = "known"
+                found[function.name] = kind
+    assert found == TOOL_WRITERS
+
+
+def _listed(tmp_path, folder: Path):
+    from core import added_files
+    from core.database import update_setting
+
+    update_setting("library_folders", json.dumps([str(tmp_path)]))
+    scan = added_files.scan_files(str(folder))
+    assert added_files.save_installed_list(str(folder), scan)
+
+
+def _added(tmp_path, folder: Path) -> tuple[list[str], list[str]]:
+    from core import added_files
+
+    found = added_files.find_added_files(str(folder), str(folder), [str(tmp_path)])
+    assert found is not None
+    return [f.path for f in found.keep], [f.path for f in found.changed]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_extracted_files_are_not_added_by_hand(tmp_path, monkeypatch, cancel):
+    folder, game_id = renpy_game(tmp_path)
+    build_rpa(
+        folder / "game" / "images.rpa",
+        {"a.png": b"a", "b.png": b"b", "c.png": b"c"},
+    )
+    _listed(tmp_path, folder)
+    (folder / "game" / "walkthrough.rpy").write_text("mine")
+    api = Api()
+    if cancel:
+        asked = 0
+
+        def cancelled():
+            nonlocal asked
+            asked += 1
+            return asked > 2
+
+        monkeypatch.setattr(api, "_tool_cancelled", lambda _gid: cancelled)
+    result = api.extract_renpy_archives(game_id, {"mode": "in_place"})
+    assert result["success"] is True and result["cancelled"] is cancel, result
+    written = [p.name for p in (folder / "game").glob("[abc].png")]
+    assert (0 < len(written) < 3) if cancel else len(written) == 3
+    assert _added(tmp_path, folder) == (["game/walkthrough.rpy"], [])
+
+
+def test_urm_and_a_plugin_switch_do_not_scan_the_folder(tmp_path, monkeypatch):
+    from core import added_files
+    from core.database import update_setting
+
+    renpy, renpy_id = renpy_game(tmp_path)
+    source = tmp_path / "urm.rpa"
+    source.write_bytes(b"urm")
+    update_setting("urm_rpa_path", str(source))
+    mv, mv_id = plugin_game(tmp_path, "mv")
+    for folder in (renpy, mv):
+        _listed(tmp_path, folder)
+    api = Api()
+    revision = api.get_rpgm_plugins(mv_id)["revision"]
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            added_files, "scan_files", lambda *_a, **_k: pytest.fail("scanned")
+        )
+        assert api.set_urm_installed(renpy_id, True)["success"] is True
+        switched = api.set_rpgm_plugin_enabled(mv_id, 0, False, revision)
+        assert switched["success"] is True, switched
+    assert _added(tmp_path, renpy) == ([], [])
+    assert _added(tmp_path, mv) == ([], [])

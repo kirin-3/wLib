@@ -100,6 +100,7 @@ class WebMediaMixin(ApiBase):
                 status.update(fields)
 
     def _run_web_media_job(self, game_id: int, root: str) -> None:
+        from core.added_files import tool_writes
         from core.web_video import (
             ConversionError,
             Converter,
@@ -115,41 +116,42 @@ class WebMediaMixin(ApiBase):
         converter = Converter(ffmpeg_info())
         self._set_web_media_converter(converter)
         try:
-            _ = cleanup_partials(root)
-            needs = scan_game(game_id, root)["needs"]
-            self._web_media_update(game_id, total=len(needs))
-            real_root = os.path.realpath(root)
-            for index, relative in enumerate(needs):
-                if self._web_media_cancel.is_set():
-                    break
-                self._web_media_update(game_id, done=index, current=relative)
-                result = converter.convert(
-                    os.path.join(real_root, *relative.split("/"))
-                )
-                if self._web_media_cancel.is_set() and not result["ok"]:
-                    # wLib quits or the user cancelled while ffmpeg ran.
-                    break
-                if result["ok"]:
-                    converted += 1
-                    mark_converted(
-                        game_id, relative, result["size"], result["mtime_ns"]
+            with tool_writes(root):
+                _ = cleanup_partials(root)
+                needs = scan_game(game_id, root)["needs"]
+                self._web_media_update(game_id, total=len(needs))
+                real_root = os.path.realpath(root)
+                for index, relative in enumerate(needs):
+                    if self._web_media_cancel.is_set():
+                        break
+                    self._web_media_update(game_id, done=index, current=relative)
+                    result = converter.convert(
+                        os.path.join(real_root, *relative.split("/"))
                     )
-                else:
-                    print(f"[wLib] Could not convert {relative}: {result['error']}")
-                    failed_files.append(relative)
-                self._web_media_update(
-                    game_id,
-                    done=index + 1,
-                    converted=converted,
-                    failed=len(failed_files),
-                    failed_files=failed_files[:FAILED_FILES_SHOWN],
-                )
-                if not converted and len(failed_files) >= EARLY_FAILURE_LIMIT:
-                    error = (
-                        "ffmpeg could not convert the first videos. Check that ffmpeg is "
-                        "version 4.3 or newer, then try again."
+                    if self._web_media_cancel.is_set() and not result["ok"]:
+                        # wLib quits or the user cancelled while ffmpeg ran.
+                        break
+                    if result["ok"]:
+                        converted += 1
+                        mark_converted(
+                            game_id, relative, result["size"], result["mtime_ns"]
+                        )
+                    else:
+                        print(f"[wLib] Could not convert {relative}: {result['error']}")
+                        failed_files.append(relative)
+                    self._web_media_update(
+                        game_id,
+                        done=index + 1,
+                        converted=converted,
+                        failed=len(failed_files),
+                        failed_files=failed_files[:FAILED_FILES_SHOWN],
                     )
-                    break
+                    if not converted and len(failed_files) >= EARLY_FAILURE_LIMIT:
+                        error = (
+                            "ffmpeg could not convert the first videos. Check that ffmpeg is "
+                            "version 4.3 or newer, then try again."
+                        )
+                        break
         except ConversionError as exc:
             error = str(exc)
         except Exception as exc:
