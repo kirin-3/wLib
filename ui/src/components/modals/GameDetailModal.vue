@@ -6262,10 +6262,10 @@ const removeAttachment = async (name: string) => {
               <label class="flex items-center justify-between gap-2 text-sm">
                 <span>No internet</span>
                 <FieldSaveFeedback v-bind="statusOf('block_network')" class="ml-auto" />
-                <input v-model="blockNetwork" type="checkbox" role="switch" class="sandbox-switch" aria-describedby="detail-network-note" :disabled="networkSwitchState(resolvedPlayer, platformCapabilities.platform, sandboxEnabled).disabled" @change="saveInstantField('block_network')" />
+                <input v-model="blockNetwork" type="checkbox" role="switch" class="sandbox-switch" aria-describedby="detail-network-note" :disabled="networkSwitchState(resolvedPlayer, platformCapabilities.platform, sandboxEnabled, blockNetwork).disabled" @change="saveInstantField('block_network')" />
               </label>
               <FieldSaveFeedback v-if="hasError('block_network')" v-bind="feedbackOf('block_network')" />
-              <p id="detail-network-note" class="text-xs" style="color:var(--text-secondary)">{{ networkSwitchState(resolvedPlayer, platformCapabilities.platform, sandboxEnabled).note }}</p>
+              <p id="detail-network-note" class="text-xs" style="color:var(--text-secondary)">{{ networkSwitchState(resolvedPlayer, platformCapabilities.platform, sandboxEnabled, blockNetwork).note }}</p>
             </div>
           </section>
 

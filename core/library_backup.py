@@ -43,7 +43,6 @@ from core.database import (
     get_all_games,
     get_connection,
     get_play_history,
-    get_setting,
     replace_game_links,
     normalize_launch_mode,
     normalize_play_status,
@@ -292,6 +291,7 @@ BOOLEAN_SETTINGS_KEYS = frozenset(
         *lewdcorner.LC_SETTINGS,
         "download_detection_enabled",
         "sandbox_new_games",
+        "block_network_new_games",
         "gamemode_enabled",
         "mangohud_enabled",
         "gamescope_enabled",
@@ -2070,7 +2070,12 @@ def _import_fields_for_game(
     }
 
 
-def _insert_game(cursor: sqlite3.Cursor, fields: Mapping[str, object]) -> int:
+def _insert_game(
+    cursor: sqlite3.Cursor,
+    fields: Mapping[str, object],
+    *,
+    apply_block_network_default: bool = False,
+) -> int:
     insert_fields = dict(fields)
     if (
         "f95_latest_version" not in fields
@@ -2089,9 +2094,25 @@ def _insert_game(cursor: sqlite3.Cursor, fields: Mapping[str, object]) -> int:
         _ = insert_fields.setdefault(column, "")
     _ = insert_fields.setdefault("play_status", DEFAULT_PLAY_STATUS)
     _ = insert_fields.setdefault("date_added", database.local_now_iso())
-    _ = insert_fields.setdefault(
-        "sandbox_enabled", _coerce_bool(get_setting("sandbox_new_games"))
+    explicit_sandbox = (
+        _coerce_bool(insert_fields["sandbox_enabled"])
+        if "sandbox_enabled" in insert_fields
+        else None
     )
+    explicit_network = (
+        _coerce_bool(insert_fields["block_network"])
+        if "block_network" in insert_fields
+        else None
+    )
+    resolved_sandbox, resolved_network = database.resolve_new_game_isolation_defaults(
+        sandbox_enabled=explicit_sandbox,
+        block_network=explicit_network,
+        cursor=cursor,
+    )
+    if "sandbox_enabled" not in insert_fields:
+        insert_fields["sandbox_enabled"] = resolved_sandbox
+    if apply_block_network_default and "block_network" not in insert_fields:
+        insert_fields["block_network"] = resolved_network
 
     columns = [field for field in IMPORTABLE_GAME_FIELDS if field in insert_fields]
     placeholders = ", ".join("?" for _ in columns)
@@ -3112,6 +3133,7 @@ def apply_library_backup(
     source_covers: bool = False,
     snapshot_empty: bool = False,
     merge_imported_source_tags: bool = False,
+    apply_block_network_default: bool = False,
 ) -> dict[str, object]:
     backup = validate_library_backup(backup)
     merge_mode = _resolve_merge_mode(options, merge_mode)
@@ -3315,7 +3337,11 @@ def apply_library_backup(
                             if index.owner(fields.get(column)) is not None:
                                 _ = fields.pop(column)
                     changed_commands = _changed_commands(cursor, None, fields)
-                    game_id = _insert_game(cursor, fields)
+                    game_id = _insert_game(
+                        cursor,
+                        fields,
+                        apply_block_network_default=apply_block_network_default,
+                    )
                     if changed_commands:
                         commands_to_review += changed_commands
                         _ = cursor.execute(
@@ -3723,6 +3749,7 @@ def import_external_library(
         _external_import_options(options),
         source_covers=True,
         merge_imported_source_tags=True,
+        apply_block_network_default=True,
     )
     if SECTION_USER_STATE in _coerce_sequence(result.get("selected_sections")):
         try:

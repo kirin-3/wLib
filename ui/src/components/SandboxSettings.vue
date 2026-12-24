@@ -6,7 +6,7 @@ import { computed, onUnmounted, ref } from 'vue';
 import { IconAlertTriangle, IconCircleCheck, IconCopy, IconDownload, IconExternalLink, IconLoader2, IconRefresh } from '@tabler/icons-vue';
 import { api } from '../services/api';
 import type { SandboxStatus, SandboxInstallInfo } from '../services/api';
-import { sandboxStatusMessage } from '../utils/sandbox';
+import { networkDefaultSwitchState, sandboxStatusMessage } from '../utils/sandbox';
 import { copyText } from '../utils/copyText';
 import { errorReason, notify, notifyError, notifyUndo } from '../utils/toast';
 import { useSaveStatus } from '../composables/useSaveStatus';
@@ -26,6 +26,7 @@ const status = ref<SandboxStatus | null>(null);
 const info = ref<SandboxInstallInfo | null>(null);
 const platform = ref('unsupported');
 const defaultEnabled = ref(false);
+const blockNetworkDefault = ref(false);
 const customPath = ref('');
 const busy = ref(false);
 const installing = ref(false);
@@ -78,6 +79,22 @@ const saveDefault = async (event: Event) => {
   }, repeatChange(event, saveDefault));
   if (saved) defaultEnabled.value = enabled;
   else input.checked = defaultEnabled.value;
+  busy.value = false;
+};
+const networkDefaultStatus = useSaveStatus();
+const networkDefaultState = computed(() =>
+  networkDefaultSwitchState(platform.value, defaultEnabled.value, blockNetworkDefault.value),
+);
+const saveNetworkDefault = async (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  busy.value = true;
+  const saved = await networkDefaultStatus.run(async () => {
+    const result = await api.saveSettings({ block_network_new_games: enabled });
+    if (!result.success) throw new Error(result.error || 'Could not save setting.');
+  }, repeatChange(event, saveNetworkDefault));
+  if (saved) blockNetworkDefault.value = enabled;
+  else input.checked = blockNetworkDefault.value;
   busy.value = false;
 };
 const gamesText = (count: number) => `${count} game${count === 1 ? '' : 's'}`;
@@ -140,7 +157,9 @@ const { loaded, failed } = useSettingsGroupLoad('Sandbox', async () => {
     error.value = '';
     status.value = state; info.value = installInfo; platform.value = capabilities.platform;
     emit('status', state);
-    defaultEnabled.value = settings.sandbox_new_games; customPath.value = settings.sandboxie_custom_path;
+    defaultEnabled.value = settings.sandbox_new_games;
+    blockNetworkDefault.value = settings.block_network_new_games;
+    customPath.value = settings.sandboxie_custom_path;
   } catch (e) { error.value = String(e); throw e; }
   await poll();
 });
@@ -208,6 +227,15 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
       :save-state="defaultStatus.state.value" :save-error="defaultStatus.error.value" :save-retry="defaultStatus.retry.value">
       <label class="relative inline-flex items-center cursor-pointer shrink-0">
         <input id="sandbox-new-games" type="checkbox" role="switch" class="sr-only peer" aria-label="Sandbox new games" :checked="defaultEnabled" :disabled="busy" @change="saveDefault" />
+        <div class="ui-toggle"></div>
+      </label>
+    </SettingRow>
+
+    <SettingRow data-settings-row="sandbox-block-network-new-games" data-keywords="no internet offline network block new games" data-settings-bound v-show="settingsRowVisible('sandbox-block-network-new-games')"
+      label="No internet for new games" control-id="block-network-new-games" :help="networkDefaultState.help"
+      :save-state="networkDefaultStatus.state.value" :save-error="networkDefaultStatus.error.value" :save-retry="networkDefaultStatus.retry.value">
+      <label class="relative inline-flex items-center shrink-0" :class="busy || networkDefaultState.disabled ? 'cursor-not-allowed' : 'cursor-pointer'">
+        <input id="block-network-new-games" type="checkbox" role="switch" class="sr-only peer" aria-label="No internet for new games" :checked="blockNetworkDefault" :disabled="busy || networkDefaultState.disabled" @change="saveNetworkDefault" />
         <div class="ui-toggle"></div>
       </label>
     </SettingRow>

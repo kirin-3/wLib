@@ -2476,6 +2476,7 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   html_builtin_player?: boolean;
   web_player_devtools?: boolean;
   sandbox_new_games?: boolean;
+  block_network_new_games?: boolean;
   sandboxie_custom_path?: string;
   locale_emulator_path?: string;
   update_notifications?: boolean;
@@ -2924,6 +2925,8 @@ export interface SettingsResponse extends GamescopeSettings {
   /** F12 DevTools in the built-in player; applies to the next launch. In backups and sync. */
   web_player_devtools: boolean;
   sandbox_new_games: boolean;
+  /** New games start with No internet on (on Windows, only when sandboxed). In backups and sync. */
+  block_network_new_games: boolean;
   sandboxie_custom_path: string;
   /** Saved LEProc.exe path; empty uses auto-detection. Device-local path setting. */
   locale_emulator_path: string;

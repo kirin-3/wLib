@@ -1354,6 +1354,53 @@ def test_external_import_uses_sandbox_default(tmp_path, default):
     assert get_all_games()[0]["sandbox_enabled"] == int(default == "true")
 
 
+@pytest.mark.parametrize("default", ["false", "true"])
+def test_external_import_uses_block_network_default_and_keeps_existing(
+    tmp_path, default, monkeypatch
+):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    existing_id = add_game(
+        "Existing game",
+        "/existing",
+        f95_url="https://f95zone.to/threads/existing.100/",
+        block_network=(default != "true"),
+    )
+    update_setting("sandbox_new_games", "false")
+    update_setting("block_network_new_games", default)
+    source = tmp_path / "f95checker.db"
+    _write_f95checker_db(
+        source,
+        [
+            {"id": 100, "name": "Existing game"},
+            {"id": 123, "name": "Imported game"},
+        ],
+    )
+    result = import_external_library("f95checker", str(source))
+    assert result["created"] == 1
+    assert result["updated"] == 1
+    games = {game["title"]: game for game in get_all_games()}
+    assert games["Imported game"]["block_network"] == int(default == "true")
+    assert games["Existing game"]["id"] == existing_id
+    assert games["Existing game"]["block_network"] == int(default != "true")
+
+
+@pytest.mark.parametrize("sandbox_default", ["false", "true"])
+def test_external_import_block_network_default_requires_sandbox_on_windows(
+    tmp_path, sandbox_default, monkeypatch
+):
+    monkeypatch.setattr("core.database.is_windows", lambda: True)
+    update_setting("sandbox_new_games", sandbox_default)
+    update_setting("block_network_new_games", "true")
+    source = tmp_path / "f95checker.db"
+    _write_f95checker_db(source, [{"id": 456, "name": "Imported win"}])
+    result = import_external_library("f95checker", str(source))
+    assert result["created"] == 1
+    game = get_all_games()[0]
+    expected = int(sandbox_default == "true")
+    assert game["sandbox_enabled"] == expected
+    assert game["block_network"] == expected
+
+
 def test_f69_import_creates_games_with_collections(tmp_path, _host_paths):
     source = tmp_path / "f69.db"
     _write_f69_db(source, tmp_path / "games")
@@ -1523,11 +1570,11 @@ def test_import_external_library_rolls_back_on_write_failure(tmp_path, monkeypat
     calls = {"count": 0}
     real_insert = backup_module._insert_game
 
-    def failing_insert(cursor, fields):
+    def failing_insert(cursor, fields, **kwargs):
         calls["count"] += 1
         if calls["count"] == 2:
             raise sqlite3_module.IntegrityError("forced failure")
-        return real_insert(cursor, fields)
+        return real_insert(cursor, fields, **kwargs)
 
     monkeypatch.setattr(backup_module, "_insert_game", failing_insert)
     with pytest.raises(sqlite3_module.IntegrityError):

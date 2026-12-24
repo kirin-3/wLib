@@ -19,6 +19,7 @@ from core.database import (
     init_db,
     get_connection,
     add_game,
+    insert_wishlist_game,
     add_game_launch_target,
     delete_game,
     delete_game_launch_target,
@@ -602,6 +603,66 @@ def test_new_games_follow_sandbox_default_with_explicit_override(default):
     assert games["Explicit off"]["sandbox_enabled"] == 0
     update_setting("sandbox_new_games", "false" if default == "true" else "true")
     assert get_all_games() == list(games.values())
+
+
+@pytest.mark.parametrize("default", ["false", "true"])
+def test_new_games_follow_block_network_default_on_linux(default, monkeypatch):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    assert get_setting("block_network_new_games") == "false"
+    update_setting("sandbox_new_games", "false")
+    update_setting("block_network_new_games", default)
+    add_game("Default", "/default")
+    add_game("Explicit on", "/on", block_network=True)
+    add_game("Explicit off", "/off", block_network=False)
+    with closing(get_connection()) as conn:
+        insert_wishlist_game(
+            conn.cursor(),
+            title="Wishlist",
+            f95_url="https://f95zone.to/threads/wish.111/",
+        )
+        conn.commit()
+    games = {game["title"]: game for game in get_all_games()}
+    expected = int(default == "true")
+    assert games["Default"]["sandbox_enabled"] == 0
+    assert games["Default"]["block_network"] == expected
+    assert games["Wishlist"]["sandbox_enabled"] == 0
+    assert games["Wishlist"]["block_network"] == expected
+    assert games["Explicit on"]["block_network"] == 1
+    assert games["Explicit off"]["block_network"] == 0
+    # Changing the default later leaves existing games unchanged.
+    update_setting("block_network_new_games", "false" if default == "true" else "true")
+    assert get_all_games() == list(games.values())
+
+
+@pytest.mark.parametrize("sandbox_default", ["false", "true"])
+def test_new_games_block_network_default_requires_sandbox_on_windows(
+    sandbox_default, monkeypatch
+):
+    monkeypatch.setattr("core.database.is_windows", lambda: True)
+    update_setting("sandbox_new_games", sandbox_default)
+    update_setting("block_network_new_games", "true")
+    add_game("Default", "/default")
+    add_game("Explicit sandbox on", "/sb-on", sandbox_enabled=True)
+    add_game("Explicit sandbox off", "/sb-off", sandbox_enabled=False)
+    add_game("Explicit network on", "/net-on", block_network=True)
+    add_game("Explicit network off", "/net-off", block_network=False)
+    with closing(get_connection()) as conn:
+        insert_wishlist_game(
+            conn.cursor(),
+            title="Wishlist",
+            f95_url="https://f95zone.to/threads/win-wish.222/",
+        )
+        conn.commit()
+    games = {game["title"]: game for game in get_all_games()}
+    expected = int(sandbox_default == "true")
+    assert games["Default"]["sandbox_enabled"] == expected
+    assert games["Default"]["block_network"] == expected
+    assert games["Wishlist"]["sandbox_enabled"] == expected
+    assert games["Wishlist"]["block_network"] == expected
+    assert games["Explicit sandbox on"]["block_network"] == 1
+    assert games["Explicit sandbox off"]["block_network"] == 0
+    assert games["Explicit network on"]["block_network"] == 1
+    assert games["Explicit network off"]["block_network"] == 0
 
 
 @pytest.mark.parametrize("enabled", [True, False])

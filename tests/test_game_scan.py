@@ -57,6 +57,24 @@ def test_scanned_game_add_uses_sandbox_default(tmp_path, default):
     assert get_all_games()[0]["sandbox_enabled"] == int(default == "true")
 
 
+@pytest.mark.parametrize("default", ["false", "true"])
+def test_scanned_game_add_uses_block_network_default(tmp_path, default, monkeypatch):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    update_setting("block_network_new_games", default)
+    folder = tmp_path / "Scanned Game"
+    folder.mkdir()
+    (folder / "Game.exe").touch()
+    api = Api()
+    scanned = api.scan_games_folder(str(tmp_path))["games"]
+    assert len(scanned) == 1
+    game = scanned[0]
+    result = api.add_game(
+        game["title"], game["exe_path"], version=game["version"], engine=game["engine"]
+    )
+    assert result["success"]
+    assert get_all_games()[0]["block_network"] == int(default == "true")
+
+
 @pytest.mark.parametrize(
     "filename, content",
     [

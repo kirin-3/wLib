@@ -4,7 +4,7 @@
 async page => {
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const url = page.url();
-  const keys = ['wlib-mock-platform', 'wlib-mock-settings', 'wlib-mock-games', 'wlib-mock-steam-mode', 'wlib-mock-steam-shortcuts', 'wlib-mock-steam-unmarked', 'wlib-ui-motion'];
+  const keys = ['wlib-mock-platform', 'wlib-mock-settings', 'wlib-mock-games', 'wlib-mock-steam-mode', 'wlib-mock-steam-shortcuts', 'wlib-mock-steam-unmarked', 'wlib-ui-motion', 'wlib-theme'];
   const old = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   let step = 'setup';
   const store = key => page.evaluate(key => localStorage.getItem(key), key);
@@ -124,6 +124,21 @@ async page => {
     check(await box.evaluate(el => el === document.activeElement), 'The focus did not go back to the switch');
     check(JSON.stringify(await page.evaluate(() => window.__payloads)) === JSON.stringify(Array(3).fill({ sandbox_new_games: true })), `Payloads: ${JSON.stringify(await page.evaluate(() => window.__payloads))}`);
 
+    step = 'No internet for new games saves only its own key and reverts on failure';
+    const netRow = page.locator('[data-settings-row="sandbox-block-network-new-games"]');
+    const netBox = page.locator('#block-network-new-games');
+    check(/Proton/.test(await netRow.textContent()), 'Linux help text does not name the Proton build requirement');
+    await page.evaluate(() => { window.__fail = 'attempt to write a readonly database'; window.__payloads = []; });
+    await netBox.focus(); await page.keyboard.press('Space');
+    const netAlert = netRow.getByRole('alert');
+    await netAlert.filter({ hasText: 'read-only' }).waitFor();
+    check(!await netBox.isChecked() && await netBox.getAttribute('aria-invalid') === 'true', 'Failed No internet switch was not put back or marked');
+    await page.evaluate(() => { window.__fail = false; });
+    await netRow.getByRole('button', { name: 'Try again' }).click();
+    await netRow.getByText('Saved', { exact: true }).waitFor();
+    check(await netAlert.count() === 0 && await netBox.isChecked() && await netBox.getAttribute('aria-invalid') === null, 'Try again did not save No internet default');
+    check(JSON.stringify(await page.evaluate(() => window.__payloads)) === JSON.stringify(Array(2).fill({ block_network_new_games: true })), `No internet payloads: ${JSON.stringify(await page.evaluate(() => window.__payloads))}`);
+
     step = 'a failed save in a larger row runs again';
     await page.evaluate(() => { window.__fail = 'permission denied'; });
     const limit = page.locator('#settings-download-limit');
@@ -143,7 +158,39 @@ async page => {
     await line.waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.activeElement?.id === 'settings-download-limit', null, { timeout: 2000 })
       .catch(async () => { throw new Error(`focus is on ${await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)}`); });
-    return 'PASS: sandbox, Steam and Winetricks questions, true Undo, Try again on failed saves';
+
+    for (const theme of ['dark', 'light']) {
+      step = `Windows No internet default (${theme})`;
+      await page.evaluate(({ theme }) => {
+        delete window.pywebview;
+        localStorage.setItem('wlib-theme', theme);
+        localStorage.setItem('wlib-mock-platform', 'windows');
+        localStorage.setItem('wlib-mock-settings', JSON.stringify({ sandbox_new_games: false, block_network_new_games: false }));
+      }, { theme });
+      await page.goto(new URL('/#/settings', url).toString()); await page.reload();
+      await page.locator('#sandbox .settings-group-toggle').click();
+      const winRow = page.locator('[data-settings-row="sandbox-block-network-new-games"]');
+      const winBox = page.locator('#block-network-new-games');
+      await winBox.waitFor({ state: 'attached' });
+      const winText = await winRow.textContent();
+      check(winText.includes('Sandbox new games') && !/Proton/.test(winText), `Unexpected Windows help (${theme}): ${winText}`);
+      check(await winBox.isDisabled() && !await winBox.isChecked(), `Windows switch should be disabled when both defaults are off (${theme})`);
+
+      // A stored value can still be turned off while Sandbox new games is off.
+      await page.evaluate(() => {
+        localStorage.setItem('wlib-mock-settings', JSON.stringify({ sandbox_new_games: false, block_network_new_games: true }));
+      });
+      await page.reload();
+      await page.locator('#sandbox .settings-group-toggle').click();
+      await winBox.waitFor({ state: 'attached' });
+      check(!await winBox.isDisabled() && await winBox.isChecked(), `Stored Windows value should be enabled to turn off (${theme})`);
+      await winBox.focus(); await page.keyboard.press('Space');
+      await winRow.getByText('Saved', { exact: true }).waitFor();
+      check(!await winBox.isChecked() && await winBox.isDisabled(), `Turning off stored Windows value should leave it off and disabled (${theme})`);
+      const persisted = JSON.parse(await store('wlib-mock-settings'));
+      check(persisted.block_network_new_games === false && persisted.sandbox_new_games === false, `Unexpected Windows persisted settings (${theme}): ${JSON.stringify(persisted)}`);
+    }
+    return 'PASS: sandbox, No internet default, Steam and Winetricks questions, true Undo, Try again on failed saves';
   } catch (error) { throw new Error(`${step}: ${error}`);
   } finally {
     await page.evaluate(old => { delete window.pywebview; for (const [key, value] of old) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); }, old);

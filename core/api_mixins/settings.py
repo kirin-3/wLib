@@ -233,6 +233,9 @@ class SettingsMixin(ApiBase):
                 "urm_rpa_path": str(get_setting_fn("urm_rpa_path") or ""),
                 "enable_logging": get_setting_fn("enable_logging") == "true",
                 "sandbox_new_games": get_setting_fn("sandbox_new_games") == "true",
+                "block_network_new_games": (
+                    get_setting_fn("block_network_new_games") == "true"
+                ),
                 "gamemode_enabled": get_setting_fn("gamemode_enabled") == "true",
                 "mangohud_enabled": get_setting_fn("mangohud_enabled") == "true",
                 **self._gamescope_settings_payload(get_setting_fn),
@@ -1039,6 +1042,13 @@ class SettingsMixin(ApiBase):
                 update_setting_fn(
                     "sandbox_new_games",
                     "true" if settings_map["sandbox_new_games"] is True else "false",
+                )
+            if "block_network_new_games" in settings_map:
+                update_setting_fn(
+                    "block_network_new_games",
+                    "true"
+                    if settings_map["block_network_new_games"] is True
+                    else "false",
                 )
             if "sandboxie_custom_path" in settings_map:
                 update_setting_fn(

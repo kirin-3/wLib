@@ -87,6 +87,17 @@ export const wineApplicable = (game: GameRecord, running: RunningIds): boolean =
 export const launchModeApplicable = (game: GameRecord, mode: string, running: RunningIds): boolean =>
   !isRunning(game.id, running) && (game.launch_mode || "auto") !== mode;
 
+/** Turning No internet on changes unblocked games, and on Windows only sandboxed ones. */
+export const noInternetOnApplicable = (game: GameRecord, platform: string): boolean =>
+  !game.block_network && (platform !== "windows" || !!game.sandbox_enabled);
+
+/** Why "No internet on" is disabled for the selection, or "" when at least one game changes. */
+export const noInternetOnDisabledReason = (games: readonly GameRecord[], platform: string): string => {
+  if (games.some((game) => noInternetOnApplicable(game, platform))) return "";
+  if (games.every((game) => !!game.block_network)) return "All selected games already have No internet on";
+  return "No internet needs the sandbox on Windows";
+};
+
 const splitTags = (tags: GameRecord["tags"]): string[] => {
   const raw = typeof tags === "string" ? tags.split(",") : Array.isArray(tags) ? tags : [];
   const seen = new Set<string>();
@@ -127,6 +138,10 @@ export const launchModeSnapshot = (game: GameRecord, update: UpdateGame): Restor
 export const sandboxSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
   const enabled = !!game.sandbox_enabled;
   return () => update(game.id, { sandbox_enabled: enabled });
+};
+export const blockNetworkSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
+  const blocked = !!game.block_network;
+  return () => update(game.id, { block_network: blocked });
 };
 export const tagsSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
   const tags = splitTags(game.tags).join(", ");

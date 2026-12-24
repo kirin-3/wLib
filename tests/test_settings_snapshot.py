@@ -158,6 +158,7 @@ def test_get_settings_matches_without_snapshot_with_stored_settings(
             "save_backup_keep": "5",
             "enable_logging": "true",
             "sandbox_new_games": "true",
+            "block_network_new_games": "true",
             "gamemode_enabled": "true",
             "mangohud_enabled": "true",
             "html_builtin_player": "false",
@@ -189,6 +190,7 @@ def test_get_settings_matches_without_snapshot_with_stored_settings(
     api = _make_api()
     payload, connections = _compare_with_and_without_snapshot(api, monkeypatch)
     assert payload["enable_logging"] is True
+    assert payload["block_network_new_games"] is True
     assert payload["save_backup_keep"] == 5
     assert payload["collections"] == ["Sci-Fi", "Short"]
     assert payload["downloads_folder_exists"] is True

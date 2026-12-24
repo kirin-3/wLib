@@ -322,6 +322,12 @@
        "sandbox_new_games"
       ]
      },
+     "sandbox-block-network-new-games": {
+      "scope": "synced",
+      "keys": [
+       "block_network_new_games"
+      ]
+     },
      "sandbox-static-8": {
       "scope": "device",
       "kept": "games.sandbox_enabled"

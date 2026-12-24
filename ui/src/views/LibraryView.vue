@@ -223,8 +223,8 @@ import {
   type MatchReviewEntry,
 } from "../utils/matchReview";
 import {
-  addTagCsv, applyBulkGameMatches, checksSnapshot, engineSnapshot, findLinksNothingMessage, formatMigrateToast, isAutoApplyMatch, launchModeApplicable, launchModeSnapshot,
-  removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
+  addTagCsv, applyBulkGameMatches, blockNetworkSnapshot, checksSnapshot, engineSnapshot, findLinksNothingMessage, formatMigrateToast, isAutoApplyMatch, launchModeApplicable, launchModeSnapshot,
+  noInternetOnApplicable, removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
   versionSnapshot, wineApplicable, type FindLinksCatalogState, type GameMatchApplyEntry,
 } from "../utils/bulkActions";
 import BulkActionBar from "../components/BulkActionBar.vue";
@@ -1973,7 +1973,7 @@ const moveStarted = (queued: number) => {
   if (queued) notify(queued === 1 ? "The move runs in the background." : `${queued} games move in the background, one at a time.`, "info");
   gameMoves.refresh();
 };
-const bulkShowRuntime = ref(false);
+const bulkPlatform = ref("");
 const bulkTagSuggestions = computed(() => [...new Set(games.value.flatMap((game) => gameTags(game)))].sort((a, b) => a.localeCompare(b)));
 const eligibleUpdates = computed(() => selectedGames.value.filter((game) => hasAvailableUpdate(game)));
 const eligibleDownloads = computed(() => downloadReviewIds(eligibleUpdates.value, game => ({
@@ -2005,7 +2005,7 @@ watch(
 );
 onMounted(() => {
   onWebviewReady(() => {
-    void loadPlatformCapabilities().then((capabilities) => { bulkShowRuntime.value = capabilities.platform === "linux"; });
+    void loadPlatformCapabilities().then((capabilities) => { bulkPlatform.value = capabilities.platform; });
     void refreshFindLinksCatalogState();
   });
 });
@@ -2215,9 +2215,40 @@ const bulkAction = async (action: string, value = "") => {
   }
   if (action === "sandbox-on" || action === "sandbox-off") {
     const enable = action === "sandbox-on";
-    const affected = games.filter((game) => !!game.sandbox_enabled !== enable).length;
-    if (!enable && affected && !(await confirmAction({ title: "Turn sandbox off", message: `Turn off the sandbox for ${affected} game${affected === 1 ? "" : "s"}? They will launch with full access to your files.`, confirmLabel: "Sandbox off", danger: true }))) return;
+    const affectedGames = games.filter((game) => !!game.sandbox_enabled !== enable);
+    const affected = affectedGames.length;
+    if (!enable && affected) {
+      const blocked = bulkPlatform.value === "windows"
+        ? affectedGames.filter((game) => !!game.block_network).length
+        : 0;
+      const blockedNote = blocked
+        ? ` ${blocked} game${blocked === 1 ? " has" : "s have"} No internet on and will not start until No internet is turned off or the sandbox is turned on again.`
+        : "";
+      const message = `Turn off the sandbox for ${affected} game${affected === 1 ? "" : "s"}? They will launch with full access to your files.${blockedNote}`;
+      if (!(await confirmAction({ title: "Turn sandbox off", message, confirmLabel: "Sandbox off", danger: true }))) return;
+    }
     await runBulkFields(games, (game) => !!game.sandbox_enabled === enable ? null : bulkUpdate(game.id, { sandbox_enabled: enable }), (game) => sandboxSnapshot(game, bulkUpdate));
+    return;
+  }
+  if (action === "no-internet-on" || action === "no-internet-off") {
+    const enable = action === "no-internet-on";
+    if (!enable) {
+      const affected = games.filter((game) => !!game.block_network).length;
+      if (affected && !(await confirmAction({
+        title: "Turn No internet off",
+        message: `Turn off No internet for ${affected} game${affected === 1 ? "" : "s"}? ${affected === 1 ? "It" : "They"} will get network access from the next launch.`,
+        confirmLabel: "No internet off",
+        danger: true,
+      }))) return;
+    }
+    await runBulkFields(
+      games,
+      (game) => {
+        const applies = enable ? noInternetOnApplicable(game, bulkPlatform.value) : !!game.block_network;
+        return applies ? bulkUpdate(game.id, { block_network: enable }) : null;
+      },
+      (game) => blockNetworkSnapshot(game, bulkUpdate),
+    );
     return;
   }
   if (action === "add-tag" || action === "remove-tag") {
@@ -6597,7 +6628,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         :tag-suggestions="bulkTagSuggestions"
         :series-suggestions="uniqueSeries"
         :running-ids="runningGameIds"
-        :show-runtime="bulkShowRuntime"
+        :platform="bulkPlatform"
         :busy="bulkBusy"
         :checking="bulkChecking"
         :saves-busy="bulkSavesBusy"

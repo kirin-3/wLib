@@ -21,10 +21,22 @@ export const sandboxSwitchState = (player: WebPlayer, status: SandboxStatus | nu
   };
 };
 
-export const networkSwitchState = (player: WebPlayer, platform: string, sandboxEnabled: boolean) => {
+export const networkSwitchState = (player: WebPlayer, platform: string, sandboxEnabled: boolean, blockNetwork: boolean) => {
   if (player === 'browser') return { disabled: true, note: 'Games that open in your system browser cannot be blocked from the network.' };
-  if (platform === 'windows' && !sandboxEnabled) return { disabled: true, note: 'No internet needs Run in sandbox on Windows.' };
+  if (platform === 'windows' && !sandboxEnabled) return { disabled: !blockNetwork, note: 'No internet needs Run in sandbox on Windows.' };
   return { disabled: false, note: 'In-game online features, including online translation, stop working.' };
+};
+
+export const networkDefaultSwitchState = (platform: string, sandboxNewGames: boolean, blockNetworkNewGames: boolean) => {
+  if (platform === 'windows' && !sandboxNewGames) {
+    return { disabled: !blockNetworkNewGames, help: 'No internet for new games needs Sandbox new games on Windows.' };
+  }
+  return {
+    disabled: false,
+    help: platform === 'linux'
+      ? 'Games you add from now on start with No internet turned on. Proton games need an installed Proton build.'
+      : 'Games you add from now on start with No internet turned on.',
+  };
 };
 
 const SANDBOX_SETTINGS_CODES = ['sandbox_missing', 'sandbox_unusable', 'network_block_unavailable', 'network_block_needs_sandbox', 'proton_missing_offline'];

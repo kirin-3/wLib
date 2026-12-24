@@ -38,8 +38,12 @@ async page => {
       await actions.click();
       if (await item("Select all").getAttribute("aria-disabled") !== "true")
         throw Error("An empty result cannot be selected");
-      if (await item("Runtime").count() !== Number(platform === "linux"))
-        throw Error("Runtime menu does not match host platform");
+      await item("Runtime").click();
+      await item("No internet on").waitFor();
+      for (const name of ["Set Wine/Proton…", "Set launch mode…"])
+        if (await item(name).count() !== Number(platform === "linux"))
+          throw Error(`${name} does not match host platform`);
+      await item("All actions").click();
       await item("Remove from library").getByText("Files stay on disk").waitFor();
       await item("Metadata").click();
       await item("All actions").click();

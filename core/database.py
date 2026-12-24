@@ -211,6 +211,7 @@ GENERAL_SETTINGS_KEYS = (
     "auto_backup_saves",
     "auto_save_backup_keep",
     "sandbox_new_games",
+    "block_network_new_games",
     "gamemode_enabled",
     "mangohud_enabled",
     "gamescope_enabled",
@@ -2333,6 +2334,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('sandbox_new_games', 'false')"
     )
+    _ = cursor.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('block_network_new_games', 'false')"
+    )
     for key in lewdcorner.LC_SETTINGS:
         _ = cursor.execute(
             "INSERT OR IGNORE INTO settings (key, value) VALUES (?, '0')", (key,)
@@ -2699,6 +2703,40 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         )
 
 
+def resolve_new_game_isolation_defaults(
+    *,
+    sandbox_enabled: bool | None = None,
+    block_network: bool | None = None,
+    cursor: sqlite3.Cursor | None = None,
+) -> tuple[bool, bool]:
+    """Return ``(sandbox_enabled, block_network)`` for a newly inserted game.
+
+    An explicit value always wins. Otherwise each reads its ``*_new_games``
+    setting (through ``cursor`` when given so open transactions stay on one
+    connection). On Windows, the ``block_network`` default applies only when
+    the resolved ``sandbox_enabled`` is True.
+    """
+
+    def read_flag(key: str) -> bool:
+        if cursor is not None:
+            _ = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,))
+            row = cast(tuple[object, ...] | None, cursor.fetchone())
+            return bool(_coerce_bool_int(row[0] if row else None))
+        return bool(_coerce_bool_int(get_setting(key)))
+
+    resolved_sandbox = (
+        bool(sandbox_enabled)
+        if sandbox_enabled is not None
+        else read_flag("sandbox_new_games")
+    )
+    if block_network is not None:
+        resolved_network = bool(block_network)
+    else:
+        default_network = read_flag("block_network_new_games")
+        resolved_network = default_network and (resolved_sandbox or not is_windows())
+    return resolved_sandbox, resolved_network
+
+
 # CRUD Operations for Games
 def add_game(
     title: str,
@@ -2718,7 +2756,7 @@ def add_game(
     launch_mode: str = DEFAULT_LAUNCH_MODE,
     command_line_args: str = "",
     sandbox_enabled: bool | None = None,
-    block_network: bool = False,
+    block_network: bool | None = None,
     *,
     lc_url: str = "",
     lc_mode: str = "",
@@ -2745,8 +2783,6 @@ def add_game(
     mode = lewdcorner.mode_for_write(
         normalized_lc, lewdcorner.normalize_mode(lc_mode) == "off"
     )
-    if sandbox_enabled is None:
-        sandbox_enabled = bool(_coerce_bool_int(get_setting("sandbox_new_games")))
 
     now_iso = local_now_iso()
 
@@ -2764,6 +2800,11 @@ def add_game(
         ):
             raise sqlite3.IntegrityError("duplicate f95_url")
 
+        resolved_sandbox, resolved_network = resolve_new_game_isolation_defaults(
+            sandbox_enabled=sandbox_enabled,
+            block_network=block_network,
+            cursor=cursor,
+        )
         stored_ownership = resolve_ownership(ownership, exe_path)
         stored_bookmarks = (
             json.dumps(
@@ -2800,8 +2841,8 @@ def add_game(
                 last_installed_at,
                 DEFAULT_PLAY_STATUS,
                 command_line_args,
-                _coerce_bool_int(sandbox_enabled),
-                _coerce_bool_int(block_network),
+                _coerce_bool_int(resolved_sandbox),
+                _coerce_bool_int(resolved_network),
                 json.dumps(list(screenshots)),
                 stored_bookmarks,
                 stored_collections,
@@ -2858,12 +2899,12 @@ def insert_wishlist_game(
     normalized_lc = lewdcorner.validated_thread_url(lc_url)
     baseline = _tag_list(f95_tags)
     tags = _merge_tag_lists(baseline, extra_tags)
-    _ = cursor.execute("SELECT value FROM settings WHERE key = 'sandbox_new_games'")
-    sandbox_row = cast(tuple[object, ...] | None, cursor.fetchone())
-    sandbox_enabled = _coerce_bool_int(sandbox_row[0] if sandbox_row else None)
+    resolved_sandbox, resolved_network = resolve_new_game_isolation_defaults(
+        cursor=cursor
+    )
     stored_ownership = parse_ownership(ownership) or OWNERSHIP_WISHLIST
     _ = cursor.execute(
-        "INSERT INTO games (title, exe_path, ownership, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, collections, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
+        "INSERT INTO games (title, exe_path, ownership, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, block_network, thread_completed, collections, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
         (
             title,
             stored_ownership,
@@ -2880,7 +2921,8 @@ def insert_wishlist_game(
             DEFAULT_LAUNCH_MODE,
             local_now_iso(),
             DEFAULT_PLAY_STATUS,
-            sandbox_enabled,
+            _coerce_bool_int(resolved_sandbox),
+            _coerce_bool_int(resolved_network),
             1 if thread_completed else 0,
             json.dumps(_new_row_collections(cursor, None)),
         ),

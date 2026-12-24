@@ -139,7 +139,7 @@ Stores the library records and their associated configuration flags.
 | `run_wayland` | `BOOLEAN` | Enables Xwayland fixes on Linux. Windows preserves the value and launches with its usual display environment. |
 | `display_server` | `TEXT DEFAULT 'default'` | Linux display choice for all of the game's launch targets. `default` follows `game_display_server`. Other values are `auto`, `x11`, and `wayland`. Included in launch configuration backups and synced with user state. Windows preserves the value and launches with its usual display environment. |
 | `auto_inject_ce` | `BOOLEAN` | Enables Cheat Engine injection for Linux Wine/Proton launches. |
-| `block_network` | `BOOLEAN DEFAULT 0` | Per-game No internet preference, shared by all launch targets and carried by backup and sync. |
+| `block_network` | `BOOLEAN DEFAULT 0` | Per-game No internet preference, shared by all launch targets and carried by backup and sync. New games follow `block_network_new_games` unless explicitly set (on Windows, only when the new game starts sandboxed). Backup and sync imports without `block_network` create games with it off even when the default is on. |
 | `html_player` | `TEXT DEFAULT ''` | Where an `.html`/`.htm` target opens: `''` (follow the `html_builtin_player` setting), `builtin` or `browser`. Unknown values normalize to `''`. Included in launch configuration backups and synced. |
 | `gamemode`, `mangohud` | `TEXT DEFAULT 'default'` | Per-game launch overrides: `default`, `on`, or `off`. Included in launch configuration backups, not synced. |
 | `gamescope` | `TEXT DEFAULT 'default'` | Per-game gamescope override: `default`, `on`, or `off` (`normalize_tool_override`). Launch configuration backups, not synced. |
@@ -426,14 +426,21 @@ Notable launcher settings include `proton_path`, `wine_prefix_path`, `enable_log
 
 The global launch commands are the settings `pre_launch_command` and `post_exit_command` (exported with the machine settings in `PATH_SETTINGS_KEYS`, not checked against the host, never synced) and `launch_commands_review` (`"1"` while imported global commands wait for Allow; device-local). The EasyRPG settings `easyrpg_player_path`, `easyrpg_rtp_2000` and `easyrpg_rtp_2003` are machine paths in `PATH_SETTINGS_KEYS`; empty means the host player or wLib's own copy, and the default RTP.
 
-`sandbox_new_games` defaults to `false` and belongs to `GENERAL_SETTINGS_KEYS`, so
-general-settings backups and sync carry it and changes advance the local sync
-timestamp. Manual add, folder import, extension add, and external-library import
-apply it only when creating a game without an explicit sandbox value. Changing
-the default leaves existing games unchanged. `sandboxie_custom_path` defaults to
-an empty string and belongs to the machine-specific `PATH_SETTINGS_KEYS`; path
-backups include it when selected, while foreign-host paths are reported and
-skipped on import.
+`sandbox_new_games` and `block_network_new_games` both default to `false` and
+belong to `GENERAL_SETTINGS_KEYS` and `BOOLEAN_SETTINGS_KEYS`, so general-settings
+backups and sync carry them and changes advance the local sync timestamp (files
+without either key leave the local value unchanged).
+`resolve_new_game_isolation_defaults()` resolves both defaults in one place for
+`add_game()`, `insert_wishlist_game()`, and external-library imports
+(`apply_library_backup(..., apply_block_network_default=True)`): explicit values
+always win, and on Windows `block_network_new_games` applies only when the new
+game starts with `sandbox_enabled` on. wLib backups and sync leave a missing
+`block_network` at `0` so older devices do not enable network blocking across
+synced libraries, while still applying `sandbox_new_games` for missing sandbox
+values. Changing either default leaves existing games unchanged.
+`sandboxie_custom_path` defaults to an empty string and belongs to the
+machine-specific `PATH_SETTINGS_KEYS`; path backups include it when selected,
+while foreign-host paths are reported and skipped on import.
 
 `set_sandbox_for_all_games(enabled)` updates the preference in one `UPDATE` and
 returns the IDs of the games whose value changed; `set_sandbox_for_games(ids, enabled)`

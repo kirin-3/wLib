@@ -95,6 +95,14 @@ def test_manual_add_uses_sandbox_default(default):
     assert get_all_games()[0]["sandbox_enabled"] == int(default == "true")
 
 
+@pytest.mark.parametrize("default", ["false", "true"])
+def test_manual_add_uses_block_network_default(default, monkeypatch):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    update_setting("block_network_new_games", default)
+    assert Api().add_game("Manual game", "/game")["success"]
+    assert get_all_games()[0]["block_network"] == int(default == "true")
+
+
 def test_manual_add_with_typed_rating_has_no_review_count():
     result = Api().add_game("Typed rating", "/game", rating="4.5")
     assert result["success"] is True
@@ -156,6 +164,25 @@ def test_extension_add_uses_sandbox_default(default, monkeypatch):
     )
     assert result["success"]
     assert get_all_games()[0]["sandbox_enabled"] == int(default == "true")
+
+
+@pytest.mark.parametrize("default", ["false", "true"])
+def test_extension_add_uses_block_network_default(default, monkeypatch):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    update_setting("block_network_new_games", default)
+    api = Api()
+    monkeypatch.setattr(api, "_fetch_added_game_metadata", lambda *_: None)
+    result = api.add_game(
+        "Extension game",
+        "",
+        "https://f95zone.to/threads/game.123/",
+        version="1.0",
+        tags="RPG",
+        developer="Developer",
+        engine="RPGM",
+    )
+    assert result["success"]
+    assert get_all_games()[0]["block_network"] == int(default == "true")
 
 
 def test_tag_color_set_change_clear():
@@ -498,6 +525,15 @@ def test_sandbox_bulk_api_and_custom_path_validation():
     assert api.get_settings()["sandboxie_custom_path"] == r"C:\Sandboxie\Start.exe"
     assert api.save_settings({"sandbox_new_games": True})["success"]
     assert api.get_settings()["sandbox_new_games"] is True
+    assert api.get_settings()["block_network_new_games"] is False
+    assert api.save_settings({"block_network_new_games": True})["success"]
+    saved = api.get_settings()
+    assert saved["block_network_new_games"] is True
+    assert saved["sandbox_new_games"] is True
+    assert api.save_settings({"block_network_new_games": False})["success"]
+    saved = api.get_settings()
+    assert saved["block_network_new_games"] is False
+    assert saved["sandbox_new_games"] is True
 
 
 def test_locale_emulator_path_setting_validation():

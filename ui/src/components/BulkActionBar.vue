@@ -11,6 +11,7 @@ import {
   addTagCsv,
   findLinksDisabledReason,
   launchModeApplicable,
+  noInternetOnDisabledReason,
   removeTagCsv,
   type FindLinksCatalogState,
 } from "../utils/bulkActions";
@@ -33,7 +34,7 @@ const props = defineProps<{
   tagSuggestions: string[];
   seriesSuggestions?: string[] | undefined;
   runningIds: ReadonlySet<number>;
-  showRuntime: boolean;
+  platform: string;
   busy: boolean;
   checking: boolean;
   savesBusy: boolean;
@@ -65,11 +66,13 @@ const engineInput = ref("");
 const seriesInput = ref("");
 const triggers = new Map<MenuId, HTMLElement>();
 
+const hasRuntimeMenu = computed(() => props.platform === "linux" || props.platform === "windows");
+const isLinux = computed(() => props.platform === "linux");
 const menus = computed<{ id: MenuId; label: string }[]>(() => [
   { id: "status", label: "Status" },
   { id: "collections", label: "Collections" },
   { id: "updates", label: "Updates" },
-  ...(props.showRuntime ? [{ id: "runtime" as const, label: "Runtime" }] : []),
+  ...(hasRuntimeMenu.value ? [{ id: "runtime" as const, label: "Runtime" }] : []),
   { id: "metadata", label: "Metadata" },
   { id: "maintenance", label: "Maintenance" },
 ]);
@@ -246,6 +249,8 @@ const launchModeDisabled = (mode: string) => !props.games.some((game) => launchM
 const canResumeCount = computed(() => props.games.filter(game => game.update_checks_off).length);
 const sandboxOnCount = computed(() => props.games.filter((game) => !game.sandbox_enabled).length);
 const sandboxOffCount = computed(() => props.games.filter((game) => game.sandbox_enabled).length);
+const noInternetOnReason = computed(() => noInternetOnDisabledReason(props.games, props.platform));
+const noInternetOffCount = computed(() => props.games.filter((game) => game.block_network).length);
 const savesDisabledReason = computed(() => (props.savesBusy ? "A save backup is running" : ""));
 const infoReason = computed(() => {
   if (!props.eligibleF95Refreshes) return "Selected games have no F95 thread";
@@ -334,17 +339,19 @@ const sitesOff = useSitesOff();
           <BulkMenuItem :reason="unavailable(!canResumeCount && 'Update checks are on for all selected games')" @select="run('resume-checks')">Resume update checks ({{ canResumeCount }})</BulkMenuItem>
         </template>
 
-        <!-- Runtime (Linux only) -->
+        <!-- Runtime (Linux and Windows) -->
         <template v-else-if="openMenu === 'runtime'">
-          <template v-if="subView === 'launch-mode'">
+          <template v-if="isLinux && subView === 'launch-mode'">
             <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
             <BulkMenuItem v-for="mode in launchModes" :key="mode.value" :reason="unavailable(launchModeDisabled(mode.value) && 'Selected games are already in this mode or running')" @select="run('launch-mode', mode.value)">{{ mode.label }}</BulkMenuItem>
           </template>
           <template v-else>
-            <BulkMenuItem :reason="unavailable()" @select="closeMenu(false); emit('wine')">Set Wine/Proton…</BulkMenuItem>
-            <BulkMenuItem :reason="unavailable()" @select="enterSubView('launch-mode')"><span>Set launch mode…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem v-if="isLinux" :reason="unavailable()" @select="closeMenu(false); emit('wine')">Set Wine/Proton…</BulkMenuItem>
+            <BulkMenuItem v-if="isLinux" :reason="unavailable()" @select="enterSubView('launch-mode')"><span>Set launch mode…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable(!sandboxOnCount && 'All selected games are already sandboxed')" @select="run('sandbox-on')">Sandbox on</BulkMenuItem>
             <BulkMenuItem :reason="unavailable(!sandboxOffCount && 'No selected game is sandboxed')" @select="run('sandbox-off')">Sandbox off</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(noInternetOnReason)" @select="run('no-internet-on')">No internet on</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(!noInternetOffCount && 'No selected game has No internet on')" @select="run('no-internet-off')">No internet off</BulkMenuItem>
           </template>
         </template>
 

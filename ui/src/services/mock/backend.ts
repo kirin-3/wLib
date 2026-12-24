@@ -1060,7 +1060,7 @@ export class MockBackend {
           custom_prefix: String(args[12] || ""), proton_version: String(args[13] || ""),
           launch_mode: args[14] as LaunchMode,
           command_line_args: String(args[15] || ""), date_added: new Date().toISOString(),
-          gamemode: "default", mangohud: "default", gamescope: "default", gamescope_resolution: "", gamescope_scaler: "", gamescope_filter: "", gamescope_args: "", html_player: "", sandbox_enabled: readMockSettings().sandbox_new_games, block_network: false, play_status: "Not Started", thread_completed: args[20] === true,
+          gamemode: "default", mangohud: "default", gamescope: "default", gamescope_resolution: "", gamescope_scaler: "", gamescope_filter: "", gamescope_args: "", html_player: "", sandbox_enabled: readMockSettings().sandbox_new_games, block_network: readMockSettings().block_network_new_games && (readMockSettings().sandbox_new_games || localStorage.getItem("wlib-mock-platform") !== "windows"), play_status: "Not Started", thread_completed: args[20] === true,
           thread_onhold: typeof args[22] === "boolean" ? Number(args[22]) : null,
           thread_abandoned: typeof args[23] === "boolean" ? Number(args[23]) : null,
           // Simulates the catalog's F95 thread details for a thread URL.

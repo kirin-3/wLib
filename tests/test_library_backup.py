@@ -231,6 +231,54 @@ def test_backup_sandbox_value_overrides_local_default(enabled):
     assert get_all_games()[0]["sandbox_enabled"] == int(not enabled)
 
 
+@pytest.mark.parametrize("sync", [False, True])
+def test_backup_and_sync_missing_block_network_stays_off_despite_default(
+    sync, monkeypatch
+):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    update_setting("block_network_new_games", "true")
+    payload = base_backup(
+        [
+            {
+                "metadata": {
+                    "title": "Legacy Backup Game",
+                    "f95_url": "https://f95zone.to/threads/legacy.321/",
+                },
+                "user_state": {"play_status": "Playing"},
+                "launch_config": {"launch_mode": "native"},
+            }
+        ]
+    )
+    result = apply_library_backup(payload, sync=sync)
+    assert result["created"] == 1
+    assert get_all_games()[0]["block_network"] == 0
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_backup_and_sync_without_block_network_default_keeps_local_setting(sync):
+    update_setting("block_network_new_games", "true")
+    payload = {
+        **base_backup([]),
+        "settings": {"general": {"sandbox_new_games": "false"}},
+    }
+    apply_library_backup(payload, {"sections": [SECTION_SETTINGS_GENERAL]}, sync=sync)
+    assert get_setting("block_network_new_games") == "true"
+
+
+def test_block_network_new_games_round_trips_in_backup_and_sync():
+    update_setting("block_network_new_games", "true")
+    backup = build_library_backup({"sections": [SECTION_SETTINGS_GENERAL]})
+    sync = build_sync_backup("2026-12-24T00:00:00Z", "dev-a")
+    assert backup["settings"]["general"]["block_network_new_games"] == "true"
+    assert sync["settings"]["general"]["block_network_new_games"] == "true"
+    update_setting("block_network_new_games", "false")
+    apply_library_backup(backup, {"sections": [SECTION_SETTINGS_GENERAL]})
+    assert get_setting("block_network_new_games") == "true"
+    update_setting("block_network_new_games", "false")
+    apply_library_backup(sync, {"sections": [SECTION_SETTINGS_GENERAL]}, sync=True)
+    assert get_setting("block_network_new_games") == "true"
+
+
 def test_sandboxie_path_import_on_linux_is_reported_and_skipped(tmp_path, monkeypatch):
     monkeypatch.setattr("core.library_backup.is_windows", lambda: False)
     update_setting("sandboxie_custom_path", "local-value")
