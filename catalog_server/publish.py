@@ -10,6 +10,7 @@ from typing import Protocol, cast
 from core.catalog_format import (
     CORE_PATCH_FORMAT_VERSION,
     MANIFEST_CORE_PATCHES,
+    MANIFEST_GAMES,
     MANIFEST_GENERATED_AT,
     MANIFEST_KEY,
     MANIFEST_PACKAGES,
@@ -251,6 +252,7 @@ def build_manifest(
     sources: Mapping[str, Mapping[str, object]],
     packages: Sequence[Mapping[str, object]] = (),
     patches: Sequence[Mapping[str, object]] = (),
+    games: int | None = None,
 ) -> dict[str, object]:
     manifest: dict[str, object] = {
         MANIFEST_SCHEMA_VERSION: SCHEMA_VERSION,
@@ -264,6 +266,8 @@ def build_manifest(
         },
         MANIFEST_SOURCES: {name: dict(value) for name, value in sources.items()},
     }
+    if games is not None:
+        manifest[MANIFEST_GAMES] = games
     if packages:
         manifest[MANIFEST_PACKAGES] = [dict(item) for item in packages]
     if patches:
@@ -350,12 +354,14 @@ def publish(
     on_published: Callable[[dict[str, object]], None] | None = None,
     packages: Sequence[Package] = (),
     core_patch: CorePatch | None = None,
+    games: int | None = None,
 ) -> dict[str, object]:
     """Snapshot first, then the optional packages, the core patch and the
     generation record; the manifest is written only after those uploads.
 
     A package or patch whose upload fails, or that would make the manifest
-    too large for readers, is not advertised; the core still publishes. `on_published`
+    too large for readers, is not advertised; the core still publishes. `games`
+    is the number of game groups, for the website. `on_published`
     gets the manifest once it is live, before retention runs, so a failed
     prune does not hide a snapshot that clients already see.
     """
@@ -364,12 +370,12 @@ def publish(
     log.info("uploaded %s (%d bytes)", key, snapshot.size)
     descriptors = _upload_packages(storage, snapshot, packages)
     patches = _upload_patch(storage, snapshot, key, core_patch)
-    manifest = build_manifest(snapshot, sources, descriptors, patches)
+    manifest = build_manifest(snapshot, sources, descriptors, patches, games)
     data = _encode(manifest)
     if (descriptors or patches) and len(data) > MAX_MANIFEST_BYTES:
         log.error("manifest too large with packages; publishing the core only")
         descriptors, patches = [], []
-        manifest = build_manifest(snapshot, sources)
+        manifest = build_manifest(snapshot, sources, games=games)
         data = _encode(manifest)
     if len(data) > MAX_MANIFEST_BYTES:
         raise ValueError("The core catalog manifest exceeds the client size limit")
@@ -390,7 +396,7 @@ def publish(
             # Without the record a later prune could delete the packages
             # and the patch.
             log.exception("writing the generation record failed; core only")
-            manifest = build_manifest(snapshot, sources)
+            manifest = build_manifest(snapshot, sources, games=games)
             data = _encode(manifest)
     storage.put_bytes(MANIFEST_KEY, data, "application/json", MANIFEST_CACHE)
     log.info("uploaded %s (%d bytes)", MANIFEST_KEY, len(data))

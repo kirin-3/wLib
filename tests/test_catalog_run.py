@@ -2,6 +2,7 @@
 """Run orchestration, removal marking and the CLI."""
 
 import json
+import lzma
 
 import pytest
 
@@ -20,6 +21,7 @@ from catalog_server.sources.base import SourceContext
 from catalog_server.sources.dlsite import DlsiteSource
 from catalog_server.sources.ryuugames import RyuugamesSource
 from catalog_server.sources.vndb import VndbSource
+from core.catalog_discover import build_index
 
 
 class FakeSource:
@@ -418,6 +420,13 @@ def _lc_run(tmp_path, monkeypatch, lc_answer):
         storage_factory=lambda: storage,
     )
     manifest = json.loads(storage.objects["v1/manifest.json"]["data"])
+    # The website shows `games` as the number of games in Discover.
+    raw = tmp_path / "published.sqlite"
+    raw.write_bytes(
+        lzma.decompress(storage.objects[manifest["snapshot"]["path"]]["data"])
+    )
+    cards = build_index(raw, tmp_path / "published-index.db").games
+    assert manifest["games"] == cards > 0
     return code, manifest, browser
 
 

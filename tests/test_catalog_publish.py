@@ -75,6 +75,24 @@ def test_snapshot_then_manifest_with_relative_path(tmp_path):
     assert stored["sources"] == SOURCES
 
 
+def test_manifest_states_the_number_of_games(tmp_path, monkeypatch):
+    import catalog_server.publish as publish_module
+
+    storage = MemoryStorage()
+    assert "games" not in publish(storage, _snapshot(tmp_path / "a"), SOURCES)
+    assert publish(storage, _snapshot(tmp_path / "b"), SOURCES, games=7)["games"] == 7
+    # Also when the packages are dropped because the manifest got too large.
+    monkeypatch.setattr(publish_module, "MAX_MANIFEST_BYTES", 600)
+    manifest = publish(
+        storage,
+        _snapshot(tmp_path / "c"),
+        SOURCES,
+        packages=[_package(tmp_path)],
+        games=7,
+    )
+    assert "packages" not in manifest and manifest["games"] == 7
+
+
 def test_failed_snapshot_upload_leaves_the_manifest_alone(tmp_path):
     storage = MemoryStorage(fail_on="v1/snapshots/")
     storage.objects["v1/manifest.json"] = {"data": b"previous", "type": "", "cache": ""}
@@ -296,7 +314,7 @@ def test_baseline_reader_accepts_a_manifest_with_packages(tmp_path, monkeypatch)
 
     storage = MemoryStorage()
     snapshot = _snapshot(tmp_path)
-    _ = publish(storage, snapshot, SOURCES, packages=[_package(tmp_path)])
+    _ = publish(storage, snapshot, SOURCES, packages=[_package(tmp_path)], games=7)
 
     class _Body:
         def __init__(self, data):

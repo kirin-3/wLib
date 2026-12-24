@@ -356,6 +356,7 @@ def publish_cycle(
                             on_published=_published,
                             packages=packages,
                             core_patch=core_patch,
+                            games=groups,
                         )
                     finally:
                         if result.manifest is not None:

@@ -35,6 +35,9 @@ MANIFEST_SCHEMA_VERSION = "schema_version"
 MANIFEST_GENERATED_AT = "generated_at"
 MANIFEST_SNAPSHOT = "snapshot"
 MANIFEST_SOURCES = "sources"
+# Number of game groups: the cards Discover shows with every site on. The app
+# does not read it; wlib.app shows it.
+MANIFEST_GAMES = "games"
 SNAPSHOT_PATH = "path"
 SNAPSHOT_SIZE = "size"
 SNAPSHOT_SHA256 = "sha256"
