@@ -22,8 +22,8 @@ export interface SettingsPointer {
 
 export const SETTINGS_POINTERS: readonly SettingsPointer[] = [
   {
-    id: "update-checks", title: "Automatic update checks", line: "How often wLib checks your games: weekly, monthly or off.",
-    keywords: "automatic update updates check checks interval frequency schedule how often weekly monthly",
+    id: "update-checks", title: "Automatic update checks", line: "How often wLib checks your games by itself, from every start to never.",
+    keywords: "automatic update updates check checks interval frequency schedule how often every start daily weekly monthly",
     route: `/updates${UPDATE_SETTINGS_HASH}`, page: "Update settings",
   },
   {

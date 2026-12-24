@@ -188,6 +188,10 @@ export function useUpdateDownloads() {
       replacing.value = replaces; initialSite.value = site; pickerMode.value = mode; selectedGame.value = game;
     },
     close() { selectedGame.value = null; replacing.value = null; initialSite.value = ""; pickerMode.value = "game"; },
+    /** For a page that was unloaded in the tray (utils/pageResume.ts): the finished
+     *  downloads it had offered, so that a new one is offered and an old one is not. */
+    offeredIds: () => (loaded.value ? [...handled] : null),
+    restoreOffered(ids: string[]) { for (const id of ids) handled.add(id); loaded.value = true; },
     jobFor(gameId: number) { return jobForGame(jobs.value, gameId); },
     install,
     startPolling() { if (!enabled) { enabled = true; void poll(); } },

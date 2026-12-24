@@ -345,6 +345,12 @@ def disarm_guard(path: str) -> bool:
         return True
 
 
+def last_run_failed(data_dir: str) -> bool:
+    """Whether this start will find that the GPU renderer failed, and say so."""
+    record = read_guard(guard_path(data_dir))
+    return record is not None and record.means_gpu_failure
+
+
 def take_guard(path: str) -> GuardRecord | None:
     """Read and remove a guard left by an earlier run. None when there is none."""
     record = read_guard(path)

@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useKeptScroll, useKeptValue, usePageResume } from "../composables/usePageResume";
+import { keepValue } from "../utils/pageResume";
 import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 import {
@@ -74,7 +76,7 @@ import GameCard from "../components/library/GameCard.vue";
 import GameRow from "../components/library/GameRow.vue";
 import LibraryViewMenu from "../components/library/LibraryViewMenu.vue";
 import { runningGameIds, refreshRunningGames } from "../composables/useRunningGames";
-import { ref, shallowRef, useTemplateRef, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from "vue";
+import { onScopeDispose, ref, shallowRef, useTemplateRef, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { openModalCount, takeDropFor, useLibraryDropHost } from "../composables/useNativeDrop";
 import { DROP_MESSAGES, type DropSurface } from "../utils/nativeDrop";
@@ -2331,6 +2333,15 @@ const applyTabSortForSmart = (name: string) => {
   tabSort.value = smart?.sort ? { ...smart.sort } : null;
 };
 
+// The sort of a smart collection that the page had before it was unloaded in
+// the tray. It comes back once the collections are there.
+let keptTabSort: SortState | null = null;
+const applyKeptTabSort = () => {
+  const kept = keptTabSort;
+  keptTabSort = null;
+  if (kept?.sortBy && kept.sortDir && activeCollectionKind.value === "smart" && activeCollection.value) tabSort.value = { ...kept };
+};
+
 const endSmartEdit = () => {
   if (smartEdit.value) {
     const parked = restoreParkedUserFilters(smartEdit.value);
@@ -3191,6 +3202,7 @@ const loadLibrarySettings = async () => {
         activeCollectionKind.value = "manual";
         tabSort.value = null;
       }
+      applyKeptTabSort();
     }
   } catch (error) {
     console.error("Failed to load library settings", error);
@@ -4492,6 +4504,36 @@ onUnmounted(() => {
     clearTimeout(modalUpdateTimeout);
   }
 });
+
+// A page in the tray may be unloaded (utils/pageResume.ts). Filters, layout and
+// the shown collection are stored; the rest of the view is only here.
+usePageResume("library", () => {
+  if (selecting.value || selectedIds.value.size) return "games are selected";
+  if (smartEdit.value || smartEditSaveAsNewOpen.value || savePresetOpen.value || showNewCollectionInline.value || renamingCollection.value || renamingSeries.value) return "a collection is being edited";
+  if (showAddModal.value || showImportModal.value || showDetailModal.value || webMediaOpen.value || uninstallOpen.value || moveOpen.value
+    || bulkWineOpen.value || findLinksReviewOpen.value || ownershipReviewOpen.value || matchReviewOpen.value || randomPickOpen.value) return "a dialog is open";
+  if (contextMenu.value || collectionTabMenu.value || createCollectionMenu.value || seriesMenu.value || tagColorPicker.value || openLaunchTargetMenuId.value !== null) return "a menu is open";
+  if (bulkBusy.value || bulkSavesBusy.value || addingGame.value || updatingId.value !== null || modalUpdateGameId.value !== null
+    || markingUpdatedIds.value.size || backingUpGameIds.value.size || ownershipReviewSubmitting.value || matchReviewBusy.value || matchReviewProgress.value) return "the library works";
+  return "";
+});
+onScopeDispose(keepValue({
+  key: "library.search",
+  read: () => searchQuery.value,
+  write: (value) => { if (typeof value === "string") searchQuery.value = appliedSearch.value = value; },
+}));
+onScopeDispose(keepValue({
+  key: "library.tabSort",
+  read: () => tabSort.value,
+  write: (value) => {
+    keptTabSort = value as SortState | null;
+    if (presetsLoaded.value) applyKeptTabSort();
+  },
+}));
+useKeptValue("library.tagSearch", tagSearchQuery);
+useKeptValue("library.matchReviewHiddenAt", matchReviewHiddenAt);
+useKeptScroll("library", () => libraryScroller.value);
+useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.value : null));
 </script>
 
 <template>
@@ -5127,6 +5169,7 @@ onUnmounted(() => {
           <div v-show="filterSections.tags" id="library-filter-tags" class="mt-3">
             <input
               v-model="tagSearchQuery"
+              data-page-kept
               type="search"
               aria-label="Search tags"
               placeholder="Search tags…"
@@ -5494,6 +5537,7 @@ onUnmounted(() => {
           <input
             ref="searchInput"
             v-model="searchQuery"
+            data-page-kept
             type="text"
             aria-label="Search games"
             aria-describedby="library-search-hint"

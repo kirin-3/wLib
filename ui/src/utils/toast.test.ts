@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dismissToast, errorReason, notify, notifyUndo, setToastHeld, toasts } from "./toast.ts";
+import { dismissToast, errorReason, followPageVisibility, notify, notifyUndo, setToastHeld, toasts } from "./toast.ts";
 
 test("action toasts close after 8 s while error action toasts stay", (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
@@ -249,4 +249,33 @@ test("a keyed toast closes the open toast with the same key and ends its offer",
   context.mock.timers.tick(8000);
   assert.equal(toasts.length, before);
   assert.equal(expired, 1);
+});
+
+test("the time of a notice stops while the page is hidden", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = { visibilityState: "visible" };
+  Object.defineProperty(globalThis, "document", { configurable: true, value: page });
+  try {
+    const shows = (id: number) => toasts.some((item) => item.id === id);
+    const before = notify("Before the hide.", "info");
+    context.mock.timers.tick(4000);
+    page.visibilityState = "hidden";
+    followPageVisibility();
+    const during = notify("While hidden.", "success");
+    // An offer that acts when it ends keeps its time: the removal must happen.
+    let removed = false;
+    const undo = notifyUndo("Removed.", async () => {}, { onExpire: () => { removed = true; } });
+    const undoId = typeof undo === "number" ? undo : toasts.at(-1)!.id;
+    context.mock.timers.tick(60_000);
+    assert.ok(shows(before) && shows(during));
+    assert.ok(!shows(undoId) && removed);
+    page.visibilityState = "visible";
+    followPageVisibility();
+    context.mock.timers.tick(4999);
+    assert.ok(shows(before) && shows(during));
+    context.mock.timers.tick(1);
+    assert.ok(!shows(before) && !shows(during));
+  } finally {
+    Reflect.deleteProperty(globalThis, "document");
+  }
 });

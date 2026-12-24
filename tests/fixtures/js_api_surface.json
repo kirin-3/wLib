@@ -477,10 +477,12 @@
     "prefix_path",
     "proton_path"
   ],
+  "get_known_app_release": [],
   "get_launch_targets": [
     "game_id"
   ],
   "get_locale_emulator_status": [],
+  "get_login_entry": [],
   "get_match_review": [
     "include_rows"
   ],
@@ -710,7 +712,6 @@
     "game_ids",
     "include_live"
   ],
-  "maybe_auto_check": [],
   "next_unity_decensor_option": [
     "game_id",
     "target_id"
@@ -850,6 +851,11 @@
     "target_ids"
   ],
   "report_first_library_load": [],
+  "report_page_state": [
+    "may_unload",
+    "reason",
+    "state"
+  ],
   "reset_download_policy": [],
   "reset_game_fields": [
     "game_id",
@@ -1040,6 +1046,9 @@
     "name",
     "positions"
   ],
+  "set_login_entry": [
+    "enabled"
+  ],
   "set_metadata_field_order": [
     "field",
     "order"
@@ -1175,6 +1184,7 @@
   "sync_steam_shortcuts": [],
   "take_abandoned_notices": [],
   "take_mod_notices": [],
+  "take_page_resume": [],
   "undo_game_gallery_choice": [
     "token"
   ],

@@ -21,6 +21,7 @@ from core.api_mixins.field_preferences import FieldPreferencesMixin
 from core.api_mixins.game_tools import GameToolsMixin
 from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
+from core.api_mixins.login import LoginMixin
 from core.api_mixins.match_review import MatchReviewMixin
 from core.api_mixins.mods import ModsMixin
 from core.api_mixins.native_drop import NativeDropMixin
@@ -29,6 +30,7 @@ from core.api_mixins.recipes import RecipesMixin
 from core.api_mixins.rpgm_runtime import RpgmRuntimeMixin
 from core.api_mixins.runtimes import RuntimesMixin
 from core.api_mixins.saves import SavesMixin
+from core.api_mixins.schedule import ScheduleMixin
 from core.api_mixins.settings import SettingsMixin
 from core.api_mixins.sources import SourcesMixin
 from core.api_mixins.storage import StorageMixin
@@ -53,8 +55,11 @@ class Api(
     LibraryMixin,
     SyncMixin,
     ClosingMixin,
+    LoginMixin,
     ExtensionMixin,
     LaunchMixin,
+    # Before UpdatesMixin and AppUpdateMixin, which it extends.
+    ScheduleMixin,
     UpdatesMixin,
     GameToolsMixin,
     RuntimesMixin,

@@ -314,6 +314,37 @@ def test_unchanged_hash_downloads_only_the_manifest(tmp_path, server):
     assert [request["path"] for request in server.requests] == ["/v1/manifest.json"]
 
 
+def test_checks_after_the_clock_was_set_back(tmp_path, server):
+    server.publish(tmp_path, "2026-10-27T05:00:00Z")
+    clock = Clock()
+    client = _client(tmp_path, clock)
+    client.check()
+    server.requests.clear()
+    clock.now -= 30 * 24 * 3600
+    assert client.check() == {"success": True, "updated": False}
+    assert client.check()["skipped"] == "recent"
+    assert len(server.requests) == 1
+
+
+def test_asks_rarely_when_it_cannot_store_the_time(tmp_path, server, monkeypatch):
+    server.publish(tmp_path, "2026-10-27T05:00:00Z")
+    clock = Clock()
+    client = _client(tmp_path, clock)
+    client.check()
+    server.requests.clear()
+    clock.now += 7 * 3600
+
+    def full(_sidecar):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(client, "_write_sidecar", full)
+    # The schedule asks every minute.
+    for _ in range(60):
+        client._run_check(False)
+        clock.now += 60
+    assert len(server.requests) == 4
+
+
 def test_checks_at_most_every_6_hours_unless_forced(tmp_path, server):
     server.publish(tmp_path, "2026-10-27T05:00:00Z")
     clock = Clock()

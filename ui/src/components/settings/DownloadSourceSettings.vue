@@ -5,6 +5,7 @@
      purchase switch at once; both offer Undo. A change never turns a site on
      and never changes queued downloads. -->
 <script setup lang="ts">
+import { usePageHold } from "../../composables/usePageResume";
 import { computed, ref } from "vue";
 import { api, type DownloadPolicy, type DownloadPolicyResponse, type DownloadSite } from "../../services/api";
 import { useSaveStatus } from "../../composables/useSaveStatus";
@@ -130,6 +131,8 @@ const resetAll = async () => {
   await focusIfLost(() => document.querySelector<HTMLElement>("#download-sources .settings-group-toggle"));
   if (previous) notifyUndo("Download sources are automatic again.", undo(previous));
 };
+
+usePageHold(() => (open.value && draftChanged.value ? "a download order is not saved" : ""));
 </script>
 
 <template>

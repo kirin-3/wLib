@@ -66,6 +66,11 @@ export const rememberDataFolderFailure = (info: Pick<DataFolderInfo, "result" | 
   if (info.result) failure = info.result === "failed" ? { error: info.error, wanted: info.wanted } : null;
 };
 export const dataFolderFailure = (): DataFolderFailure | null => failure;
+/** For a page that was unloaded in the tray (utils/pageResume.ts). */
+export const restoreDataFolderFailure = (value: unknown): void => {
+  const kept = value as Partial<DataFolderFailure> | null;
+  if (typeof kept?.error === "string" && typeof kept.wanted === "string") failure = { error: kept.error, wanted: kept.wanted };
+};
 export const forgetDataFolderFailure = (): void => {
   failure = null;
 };

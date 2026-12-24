@@ -1,7 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { IconCloud } from "@tabler/icons-vue";
 import LibrarySyncPanel from "../components/LibrarySyncPanel.vue";
+
+// A page in the tray may be unloaded (utils/pageResume.ts). The panel says when not.
+usePageResume("sync");
 </script>
 
 <template>

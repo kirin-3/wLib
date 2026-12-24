@@ -13,6 +13,9 @@ import ControllerHints from "./components/ControllerHints.vue";
 import ControllerSelect from "./components/ControllerSelect.vue";
 import { startControllerInput } from "./utils/controllerInput";
 import { onWindowActivated, startPoller, type Poller } from "./utils/polling";
+import { collectPageState, commitTypedField, forgetViewState, registeredFacts, resumePage, startPageReports, watchFields, type PageFacts } from "./utils/pageResume";
+import { useKeptScroll } from "./composables/usePageResume";
+import { keepAppState } from "./utils/pageAppState";
 import { isUiBusy, onUiBusyChange } from "./utils/uiBusy";
 import { refreshRunningGames } from "./composables/useRunningGames";
 import { updateCheckRunning } from "./composables/useUpdateCheckState";
@@ -38,7 +41,7 @@ import {
   IconX,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady, type ApiErrorResult, type CloseWorkItem, type DataFolderInfo, type DownloadOffer, type GameRecord } from "./services/api";
-import { isNewerVersion } from "./utils/appVersion";
+import { APP_RELEASE_EVENT, isNewerVersion } from "./utils/appVersion";
 import { decideWhatsNew } from "./utils/whatsNew";
 import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
 import { providerForMediaUrl, setNetworkPolicyState } from "./utils/networkPolicy";
@@ -53,16 +56,17 @@ import {
 } from "./utils/themePreference";
 import { isNavAutoCollapsed, libraryFiltersPaneOpen, navAutoOverride, wantsNavAutoCollapse } from "./utils/navLayout";
 import { useWindowCssWidth } from "./utils/windowWidth";
-import { confirmAction, confirmChoiceFirst } from "./utils/confirm";
+import { confirmAction, confirmChoiceFirst, confirmQueue } from "./utils/confirm";
 import { CLOSE_BEHAVIOR_EVENT, CLOSE_REQUEST_EVENT, OPEN_PAGE_EVENT, createCloseRequestHandler, openPagePath } from "./utils/closeRequest";
 import { trackSyncProblem } from "./utils/syncProblem";
 import { gamesStore } from "./composables/useGamesStore";
 import { useOpenGameMods } from "./composables/useOpenGameMods";
 import { answerPairingRequests, EXTENSION_PAIRING_EVENT } from "./utils/extensionPairing";
-import { dismissToast, notify, notifyError, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
+import { dismissToast, followPageVisibility, notify, notifyError, notifyUndo, runNewestUndo, runUndo, setToastHeld, toastComesBack, toasts } from "./utils/toast";
 import { dataFolderToast, rememberDataFolderFailure } from "./utils/dataFolder";
 import { backupMoveToast, backupMoveView, type SaveBackupMoveEnd } from "./utils/saveBackupFolder";
-import { isPendingRemoval } from "./utils/pendingRemovals";
+import { isPendingRemoval, pendingRemovalIds } from "./utils/pendingRemovals";
+import { pendingUninstalls } from "./utils/pendingUninstalls";
 import { hasAvailableUpdate } from "./utils/libraryGames";
 import { changedInfoOfFinishedRefresh, libraryRefreshAfterPoll, shouldScanDownloadsAfterCheck } from "./utils/updateCheck";
 import { waitForStartupGate } from "./utils/startupGate";
@@ -147,6 +151,8 @@ onUnmounted(() => {
   stopPointer?.();
 });
 const mainRef = useTemplateRef<HTMLElement>("mainRef");
+// Views with a scroller of their own keep that one too.
+useKeptScroll("main", () => mainRef.value);
 // Give controller users the full Undo window without requiring them to cross
 // the whole page first. Focusing the button holds the timer until focus leaves.
 // When that toast goes away, focus goes back to where the user was.
@@ -497,6 +503,45 @@ const handleOpenPage = (event: Event) => {
 let startupGateOpen = false;
 let unmounted = false;
 
+// A page in the tray may be unloaded (utils/pageResume.ts).
+let startDone = false;
+let stopPageReports: (() => void) | null = null;
+const pageFacts = (): PageFacts => ({
+  started: startDone,
+  setup: onboarding.open.value || onboarding.handoffPending.value,
+  dialogs: modalStack.length,
+  questions: confirmQueue.length,
+  toasts: toasts.filter((toast) => !toastComesBack(toast)).length,
+  pendingUndo: pendingRemovalIds.size + pendingUninstalls.size,
+  busy: isUiBusy(),
+  calls: api.pendingCalls,
+  ...registeredFacts(document),
+});
+/** Whether this page continues one that was unloaded. Then it is no start of wLib. */
+const continueUnloadedPage = async (): Promise<boolean> => {
+  const answer = await api.takePageResume().catch(() => null);
+  await router.isReady();
+  const resumed = resumePage(answer, route.fullPath);
+  const { path } = route;
+  const stop = router.afterEach((to) => {
+    if (to.path === path) return;
+    stop();
+    forgetViewState();
+  });
+  return resumed;
+};
+keepAppState({
+  notifiedFinishedIds,
+  notifiedAbandonedIds,
+  shownOfferKeys,
+  poll: {
+    read: () => ({ lastUpdateProgress, firstUpdatePollDone, wasUpdateRunning, lastInfoRefreshToast, lastSyncProblem }),
+    write: (kept) => ({ lastUpdateProgress, firstUpdatePollDone, wasUpdateRunning, lastInfoRefreshToast, lastSyncProblem } = kept),
+  },
+  openPage: (path) => void router.push(path),
+  downloads: updateDownloads,
+});
+
 const handleWindowFocus = () => {
   void reportWindowFocus();
   if (startupGateOpen) void scanDownloadOffers();
@@ -517,6 +562,10 @@ let stopBusyReport: (() => void) | null = null;
 // after its bridge has gone away. A normal minimize still reports visibility.
 let pageHidden = false;
 useEventListener(window, "pagehide", () => { pageHidden = true; });
+useEventListener(document, "visibilitychange", () => {
+  followPageVisibility();
+  if (document.visibilityState === "hidden") commitTypedField(document);
+});
 useEventListener(window, "pageshow", () => {
   if (!pageHidden) return;
   pageHidden = false;
@@ -836,6 +885,7 @@ const showWhatsNewNotice = async (
     if (decision.show) {
       notify(`wLib updated to v${decision.version}`, "info", "", {
         label: "See what's new",
+        route: "/whats-new",
         run: () => void router.push("/whats-new"),
       });
     }
@@ -844,10 +894,20 @@ const showWhatsNewNotice = async (
   }
 };
 
+const showAppRelease = (version: string | undefined) => {
+  if (!version || !currentVersion.value) return;
+  latestVersion.value = version;
+  hasAppUpdate.value = isNewerVersion(version, currentVersion.value);
+};
+const handleAppRelease = (event: Event) =>
+  showAppRelease((event as CustomEvent<{ version?: string }>).detail?.version);
+
 onMounted(() => {
-  // Check for App Updates on Startup
+  watchFields(document);
   onWebviewReady(async () => {
     const firstLibraryLoad = gamesStore.refresh();
+    const resumed = await continueUnloadedPage();
+    if (unmounted) return;
     const presenceEventsAtRequest = controllerPresenceEvents;
     void api.getControllerPresence().then(({ success, present }) => {
       if (success && presenceEventsAtRequest === controllerPresenceEvents) {
@@ -861,7 +921,7 @@ onMounted(() => {
       return null;
     });
     const onboardingStarted = onboardingState.then((state) => onboarding.start(state ?? undefined));
-    void showWhatsNewNotice(onboardingState, onboardingStarted);
+    if (!resumed) void showWhatsNewNotice(onboardingState, onboardingStarted);
     handleSteamCovers();
     // Requests that arrived before the window could show a question.
     handleExtensionPairing();
@@ -884,14 +944,14 @@ onMounted(() => {
     await waitForStartupGate(firstLibraryLoad);
     if (unmounted) return;
     startupGateOpen = true;
-    void api.reportFirstLibraryLoad().catch(() => {});
+    if (!resumed) void api.reportFirstLibraryLoad().catch(() => {});
     void syncSourceHealth();
     updateDownloads.startPolling();
     void scanDownloadOffers();
     syncPoller = startPoller(pollSyncStatus, () => 15000);
     syncPoller.runNow();
     try {
-      const extensionSync = await api.getStartupExtensionSyncStatus();
+      const extensionSync = resumed ? null : await api.getStartupExtensionSyncStatus();
       if (extensionSync?.success && extensionSync?.updated) {
         const version = extensionSync.installed_version || extensionSync.bundled_version;
         notify(
@@ -906,26 +966,20 @@ onMounted(() => {
       const versionInfo = await api.get_app_version();
       currentVersion.value = versionInfo?.version || "";
 
-      const release = await api.check_app_updates();
-      if (release && release.success && release.version) {
-        latestVersion.value = release.version;
-        if (isNewerVersion(release.version, currentVersion.value)) {
-          hasAppUpdate.value = true;
-        }
-      }
+      // The backend looks for a new release by itself (core/background_schedule.py)
+      // and sends wlib-app-release.
+      showAppRelease((await api.getKnownAppRelease())?.version);
     } catch (e) {
-      console.error("Failed to check for app updates globally", e);
+      console.error("Failed to read the app version", e);
     }
-
-    // Run the scheduled (weekly/monthly) game update check regardless of the open view.
-    try {
-      await api.maybeAutoCheck();
-    } catch (e) {
-      console.error("Auto-check trigger failed", e);
-    }
+    await onboardingStarted;
+    startDone = true;
+    stopPageReports = startPageReports(document, pageFacts, () => collectPageState(route.fullPath),
+      (mayUnload, reason, state) => api.reportPageState(mayUnload, reason, state));
   });
 });
 useEventListener(window, "wlib-launch-error", handleLaunchError);
+useEventListener(window, APP_RELEASE_EVENT, handleAppRelease);
 useEventListener(window, CLOSE_REQUEST_EVENT, handleCloseRequest);
 useEventListener(window, OPEN_PAGE_EVENT, handleOpenPage);
 useEventListener(window, "wlib-launch-command-warning", handleLaunchCommandWarning);
@@ -952,6 +1006,7 @@ onUnmounted(() => {
   syncPoller?.stop();
   stopActivationRefresh?.();
   stopBusyReport?.();
+  stopPageReports?.();
 });
 </script>
 

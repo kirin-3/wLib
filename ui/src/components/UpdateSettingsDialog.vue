@@ -3,22 +3,26 @@
 import { useTemplateRef } from "vue";
 import { IconX } from "@tabler/icons-vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
+import type { AutoCheckFrequency } from "../services/api";
+import { autoCheckHint } from "../utils/updateCheck";
 
 const isOpen = defineModel<boolean>({ required: true });
 defineProps<{
-  frequency: string;
+  frequency: AutoCheckFrequency;
   desktopNotifications: boolean;
   notificationsSaving: boolean;
   notificationsLoaded: boolean;
   notificationsError: string;
 }>();
 const emit = defineEmits<{
-  (event: "set-frequency", value: string): void;
+  (event: "set-frequency", value: AutoCheckFrequency): void;
   (event: "set-notifications", value: Event): void;
   (event: "retry-notifications"): void;
 }>();
 
-const frequencyOptions = [
+const frequencyOptions: { key: AutoCheckFrequency; label: string }[] = [
+  { key: "start", label: "Every start" },
+  { key: "daily", label: "Daily" },
   { key: "weekly", label: "Weekly" },
   { key: "monthly", label: "Monthly" },
   { key: "off", label: "Off" },
@@ -45,9 +49,9 @@ useModalKeyboard(dialog, () => isOpen.value, close);
             </button>
           </div>
 
-          <div role="group" aria-labelledby="update-frequency-label">
+          <div role="group" aria-labelledby="update-frequency-label" aria-describedby="update-frequency-hint">
             <p id="update-frequency-label" class="dialog-label">Automatic checks</p>
-            <div class="inline-flex items-center rounded-lg overflow-hidden" style="border: 1px solid var(--border)">
+            <div class="inline-flex flex-wrap max-w-full items-center rounded-lg overflow-hidden" style="border: 1px solid var(--border)">
               <button
                 v-for="opt in frequencyOptions"
                 :key="opt.key"
@@ -60,6 +64,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
                 {{ opt.label }}
               </button>
             </div>
+            <p id="update-frequency-hint" class="mt-1.5 text-xs" style="color: var(--text-secondary)">{{ autoCheckHint(frequency) }}</p>
           </div>
 
           <div class="text-sm" style="color: var(--text-primary)">

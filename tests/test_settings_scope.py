@@ -19,7 +19,8 @@ SCOPES = ROOT / "ui" / "src" / "utils" / "settingsScope.json"
 
 # Synced, but set on another page or by wLib itself.
 SYNCED_ELSEWHERE = {
-    "auto_update_check",  # Updates → Update settings
+    "auto_update_check_frequency",  # Updates → Update settings
+    "auto_update_check",  # the form of it that older versions know
     "update_notifications",  # Updates → Update settings
     "tag_colors",  # Library filters and Game details
     "discover_hidden",  # Discover → Hidden list

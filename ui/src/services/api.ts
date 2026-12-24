@@ -11,6 +11,7 @@ import type { GallerySourceId } from "../utils/galleryChoice";
 import { LibraryChangeCollector, changedGameIds, libraryRefreshEvent } from "../utils/libraryRefresh";
 import { createSharedRequest, shouldInvalidateSharedSettings } from "../utils/sharedRequest";
 import { trackUiWork } from "../utils/uiBusy";
+import type { PageState } from "../utils/pageResume";
 import { confirmAction } from "../utils/confirm";
 import {
   declinedNetworkResult,
@@ -144,6 +145,17 @@ export interface GameCoverCandidatesResponse extends ApiBasicResponse {
 }
 
 /** Settings → Advanced, "When I close the window" (core/app_close.py). */
+/** Why wLib cannot start at login; "" when it can. */
+export type LoginEntryReason = "" | "tray" | "source" | "environment" | "path" | "unsupported";
+
+export interface LoginEntryState {
+  enabled: boolean;
+  reason: LoginEntryReason;
+  /** Another copy of wLib starts at login. */
+  other_copy: boolean;
+  tray_available: boolean;
+}
+
 export type CloseBehavior = "ask" | "finish" | "tray" | "quit";
 export type CloseRequestAnswer = "keep" | "quit" | "cancel";
 
@@ -856,15 +868,11 @@ export interface UpdateStatusResponse extends ApiBasicResponse {
   refresh_info?: boolean;
 }
 
-export interface AutoCheckSettingResponse extends ApiBasicResponse {
-  frequency: string;
-  last_check: string;
-}
+export type AutoCheckFrequency = "start" | "daily" | "weekly" | "monthly" | "off";
 
-export interface MaybeAutoCheckResponse {
-  triggered: boolean;
-  result?: BulkUpdateStartResponse;
-  reason?: string;
+export interface AutoCheckSettingResponse extends ApiBasicResponse {
+  frequency: AutoCheckFrequency;
+  last_check: string;
 }
 
 // done/total are bytes while downloading; total is 0 when the size is unknown.
@@ -4405,7 +4413,20 @@ class ApiService {
 
   isWebview: boolean;
   _mockWarnings: Set<string>;
+  /** Calls that have no answer yet. */
+  pendingCalls = 0;
   async invoke<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    // These two tell the backend about the page itself.
+    if (method === "report_page_state" || method === "set_window_focused") return this.send<T>(method, args);
+    this.pendingCalls++;
+    try {
+      return await this.send<T>(method, args);
+    } finally {
+      this.pendingCalls--;
+    }
+  }
+
+  private async send<T>(method: string, args: unknown[]): Promise<T> {
     if (shouldInvalidateSharedSettings(method)) {
       this.settingsRead.invalidate();
     }
@@ -4916,16 +4937,31 @@ class ApiService {
     return this.invoke("answer_close_request", answer, remember);
   }
 
+  /** Whether the hidden page may be unloaded, and what it needs to come back (utils/pageResume.ts). */
+  async reportPageState(mayUnload: boolean, reason: string, state: PageState): Promise<ApiBasicResponse> {
+    return this.invoke("report_page_state", mayUnload, reason, state);
+  }
+
+  /** `resumed` when this page continues one that was unloaded. */
+  async takePageResume(): Promise<ApiBasicResponse & { resumed: boolean; state: unknown }> {
+    return this.invoke("take_page_resume");
+  }
+
+  /** Whether the system starts this wLib at login. */
+  async getLoginEntry(): Promise<ApiBasicResponse & LoginEntryState> {
+    return this.invoke("get_login_entry");
+  }
+
+  async setLoginEntry(enabled: boolean): Promise<ApiBasicResponse & Partial<LoginEntryState>> {
+    return this.invoke("set_login_entry", enabled);
+  }
+
   async getControllerPresence(): Promise<ApiBasicResponse & { present: boolean | null }> {
     return this.invoke("get_controller_presence");
   }
 
-  async setAutoCheckSetting(frequency: string): Promise<ApiBasicResponse> {
+  async setAutoCheckSetting(frequency: AutoCheckFrequency): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("set_auto_check_setting", frequency);
-  }
-
-  async maybeAutoCheck(): Promise<MaybeAutoCheckResponse> {
-    return this.invoke<MaybeAutoCheckResponse>("maybe_auto_check");
   }
 
   async launchGame(
@@ -6084,6 +6120,11 @@ class ApiService {
 
   async check_app_updates(): Promise<AppUpdateResponse> {
     return this.invoke<AppUpdateResponse>("check_app_updates");
+  }
+
+  /** The release that wLib knows about, without a request; no version when it knows none. */
+  async getKnownAppRelease(): Promise<AppUpdateResponse> {
+    return this.invoke<AppUpdateResponse>("get_known_app_release");
   }
 
   async get_app_version(): Promise<AppVersionResponse> {

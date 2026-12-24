@@ -6,6 +6,7 @@ from __future__ import annotations
 import sqlite3
 
 from core.api_mixins.base import ApiBase
+from core.bridge_exposure import python_only
 from core.database import (
     LEGACY_ONBOARDING_STEPS,
     ONBOARDING_FINISHED_STATES,
@@ -18,6 +19,11 @@ from core.database import (
 
 
 class OnboardingMixin(ApiBase):
+    @python_only
+    def setup_unfinished(self) -> bool:
+        """The first setup waits for the user, so wLib shows its window."""
+        return self._onboarding_profile in ("fresh", "pending")
+
     def get_onboarding_state(self) -> dict[str, object]:
         try:
             raw_status = str(get_setting("onboarding") or "").strip().lower()

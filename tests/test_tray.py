@@ -105,6 +105,26 @@ def test_recent_games():
     ]
 
 
+def test_game_updates_can_be_checked():
+    assert texts(TrayState(can_check=True)) == [
+        "Open wLib",
+        "Check for game updates",
+        "Quit wLib",
+    ]
+    # Also when the check runs and the library changed meanwhile.
+    for can_check in (True, False):
+        entry = build_menu(TrayState(can_check=can_check, checking=True))[1]
+        assert entry.text == "Checking for game updates…" and entry.enabled is False
+
+
+def test_a_new_release_is_named():
+    assert texts(TrayState(release="2.2.0")) == [
+        "Open wLib",
+        "wLib 2.2.0 is available",
+        "Quit wLib",
+    ]
+
+
 # --- the Qt icon ------------------------------------------------------------
 
 
@@ -163,6 +183,8 @@ def icon(desktop):
         pause=lambda: calls.append("pause"),
         resume=lambda: calls.append("resume"),
         launch=lambda game_id: calls.append(("launch", game_id)),
+        check=lambda: calls.append("check"),
+        release=lambda: calls.append("release"),
         quit=lambda: calls.append("quit"),
         message_clicked=lambda route: calls.append(("message", route)),
     )
@@ -197,6 +219,21 @@ def test_the_icon_follows_the_rule(icon):
     assert not tray._icon.isVisible()
 
 
+def test_no_icon_before_the_window_exists(icon, monkeypatch):
+    # The window class and the WebEngine profile come from the old name of the
+    # Qt app, and the first icon renames it.
+    tray, holder, _calls, desktop = icon
+    named = []
+    monkeypatch.setattr(tray, "_name_app", lambda: named.append(1))
+    holder["wanted"] = True
+    assert tray.available() is True
+    desktop.settle()
+    assert not tray._icon.isVisible() and not named
+    tray.update()
+    desktop.settle(tray._icon.isVisible)
+    assert tray._icon.isVisible() and named == [1]
+
+
 def test_the_menu_shows_the_state_and_runs_the_actions(icon):
     tray, holder, calls, desktop = icon
     holder["wanted"] = True
@@ -218,11 +255,12 @@ def test_the_menu_shows_the_state_and_runs_the_actions(icon):
     assert [g.isEnabled() for g in tray._games[:2]] == [True, False]
     assert not tray._games[2].isVisible()
 
-    for key in ("open", "pause", "quit"):
+    for key in ("open", "pause", "check", "release", "quit"):
+        tray._entries[key].setEnabled(True)
         tray._entries[key].trigger()
     tray._games[0].trigger()
     tray._games[1].trigger()  # running: disabled, does nothing
-    assert calls == ["open", "pause", "quit", ("launch", 7)]
+    assert calls == ["open", "pause", "check", "release", "quit", ("launch", 7)]
 
 
 def test_only_a_plain_or_double_click_opens_the_window(icon):
@@ -446,6 +484,82 @@ def test_a_resume_that_needs_permission_opens_the_downloads_page(
     control._resume_all()
     assert shown == [True]
     assert posted_events == [("wlib-open-page", {"path": "/downloads"})]
+
+
+def test_a_check_from_the_tray_does_the_same_as_check_all(
+    background, monkeypatch, posted_events
+):
+    api, control, shown = background
+    calls = []
+
+    def check(game_ids=None, **options):
+        calls.append((game_ids, options))
+        return {"success": True}
+
+    monkeypatch.setattr(api, "check_all_updates", check)
+    control._check_updates()
+    assert calls == [(None, {"from_tray": True})]
+    assert shown == [] and posted_events == []
+
+
+def test_a_check_that_needs_permission_opens_the_updates_page(
+    background, monkeypatch, posted_events
+):
+    api, control, shown = background
+    from core import database
+
+    database.update_setting("local_only", "true")
+    monkeypatch.setattr(api, "_update_check_running", lambda: False)
+    result = api.check_from_tray()
+    if result["success"] is True:
+        pytest.fail("Local only did not stop the check")
+    control._check_updates()
+    assert shown == [True]
+    assert posted_events == [("wlib-open-page", {"path": "/updates"})]
+
+
+def test_a_check_that_runs_already_opens_nothing(
+    background, monkeypatch, posted_events
+):
+    api, control, shown = background
+    monkeypatch.setattr(api, "check_from_tray", lambda: {"success": False})
+    monkeypatch.setattr(api, "_update_check_running", lambda: True)
+    control._check_updates()
+    assert shown == [] and posted_events == []
+
+
+def test_the_menu_follows_the_library_and_the_release(background, monkeypatch):
+    from core import database
+    from core.api_mixins import schedule
+
+    api, control, _shown = background
+    state = control._tray_state()
+    assert not state.can_check and not state.checking and state.release == ""
+
+    assert database.add_game("Alpha", "/g/a.exe") is not None
+    game_id = int(str(database.get_all_games()[0]["id"]))
+    assert database.update_game(
+        game_id, {"f95_url": "https://f95zone.to/threads/alpha.1/"}
+    )
+    assert not control._tray_state().can_check, "the answer is kept for a minute"
+    monkeypatch.setattr(schedule, "GAMES_TO_CHECK_SECONDS", 0.0)
+    assert control._tray_state().can_check
+    assert database.update_game(game_id, {"play_status": "Archived"})
+    assert not control._tray_state().can_check
+
+    monkeypatch.setattr(schedule, "APP_VERSION", "2.0.0")
+    for known, shown in (("v2.1.0", "2.1.0"), ("v2.0.0", ""), ("", "")):
+        monkeypatch.setattr(
+            api, "get_known_app_release", lambda known=known: {"version": known}
+        )
+        assert control._tray_state().release == shown
+
+
+def test_the_release_entry_opens_the_update_card(background, posted_events):
+    _api, control, shown = background
+    control.open_page("/updates#app-update")
+    assert shown == [True]
+    assert posted_events == [("wlib-open-page", {"path": "/updates#app-update"})]
 
 
 def test_a_recent_game_that_cannot_start_opens_the_window(

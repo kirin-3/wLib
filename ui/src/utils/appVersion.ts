@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+/** The backend found another release of wLib (core/background_schedule.py). */
+export const APP_RELEASE_EVENT = "wlib-app-release";
+
+/** Opens the Updates page at the card of the new wLib version. */
+export const APP_UPDATE_HASH = "#app-update";
+
 const versionParts = (version: string): number[] =>
   version
     .trim()

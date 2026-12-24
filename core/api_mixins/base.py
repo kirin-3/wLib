@@ -53,10 +53,12 @@ from core.launcher import (
     without_packaged_runtime_env,
 )
 from core.scraper import Scraper
+from core.update_frequency import CANCELLED, FAILURES_SETTING, LAST_TRY_SETTING
 from core.versions import actionable_remote_version, has_update, normalize_version
 from core.app_version import APP_VERSION
 from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.background import Background, BackgroundApi
+from core.background_schedule import BackgroundSchedule
 from core.api_mixins.types import (
     ProgressStatus,
     new_progress_status,
@@ -316,7 +318,8 @@ class UpdateCheckSink:
 
 
 class ApiBase:
-    def __init__(self) -> None:
+    def __init__(self, *, hidden_start: bool = False) -> None:
+        """At a `hidden_start` the catalog check waits for the schedule."""
         self.window: Window | None = None
         from core.steam_sync import SteamSync
 
@@ -453,6 +456,8 @@ class ApiBase:
         )
         self._update_running: bool = False
         self._update_cancelled: bool = False
+        # Not by wLib itself, which stops a check to restart.
+        self._update_cancelled_by_user: bool = False
         self._update_automatic: bool = False
         self._update_allow_once: bool = False
         self._update_outcome: str = "idle"
@@ -487,7 +492,14 @@ class ApiBase:
         self._umu_download: UmuDownload = UmuDownload()
         self._umu_prepare: UmuRuntimePrepare = UmuRuntimePrepare()
         self._app_release: dict[str, object] | None = None
+        # When the last look for a release worked and failed (time.time()).
+        self._app_release_at: float | None = None
+        self._app_release_failed_at: float | None = None
         self._app_release_lock: threading.Lock = threading.Lock()
+        # The checks that repeat while wLib runs (core/api_mixins/schedule.py).
+        self._schedule: BackgroundSchedule | None = None
+        # has_games_to_check(): when it was read (monotonic) and the answer.
+        self._games_to_check: tuple[float, bool] | None = None
         # In-app update of wLib itself (core/api_mixins/app_update.py). The
         # Updates page polls the status. Guarded by _app_update_lock.
         self._app_update_lock: threading.Lock = threading.Lock()
@@ -685,7 +697,7 @@ class ApiBase:
             str, tuple[MigrateUndoSnapshot, ...]
         ] = OrderedDict()
         if not self._catalog_held:
-            self._start_startup_catalog_work()
+            self._start_startup_catalog_work(check=not hidden_start)
 
     @property
     def _game_moves(self) -> MoveQueue:
@@ -2280,6 +2292,46 @@ class ApiBase:
 
         return version_check_fields(game, version)
 
+    def _update_check_running(self) -> bool:
+        with self._update_lock:
+            return self._update_running
+
+    def _mark_update_try(self, at: float, *, worked: bool, automatic: bool) -> None:
+        """Store when a full update check last worked and how it ended: the next
+        automatic one waits longer after failures in a row, and after a cancel
+        of an automatic one it waits like after a check that worked."""
+        with self._update_lock:
+            by_user = self._update_cancelled_by_user
+            cancelled = self._update_cancelled
+        try:
+            values = {LAST_TRY_SETTING: database.iso_from_epoch(at)}
+            if worked:
+                values[FAILURES_SETTING] = "0"
+            elif by_user and automatic:
+                values[FAILURES_SETTING] = CANCELLED
+            elif not cancelled:
+                before = database.get_setting(FAILURES_SETTING) or ""
+                count = int(before) if before.isdecimal() else 0
+                values[FAILURES_SETTING] = str(min(count + 1, 99))
+            database.update_settings(values)
+        except Exception as exc:
+            print(f"[wLib] Could not save the time of the update check: {exc}")
+
+    def _notify_tray_check(self, error: str) -> None:
+        """The end of a check from the tray that found nothing to report."""
+        from core.desktop_notify import build_nothing_new, send_notification
+
+        try:
+            with self._update_lock:
+                if self._update_cancelled:
+                    return
+                failed = sum(1 for item in self._update_results if item["error"])
+                good = self._update_checked - failed
+            if database.get_setting("update_notifications") != "off":
+                send_notification(*build_nothing_new(good, failed, error))
+        except Exception as exc:
+            print(f"[wLib] Could not report the update check: {exc}")
+
     def _record_update_checks(
         self, outcomes: Mapping[int, database.UpdateCheckOutcome]
     ) -> None:
@@ -2297,12 +2349,16 @@ class ApiBase:
         *,
         automatic: bool = False,
         skip_muted: bool = False,
+        from_tray: bool = False,
     ) -> dict[str, object]:
         """Start a background thread to check all games for updates.
 
         A library-wide check (no ``game_ids``), an ``automatic`` check and a
         check with ``skip_muted`` (sync) leave out muted games. A check
         for games the user chose checks them too.
+
+        A check ``from_tray`` always ends with a notification, because the user
+        sees no page.
 
         With ``refresh_info`` the pass also reads each F95 thread and
         refreshes the remote cover URL, the F95 rating and the F95 tags
@@ -2346,7 +2402,13 @@ class ApiBase:
                     continue
 
         all_games_raw = get_all_games()
+        others: list[dict[str, object]] = []
         if wanted_ids is not None:
+            others = [
+                game
+                for game in all_games_raw
+                if game.get("id") not in wanted_ids and not updates_muted(game)
+            ]
             all_games_raw = [
                 game
                 for game in all_games_raw
@@ -2360,6 +2422,13 @@ class ApiBase:
 
         lc_enabled = lewdcorner.setting_enabled(get_setting("lc_enabled"))
         catalog_enabled = self._catalog_enabled()
+        checkers = registry.checkers(
+            CheckServices(
+                scraper=self.scraper,
+                pages=self._f95_pages(),
+                sources=sources_for_checks,
+            )
+        )
         selected_by_checker = [
             (
                 checker,
@@ -2370,14 +2439,19 @@ class ApiBase:
                     refresh_info=bool(refresh_info),
                 ),
             )
-            for checker in registry.checkers(
-                CheckServices(
-                    scraper=self.scraper,
-                    pages=self._f95_pages(),
-                    sources=sources_for_checks,
-                )
-            )
+            for checker in checkers
         ]
+        # The automatic check counts from the last full one. Chosen games are
+        # one too when they are all that can be checked (a first import).
+        full = not refresh_info and not (
+            others
+            and any(
+                checker.select(
+                    others, lc_enabled=lc_enabled, catalog_enabled=catalog_enabled
+                )
+                for checker in checkers
+            )
+        )
         selected_by_site = {
             checker.site: bucket for checker, bucket in selected_by_checker
         }
@@ -2403,6 +2477,7 @@ class ApiBase:
                 return {"success": False, "error": "Update check already in progress"}
             self._update_running = True
             self._update_cancelled = False
+            self._update_cancelled_by_user = False
             self._update_automatic = bool(automatic)
             self._update_allow_once = allow_once
             self._update_outcome = "running"
@@ -2426,6 +2501,9 @@ class ApiBase:
         def run_checks() -> None:
             outcome = "failed"
             error = "Update check interrupted before completion"
+            # A notification says what the check found.
+            notified = False
+            worked = False
             sink = UpdateCheckSink(self, sync_bulk=True)
             # Games a live-values checker (VNDB, Steam) read.
             live_read_ids: set[int] = set()
@@ -2495,10 +2573,11 @@ class ApiBase:
                     completed = ran_through and all(
                         not result["error"] for result in self._update_results
                     )
-                    postpone_next_check = ran_through and (
+                    postpone_next_check = (full and ran_through) and (
                         completed
                         or any(not result["error"] for result in self._update_results)
                     )
+                worked = postpone_next_check
                 if postpone_next_check:
                     from core.database import update_setting
 
@@ -2549,8 +2628,9 @@ class ApiBase:
                     )
                     with self._update_lock:
                         notify = not self._update_cancelled and (
-                            automatic or not self._window_focused
+                            automatic or from_tray or not self._window_focused
                         )
+                    notified = bool(summary)
                     if (
                         notify
                         and summary
@@ -2579,6 +2659,12 @@ class ApiBase:
                         self._post_ui_event("wlib-source-health", {"pending": pending})
                     except Exception as exc:
                         print(f"[wLib] Failed to save source health: {exc}")
+                if full or automatic:
+                    self._mark_update_try(
+                        time.time(), worked=worked, automatic=automatic
+                    )
+                if from_tray and not notified:
+                    self._notify_tray_check(error)
                 with self._update_lock:
                     self._update_source_failures = failures
                     self._update_outcome = (
@@ -3244,10 +3330,10 @@ class ApiBase:
             return self._onboarding_resume_step() != "import"
         return False
 
-    def _start_startup_catalog_work(self) -> None:
+    def _start_startup_catalog_work(self, *, check: bool = True) -> None:
         if not self._catalog_enabled():
             return
-        _ = self._start_catalog()
+        _ = self._start_catalog(check=check)
         self._enqueue_first_source_resolve()
 
     def _enqueue_first_source_resolve(self) -> None:
@@ -3261,8 +3347,13 @@ class ApiBase:
             self.source_resolver.enqueue(None, on_done=self._mark_sources_resolved_once)
 
     def _start_catalog(
-        self, *, force: bool = False, allow_network_once: bool = False
+        self,
+        *,
+        force: bool = False,
+        allow_network_once: bool = False,
+        check: bool = True,
     ) -> bool:
+        """Without `check` only the work with an installed snapshot starts."""
         from core.source_choices import automatic_network_allowed
 
         # Gate every catalog download trigger (startup, save_settings off->on,
@@ -3298,6 +3389,8 @@ class ApiBase:
             return False
         if allow_network_once:
             return self.catalog.start_background(force=force, allow_network_once=True)
+        if not check:
+            return self.catalog.start_background(check=False)
         return self.catalog.start_background(force=force)
 
     def _release_catalog_hold(self) -> tuple[bool, bool]:

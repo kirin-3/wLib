@@ -69,6 +69,14 @@ class _FakeLoadedApi:
         self.cover_cache = _RecordingService("cover_cache", log)
         self.cover_cards = _RecordingService("cover_cards", log)
         self._first_load = threading.Event()
+        self.schedule: list[bool] = []
+        self.followed = 0
+
+    def start_schedule(self, *, hidden: bool = False) -> None:
+        self.schedule.append(hidden)
+
+    def follow_login_entry(self) -> None:
+        self.followed += 1
 
     def report_first_library_load(self) -> None:
         self._first_load.set()
@@ -129,6 +137,28 @@ def test_run_loaded_services_starts_after_limit_without_report():
     assert log[0][1] - started_at < 0.05
     assert log[1][1] - log[0][1] >= 0.08
     assert main_module.COVER_SERVICES_START_LIMIT_SECONDS == 5.0
+
+
+def test_the_checks_do_not_need_a_page():
+    import main as main_module
+
+    log: list[tuple[str, float]] = []
+    api = _FakeLoadedApi(log)
+    main_module.run_loaded_services(threading.Event(), api, loaded_timeout=0.01)
+    assert log == []
+    assert api.schedule == [False] and api.followed == 1
+
+
+def test_a_hidden_start_begins_the_checks_before_the_page_loads(monkeypatch):
+    import main as main_module
+
+    monkeypatch.setattr(main_module, "HIDDEN_LOAD_LIMIT_SECONDS", 0.05)
+    api = _FakeLoadedApi([])
+    main_module.run_loaded_services(
+        threading.Event(), api, hidden=True, loaded_timeout=0.01
+    )
+    # The first call counts (see start_schedule()).
+    assert api.schedule[0] is True
 
 
 def test_catalog_waits_for_renderer_after_first_list(monkeypatch):

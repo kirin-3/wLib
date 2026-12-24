@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageHold } from "../composables/usePageResume";
 import { useSettingsRowVisibility } from "../utils/settingsVisibility";
 import { confirmAction } from "../utils/confirm";
 import { computed, ref } from "vue";
@@ -59,6 +60,8 @@ const browse = async () => {
 const { loaded, failed } = useSettingsGroupLoad("Custom tools", load);
 const summary = computed(() => loadingSummary(loaded.value, failed.value)
   ?? { text: draft.value ? "Editing tool" : !tools.value.length ? "No tools" : tools.value.length === 1 ? "1 tool" : `${tools.value.length} tools`, attention: false });
+
+usePageHold(() => (draft.value || busy.value ? "a tool is being edited" : ""));
 </script>
 
 <template>

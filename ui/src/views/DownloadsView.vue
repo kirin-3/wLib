@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Every in-app download in one ordered list, grouped by what it needs. -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import { useEventListener } from "../composables/useEventListener";
 import {useRouter} from 'vue-router';
@@ -242,6 +243,9 @@ useEventListener(window, 'focus', onFocus);
 onBeforeUnmount(() => {
   downloads.wantHistory(false);
 });
+
+// A page in the tray may be unloaded (utils/pageResume.ts).
+usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || draggedId.value ? "the Downloads page is in use" : ""));
 </script>
 
 <template>

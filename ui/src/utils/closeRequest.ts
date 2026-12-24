@@ -2,6 +2,7 @@
 // The question "Keep wLib running?" when the user closes the window while
 // work runs (core/app_close.py), and the choices of the setting behind it.
 import type { CloseBehavior, CloseRequestAnswer, CloseWorkItem } from "../services/api";
+import { APP_UPDATE_HASH } from "./appVersion.ts";
 import type { ConfirmOptions, ConfirmResultAction } from "./confirm";
 
 export const CLOSE_REQUEST_EVENT = "wlib-close-request";
@@ -9,7 +10,7 @@ export const CLOSE_REQUEST_EVENT = "wlib-close-request";
 export const CLOSE_BEHAVIOR_EVENT = "wlib-close-behavior-changed";
 /** The tray and a clicked notification open a page of the app. */
 export const OPEN_PAGE_EVENT = "wlib-open-page";
-const OPEN_PAGES = ["/downloads", "/updates"];
+const OPEN_PAGES = ["/downloads", "/updates", `/updates${APP_UPDATE_HASH}`];
 
 /** The page to open, or "" for one that the backend must not open. */
 export const openPagePath = (detail: unknown): string => {

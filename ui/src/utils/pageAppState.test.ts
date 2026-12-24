@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import assert from "node:assert/strict";
+import test from "node:test";
+import { collectPageState, resumePage } from "./pageResume.ts";
+import { keepAppState, type AppMemory } from "./pageAppState.ts";
+import { dismissToast, notify, notifyUndo, toasts } from "./toast.ts";
+
+test("what the app told before is not told again, and unread notices come back", () => {
+  let poll = { lastUpdateProgress: "3/3", firstUpdatePollDone: true, wasUpdateRunning: false, lastInfoRefreshToast: "[1]", lastSyncProblem: "offline" };
+  let offered: string[] | null = ["job-1"];
+  const opened: string[] = [];
+  const memory: AppMemory = {
+    notifiedFinishedIds: new Set([4]), notifiedAbandonedIds: new Set([5]), shownOfferKeys: new Set(["a.zip"]),
+    poll: { read: () => poll, write: (kept) => { poll = kept; } },
+    openPage: (path) => { opened.push(path); },
+    downloads: { offeredIds: () => offered, restoreOffered: (ids) => { offered = ids; } },
+  };
+  keepAppState(memory);
+  notify("Saved.", "success");
+  notify("Launch failed", "error", "Game launch failed", undefined, { key: "launch" });
+  notify("wLib updated to v2.1.0", "info", "", { label: "See what's new", route: "/whats-new", run: () => {} });
+  notify("With a button", "info", "", { label: "Open", run: () => {} });
+  const undo = notifyUndo("Removed", async () => {});
+  const state = JSON.parse(JSON.stringify(collectPageState("/"))) as unknown;
+
+  for (const toast of [...toasts]) dismissToast(toast.id);
+  void undo;
+  memory.notifiedFinishedIds.clear(); memory.notifiedAbandonedIds.clear(); memory.shownOfferKeys.clear();
+  offered = null;
+  const told = poll;
+  poll = { lastUpdateProgress: "", firstUpdatePollDone: false, wasUpdateRunning: false, lastInfoRefreshToast: "", lastSyncProblem: "" };
+
+  resumePage({ resumed: true, state }, "/other");
+  assert.deepEqual([...memory.notifiedFinishedIds, ...memory.notifiedAbandonedIds], [4, 5]);
+  assert.deepEqual([...memory.shownOfferKeys], ["a.zip"]);
+  assert.deepEqual(poll, told);
+  assert.deepEqual(offered, ["job-1"]);
+  assert.deepEqual(toasts.map(({ message, type, title, key }) => [message, type, title, key]), [
+    ["Saved.", "success", "", undefined], ["Launch failed", "error", "Game launch failed", "launch"],
+    ["wLib updated to v2.1.0", "info", "", undefined],
+  ]);
+  // Its button opens the same page.
+  assert.equal(toasts[2]?.action?.label, "See what's new");
+  toasts[2]?.action?.run();
+  assert.deepEqual(opened, ["/whats-new"]);
+  for (const toast of [...toasts]) dismissToast(toast.id);
+
+  // Downloads that were never read: everything finished is old, as at a start.
+  offered = null;
+  resumePage({ resumed: true, state: { path: "/", values: { "app.downloads": null, "app.notices": [{ message: 1 }, null], "app.poll": 3 } } }, "/");
+  assert.equal(offered, null);
+  assert.equal(toasts.length, 0);
+});

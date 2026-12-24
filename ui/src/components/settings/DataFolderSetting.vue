@@ -2,6 +2,7 @@
 <script setup lang="ts">
 // Settings → Advanced: where wLib keeps its data on this device. A change first
 // asks, then wLib restarts and moves the data in between (core/data_folder_start.py).
+import { usePageHold } from "../../composables/usePageResume";
 import { computed, nextTick, ref, useTemplateRef } from "vue";
 import { useRouter } from "vue-router";
 import { IconFolderOpen } from "@tabler/icons-vue";
@@ -124,6 +125,8 @@ const onBlur = () => {
   if (clicking) clicking = false;
   else leave();
 };
+
+usePageHold(() => (info.value && draft.value !== path.value ? "a data folder is not saved" : ""));
 </script>
 
 <template>
@@ -136,7 +139,7 @@ const onBlur = () => {
   >
     <div class="settings-field-line">
       <input
-        id="settings-data-folder" ref="field" v-model="draft" type="text" class="settings-input font-mono"
+        id="settings-data-folder" ref="field" data-page-kept v-model="draft" type="text" class="settings-input font-mono"
         autocomplete="off" spellcheck="false"
         :disabled="!loaded || restarting" :readonly="asking || override" :aria-invalid="!!error"
         :aria-describedby="error ? 'data-folder-error' : override ? 'data-folder-override' : undefined"

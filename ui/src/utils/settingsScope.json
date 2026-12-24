@@ -562,6 +562,10 @@
      "close_behavior"
     ]
    },
+   "advanced-login-entry": {
+    "scope": "device",
+    "kept": "the login entry of the system"
+   },
    "general-static-0": {
     "scope": "synced",
     "keys": [

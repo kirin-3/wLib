@@ -4,7 +4,7 @@ import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/
 import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
-import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
+import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, LoginEntryState, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
 import { hasAvailableUpdate, updatesMuted, isArchived, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
@@ -169,6 +169,18 @@ const mockLcPartnerLookup = (url: string): Record<string, unknown> => {
 
 // Browser preview: gamescope reads as missing unless this key is "installed".
 // "wlib-mock-umu" = "ready": umu-launcher is installed and the Steam Linux Runtime is prepared.
+/** `wlib-mock-login-entry` holds the fields of a LoginEntryState that differ from "off". */
+const mockLoginEntry = (): LoginEntryState => {
+  const tray = readMockSettings().tray_available !== false;
+  return {
+    enabled: false,
+    reason: tray ? "" : "tray",
+    other_copy: false,
+    ...JSON.parse(localStorage.getItem("wlib-mock-login-entry") || "{}") as Partial<LoginEntryState>,
+    tray_available: tray,
+  };
+};
+
 const mockUmuReady = (): boolean => {
   try {
     return localStorage.getItem("wlib-mock-umu") === "ready";
@@ -1748,6 +1760,21 @@ export class MockBackend {
         if (remember === true && remembered) writeMockSettings(normalizeMockSettings({ ...readMockSettings(), close_behavior: remembered }));
         return { success: true };
       }
+      case "report_page_state":
+        // For tests/page_resume_ui_check.js.
+        localStorage.setItem("wlib-mock-page-report", JSON.stringify({ allowed: args[0], reason: args[1], state: args[2] }));
+        return { success: true };
+      case "take_page_resume":
+        // `wlib-mock-page-resume` holds the state of an unloaded page.
+        return { success: true, resumed: localStorage.getItem("wlib-mock-page-resume") !== null, state: JSON.parse(localStorage.getItem("wlib-mock-page-resume") || "null") as unknown };
+      case "get_login_entry":
+        return { success: true, ...mockLoginEntry() };
+      case "set_login_entry": {
+        if (typeof args[0] !== "boolean") return { success: false, error: "Choose on or off" };
+        if (args[0] && mockLoginEntry().reason) return { success: false, error: "This wLib cannot start at login" };
+        localStorage.setItem("wlib-mock-login-entry", JSON.stringify({ ...mockLoginEntry(), enabled: args[0], other_copy: args[0] ? false : mockLoginEntry().other_copy }));
+        return { success: true, ...mockLoginEntry() };
+      }
       case "set_window_focused":
         return { success: true, mock: true };
       case "get_controller_presence":
@@ -3325,8 +3352,6 @@ export class MockBackend {
             last_check: localStorage.getItem("wlib-mock-last-update-check") || "",
           };
         } catch { return { frequency: "weekly", last_check: "" }; }
-      case "maybe_auto_check":
-        return { triggered: false, reason: "mock" };
       case "cancel_runtime_install":
       case "cancel_proton_download":
       case "get_proton_download_status":
@@ -3718,6 +3743,7 @@ export class MockBackend {
       case "get_app_version":
         return mockAppVersion();
       case "check_app_updates":
+      case "get_known_app_release":
         return mockCheckAppUpdates();
       case "start_app_update":
         return mockStartAppUpdate();

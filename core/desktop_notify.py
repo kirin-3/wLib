@@ -45,6 +45,18 @@ def build_update_summary(
     return ", ".join(counts), body
 
 
+def build_nothing_new(checked: int, failed: int, error: str = "") -> tuple[str, str]:
+    """The end of a check from the tray that found nothing."""
+    if failed and not checked:
+        return "Update check failed", "No game could be checked."
+    if error and not failed:
+        return "Update check failed", error
+    body = f"wLib checked {checked} game{'s' if checked != 1 else ''}."
+    if failed:
+        body += f" {failed} could not be checked."
+    return "No new game updates", body
+
+
 def _send(title: str, body: str) -> None:
     try:
         notify_send = host_which("notify-send")

@@ -6,8 +6,10 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from core.api_mixins.base import ApiBase
+from core.background import OPEN_PAGE_EVENT, UPDATES_ROUTE
 from core.app_close import CLOSE_BEHAVIOR_SETTING, CloseController
 from core.bridge_exposure import python_only
+from core.page_unload import page_state
 
 # What "Remember my choice" stores for an answer; Cancel stores nothing.
 _REMEMBERED = {"keep": "finish", "quit": "quit"}
@@ -23,6 +25,8 @@ class ClosingMixin(ApiBase):
         hide: Callable[[], None],
         icon_path: str,
         gaming_mode: Callable[[], bool],
+        start_hidden: bool = False,
+        session_end: Callable[[], None] = lambda: None,
     ) -> CloseController:
         """Connect the main window and the tray. `main.py` calls it once."""
         return self._background.install(
@@ -31,11 +35,36 @@ class ClosingMixin(ApiBase):
             hide=hide,
             icon_path=icon_path,
             gaming_mode=gaming_mode,
+            start_hidden=start_hidden,
+            session_end=session_end,
         )
+
+    @python_only
+    def show_failed_app_update(self) -> None:
+        """A hidden wLib restarted for an update that did not happen."""
+        self._post_ui_event(OPEN_PAGE_EVENT, {"path": UPDATES_ROUTE})
 
     @python_only
     def stop_close_control(self) -> None:
         self._background.stop()
+
+    def report_page_state(
+        self, may_unload: object = None, reason: object = None, state: object = None
+    ) -> dict[str, object]:
+        """The hidden page says whether it may be unloaded. `state` is what it
+        needs to come back as it was (core/page_unload.py)."""
+        known = page_state(state)
+        self._background.page.report(
+            may_unload is True and known is not None,
+            reason if isinstance(reason, str) else "",
+            known,
+        )
+        return {"success": True}
+
+    def take_page_resume(self) -> dict[str, object]:
+        """For a page that loads: `resumed` when wLib had unloaded the one
+        before, with its state."""
+        return self._background.page.take_resume()
 
     def close_request_shown(self) -> dict[str, object]:
         """The page shows the question. Without this call wLib quits after a

@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageHold } from "../composables/usePageResume";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconArrowsExchange, IconCloud, IconEye, IconEyeOff, IconHistory, IconLock, IconLockOpen, IconRefresh } from "@tabler/icons-vue";
 import { api, type LibrarySyncChoice, type LibrarySyncStatus, type SyncSnapshot } from "../services/api";
@@ -209,6 +210,12 @@ onBeforeUnmount(() => {
   disposed = true;
   poller?.stop();
   requestVersion++;
+});
+
+usePageHold(() => {
+  if (dialog.value || busy.value || browsing || passphrase.value || confirmation.value) return "the Sync page is in use";
+  // A location that is chosen but not connected.
+  return suggestedFolder.value || location.value !== (status.value.location || "") ? "a sync location is chosen" : "";
 });
 </script>
 

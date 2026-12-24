@@ -24,8 +24,8 @@ class FakeClock:
 def _fast_lock_wait(monkeypatch: pytest.MonkeyPatch, clock: FakeClock) -> None:
     real_wait = main.wait_for_instance_lock
 
-    def wait(path: str) -> object:
-        return real_wait(path, clock=clock, sleep=clock.sleep)
+    def wait(path: str, *, hidden: bool = False) -> object:
+        return real_wait(path, clock=clock, sleep=clock.sleep, hidden=hidden)
 
     monkeypatch.setattr(main, "wait_for_instance_lock", wait)
 
@@ -94,7 +94,7 @@ def test_wait_for_instance_lock_takes_the_lock_once_it_is_freed(
         if clock.now >= 3:
             holder.close()
 
-    monkeypatch.setattr(main, "focus_running_instance", lambda: False)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_kind: False)
     result = main.wait_for_instance_lock(str(tmp_path), clock=clock, sleep=sleep)
 
     assert not isinstance(result, main.InstanceWait)
@@ -111,7 +111,7 @@ def test_wait_for_instance_lock_stops_when_the_other_copy_answers(
     clock = FakeClock()
     asked: list[float] = []
 
-    def focus() -> bool:
+    def focus(*, hidden: bool = False) -> bool:
         asked.append(clock.now)
         return len(asked) == 4
 
@@ -134,7 +134,7 @@ def test_wait_for_instance_lock_focuses_a_running_window_at_once(
     holder = main.acquire_instance_lock(str(tmp_path))
     assert holder is not None
     clock = FakeClock()
-    monkeypatch.setattr(main, "focus_running_instance", lambda: True)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_kind: True)
     try:
         result = main.wait_for_instance_lock(
             str(tmp_path), clock=clock, sleep=clock.sleep
@@ -152,7 +152,7 @@ def test_wait_for_instance_lock_times_out(
     holder = main.acquire_instance_lock(str(tmp_path))
     assert holder is not None
     clock = FakeClock()
-    monkeypatch.setattr(main, "focus_running_instance", lambda: False)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_kind: False)
     try:
         result = main.wait_for_instance_lock(
             str(tmp_path), timeout=45.0, clock=clock, sleep=clock.sleep
@@ -173,7 +173,7 @@ def test_second_launch_reports_a_copy_that_does_not_close(
     start = MagicMock()
     _quiet_startup(monkeypatch, tmp_path)
     _fast_lock_wait(monkeypatch, FakeClock())
-    monkeypatch.setattr(main, "focus_running_instance", lambda: False)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_kind: False)
     monkeypatch.setattr(main, "show_fatal_startup_error", shown.append)
     monkeypatch.setattr(main, "start_desktop", start)
     try:
@@ -221,9 +221,11 @@ def test_restart_after_update_waits_for_the_old_pid_then_the_lock(
     monkeypatch.setattr(
         main,
         "wait_for_instance_lock",
-        lambda path: real_wait(path, clock=clock, sleep=sleep),
+        lambda path, *, hidden: real_wait(
+            path, clock=clock, sleep=sleep, hidden=hidden
+        ),
     )
-    monkeypatch.setattr(main, "focus_running_instance", lambda: False)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_kind: False)
     monkeypatch.setattr(main, "start_desktop", start)
 
     main.main()

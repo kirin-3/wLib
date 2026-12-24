@@ -6,6 +6,7 @@
      every field at once. Both offer Undo.
      Errors show in the row, not in a toast. -->
 <script setup lang="ts">
+import { usePageHold } from "../../composables/usePageResume";
 import { computed, onUnmounted, ref } from "vue";
 import { api, type FieldOrderPreviewResponse, type FieldOrderRow } from "../../services/api";
 import { useSaveStatus } from "../../composables/useSaveStatus";
@@ -225,6 +226,8 @@ const previewText = (result: FieldOrderPreviewResponse | null): string => {
   const head = changed ? `Changes this field in ${games(changed)}.` : "No game shows a different value.";
   return kept ? `${head} ${games(kept)} ${kept === 1 ? "keeps" : "keep"} your own value.` : head;
 };
+
+usePageHold(() => (open.value && draftChanged.value ? "a site order is not saved" : ""));
 </script>
 
 <template>

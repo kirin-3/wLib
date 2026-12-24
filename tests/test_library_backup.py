@@ -2641,6 +2641,55 @@ def test_import_settings_preserves_json_types(tmp_path):
     assert get_setting("auto_update_check") == "hourly"
 
 
+@pytest.mark.parametrize(
+    ("local", "general", "mode", "expected"),
+    [
+        # A file of an older wLib has only the old key.
+        ("daily", {"auto_update_check": "weekly"}, "overwrite", "daily"),
+        ("daily", {"auto_update_check": "off"}, "overwrite", "off"),
+        ("off", {"auto_update_check": "monthly"}, "overwrite", "monthly"),
+        # Never chosen there: the export writes a blank value.
+        (
+            "start",
+            {"auto_update_check_frequency": "", "auto_update_check": "weekly"},
+            "overwrite",
+            "start",
+        ),
+        (
+            "off",
+            {"auto_update_check_frequency": "daily", "auto_update_check": "weekly"},
+            "overwrite",
+            "daily",
+        ),
+        (
+            "",
+            {"auto_update_check_frequency": "daily", "auto_update_check": "weekly"},
+            "fill_missing",
+            "weekly",
+        ),
+        (
+            "off",
+            {"auto_update_check_frequency": "daily", "auto_update_check": "weekly"},
+            "fill_missing",
+            "off",
+        ),
+    ],
+)
+def test_check_frequency_from_a_file(tmp_path, local, general, mode, expected):
+    api = Api()
+    if local:
+        assert api.set_auto_check_setting(local)["success"] is True
+    path = write_backup(
+        tmp_path / "frequency.json",
+        {**base_backup([]), "settings": {"general": general}},
+    )
+    result = api.import_library_backup(
+        str(path), {"sections": [SECTION_SETTINGS_GENERAL], "merge_mode": mode}
+    )
+    assert result["success"] is True
+    assert api.get_auto_check_setting()["frequency"] == expected
+
+
 def test_import_settings_normalizes_boolean_strings(tmp_path):
     """Mixed-case booleans must be stored as the lowercase "true"/"false"."""
     api = Api()

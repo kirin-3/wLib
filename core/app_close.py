@@ -112,6 +112,9 @@ class CloseController:
         self._hidden = False
         # Hidden only until the work is done ("finish"), not in the tray.
         self._finishing = False
+        # Started without a window: it stays also without work, and without a
+        # tray it shows its window instead of quitting.
+        self._started_hidden = False
         self._tray_gone_since: float | None = None
         self._idle_since: float | None = None
         self._notified = False
@@ -138,7 +141,11 @@ class CloseController:
     @property
     def finishing(self) -> bool:
         """wLib runs without its window only until its work is done."""
-        return self._hidden and (self._finishing or self._tray_lost())
+        return (
+            self._hidden
+            and not self._started_hidden
+            and (self._finishing or self._tray_lost())
+        )
 
     def tray_wanted(self) -> bool:
         """The rule for the tray icon: while hidden, or always for "tray"."""
@@ -186,6 +193,11 @@ class CloseController:
                 self._hide(finishing=decision == "finish", work=work)
             return False
 
+    def session_ending(self) -> bool:
+        """The desktop session ends, and wLib with it."""
+        with self._lock:
+            return self._session_ends()
+
     def _session_ends(self) -> bool:
         return (
             self._session_end is not None
@@ -228,8 +240,19 @@ class CloseController:
 
     # --- hidden -----------------------------------------------------------
 
+    def start_hidden(self) -> None:
+        """wLib starts without its window (`--hidden`): like "tray", until the
+        user opens it."""
+        with self._lock:
+            self._hidden = True
+            self._started_hidden = True
+            self._finishing = False
+        self._effects.changed()
+        self._start()
+
     def _hide(self, *, finishing: bool, work: Sequence[WorkItem]) -> None:
         self._hidden = True
+        self._started_hidden = False
         self._finishing = finishing
         self._idle_since = None
         self._notified = False
@@ -246,6 +269,7 @@ class CloseController:
         with self._lock:
             was_hidden = self._hidden
             self._hidden = False
+            self._started_hidden = False
             self._finishing = False
             self._paused_from_tray = False
         if was_hidden:
@@ -321,7 +345,13 @@ class CloseController:
                     "[wLib] The window did not show the question about running "
                     + "work in time; quitting."
                 )
-            elif not self._hidden or not self._finished(work):
+            elif not self._hidden:
+                return
+            elif not self._finished(work):
+                if self._started_hidden and self._tray_lost():
+                    # A wLib that nobody can see must not run on.
+                    print("[wLib] This desktop has no tray; showing the window.")
+                    self._effects.show()
                 return
             else:
                 print("[wLib] The work is done; quitting.")
@@ -332,6 +362,8 @@ class CloseController:
         if not self._hidden or not (
             self._finishing or self._tray_gone_since is not None
         ):
+            return None
+        if self._started_hidden:
             return None
         try:
             return self._effects.work()

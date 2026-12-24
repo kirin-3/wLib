@@ -10,6 +10,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, cast
 
@@ -1420,14 +1421,43 @@ class SettingsMixin(ApiBase):
                 print(f"[wLib] Could not open developer tools: {e}")
 
     def check_app_updates(self) -> dict[str, object]:
-        """Latest wLib release, fetched once per session (GitHub allows 60 anonymous calls/hour)."""
+        """Latest wLib release. Fetched when wLib knows none yet; the schedule
+        looks again every day (GitHub allows 60 anonymous calls an hour)."""
         with self._app_release_lock:
             if self._app_release is None:
-                result = self._fetch_app_release()
-                if not result.get("success"):
-                    return result
-                self._app_release: dict[str, object] | None = result
+                return self._look_for_app_release()
             return dict(self._app_release)
+
+    def get_known_app_release(self) -> dict[str, object]:
+        """The release that the last look found, without a request."""
+        release = self._app_release
+        if release is None:
+            return {"success": True, "version": ""}
+        return dict(release)
+
+    def _refresh_app_release(self) -> None:
+        """The daily look. A failed one keeps the last good answer."""
+        with self._app_release_lock:
+            _ = self._look_for_app_release()
+
+    def _look_for_app_release(self) -> dict[str, object]:
+        """Ask for the newest release now. The caller holds the lock."""
+        try:
+            result = self._fetch_app_release()
+        except Exception as exc:
+            result: dict[str, object] = {"success": False, "error": str(exc)}
+        if not result.get("success"):
+            self._app_release_failed_at: float | None = time.time()
+            return result
+        known = self._app_release
+        self._app_release: dict[str, object] | None = result
+        self._app_release_at: float | None = time.time()
+        if known is None or known.get("version") != result.get("version"):
+            self._post_ui_event(
+                "wlib-app-release", {"version": str(result.get("version") or "")}
+            )
+            self._background.release_changed()
+        return dict(result)
 
     def _fetch_app_release(self) -> dict[str, object]:
         """Newest stable wLib release plus the notes of every newer release.

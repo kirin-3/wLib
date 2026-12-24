@@ -108,7 +108,7 @@ onUpdated(linkHelp);
 </script>
 
 <template>
-  <div ref="row" class="setting-row ui-card-row" :class="`setting-row--${layout}`" @focusin="rememberField">
+  <div ref="row" class="setting-row ui-card-row" :class="`setting-row--${layout}`" :data-save-state="saveState" @focusin="rememberField">
     <div class="setting-row-head">
       <div class="setting-row-text">
         <div class="setting-row-title">

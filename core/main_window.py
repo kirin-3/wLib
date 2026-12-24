@@ -11,8 +11,11 @@ made in PyWebView's `before_show` event, which runs on that thread.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from typing import Protocol, cast, final, override
+
+from core.host_platform import is_linux
 
 
 class _Window(Protocol):
@@ -65,6 +68,11 @@ class _State:
         self.prepare: Callable[[], None] = _nothing
         # Runs on the GUI thread after the window was shown.
         self.shown: Callable[[], None] = _nothing
+        # A start in the tray: a request to show the window that comes before
+        # Qt runs waits here (`wanted`).
+        self.starts_hidden: bool = False
+        self.wanted: bool = False
+        self.lock: threading.Lock = threading.Lock()
 
 
 _state = _State()
@@ -104,12 +112,15 @@ def _make_caller() -> tuple[object, _Signal]:
     return caller, signal
 
 
-def install(window: object) -> None:
+def install(window: object, *, starts_hidden: bool = False) -> None:
     """Remember the window, and make the caller once Qt runs."""
     _state.window = window
+    _state.starts_hidden = starts_hidden
 
     def ready() -> None:
-        _state.owner, _state.calls = _make_caller()
+        owner, calls = _make_caller()
+        with _state.lock:
+            _state.owner, _state.calls = owner, calls
 
     events = cast(object, getattr(window, "events", None))
     hook = cast(_EventHook | None, getattr(events, "before_show", None))
@@ -144,6 +155,28 @@ def run_on_gui(function: Callable[[], None], *, later: bool = False) -> bool:
     return True
 
 
+def stays_hidden() -> bool:
+    """At a start in the tray, once the window exists: whether it stays there.
+    False when somebody asked for it meanwhile; it shows then. GUI thread only."""
+    from PyQt6.QtWidgets import QWidget
+
+    if _state.wanted and _state.window is not None:
+        _state.wanted = False
+        _show_native(_state.window)
+    widget = cast(object, getattr(_state.window, "native", None))
+    return not (isinstance(widget, QWidget) and widget.isVisible())
+
+
+def make_native(widget: object) -> None:
+    """Give a window that was never shown its `windowHandle()`, which tells
+    the screen it is on. GUI thread only."""
+    from PyQt6.QtWidgets import QWidget
+
+    # Windows takes the size of a maximized window from a shown one.
+    if isinstance(widget, QWidget) and is_linux() and widget.windowHandle() is None:
+        _ = widget.winId()
+
+
 def show_main_window(window: object | None = None, *, later: bool = False) -> None:
     """Show the window as it was: normal or maximized, and in front."""
     target = window if window is not None else _state.window
@@ -153,10 +186,23 @@ def show_main_window(window: object | None = None, *, later: bool = False) -> No
         lambda: _show_native(target), later=later
     ):
         return
+    if target is _state.window and _wait_for_window():
+        # It can have run since the first try.
+        _ = run_on_gui(lambda: _show_native(target), later=later)
+        return
     # Before Qt runs, PyWebView keeps the call until the window exists.
     plain = cast(_Window, target)
     plain.show()
     _raise_plain(plain)
+
+
+def _wait_for_window() -> bool:
+    """Remember that a window that starts in the tray is wanted. PyWebView's own
+    `show()` would leave out what `_show_native()` does."""
+    with _state.lock:
+        if _state.starts_hidden and _state.calls is None:
+            _state.wanted = True
+        return _state.starts_hidden
 
 
 def _raise_plain(window: _Window) -> None:

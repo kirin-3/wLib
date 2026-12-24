@@ -67,7 +67,11 @@ network access, and checks:
    an ordinary target, and when this tree reopens the database every target the
    baseline did not delete keeps its version, install folder and version kind,
    along with version events and both settings.
-12. data folder: this tree uses a library in a chosen data folder, without
+12. check frequency: "Every start" and "Daily" chosen here reach the baseline
+   as weekly, by backup, sync file, mixed folder sync and in the same database;
+   this tree keeps them when the baseline changed nothing, and follows a change
+   that the baseline makes.
+13. data folder: this tree uses a library in a chosen data folder, without
    WLIB_DATA_DIR. The baseline does not know the choice: it opens its own empty
    library in the default folder and changes no file of the chosen one, and
    this tree opens the chosen library again, unchanged.
@@ -2455,6 +2459,64 @@ def check_data_folder(scratch: Path, baseline: Tree, current: Tree) -> list[str]
     return problems
 
 
+def check_frequency(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    problems: list[str] = []
+
+    def used(tree: Tree, home: Home, chosen: str = "") -> str:
+        args = ("--set", chosen) if chosen else ()
+        answer = cast(Mapping[str, object], probe_json(tree, home, "frequency", *args))
+        if answer["legacy"] not in ("weekly", "monthly", "off"):
+            problems.append(f"check frequency: {tree.name} stored {answer['legacy']!r}")
+        return str(answer["frequency"])
+
+    def expect(what: str, found: str, wanted: str) -> None:
+        if found != wanted:
+            problems.append(f"check frequency: {what}: {found}, expected {wanted}")
+
+    knows_both = (baseline.path / "core" / "update_frequency.py").is_file()
+    for chosen in ("start", "daily", "monthly", "off"):
+        old = chosen if knows_both or chosen in ("monthly", "off") else "weekly"
+        home = new_home(scratch, f"frequency-{chosen}")
+        expect("chosen here", used(current, home, chosen), chosen)
+        backup, sync = home.path / "backup.json", home.path / "sync.json"
+        _ = probe(current, home, "export", str(backup), str(sync))
+        for kind, path in (("backup", backup), ("sync", sync)):
+            target = new_home(scratch, f"frequency-{chosen}-{kind}")
+            _ = probe(baseline, target, "import", str(path), "--mode", kind)
+            expect(f"{chosen} by {kind}", used(baseline, target), old)
+            # Back again, over a device that has the choice.
+            back = [target.path / f"back-{name}.json" for name in ("backup", "sync")]
+            _ = probe(baseline, target, "export", *map(str, back))
+            returned = str(back[0 if kind == "backup" else 1])
+            _ = probe(current, home, "import", returned, "--mode", kind)
+            expect(f"{chosen} back by {kind}", used(current, home), chosen)
+        expect(f"{chosen} in the same database", used(baseline, home), old)
+        expect(f"{chosen} after the downgrade", used(current, home), chosen)
+        other = "monthly" if chosen == "off" else "off"
+        expect("changed by the baseline", used(baseline, home, other), other)
+        expect(f"{chosen} changed to {other} there", used(current, home), other)
+
+    folder = scratch / "frequency-folder"
+    folder.mkdir()
+    new, older = new_home(scratch, "frequency-new"), new_home(scratch, "frequency-old")
+    # Two devices need a game before they sync.
+    _ = probe(current, new, "seed")
+    expect("chosen before the sync", used(current, new, "daily"), "daily")
+    for tree, home in ((current, new), (baseline, older), (current, new)):
+        _sync(tree, home, folder)
+    expect(
+        "daily after a folder sync",
+        used(baseline, older),
+        "daily" if knows_both else "weekly",
+    )
+    expect("daily kept after a folder sync", used(current, new), "daily")
+    _ = used(baseline, older, "off")
+    for tree, home in ((baseline, older), (current, new)):
+        _sync(tree, home, folder)
+    expect("off after a folder sync", used(current, new), "off")
+    return problems
+
+
 CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "new-files": check_new_files_into_baseline,
     "downgrade": check_database_downgrade,
@@ -2467,6 +2529,7 @@ CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "source-rich": check_source_rich,
     "catalog-delivery": check_catalog_delivery,
     "game-versions": check_game_versions,
+    "check-frequency": check_frequency,
     "data-folder": check_data_folder,
 }
 

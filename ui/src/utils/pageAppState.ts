@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the app itself keeps when its page is unloaded in the tray
+// (utils/pageResume.ts): what it has already told the user, so the next page
+// does not say it again, and the notices that nobody has read yet.
+import { APP_VALUE, keepValue } from "./pageResume.ts";
+import { dataFolderFailure, restoreDataFolderFailure } from "./dataFolder.ts";
+import { notify, toastComesBack, toasts, type ToastType } from "./toast.ts";
+
+interface PollMemory {
+  lastUpdateProgress: string;
+  firstUpdatePollDone: boolean;
+  wasUpdateRunning: boolean;
+  lastInfoRefreshToast: string;
+  lastSyncProblem: string;
+}
+
+export interface AppMemory {
+  notifiedFinishedIds: Set<number>;
+  notifiedAbandonedIds: Set<number>;
+  shownOfferKeys: Set<string>;
+  poll: { read: () => PollMemory; write: (kept: PollMemory) => unknown };
+  /** Opens a page for the button of a notice that comes back. */
+  openPage: (path: string) => void;
+  downloads: { offeredIds: () => string[] | null; restoreOffered: (ids: string[]) => void };
+}
+
+const list = <T>(value: unknown, kind: "string" | "number"): T[] =>
+  Array.isArray(value) ? value.filter((item) => typeof item === kind) as T[] : [];
+const record = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? value as Record<string, unknown> : {};
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+const TYPES: readonly ToastType[] = ["info", "success", "error"];
+
+export const keepAppState = (memory: AppMemory): void => {
+  const keepSet = <T extends string | number>(key: string, set: Set<T>, kind: "string" | "number") => keepValue({
+    key: APP_VALUE + key,
+    read: () => [...set],
+    write: (value) => { for (const item of list<T>(value, kind)) set.add(item); },
+  });
+  keepSet("finished", memory.notifiedFinishedIds, "number");
+  keepSet("abandoned", memory.notifiedAbandonedIds, "number");
+  keepSet("offers", memory.shownOfferKeys, "string");
+  keepValue({
+    key: `${APP_VALUE}poll`,
+    read: memory.poll.read,
+    write: (value) => {
+      const kept = record(value);
+      memory.poll.write({
+        lastUpdateProgress: text(kept.lastUpdateProgress),
+        firstUpdatePollDone: kept.firstUpdatePollDone === true,
+        wasUpdateRunning: kept.wasUpdateRunning === true,
+        lastInfoRefreshToast: text(kept.lastInfoRefreshToast),
+        lastSyncProblem: text(kept.lastSyncProblem),
+      });
+    },
+  });
+  keepValue({
+    key: `${APP_VALUE}downloads`,
+    read: memory.downloads.offeredIds,
+    write: (value) => { if (Array.isArray(value)) memory.downloads.restoreOffered(list<string>(value, "string")); },
+  });
+  keepValue({ key: `${APP_VALUE}dataFolder`, read: dataFolderFailure, write: restoreDataFolderFailure });
+  keepValue({
+    key: `${APP_VALUE}notices`,
+    read: () => toasts
+      .filter(toastComesBack)
+      .map(({ message, type, title, key, action }) =>
+        ({ message, type, title, key: key ?? "", label: action?.label ?? "", route: action?.route ?? "" })),
+    write: (value) => {
+      for (const item of Array.isArray(value) ? value : []) {
+        const kept = record(item);
+        const type = TYPES.find((name) => name === kept.type);
+        const route = text(kept.route);
+        const action = route && text(kept.label) ? { label: text(kept.label), route, run: () => memory.openPage(route) } : undefined;
+        if (type && text(kept.message)) notify(text(kept.message), type, text(kept.title), action, text(kept.key) ? { key: text(kept.key) } : {});
+      }
+    },
+  });
+};

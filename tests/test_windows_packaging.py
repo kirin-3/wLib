@@ -58,6 +58,9 @@ def test_msi_metadata_is_per_user_x64_and_data_safe():
     assert 'Property="INSTALLDESKTOPSHORTCUT" CheckBoxValue="1"' in wxs
     assert '<Property Id="INSTALLDESKTOPSHORTCUT" Secure="yes" />' in wxs
     assert 'Value="LaunchWLib"' in wxs
+    # An uninstall takes the login entry back, an upgrade keeps it.
+    assert "wLib.exe&quot; --remove-login-entry" in wxs
+    assert "REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" in wxs
     assert "LOCALAPPDATA\\wLib" not in wxs
     assert "-ext WixToolset.UI.wixext" in build_script
     assert "-arch x64" in build_script

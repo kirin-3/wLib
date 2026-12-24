@@ -187,6 +187,10 @@ GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
     "enable_logging",
+    # "start", "daily", "weekly", "monthly" or "off" (core/update_frequency.py).
+    # wLib 2.0.0 and older ignore it and read `auto_update_check`, which always
+    # holds a value they know.
+    "auto_update_check_frequency",
     "auto_update_check",
     "update_notifications",
     # "on" or "off" (core/download_notifications.py); missing or blank: on.
@@ -492,6 +496,11 @@ class SourceHealthOutcome(TypedDict):
 def local_now_iso() -> str:
     """Local time with its UTC offset, so synced times read the same anywhere."""
     return datetime.now().astimezone().isoformat()
+
+
+def iso_from_epoch(seconds: float) -> str:
+    """`local_now_iso()` for another moment."""
+    return datetime.fromtimestamp(seconds).astimezone().isoformat()
 
 
 def with_local_offset(value: object) -> object:

@@ -77,6 +77,7 @@ from core.gallery_choice import (
     normalize_gallery_choice,
 )
 from core.source_tags import normalize_source_tags
+from core.update_frequency import FREQUENCY_SETTING, LEGACY_FREQUENCY_SETTING
 from core.launch_commands import COMMAND_MAX
 from core.series import SERIES_NAME_MAX, SERIES_ORDER_MAX, clean_series_text
 from core.metadata_preferences import (
@@ -2754,10 +2755,14 @@ def _import_setting_groups(
                     updated += 1
                 continue
             if merge_mode == "fill_missing":
+                # Both keys of the check frequency are one choice.
+                local_key = (
+                    LEGACY_FREQUENCY_SETTING if key == FREQUENCY_SETTING else key
+                )
                 row = cast(
                     tuple[object] | None,
                     cursor.execute(
-                        "SELECT value FROM settings WHERE key = ?", (key,)
+                        "SELECT value FROM settings WHERE key = ?", (local_key,)
                     ).fetchone(),
                 )
                 local_value = str(row[0] or "").strip() if row else ""

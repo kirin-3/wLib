@@ -635,6 +635,8 @@ class CatalogClient:
         self._network_allowed: Callable[[], bool] = network_allowed
         self._opener: Opener = opener
         self._clock: Callable[[], float] = clock
+        # The last check of this run that asked the server.
+        self._tried_at: float | None = None
         self._lock: threading.Lock = threading.Lock()
         # Serializes the last enabled check and the sidecar write with
         # remove(). Never held across network or decompression work.
@@ -811,9 +813,14 @@ class CatalogClient:
         }
 
     def start_background(
-        self, *, force: bool = False, allow_network_once: bool = False
+        self,
+        *,
+        force: bool = False,
+        allow_network_once: bool = False,
+        check: bool = True,
     ) -> bool:
-        """Start a check on a daemon thread; False if one is already running."""
+        """Start a check on a daemon thread; False if one is already running.
+        Without `check` it only reports an installed snapshot, once per start."""
         with self._lock:
             if self._checking:
                 return False
@@ -821,7 +828,7 @@ class CatalogClient:
         try:
             threading.Thread(
                 target=self._run_check,
-                args=(force, allow_network_once),
+                args=(force, allow_network_once, check),
                 daemon=True,
             ).start()
         except Exception as exc:
@@ -837,7 +844,9 @@ class CatalogClient:
         if self._startup_ready is not None:
             _ = self._startup_ready.wait(timeout=3.0)
 
-    def _run_check(self, force: bool, allow_network_once: bool = False) -> None:
+    def _run_check(
+        self, force: bool, allow_network_once: bool = False, check: bool = True
+    ) -> None:
         if not self._startup_callback_done:
             # Once per start, the callback also sees a snapshot that an
             # earlier run installed; the callback decides if it has work.
@@ -852,6 +861,10 @@ class CatalogClient:
             except Exception as exc:
                 # Continue into check(), which releases the checking flag.
                 print(f"[wLib] Catalog startup failed: {exc}")
+        if not check:
+            with self._lock:
+                self._checking = False
+            return
         try:
             _ = self.check(
                 force=force,
@@ -888,6 +901,9 @@ class CatalogClient:
         try:
             previous = active_package_path(self.data_dir, PACKAGE_KIND_GALLERY)
             result = self._check(force, allow_network_once=allow_network_once)
+            if result.get("skipped") == "local_only":
+                # Stopped by the switch: it may check at once when it is off.
+                self._tried_at = None
             if result.get("updated") or previous != active_package_path(
                 self.data_dir, PACKAGE_KIND_GALLERY
             ):
@@ -923,8 +939,17 @@ class CatalogClient:
             if sidecar.get("last_error")
             else CHECK_INTERVAL_SECONDS
         )
-        if not force and last is not None and self._clock() - last < interval:
+        now = self._clock()
+        # A time in the future says that the clock was set back: check then,
+        # or the check would wait until the clock gets there.
+        recent = last is not None and 0 <= now - last < interval
+        # The sidecar may not be writable, and wLib asks every minute.
+        tried = self._tried_at
+        if tried is not None and 0 <= now - tried < FAILED_CHECK_RETRY_SECONDS:
+            recent = True
+        if not force and recent:
             return {"success": True, "skipped": "recent"}
+        self._tried_at = now
         sidecar["last_check"] = _utc_now(self._clock)
         manifest: dict[str, object] | None = None
         try:

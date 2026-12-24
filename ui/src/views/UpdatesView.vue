@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 import RowCover from "../components/RowCover.vue";
@@ -46,7 +47,7 @@ import { hasCheckSource, updateCheckDescription } from "../utils/gameSources";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import { getSafeNotesLinkUrl, renderedLinkHref } from "../utils/notesLinks";
 import { gamePage, libraryOpenQuery } from "../utils/storeLinks";
-import { isNewerVersion } from "../utils/appVersion";
+import { APP_RELEASE_EVENT, APP_UPDATE_HASH, isNewerVersion } from "../utils/appVersion";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { downloadReviewIds, takeDownloadReview } from "../utils/downloadReview";
 import { bulkDownloadDecision, type HostPlatform } from "../utils/updateDownloads";
@@ -74,7 +75,7 @@ import { useAppUpdate } from "../composables/useAppUpdate";
 import { appUpdateCardView, type AppUpdateAction } from "../utils/appUpdateView";
 import { copyText } from "../utils/copyText";
 import { copyLink } from "../utils/copyLink";
-import type { AppUpdateMethod } from "../services/api";
+import type { AppUpdateMethod, AutoCheckFrequency } from "../services/api";
 import { startPoller, type Poller } from "../utils/polling";
 
 interface AppUpdateState {
@@ -229,7 +230,7 @@ const toggleProviderLine = (site: string) => {
   expandedSites.value = next;
 };
 const lastCheckTime = ref("");
-const autoCheckFreq = ref("weekly");
+const autoCheckFreq = ref<AutoCheckFrequency>("weekly");
 const desktopNotifications = ref(true);
 const savingNotifications = ref(false);
 const notificationSettingLoaded = ref(false);
@@ -300,7 +301,7 @@ const loadAutoCheckSetting = async () => {
   }
 };
 
-const setFrequency = async (freq: string) => {
+const setFrequency = async (freq: AutoCheckFrequency) => {
   // Restore the previous choice on failure so the selector matches what is saved.
   const previous = autoCheckFreq.value;
   autoCheckFreq.value = freq;
@@ -796,6 +797,13 @@ watch(() => route.hash, (hash) => {
   settingsOpen.value = true;
   void router.replace({ path: "/updates" });
 }, { immediate: true });
+// The tray names a new wLib version and opens its card.
+const appUpdateCard = useTemplateRef<HTMLElement>("appUpdateCard");
+watch([() => route.hash, appUpdateCard], ([hash, card]) => {
+  if (hash !== APP_UPDATE_HASH || route.path !== "/updates" || !card) return;
+  card.scrollIntoView({ block: "nearest" });
+  void router.replace({ path: "/updates" });
+}, { immediate: true, flush: "post" });
 const frequencyLabel = computed(() => autoCheckText(autoCheckFreq.value));
 const hasStatusContent = computed(() =>
   bulkDownloading.value
@@ -1037,6 +1045,7 @@ onMounted(() => {
 });
 useEventListener(window, "wlib-refresh-library", handleLibraryRefresh);
 useEventListener(window, "wlib-source-health", handleSourceHealthEvent);
+useEventListener(window, APP_RELEASE_EVENT, () => void loadAppUpdate());
 
 onUnmounted(() => {
   disposed = true;
@@ -1048,6 +1057,14 @@ onUnmounted(() => {
   offersRequest++;
   statusRequest++;
   stopPolling();
+});
+
+// A page in the tray may be unloaded (utils/pageResume.ts).
+usePageResume("updates", () => {
+  if (selectedUpdateIds.value.size || review) return "updates are selected";
+  if (bulkBusy.value || bulkDownloading.value || startingCheck.value || markingUpdatedIds.value.size || recheckingIds.value.size) return "the Updates page works";
+  if (needsChoice.value.size) return "downloads need a choice";
+  return settingsOpen.value || changelogGame.value ? "a dialog is open" : "";
 });
 </script>
 
@@ -1232,6 +1249,7 @@ onUnmounted(() => {
       <!-- App Update Available (GitHub) -->
       <section
         v-if="appUpdate"
+        ref="appUpdateCard"
         class="rounded-xl p-6 shadow-lg relative overflow-hidden"
         style="
           background: linear-gradient(
@@ -1398,7 +1416,7 @@ onUnmounted(() => {
 
         <!-- Select all, then the bulk actions for the selected rows. The actions
              wrap as one group; in a narrow window each row of them fills the width. -->
-        <div class="bulk-bar mb-4" data-testid="updates-bulk-bar" @change="cancelReview">
+        <div class="bulk-bar mb-4" data-page-kept data-testid="updates-bulk-bar" @change="cancelReview">
           <label class="bulk-select">
             <input
               type="checkbox"
@@ -1428,7 +1446,7 @@ onUnmounted(() => {
             :data-update-row="game.id"
             class="update-row flex flex-wrap items-center gap-x-3 gap-y-2 py-3"
           >
-            <label class="flex items-center"><input type="checkbox" :aria-label="`Select ${game.title}`" :checked="selectedUpdateIds.has(game.id)" @change="cancelReview(); ($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
+            <label class="flex items-center" data-page-kept><input type="checkbox" :aria-label="`Select ${game.title}`" :checked="selectedUpdateIds.has(game.id)" @change="cancelReview(); ($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
             <RowCover :game="game" :title="game.title" />
             <div class="min-w-[10rem] flex-1">
               <p class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-base">

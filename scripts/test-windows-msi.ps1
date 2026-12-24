@@ -46,6 +46,17 @@ if ($ExistingInstall) {
     throw "A per-user wLib MSI is already installed; lifecycle test will not replace it."
 }
 
+# "Start wLib when I log in" (core/login_entry.py).
+$RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+function Get-LoginEntry {
+    $Run = Get-ItemProperty $RunKey -ErrorAction SilentlyContinue
+    if ($Run -and $Run.PSObject.Properties["wLib"]) { return $Run.wLib }
+    return ""
+}
+if (Get-LoginEntry) {
+    throw "wLib starts at login here; lifecycle test will not replace that entry."
+}
+
 if (Test-Path -LiteralPath $LifecycleRoot) {
     Remove-Item -LiteralPath $LifecycleRoot -Recurse -Force
 }
@@ -217,6 +228,10 @@ try {
     Set-Content -LiteralPath (Join-Path $ChosenData "preserve-me.txt") -Value "keep"
     $script:ChoiceHash = (Get-FileHash -LiteralPath $ChoiceFile).Hash
 
+    $LoginEntry = (Quoted $InstalledExecutable) + " --hidden"
+    if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey | Out-Null }
+    Set-ItemProperty $RunKey -Name "wLib" -Value $LoginEntry
+
     Invoke-Msi @(
         "/fa", (Quoted $MsiPath), "/qn", "/norestart",
         "INSTALLDESKTOPSHORTCUT=1", "/l*v",
@@ -240,6 +255,9 @@ try {
         throw "Upgrade log did not confirm installation of version $UpgradeVersion."
     }
     Assert-DataKept "Major upgrade"
+    if ((Get-LoginEntry) -ne $LoginEntry) {
+        throw "The upgrade changed the login entry: '$(Get-LoginEntry)'"
+    }
     # The upgrade had no property, so the registry names the default folder now.
     Start-InstalledApp $InstalledExecutable "Start after the upgrade"
     Assert-DataKept "Start after the upgrade"
@@ -251,6 +269,11 @@ try {
     ) "Uninstall" @(0, 1605, 3010)
 }
 
+$LeftLoginEntry = Get-LoginEntry
+if ($LeftLoginEntry) {
+    Remove-ItemProperty $RunKey -Name "wLib"
+    throw "Login entry remained after uninstall: $LeftLoginEntry"
+}
 if (Test-Path -LiteralPath $InstallDirectory) {
     throw "Install directory remained after uninstall: $InstallDirectory"
 }

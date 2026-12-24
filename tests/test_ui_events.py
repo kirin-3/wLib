@@ -533,6 +533,7 @@ def test_the_freeze_timer_works_when_attached_from_a_worker_thread(
     )
     thread.start()
     thread.join(timeout=2)
+    state.mark_loaded()
     process_until(qt_app, lambda: False, timeout=0.05)
     window.expose(False)
     process_until(qt_app, lambda: page.log[-1:] == ["state=Frozen"])
@@ -556,6 +557,7 @@ def test_a_refused_freeze_is_tried_again(
     page.setLifecycleState = refuse_once  # type: ignore[method-assign]
     window = ExposableWindow()
     state.attach(lambda: page, lambda: window.native)
+    state.mark_loaded()
     window.expose(False)
     process_until(qt_app, lambda: page.log[-1:] == ["state=Frozen"])
     assert page.log == ["visible=False", "refused", "state=Frozen"]

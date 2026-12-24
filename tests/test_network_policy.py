@@ -381,8 +381,11 @@ def test_task_2_1_dispatch_gating_retries_and_stale_results(
     api = _new_api()
     try:
         # Automatic update check is blocked under Local only.
-        auto_res = api.maybe_auto_check()
-        assert auto_res["triggered"] is False
+        monkeypatch.setattr("core.background_schedule.has_network", lambda: True)
+        monkeypatch.setattr(api, "_refresh_app_release", lambda: None)
+        api.build_schedule().tick()
+        assert api.get_update_status()["running"] is False
+        assert database.get_setting("last_update_check_try") is None
         assert api.check_all_updates(automatic=True)["error_code"] == "local_only"
 
         # Adding a game with an F95 URL does not start background F95 metadata backfill.

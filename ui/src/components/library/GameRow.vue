@@ -276,6 +276,7 @@ const onUpdateClick = (event: MouseEvent) => {
             :aria-label="`Choose launch target for ${game.title}`"
             :title="`Choose launch target for ${game.title}`"
             class="table-target-select"
+            data-page-kept
             @click.stop
             @change="emit('target-select', game, $event)"
           >

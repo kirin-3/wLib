@@ -2,6 +2,7 @@
 <script setup lang="ts">
 // Settings → Library: where save backups are stored on this device. A change
 // first asks, then moves the backups in the background (core/save_backup_move.py).
+import { usePageHold } from "../../composables/usePageResume";
 import { computed, nextTick, onUnmounted, ref, useTemplateRef } from "vue";
 import { IconFolderOpen } from "@tabler/icons-vue";
 import SettingRow from "./SettingRow.vue";
@@ -170,6 +171,8 @@ const onBlur = () => {
   if (clicking) clicking = false;
   else leave();
 };
+
+usePageHold(() => (status.value && draft.value !== folder.value ? "a backup folder is not saved" : ""));
 </script>
 
 <template>
@@ -182,7 +185,7 @@ const onBlur = () => {
   >
     <div class="settings-field-line">
       <input
-        id="settings-save-backup-folder" ref="field" v-model="draft" type="text" class="settings-input font-mono"
+        id="settings-save-backup-folder" ref="field" data-page-kept v-model="draft" type="text" class="settings-input font-mono"
         placeholder="Auto" autocomplete="off" spellcheck="false"
         :disabled="!loaded || running" :readonly="asking" :aria-invalid="!!error"
         :aria-describedby="error ? 'save-backup-folder-error' : missing ? 'save-backup-folder-missing' : undefined"

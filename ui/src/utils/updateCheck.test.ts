@@ -11,6 +11,7 @@ import {
   updateCheckErrorText,
   updateCheckSummary,
   lastCheckText,
+  autoCheckHint,
   autoCheckText,
   updatesEmptyState,
 } from "./updateCheck.ts";
@@ -295,6 +296,11 @@ test("the header names the last check in relative time and labels the automatic 
   assert.equal(autoCheckText("monthly"), "Automatic check: every month");
   assert.equal(autoCheckText("off"), "Automatic check: off");
   assert.equal(autoCheckText(undefined), "Automatic check: every week");
+  assert.equal(autoCheckText("daily"), "Automatic check: every day");
+  assert.equal(autoCheckText("start"), "Automatic check: every start");
+  assert.match(autoCheckHint("start"), /stays open checks once a day/);
+  assert.match(autoCheckHint("weekly"), /also checks while it stays open/);
+  assert.match(autoCheckHint("off"), /only when you ask/);
 });
 
 // --- configure-independent-game-tracking ------------------------------------

@@ -10,12 +10,13 @@ closes under the pointer.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, final
 
 from core import main_window
-from core.host_platform import is_linux
+from core.host_platform import is_linux, is_windows
 from core.running_work import WorkItem
 
 if TYPE_CHECKING:
@@ -26,6 +27,8 @@ APP_NAME = "wLib"
 MAX_RECENT_GAMES = 5
 REFRESH_SECONDS = 5.0
 AVAILABLE_SECONDS = 10.0
+# At a login the panel can come later than wLib: look for it each second.
+LATE_TRAY_SECONDS = 60.0
 MESSAGE_MS = 10_000
 # Windows drops the message when its icon goes too early.
 MESSAGE_ICON_SECONDS = 30.0
@@ -33,6 +36,8 @@ ICON_SIZES = (16, 20, 22, 24, 32, 44, 48, 64)
 OUTLINE_COLOR = "#f1eef6"
 
 OPEN = "open"
+RELEASE = "release"
+CHECK = "check"
 PAUSE = "pause"
 RESUME = "resume"
 RECENT = "recent"
@@ -54,6 +59,11 @@ class TrayState:
     # DownloadQueue.summary()
     downloads: Mapping[str, int] = field(default_factory=dict[str, int])
     recent: Sequence[RecentGame] = ()
+    # The library has games whose updates wLib can check, and a check runs.
+    can_check: bool = False
+    checking: bool = False
+    # A newer release of wLib, without the "v"; "" when none is known.
+    release: str = ""
 
 
 @dataclass(frozen=True)
@@ -136,10 +146,16 @@ def build_menu(state: TrayState) -> list[TrayItem]:
     if status:
         items.append(TrayItem(STATUS, status, enabled=False))
     items.append(TrayItem(OPEN, "Open wLib"))
+    if state.release:
+        items.append(TrayItem(RELEASE, f"wLib {state.release} is available"))
     if state.downloads.get("pausable", 0):
         items.append(TrayItem(PAUSE, "Pause all downloads"))
     elif state.downloads.get("paused", 0):
         items.append(TrayItem(RESUME, "Resume all downloads"))
+    if state.checking:
+        items.append(TrayItem(CHECK, "Checking for game updates…", enabled=False))
+    elif state.can_check:
+        items.append(TrayItem(CHECK, "Check for game updates"))
     games = tuple(
         TrayItem(
             GAME,
@@ -161,6 +177,8 @@ class TrayActions:
     pause: Callable[[], None]
     resume: Callable[[], None]
     launch: Callable[[int], None]
+    check: Callable[[], None]
+    release: Callable[[], None]
     quit: Callable[[], None]
     # The click on a Windows notification, with the page to show.
     message_clicked: Callable[[str], None]
@@ -248,15 +266,21 @@ class TrayIcon:
         self._thread: threading.Thread | None = None
         self._thread_lock = threading.Lock()
         self._stopped = False
+        self._window_exists = False
 
     # --- GUI thread -------------------------------------------------------
 
     def create(self) -> None:
+        self._gui_thread = threading.get_ident()
+        if is_windows():
+            # Notifications use the icon too.
+            self._make_icon()
+        self._read_available()
+
+    def _make_icon(self) -> None:
         from PyQt6.QtGui import QIcon
         from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
-        self._gui_thread = threading.get_ident()
-        self._available = QSystemTrayIcon.isSystemTrayAvailable()
         icon = QSystemTrayIcon(self._load_icon(QIcon))
         icon.setToolTip(APP_NAME)
         menu = QMenu()
@@ -295,8 +319,10 @@ class TrayIcon:
         assert first is not None
         self._entries["status-line"] = first
         add(OPEN, self._actions.open)
+        add(RELEASE, self._actions.release)
         add(PAUSE, self._actions.pause)
         add(RESUME, self._actions.resume)
+        add(CHECK, self._actions.check)
         recent = QMenu(menu)
         for index in range(MAX_RECENT_GAMES):
             action = _new_action(recent)
@@ -358,13 +384,19 @@ class TrayIcon:
         from PyQt6.QtWidgets import QSystemTrayIcon
 
         self._available = QSystemTrayIcon.isSystemTrayAvailable()
+        if self._available and self._icon is None and not self._stopped:
+            # Only now: on X11 Qt never registers an icon that it made before
+            # the desktop had a tray.
+            self._make_icon()
+            if self._window_exists:
+                self._sync()
 
     # --- any thread -------------------------------------------------------
 
     def available(self) -> bool:
         """Whether the desktop has a tray. Fresh on the GUI thread; elsewhere
         from the last check."""
-        if self._icon is None or self._stopped:
+        if not self._gui_thread or self._stopped:
             return False
         if threading.get_ident() == self._gui_thread:
             self._read_available()
@@ -372,7 +404,7 @@ class TrayIcon:
 
     def available_now(self, timeout: float = 0.5) -> bool:
         """`available()` with a fresh check, for a bridge thread."""
-        if self._icon is None or threading.get_ident() == self._gui_thread:
+        if not self._gui_thread or threading.get_ident() == self._gui_thread:
             return self.available()
         checked = threading.Event()
 
@@ -385,11 +417,13 @@ class TrayIcon:
         return self.available()
 
     def update(self) -> None:
-        """The rule, the work or the recent games changed."""
+        """The rule, the work or the recent games changed. The first call comes
+        once the window exists; before it no icon shows, see _name_app()."""
+        self._window_exists = True
         _ = main_window.run_on_gui(self._sync)
         if self._wanted() and not self._stopped:
             with self._thread_lock:
-                if self._thread is None and self._icon is not None:
+                if self._thread is None and self._gui_thread:
                     self._thread = threading.Thread(
                         target=self._watch, name="wlib-tray", daemon=True
                     )
@@ -398,19 +432,20 @@ class TrayIcon:
 
     def _watch(self) -> None:
         """Keep the menu and the tooltip current while the icon is shown."""
-        since_check = 0.0
+        started = checked = time.monotonic()
         while True:
             self._wake.clear()
-            if since_check >= AVAILABLE_SECONDS:
-                since_check = 0.0
+            now = time.monotonic()
+            searching = not self._available and now - started < LATE_TRAY_SECONDS
+            if now - checked >= (1.0 if searching else AVAILABLE_SECONDS):
+                checked = now
                 _ = main_window.run_on_gui(self._read_available)
             self.refresh()
             with self._thread_lock:
                 if self._stopped or not self._wanted():
                     self._thread = None
                     return
-            _ = self._wake.wait(REFRESH_SECONDS)
-            since_check += REFRESH_SECONDS
+            _ = self._wake.wait(1.0 if searching else REFRESH_SECONDS)
 
     def refresh(self) -> None:
         try:

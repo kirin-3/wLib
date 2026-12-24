@@ -30,6 +30,15 @@ after the same time. A frozen page loses scripts sent with
 and sends them in order after the restore has set the page Active and
 visible again (design D6, results of task 4.5).
 
+While the window is hidden in the tray (not minimized), a frozen page is
+unloaded (`Discarded`, which ends its process) after `UNLOAD_AFTER_MS`, when
+the page and the backend allow it (core/page_unload.py); else wLib asks again
+after `UNLOAD_RETRY_MS`. From then on events wait in the queue as before the
+first load. Events that only say "read again" are dropped: a page that loads
+reads everything. Showing the window sets the page Active, which loads it at
+the same address; one that has not loaded after `LOAD_LIMIT_MS` is loaded once
+more.
+
 Event names and detail shapes stay what the UI listens for. The helper is a
 module function, not an `Api` method, so the bridge listing does not change.
 """
@@ -44,6 +53,24 @@ from typing import Protocol, cast, final, override
 
 MAX_QUEUED_EVENTS = 200
 FREEZE_AFTER_MS = 60_000
+UNLOAD_AFTER_MS = 10 * 60_000
+UNLOAD_RETRY_MS = 60_000
+LOAD_LIMIT_MS = 20_000
+# A page that must answer again runs this long; it reports every three seconds.
+ASK_AGAIN_MS = 5_000
+
+# A page that loads asks for all of this by itself.
+_READ_AGAIN = frozenset(
+    {
+        "wlib-refresh-library",
+        "wlib-playtime-tick",
+        "wlib-controller-presence",
+        "wlib-source-health",
+        "wlib-app-release",
+        "wlib-match-review",
+        "wlib-steam-covers",
+    }
+)
 
 
 class _Page(Protocol):
@@ -56,6 +83,8 @@ class _Page(Protocol):
     def lifecycleState(self) -> object: ...  # noqa: N802
 
     def setLifecycleState(self, state: object) -> None: ...  # noqa: N802
+
+    def triggerAction(self, action: object) -> None: ...  # noqa: N802
 
 
 class _Exposable(Protocol):
@@ -82,9 +111,34 @@ class _WatchEmitter(Protocol):
     def emit(self) -> None: ...
 
 
+class PageUnloadRule(Protocol):
+    """core/page_unload.py"""
+
+    def may_unload(self) -> bool: ...
+
+    def answer_is_old(self) -> bool: ...
+
+    def unloaded(self) -> bool: ...
+
+    def window_shown(self) -> None: ...
+
+
 class _Dispatcher(Protocol):
     script_ready: _Emitter
     watch_ready: _WatchEmitter
+    wake_ready: _WatchEmitter
+
+
+EVENT_DETAIL = "{detail: "
+
+
+def _reads_again(script: str) -> bool:
+    """Whether a page that loads does not need this event."""
+    call, _, detail = script.partition(EVENT_DETAIL)
+    if call.split('"', 2)[1] not in _READ_AGAIN:
+        return False
+    # The end of a test of an update shows a notice.
+    return '"isFinal": true' not in detail or '"updateTrial": {' not in detail
 
 
 def event_script(name: str, detail: object = None) -> str:
@@ -93,7 +147,7 @@ def event_script(name: str, detail: object = None) -> str:
         return f"window.dispatchEvent(new Event({json.dumps(name)}));"
     return (
         f"window.dispatchEvent(new CustomEvent({json.dumps(name)}, "
-        + f"{{detail: {json.dumps(detail)}}}));"
+        + f"{EVENT_DETAIL}{json.dumps(detail)}}}));"
     )
 
 
@@ -114,17 +168,23 @@ def _dispatcher_class() -> type:
     class UiEventDispatcher(QObject):
         script_ready = pyqtSignal(str)
         watch_ready = pyqtSignal()
+        wake_ready = pyqtSignal()
+        unload_answer = pyqtSignal(bool)
 
         def __init__(
             self,
             page: Callable[[], object | None],
             native: Callable[[], object | None],
-            busy: Callable[[], bool],
+            state: UiEvents,
         ) -> None:
             super().__init__()
             self._page: Callable[[], object | None] = page
             self._native: Callable[[], object | None] = native
-            self._busy: Callable[[], bool] = busy
+            self._state: UiEvents = state
+            self._watched_handle: object | None = None
+            self._unload_timer: QTimer | None = None
+            self._load_timer: QTimer | None = None
+            self._asking_unload: bool = False
             self._held: deque[str] = deque(maxlen=MAX_QUEUED_EVENTS)
             self._watched_page: object | None = None
             # Made in watch_window() on the GUI thread: a QTimer made on
@@ -135,23 +195,33 @@ def _dispatcher_class() -> type:
             """Watch the native window's state (runs on the GUI thread)."""
             try:
                 if self._freeze_timer is None:
-                    timer = QTimer(self)
-                    timer.setSingleShot(True)
-                    _ = cast("_Signal", timer.timeout).connect(self._try_freeze)
-                    self._freeze_timer = timer
+                    self._freeze_timer = self._timer(self._try_freeze)
+                    self._unload_timer = self._timer(self._ask_unload)
+                    self._load_timer = self._timer(self._check_loaded)
                 self._watch_page()
                 native = self._native()
                 if native is not None:
                     window = cast(_StatefulWindow, native)
                     window.installEventFilter(self)
-                    # On Wayland a minimized window keeps its state; only its
-                    # QWindow stops being exposed.
-                    handle = window.windowHandle()
-                    if handle is not None:
-                        cast(_Exposable, handle).installEventFilter(self)
                     self._sync_visibility()
             except Exception as exc:
                 print(f"[wLib] Could not watch the window state: {exc}")
+
+        def _timer(self, run: Callable[[], None]) -> QTimer:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            _ = cast("_Signal", timer.timeout).connect(run)
+            return timer
+
+        def _watch_handle(self, window: _StatefulWindow) -> None:
+            # On Wayland a minimized window keeps its state; only its QWindow
+            # stops being exposed. A window that starts hidden gets its QWindow
+            # later.
+            handle = window.windowHandle()
+            if handle is None or handle is self._watched_handle:
+                return
+            cast(_Exposable, handle).installEventFilter(self)
+            self._watched_handle = handle
 
         def _watch_page(self) -> None:
             # Qt makes a page Active by itself when it is shown (Windows does
@@ -167,8 +237,11 @@ def _dispatcher_class() -> type:
 
         def _on_lifecycle_changed(self, *_args: object) -> None:
             page = self._page()
-            if page is not None and not self._is_frozen(cast(_Page, page)):
-                self._send_held(cast(_Page, page))
+            if page is None:
+                return
+            view = cast(_Page, page)
+            if not self._is_frozen(view) and not self._is_discarded(view):
+                self._send_held(view)
 
         @override
         def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:  # noqa: N802
@@ -185,6 +258,10 @@ def _dispatcher_class() -> type:
         def _is_frozen(view: _Page) -> bool:
             return view.lifecycleState() == lifecycle.Frozen
 
+        @staticmethod
+        def _is_discarded(view: _Page) -> bool:
+            return view.lifecycleState() == lifecycle.Discarded
+
         def _send_held(self, view: _Page) -> None:
             if not self._held:
                 return
@@ -198,11 +275,12 @@ def _dispatcher_class() -> type:
                 if native is None:
                     return
                 window = cast(_StatefulWindow, native)
+                self._watch_handle(window)
                 state = cast(Qt.WindowState, window.windowState())
                 # A window hidden in the tray counts as minimized.
-                minimized = not window.isVisible() or bool(
-                    state & Qt.WindowState.WindowMinimized
-                )
+                in_tray = not window.isVisible()
+                self._time_unload(in_tray)
+                minimized = in_tray or bool(state & Qt.WindowState.WindowMinimized)
                 if not minimized and _exposure_means_minimized():
                     handle = window.windowHandle()
                     minimized = (
@@ -219,12 +297,15 @@ def _dispatcher_class() -> type:
                     if (
                         timer is not None
                         and not self._is_frozen(view)
+                        and not self._is_discarded(view)
                         and not timer.isActive()
                     ):
                         timer.start(FREEZE_AFTER_MS)
                     return
                 if self._freeze_timer is not None:
                     self._freeze_timer.stop()
+                self._state.window_shown()
+                self._wake(view)
                 # Restore: Active and visible before anything else, so the
                 # window paints the current view at once.
                 if self._is_frozen(view):
@@ -236,16 +317,113 @@ def _dispatcher_class() -> type:
             except Exception as exc:
                 print(f"[wLib] Could not update the page visibility: {exc}")
 
+        def _time_unload(self, in_tray: bool) -> None:
+            timer = self._unload_timer
+            if timer is None:
+                return
+            if not in_tray:
+                timer.stop()
+            elif not timer.isActive() and not self._asking_unload:
+                timer.start(UNLOAD_AFTER_MS)
+
+        def _ask_unload(self) -> None:
+            """Ten minutes in the tray. The answer can need the database, so
+            another thread finds it."""
+            page = self._page()
+            if page is None or self._is_discarded(cast(_Page, page)):
+                return
+            if not self._is_frozen(cast(_Page, page)):
+                self._retry_unload()
+                return
+            self._asking_unload = True
+
+            def ask() -> None:
+                self.unload_answer.emit(self._state.may_unload())
+
+            threading.Thread(target=ask, name="wlib-page-unload", daemon=True).start()
+
+        def _retry_unload(self) -> None:
+            if self._unload_timer is not None:
+                self._unload_timer.start(UNLOAD_RETRY_MS)
+
+        def finish_unload(self, allowed: bool) -> None:
+            self._asking_unload = False
+            try:
+                native = self._native()
+                page = self._page()
+                if native is None or page is None:
+                    return
+                if cast(_StatefulWindow, native).isVisible():
+                    return
+                view = cast(_Page, page)
+                if (
+                    not allowed
+                    or not self._is_frozen(view)
+                    or not self._state.begin_unload(list(self._held))
+                ):
+                    if (
+                        self._is_frozen(view)
+                        and self._freeze_timer is not None
+                        and self._state.answer_is_old()
+                    ):
+                        # Let the hidden page run for a moment.
+                        view.setLifecycleState(lifecycle.Active)
+                        self._freeze_timer.start(ASK_AGAIN_MS)
+                    self._retry_unload()
+                    return
+                self._held.clear()
+                view.setLifecycleState(lifecycle.Discarded)
+                if self._is_discarded(view):
+                    print("[wLib] Page unloaded while the window is in the tray.")
+                    return
+                self._state.mark_loaded()
+                self._retry_unload()
+            except Exception as exc:
+                print(f"[wLib] Could not unload the hidden page: {exc}")
+
+        def wake(self) -> None:
+            """The window shows in a moment."""
+            try:
+                page = self._page()
+                if page is not None:
+                    self._wake(cast(_Page, page))
+            except Exception as exc:
+                print(f"[wLib] Could not load the page again: {exc}")
+
+        def _wake(self, view: _Page) -> None:
+            if not self._is_discarded(view):
+                return
+            self._state.loads_again()
+            view.setLifecycleState(lifecycle.Active)
+            print("[wLib] Page loads again.")
+            if self._load_timer is not None:
+                self._load_timer.start(LOAD_LIMIT_MS)
+
+        def _check_loaded(self) -> None:
+            page = self._page()
+            if page is None or self._state.loaded():
+                return
+            view = cast(_Page, page)
+            if self._is_discarded(view):
+                return
+            print("[wLib] The page did not load in time; loading it once more.")
+            view.triggerAction(QWebEnginePage.WebAction.Reload)
+
         def _try_freeze(self) -> None:
             try:
                 page = self._page()
                 if page is None:
                     return
                 view = cast(_Page, page)
-                if self._is_frozen(view) or view.isVisible():
+                if (
+                    self._is_frozen(view)
+                    or self._is_discarded(view)
+                    or view.isVisible()
+                ):
                     return  # Qt freezes only a hidden page.
-                if self._busy():
-                    # User work runs in the page: check again later.
+                if self._state.ui_busy() or not self._state.loaded():
+                    # User work runs in the page, or it still loads: check
+                    # again later.
                     if self._freeze_timer is not None:
                         self._freeze_timer.start(FREEZE_AFTER_MS)
                     return
@@ -270,6 +448,10 @@ def _dispatcher_class() -> type:
                 if self._is_frozen(view):
                     # A frozen page drops scripts: send them once it is Active.
                     self._held.append(script)
+                    return
+                if self._is_discarded(view):
+                    # It was on its way when the page went.
+                    self._state.queue_again(script)
                     return
                 self._send_held(view)
                 view.runJavaScript(script)
@@ -303,6 +485,51 @@ class UiEvents:
         self._loaded: bool = False
         self._closed: bool = False
         self._ui_busy: bool = False
+        # The page is unloaded, and no new one loads yet.
+        self._unloaded: bool = False
+        self._rule: PageUnloadRule | None = None
+
+    def set_unload_rule(self, rule: PageUnloadRule) -> None:
+        """Without a rule the page is never unloaded."""
+        self._rule = rule
+
+    def may_unload(self) -> bool:
+        return self._rule is not None and self._rule.may_unload()
+
+    def answer_is_old(self) -> bool:
+        return self._rule is not None and self._rule.answer_is_old()
+
+    def window_shown(self) -> None:
+        if self._rule is not None:
+            self._rule.window_shown()
+
+    def loaded(self) -> bool:
+        with self._lock:
+            return self._loaded
+
+    def begin_unload(self, held: list[str]) -> bool:
+        """The page goes now: what it has not got waits for the next one."""
+        if self._rule is None or not self._rule.unloaded():
+            return False
+        with self._lock:
+            self._loaded = False
+            self._unloaded = True
+            waiting = [
+                script for script in [*held, *self._queue] if not _reads_again(script)
+            ]
+            self._queue.clear()
+            self._queue.extend(waiting)
+        return True
+
+    def loads_again(self) -> None:
+        """From now on the new page can have read what an event is about."""
+        with self._lock:
+            self._unloaded = False
+
+    def queue_again(self, script: str) -> None:
+        with self._lock:
+            if not self._closed and not _reads_again(script):
+                self._queue.append(script)
 
     def set_ui_busy(self, busy: bool) -> None:
         """The UI reports running user work; a busy page is not frozen."""
@@ -322,7 +549,7 @@ class UiEvents:
         app = QCoreApplication.instance()
         if app is None:
             raise RuntimeError("The Qt application does not run")
-        dispatcher = cast(object, _dispatcher_class()(page, native, self.ui_busy))
+        dispatcher = cast(object, _dispatcher_class()(page, native, self))
         # Move it to the GUI thread before connecting, so the queued
         # connection runs the slot there whatever thread emits.
         qobject = cast("_QObjectLike", dispatcher)
@@ -331,6 +558,10 @@ class UiEvents:
         _ = signal.connect(cast(object, getattr(dispatcher, "run_script")))
         watch = cast("_Signal", getattr(dispatcher, "watch_ready"))
         _ = watch.connect(cast(object, getattr(dispatcher, "watch_window")))
+        wake = cast("_Signal", getattr(dispatcher, "wake_ready"))
+        _ = wake.connect(cast(object, getattr(dispatcher, "wake")))
+        answer = cast("_Signal", getattr(dispatcher, "unload_answer"))
+        _ = answer.connect(cast(object, getattr(dispatcher, "finish_unload")))
         with self._lock:
             if self._closed:
                 return
@@ -347,7 +578,14 @@ class UiEvents:
         """The page has loaded: send the queued events in order."""
         with self._lock:
             self._loaded = True
+            self._unloaded = False
             self._flush_locked()
+
+    def wake(self) -> None:
+        with self._lock:
+            dispatcher = self._dispatcher
+        if dispatcher is not None:
+            dispatcher.wake_ready.emit()
 
     def mark_closed(self) -> None:
         """The window closed: drop queued and later events."""
@@ -362,7 +600,8 @@ class UiEvents:
             if self._closed:
                 return
             if self._dispatcher is None or not self._loaded:
-                self._queue.append(script)
+                if not self._unloaded or not _reads_again(script):
+                    self._queue.append(script)
                 return
             dispatcher = self._dispatcher
         dispatcher.script_ready.emit(script)
@@ -397,6 +636,17 @@ def post_event(name: str, detail: object = None) -> None:
 def set_ui_busy(busy: bool) -> None:
     """Whether the UI runs user work (library batches, imports, bulk actions)."""
     _events.set_ui_busy(busy)
+
+
+def set_unload_rule(rule: PageUnloadRule) -> None:
+    """Who decides whether a page in the tray may be unloaded."""
+    _events.set_unload_rule(rule)
+
+
+def wake_page() -> None:
+    """The window shows in a moment: an unloaded page loads again. On the GUI
+    thread this happens at once."""
+    _events.wake()
 
 
 def ui_busy() -> bool:

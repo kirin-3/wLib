@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, cast, final
 
-from core import desktop_notify, main_window, power
+from core import desktop_notify, main_window, power, ui_events
 from core.app_close import CLOSE_BEHAVIOR_SETTING, CloseController, CloseEffects
 from core.download_notifications import (
     DOWNLOAD_NOTIFICATIONS_SETTING,
@@ -24,11 +24,15 @@ from core.download_notifications import (
     change_from_job,
 )
 from core.host_platform import is_windows
+from core.page_unload import PageUnload
 from core.keep_awake import KEEP_AWAKE_SETTING, DownloadKeepAwake
 from core.running_work import WorkItem, WorkSource, running_work, work_payload
 from core.tray import MAX_RECENT_GAMES, RecentGame, TrayActions, TrayIcon, TrayState
 
 OPEN_PAGE_EVENT = "wlib-open-page"
+UPDATES_ROUTE = "/updates"
+# The card of a new wLib version, on the Updates page.
+APP_UPDATE_ROUTE = "/updates#app-update"
 CLOSE_REQUEST_EVENT = "wlib-close-request"
 
 
@@ -48,6 +52,16 @@ class BackgroundApi(WorkSource, Protocol):
     def launch_saved_game(self, game_id: int) -> Mapping[str, object]: ...
 
     def resume_all_downloads(self) -> dict[str, object]: ...
+
+    def check_from_tray(self) -> Mapping[str, object]: ...
+
+    def has_games_to_check(self) -> bool: ...
+
+    def newer_app_version(self) -> str: ...
+
+    def _update_check_running(self) -> bool: ...
+
+    def _app_update_pending(self) -> bool: ...
 
 
 def _work_text(work: Sequence[WorkItem]) -> str:
@@ -84,6 +98,9 @@ class Background:
         self._api = api
         self.close: CloseController | None = None
         self.tray: TrayIcon | None = None
+        self.page = PageUnload(self._page_needed)
+        # Windows: see _prepare_app().
+        self._session_window: object | None = None
         self.notifier = DownloadNotifier(
             self._read_change,
             lambda title, body: desktop_notify.send_notification(
@@ -113,9 +130,13 @@ class Background:
         hide: Callable[[], None],
         icon_path: str,
         gaming_mode: Callable[[], bool],
+        start_hidden: bool = False,
+        session_end: Callable[[], None] = lambda: None,
     ) -> CloseController:
         """Connect the main window, before PyWebView starts. `hide` runs on the
-        GUI thread."""
+        GUI thread. With `start_hidden` the window is never shown at first.
+        `session_end` is the clean-up that must not wait when Windows ends the
+        session."""
 
         def hide_window() -> None:
             # Before the page can report it: a frozen page never does.
@@ -129,6 +150,8 @@ class Background:
                 pause=lambda: self._run(self._pause_all),
                 resume=lambda: self._run(self._resume_all),
                 launch=lambda game_id: self._run(lambda: self._launch(game_id)),
+                check=lambda: self._run(self._check_updates),
+                release=lambda: self.open_page(APP_UPDATE_ROUTE),
                 quit=lambda: controller.request_quit(),
                 message_clicked=self.open_page,
             ),
@@ -152,15 +175,24 @@ class Background:
         )
         self.close = controller
         self.tray = tray
+        ui_events.set_unload_rule(self.page)
         main_window.set_hooks(shown=controller.window_shown)
 
         def ready() -> None:
-            self._prepare_app(controller)
+            self._prepare_app(controller, session_end)
             tray.create()
             if is_windows():
                 desktop_notify.set_tray_sender(tray.notify)
+
+            def window_exists() -> None:
+                if start_hidden and main_window.stays_hidden():
+                    # Its window class comes from the old name of the Qt app.
+                    main_window.make_native(getattr(window, "native", None))
+                    controller.start_hidden()
+                tray.update()
+
             # Once the window exists, see TrayIcon._name_app().
-            _ = main_window.run_on_gui(tray.update, later=True)
+            _ = main_window.run_on_gui(window_exists, later=True)
 
         events = cast(object, getattr(window, "events", None))
         for name, handler in (("before_show", ready), ("closing", self._closing)):
@@ -170,12 +202,25 @@ class Background:
         self.keep_awake.setting_changed()
         return controller
 
+    def _page_needed(self) -> str:
+        """Why the hidden page must stay loaded, or "". The page shows the
+        countdown of an app update, and offers the install of a download."""
+        if self.close is None or self.close.asking:
+            return "wLib asks about closing"
+        work = running_work(self._api)
+        if work:
+            return f"{work[0].kind} work runs"
+        if self._api._app_update_pending():
+            return "an update of wLib is not done"
+        return ""
+
     def _closing(self) -> bool:
         # PyWebView closes the window unless a handler returns False.
         return self.close is None or self.close.on_closing()
 
-    @staticmethod
-    def _prepare_app(controller: CloseController) -> None:
+    def _prepare_app(
+        self, controller: CloseController, session_end: Callable[[], None]
+    ) -> None:
         """Runs on the GUI thread, once the Qt app exists."""
         from PyQt6.QtGui import QGuiApplication
 
@@ -191,6 +236,26 @@ class Background:
             controller.session_ends()
 
         main_window.connect(app.commitDataRequest, session_ends)
+        if not is_windows():
+            return
+
+        # Another program can still stop the shutdown after `commitDataRequest`.
+        # `aboutToQuit` comes when it is final, and Windows kills wLib soon
+        # after it returns, before the code behind the UI loop runs.
+        def about_to_quit() -> None:
+            # wLib quits by itself only with `quitting`. A session that waited
+            # for another program can end long after the request.
+            if controller.session_ending() or not controller.quitting:
+                session_end()
+
+        main_window.connect(app.aboutToQuit, about_to_quit)
+        # Qt hears about the end of the session only through a native window,
+        # and a main window that was never shown has none. This one never shows.
+        from PyQt6.QtGui import QWindow
+
+        window = QWindow()
+        window.create()
+        self._session_window = window
 
     def open_page(self, route: str) -> None:
         """Show the window on a page of the app."""
@@ -208,6 +273,11 @@ class Background:
     def set_close_choice(self, choice: str) -> None:
         if self.close is not None:
             self.close.set_choice(choice)
+
+    def release_changed(self) -> None:
+        """wLib knows about a new release of itself."""
+        if self.tray is not None:
+            self.tray.update()
 
     def tray_available(self) -> bool:
         return self.tray is not None and self.tray.available_now()
@@ -242,6 +312,9 @@ class Background:
             running_work(self._api),
             self._api._download_queue.summary(),
             recent[:MAX_RECENT_GAMES],
+            can_check=self._api.has_games_to_check(),
+            checking=self._api._update_check_running(),
+            release=self._api.newer_app_version(),
         )
 
     def _pause_all(self) -> None:
@@ -263,6 +336,14 @@ class Background:
         if self.close is not None:
             self.close.paused_from_tray(False)
         self.on_change()
+
+    def _check_updates(self) -> None:
+        result = self._api.check_from_tray()
+        if result.get("success") is not True and not self._api._update_check_running():
+            # Local only: the page asks for permission.
+            self.open_page(UPDATES_ROUTE)
+        if self.tray is not None:
+            self.tray.update()
 
     def _launch(self, game_id: int) -> None:
         result = self._api.launch_saved_game(game_id)
@@ -320,6 +401,7 @@ class Background:
     def stop(self) -> None:
         """The UI loop has ended. Runs on the GUI thread."""
         desktop_notify.set_tray_sender(None)
+        self._session_window = None
         if self.tray is not None:
             # Also while a notification still holds the icon: Windows keeps the
             # icon of a process that ended without removing it.

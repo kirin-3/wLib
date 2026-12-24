@@ -349,7 +349,16 @@ export const lastCheckText = (value: string | null | undefined, nowMs = Date.now
 export const autoCheckText = (frequency: string | null | undefined): string => {
   if (frequency === "off") return "Automatic check: off";
   if (frequency === "monthly") return "Automatic check: every month";
+  if (frequency === "daily") return "Automatic check: every day";
+  if (frequency === "start") return "Automatic check: every start";
   return "Automatic check: every week";
+};
+
+/** What the automatic check does while wLib stays open, for the Update settings dialog. */
+export const autoCheckHint = (frequency: string | null | undefined): string => {
+  if (frequency === "off") return "wLib checks only when you ask it to.";
+  if (frequency === "start") return "A wLib that stays open checks once a day.";
+  return "wLib also checks while it stays open, with or without its window.";
 };
 
 // ---------------------------------------------------------------------------

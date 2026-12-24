@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   IconAlertTriangle,
@@ -431,6 +432,9 @@ onBeforeUnmount(() => {
   unmounted = true;
   stopPolling();
 });
+
+// A page in the tray may be unloaded (utils/pageResume.ts).
+usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cleanup runs" : ""));
 </script>
 
 <template>

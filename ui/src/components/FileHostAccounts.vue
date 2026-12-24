@@ -148,7 +148,7 @@ const summary = computed(() => accountsSummary({
         <button v-if="accounts?.pixeldrain.connected" class="ui-card-btn" :disabled="busy === 'pixeldrain'" aria-label="Disconnect Pixeldrain" @click="disconnectPixeldrain">Disconnect</button>
       </div>
       <form v-if="accounts && !accounts.pixeldrain.connected" class="flex flex-wrap gap-2" @submit.prevent="connectPixeldrain">
-        <input v-model="pixeldrainKey" type="password" autocomplete="off" class="settings-input flex-1 min-w-[12rem] font-mono" placeholder="API key" aria-label="Pixeldrain API key" aria-describedby="file-hosts-pixeldrain-help" />
+        <input v-model="pixeldrainKey" data-draft type="password" autocomplete="off" class="settings-input flex-1 min-w-[12rem] font-mono" placeholder="API key" aria-label="Pixeldrain API key" aria-describedby="file-hosts-pixeldrain-help" />
         <button type="submit" class="ui-card-btn ui-card-btn--primary" aria-label="Connect Pixeldrain" :disabled="busy === 'pixeldrain' || !pixeldrainKey.trim()">
           <IconLoader2 v-if="busy === 'pixeldrain'" class="w-3.5 h-3.5 animate-spin" />Connect
         </button>
@@ -169,9 +169,9 @@ const summary = computed(() => accountsSummary({
         <button v-if="accounts?.mega.connected" class="ui-card-btn" :disabled="busy === 'mega'" aria-label="Sign out of MEGA" @click="disconnectMega">Sign out</button>
       </div>
       <form v-if="accounts && !accounts.mega.connected" class="grid gap-2 sm:grid-cols-2" @submit.prevent="connectMega">
-        <input v-model="megaEmail" type="email" autocomplete="username" class="settings-input" placeholder="Email" aria-label="MEGA email" />
-        <input v-model="megaPassword" type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="MEGA password" aria-describedby="file-hosts-mega-help" />
-        <input v-if="megaNeedsCode" v-model="megaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="settings-input font-mono" placeholder="6-digit code" aria-label="MEGA two-factor code" />
+        <input v-model="megaEmail" data-draft type="email" autocomplete="username" class="settings-input" placeholder="Email" aria-label="MEGA email" />
+        <input v-model="megaPassword" data-draft type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="MEGA password" aria-describedby="file-hosts-mega-help" />
+        <input v-if="megaNeedsCode" v-model="megaCode" data-draft inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="settings-input font-mono" placeholder="6-digit code" aria-label="MEGA two-factor code" />
         <div class="flex items-center sm:col-span-2">
           <button type="submit" class="ui-card-btn ui-card-btn--primary" aria-label="Sign in to MEGA" :disabled="busy === 'mega' || !megaEmail.trim() || !megaPassword || (megaNeedsCode && megaCode.trim().length !== 6)">
             <IconLoader2 v-if="busy === 'mega'" class="w-3.5 h-3.5 animate-spin" />Sign in
@@ -198,8 +198,8 @@ const summary = computed(() => accountsSummary({
         <button v-if="accounts?.rpdl?.connected" class="ui-card-btn" :disabled="busy === 'rpdl'" aria-label="Sign out of RPDL" @click="disconnectRpdl">Sign out</button>
       </div>
       <form v-if="accounts && !accounts.rpdl?.connected" class="grid gap-2 sm:grid-cols-2" @submit.prevent="connectRpdl">
-        <input v-model="rpdlUsername" type="text" autocomplete="username" class="settings-input" placeholder="Username or email" aria-label="RPDL username" />
-        <input v-model="rpdlPassword" type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="RPDL password" aria-describedby="file-hosts-rpdl-help" />
+        <input v-model="rpdlUsername" data-draft type="text" autocomplete="username" class="settings-input" placeholder="Username or email" aria-label="RPDL username" />
+        <input v-model="rpdlPassword" data-draft type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="RPDL password" aria-describedby="file-hosts-rpdl-help" />
         <div class="flex items-center sm:col-span-2">
           <button type="submit" class="ui-card-btn ui-card-btn--primary" aria-label="Sign in to RPDL" :disabled="busy === 'rpdl' || !rpdlUsername.trim() || !rpdlPassword">
             <IconLoader2 v-if="busy === 'rpdl'" class="w-3.5 h-3.5 animate-spin" />Sign in

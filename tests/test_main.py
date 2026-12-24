@@ -612,13 +612,29 @@ def test_extract_native_renderer_details_includes_profile_cache_path():
     assert details["qt_profile_http_user_agent"] == "Fake User Agent"
 
 
+class _StartApi:
+    """The parts of `Api` that `start_desktop()` uses for a hidden start."""
+
+    def __init__(self, *, hidden_start: bool = False) -> None:
+        self.hidden_start = hidden_start
+
+    def setup_unfinished(self) -> bool:
+        return False
+
+    def start_schedule(self, *, hidden: bool = False) -> None: ...
+
+    def stop_schedule(self) -> None: ...
+
+    def follow_login_entry(self) -> None: ...
+
+
 def test_main_runs_webview_cache_cleanup_before_importing_webview(monkeypatch):
     call_order: list[str] = []
     fake_window = MagicMock()
     fake_webview = MagicMock()
     fake_webview.create_window.return_value = fake_window
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -697,7 +713,7 @@ def test_extension_server_starts_before_slow_webview_startup(monkeypatch):
         lambda _timeout: order.append("window loaded") or True
     )
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -935,7 +951,7 @@ def test_main_focuses_running_instance_instead_of_starting(monkeypatch):
     monkeypatch.setattr(main, "setup_app_log", setup_log)
     monkeypatch.setattr(main, "configure_ssl_certificates", lambda: None)
     monkeypatch.setattr(main, "bind_extension_server", lambda: None)
-    monkeypatch.setattr(main, "focus_running_instance", lambda: True)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_k: True)
     monkeypatch.setattr(main, "load_webview_module", load_webview)
     monkeypatch.setattr(main.sys, "argv", ["main.py"])
 
@@ -1061,7 +1077,7 @@ def test_main_terminates_vite_when_webview_fails(monkeypatch):
     monkeypatch.setattr(main, "start_vite_dev_server", lambda: vite_process)
     monkeypatch.setattr(main.sys, "argv", ["main.py"])
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -1113,7 +1129,7 @@ def test_main_flushes_playtime_before_the_final_sync(monkeypatch):
     fake_webview = MagicMock()
     fake_webview.create_window.return_value = MagicMock()
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -1180,7 +1196,7 @@ def test_main_gives_the_extension_server_the_api_and_the_window(monkeypatch):
     fake_webview.create_window.return_value = window
     seen: dict[str, object] = {}
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -1260,7 +1276,7 @@ def test_main_terminates_vite_when_window_creation_fails(monkeypatch):
     fake_webview = MagicMock()
     fake_webview.create_window.side_effect = RuntimeError("no display")
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -1422,7 +1438,7 @@ def test_main_shows_an_error_when_the_data_dir_is_read_only(monkeypatch):
     shown = []
     monkeypatch.setattr(main, "configure_ssl_certificates", lambda: "")
     monkeypatch.setattr(main, "bind_extension_server", lambda: None)
-    monkeypatch.setattr(main, "focus_running_instance", lambda: False)
+    monkeypatch.setattr(main, "focus_running_instance", lambda **_k: False)
     monkeypatch.setattr(main, "data_dir_problem", lambda path: "cannot write")
     monkeypatch.setattr(main, "show_fatal_startup_error", shown.append)
     monkeypatch.setattr(main, "setup_app_log", lambda *_a, **_k: pytest.fail("logged"))
@@ -1515,7 +1531,7 @@ def test_main_reports_a_damaged_database_and_exits(monkeypatch):
     shown = []
     server = MagicMock()
 
-    def damaged_api():
+    def damaged_api(**_kwargs):
         raise DatabaseDamagedError("The library database is damaged.")
 
     monkeypatch.setattr(main, "configure_ssl_certificates", lambda: None)
@@ -1595,6 +1611,9 @@ class _FakeNative:
         if self.accept and geometry.startswith(b"max"):
             self.state = "maximized"
         return self.accept
+
+    def isVisible(self):  # noqa: N802
+        return False
 
     def isMinimized(self):  # noqa: N802
         return self.state == "minimized"
@@ -2051,7 +2070,7 @@ def test_main_shows_an_error_when_the_page_server_port_stays_busy(
     monkeypatch.setattr(main, "DEV_MODE", False)
     monkeypatch.setattr(main.sys, "argv", ["main.py"])
 
-    class FakeApi:
+    class FakeApi(_StartApi):
         steam_sync = None
         _start_steam_sync = MagicMock()
         install_close_control = MagicMock()
@@ -2064,7 +2083,8 @@ def test_main_shows_an_error_when_the_page_server_port_stays_busy(
         finish_data_folder_move_on_start = MagicMock()
         finish_app_update_on_exit = MagicMock()
 
-        def __init__(self):
+        def __init__(self, *, hidden_start: bool = False):
+            super().__init__(hidden_start=hidden_start)
             self.library_sync = library_sync
 
         def sync_extension_files(self):

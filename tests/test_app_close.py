@@ -401,6 +401,11 @@ def test_the_app_wiring_of_a_hidden_window(widgets_app, monkeypatch, posted_even
             before_show = Hook()
             closing = Hook()
 
+    # The offscreen platform has no tray.
+    monkeypatch.setattr(
+        "PyQt6.QtWidgets.QSystemTrayIcon.isSystemTrayAvailable",
+        staticmethod(lambda: True),
+    )
     before = widgets_app.quitOnLastWindowClosed()
     widgets_app.setQuitOnLastWindowClosed(True)
     api = Api()

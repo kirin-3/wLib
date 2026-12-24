@@ -121,6 +121,7 @@ test("the setting", () => {
 
 test("only known pages open", () => {
   assert.equal(openPagePath({ path: "/downloads" }), "/downloads");
+  assert.equal(openPagePath({ path: "/updates#app-update" }), "/updates#app-update");
   assert.equal(openPagePath({ path: "https://example.com" }), "");
   assert.equal(openPagePath(null), "");
 });

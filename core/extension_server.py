@@ -1000,7 +1000,10 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
 
             success = True
             error_message = ""
-            if window_ref:
+            if window_ref and query.get("hidden"):
+                # A start at login while wLib runs: it leaves the window alone.
+                pass
+            elif window_ref:
                 try:
                     if game_url:
                         matching_game = (

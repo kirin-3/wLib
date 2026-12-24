@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { computed, onMounted, ref } from "vue";
 import { IconCircleCheck, IconDownload, IconSparkles } from "@tabler/icons-vue";
 import { api, onWebviewReady, type AppReleaseNotes } from "../services/api";
@@ -99,6 +100,9 @@ onMounted(async () => {
     await loadNewerReleases();
   });
 });
+
+// A page in the tray may be unloaded (utils/pageResume.ts).
+usePageResume("whats-new");
 </script>
 
 <template>

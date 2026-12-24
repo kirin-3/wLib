@@ -6,6 +6,9 @@ export type ToastType = "info" | "success" | "error";
 export interface ToastAction {
   label: string;
   run: () => void;
+  /** Set when the button only opens this page. Such a notice can come back after
+   *  the page was unloaded in the tray. */
+  route?: string | undefined;
 }
 
 export interface Toast {
@@ -25,6 +28,10 @@ export interface Toast {
   timeoutMs?: number | undefined;
   held?: boolean | undefined;
 }
+
+/** Whether a notice can come back on a page that loads again (utils/pageAppState.ts). */
+export const toastComesBack = (toast: Toast): boolean =>
+  !toast.undo && !toast.onExpire && (!toast.action || !!toast.action.route);
 
 export const toasts = reactive<Toast[]>([]);
 let nextToastId = 1;
@@ -47,9 +54,24 @@ export const dismissToast = (id: number): void => {
   if (toast?.onExpire) void toast.onExpire();
 };
 
+// Nobody can read a notice of a hidden page (minimized or in the tray), so its
+// time stops. An offer that does something when it ends keeps its time.
+const pageHidden = (): boolean => typeof document !== "undefined" && document.visibilityState === "hidden";
+const waitsForPage = (toast: Toast | undefined): boolean => !!toast && !toast.undo && !toast.onExpire;
+
 const startToastTimer = (id: number, durationMs: number): void => {
   clearToastTimer(id);
+  if (pageHidden() && waitsForPage(toasts.find((toast) => toast.id === id))) return;
   toastTimers.set(id, setTimeout(() => dismissToast(id), durationMs));
+};
+
+/** The page was hidden or shown: a shown notice gets its whole time. */
+export const followPageVisibility = (): void => {
+  for (const toast of toasts) {
+    if (toast.timeoutMs === undefined || toast.held || !waitsForPage(toast)) continue;
+    if (pageHidden()) clearToastTimer(toast.id);
+    else startToastTimer(toast.id, toast.timeoutMs);
+  }
 };
 
 // "Stopped" and "resumed" for the same game: only the last one is true. The

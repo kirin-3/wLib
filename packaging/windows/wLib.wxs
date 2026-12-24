@@ -31,7 +31,21 @@
          closes; the new version then starts again. Interactive installs and
          uninstalls never start it here. -->
     <Property Id="WLIB_RELAUNCH" Secure="yes" />
+    <!-- "Start wLib when I log in" writes a Run value (core/login_entry.py). An
+         uninstall takes it back before the files go; wLib removes only an entry
+         of this install. MajorUpgrade uninstalls the old version too: that one
+         keeps the entry. A failure never stops the uninstall. -->
+    <CustomAction
+      Id="RemoveLoginEntry"
+      Directory="INSTALLFOLDER"
+      ExeCommand="&quot;[INSTALLFOLDER]wLib.exe&quot; --remove-login-entry"
+      Impersonate="yes"
+      Return="ignore" />
     <InstallExecuteSequence>
+      <Custom
+        Action="RemoveLoginEntry"
+        Before="RemoveFiles"
+        Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom
         Action="LaunchWLib"
         After="InstallFinalize"

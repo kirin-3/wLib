@@ -44,6 +44,11 @@ APPIMAGE_PART_PREFIX = ".wlib-update-"
 PART_SUFFIX = ".part"
 UPDATE_SUFFIX = ".update"
 OLD_SUFFIX = ".old"
+# Written before a restart for an update while the window is hidden, so the new
+# version starts hidden too. The arguments of the helper and the MSI are a
+# contract between versions; this file is not.
+HIDDEN_RESTART_FILE_NAME = "app-update-hidden.json"
+HIDDEN_RESTART_SECONDS = 15 * 60.0
 AFTER_UPDATE_ARG = "--after-update"
 APPLY_UPDATE_ARG = "--apply-update"
 WAIT_PID_ARG = "--wait-pid"
@@ -842,6 +847,29 @@ def read_result(path: str) -> dict[str, object] | None:
     return _read_json(path)
 
 
+def write_hidden_restart(path: str, version: str, now: float) -> None:
+    write_json_atomic(path, {"version": version, "at": now})
+
+
+HiddenRestart = Literal["none", "hidden", "failed"]
+
+
+def take_hidden_restart(path: str, running_version: str, now: float) -> HiddenRestart:
+    """Read and remove what a hidden wLib left before it restarted for an
+    update: "failed" when another version runs than the one it restarted for."""
+    data = _read_json(path)
+    remove_file(path)
+    if data is None:
+        return "none"
+    at = data.get("at")
+    if not isinstance(at, (int, float)) or not 0 <= now - at <= HIDDEN_RESTART_SECONDS:
+        return "none"
+    wanted = version_key(str(data.get("version") or ""))
+    if wanted is not None and wanted == version_key(running_version):
+        return "hidden"
+    return "failed"
+
+
 def finish_command(pending: PendingUpdate, pid: int) -> list[str]:
     """The command that finishes a staged Windows update after wLib exits."""
     if pending.kind == "windows-portable":
@@ -1150,6 +1178,7 @@ class UpdatePaths:
     staging_dir: str
     pending: str
     result: str
+    hidden_restart: str = ""
 
 
 def default_paths() -> UpdatePaths:
@@ -1162,6 +1191,7 @@ def default_paths() -> UpdatePaths:
         staging_dir=os.path.join(get_cache_dir(), STAGING_DIR_NAME),
         pending=os.path.join(data, PENDING_FILE_NAME),
         result=os.path.join(data, RESULT_FILE_NAME),
+        hidden_restart=os.path.join(data, HIDDEN_RESTART_FILE_NAME),
     )
 
 
@@ -1231,8 +1261,7 @@ def release_update_fields(
 FLATPAK_APP_ID = "io.github.kirin_3.wLib"
 
 
-def restart_command(
-    pid: int,
+def start_command(
     *,
     environ: Mapping[str, str] | None = None,
     frozen: bool | None = None,
@@ -1241,25 +1270,19 @@ def restart_command(
     flatpak: bool | None = None,
     source_dir: str | None = None,
 ) -> list[str]:
-    """The command that starts this wLib again once process `pid` has ended,
-    for every kind of install."""
-    from core.host_platform import host_command
-
+    """The command that starts this wLib, for every kind of install. For
+    Flatpak it is a command of the host."""
     env = os.environ if environ is None else environ
     exe = sys.executable if executable is None else executable
     is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
     host = sys.platform if platform is None else platform
     if _default_flatpak() if flatpak is None else flatpak:
-        # The sandbox, with all its processes, ends with its first one, so the
-        # host starts a new one. Process numbers mean nothing there: the new
-        # wLib waits for the lock of the data folder.
-        return host_command(["flatpak", "run", FLATPAK_APP_ID], watch_bus=False)
-    wait = [AFTER_UPDATE_ARG, str(pid)]
+        return ["flatpak", "run", FLATPAK_APP_ID]
     if host == "win32" and is_frozen:
-        return [exe, *wait]
+        return [exe]
     appimage = str(env.get("APPIMAGE") or "").strip()
     if is_frozen and appimage:
-        return [appimage, *wait]
+        return [appimage]
     folder = (
         os.path.dirname(os.path.abspath(exe))
         if is_frozen
@@ -1273,10 +1296,40 @@ def restart_command(
         and os.path.isfile(launcher)
         and os.path.realpath(os.path.dirname(launcher)) == os.path.realpath(folder)
     ):
-        return [launcher, *wait]
+        return [launcher]
     if is_frozen:
-        return [exe, *wait]
-    return [exe, os.path.join(folder, "main.py"), *wait]
+        return [exe]
+    return [exe, os.path.join(folder, "main.py")]
+
+
+def restart_command(
+    pid: int,
+    *,
+    environ: Mapping[str, str] | None = None,
+    frozen: bool | None = None,
+    executable: str | None = None,
+    platform: str | None = None,
+    flatpak: bool | None = None,
+    source_dir: str | None = None,
+) -> list[str]:
+    """The command that starts this wLib again once process `pid` has ended."""
+    from core.host_platform import host_command
+
+    in_flatpak = _default_flatpak() if flatpak is None else flatpak
+    command = start_command(
+        environ=environ,
+        frozen=frozen,
+        executable=executable,
+        platform=platform,
+        flatpak=in_flatpak,
+        source_dir=source_dir,
+    )
+    if in_flatpak:
+        # The sandbox, with all its processes, ends with its first one, so the
+        # host starts a new one. Process numbers mean nothing there: the new
+        # wLib waits for the lock of the data folder.
+        return host_command(command, watch_bus=False)
+    return [*command, AFTER_UPDATE_ARG, str(pid)]
 
 
 def spawn_detached(command: list[str]) -> int:

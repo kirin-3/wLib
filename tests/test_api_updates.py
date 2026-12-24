@@ -3470,6 +3470,30 @@ def test_set_auto_check_frequency_validates_and_keeps_db_writable():
     assert add_game("After invalid frequency", "") is not None
 
 
+@pytest.mark.parametrize(
+    ("chosen", "legacy"),
+    [
+        ("start", "weekly"),
+        ("daily", "weekly"),
+        ("weekly", "weekly"),
+        ("monthly", "monthly"),
+        ("off", "off"),
+    ],
+)
+def test_set_auto_check_frequency_writes_a_value_older_versions_know(chosen, legacy):
+    api = Api()
+    update_setting("auto_update_check", "monthly")
+    assert api.set_auto_check_setting(f" {chosen.title()} ")["success"] is True
+    assert get_setting("auto_update_check") == legacy
+    assert api.get_auto_check_setting()["frequency"] == chosen
+    # An older version turns the checks off in the same database.
+    update_setting("auto_update_check", "off")
+    assert api.get_auto_check_setting()["frequency"] == "off"
+    # The same choice again must clear the value that lost.
+    assert api.set_auto_check_setting("off")["success"] is True
+    assert get_setting("auto_update_check_frequency") in (None, "off")
+
+
 def test_set_auto_check_same_frequency_does_not_bump_sync():
     api = Api()
     update_setting("auto_update_check", "weekly")
@@ -4591,6 +4615,25 @@ def test_launch_game_reports_launcher_setup_exceptions(monkeypatch):
     assert "Read-only file system" in str(result["error"])
 
 
+def _automatic_check(api: Api, monkeypatch) -> bool:
+    """One tick of the schedule; whether it started a game update check."""
+    monkeypatch.setattr("core.background_schedule.has_network", lambda: True)
+    monkeypatch.setattr(api, "_start_catalog", lambda: False)
+    monkeypatch.setattr(api, "_refresh_app_release", lambda: None)
+    started = []
+    check = api.check_all_updates
+
+    def recorded(**options):
+        started.append(options)
+        return check(**options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api, "check_all_updates", recorded)
+        api.build_schedule().tick()
+    assert started in ([], [{"automatic": True}])
+    return bool(started)
+
+
 def test_newly_completed_wishlist_notification_and_auto_check_flag(monkeypatch):
     api = Api()
     game_id = add_game("Wishlist", "", f95_url="https://f95zone.to/threads/123/")
@@ -4604,7 +4647,7 @@ def test_newly_completed_wishlist_notification_and_auto_check_flag(monkeypatch):
         return {}
 
     monkeypatch.setattr(api.scraper, "check_versions", check)
-    assert api.maybe_auto_check()["triggered"]
+    assert _automatic_check(api, monkeypatch)
     sender.assert_called_once_with("1 wishlist game completed", "Wishlist")
     sender.reset_mock()
     assert api.check_all_updates(automatic=True)["success"]
@@ -5541,12 +5584,12 @@ def test_bulk_lc_missing_extension_errors_and_automatic_postpone(monkeypatch):
         },
     )
     monkeypatch.setattr("threading.Thread", _InlineThread)
-    assert api.maybe_auto_check()["triggered"]
+    assert _automatic_check(api, monkeypatch)
     automatic = api.get_update_status()
     assert automatic["outcome"] == "completed"
     assert [result["id"] for result in automatic["results"]] == [fresh]
     assert get_setting("last_update_check")
-    assert not api.maybe_auto_check()["triggered"]
+    assert not _automatic_check(api, monkeypatch)
     assert api.check_all_updates()["success"]
     results = {result["id"]: result for result in api.get_update_status()["results"]}
     assert results[fresh]["latest_version"] == "0.6"
@@ -5954,7 +5997,7 @@ def test_automatic_lc_only_plus_without_extension_still_postpones(monkeypatch):
         monkeypatch, available=False, catalog={"5": {"tier": "Premium"}}
     )
     monkeypatch.setattr("threading.Thread", _InlineThread)
-    assert api.maybe_auto_check()["triggered"]
+    assert _automatic_check(api, monkeypatch)
     status = api.get_update_status()
     assert (status["checked"], status["outcome"], status["results"]) == (
         1,
@@ -5962,7 +6005,7 @@ def test_automatic_lc_only_plus_without_extension_still_postpones(monkeypatch):
         [],
     )
     assert get_setting("last_update_check")
-    assert not api.maybe_auto_check()["triggered"]
+    assert not _automatic_check(api, monkeypatch)
     assert fetches == []
 
 

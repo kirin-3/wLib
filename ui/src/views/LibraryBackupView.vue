@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { useSitesOff } from "../composables/useSitesOff";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Component, type Ref } from "vue";
 import {
@@ -334,6 +335,20 @@ const sitesOff = useSitesOff();
 watch(sitesOff, (off) => {
   if (off.includes("f95") && activeTab.value === "f95") activeTab.value = "export";
   if (off.includes("dlsite") && activeTab.value === "dlsite") activeTab.value = "export";
+});
+
+// A page in the tray may be unloaded (utils/pageResume.ts), but only while
+// nothing is filled in or shown here.
+usePageResume("import-export", () => {
+  if (activeTab.value !== "export") return "an import page is open";
+  const untouched = !exportPath.value && !importPath.value && !importSections.value.length && !inspectResult.value
+    && !exportMessage.value && !exportError.value && !importMessage.value && !importError.value
+    && !exporting.value && !inspecting.value && !importing.value && !browsing.value && !encryptExport.value
+    && !exportPassphrase.value && !exportConfirmation.value && !importPassphrase.value
+    && !f95Account.busy && !f95Account.preview
+    && exportSections.value.length === defaultExportSections.length
+    && defaultExportSections.every((section) => exportSections.value.includes(section));
+  return untouched ? "" : "a backup is being prepared";
 });
 </script>
 

@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useKeptScroll, useKeptValue, usePageResume } from "../composables/usePageResume";
+import { keepValue } from "../utils/pageResume";
 import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 // Discover: browse, search and filter the installed game catalog. Results come
 // from the device-local Discover index in pages; only the cards near the
 // visible area are in the page (utils/libraryWindow.ts), as in the Library.
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { onScopeDispose, computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   IconBan,
@@ -243,7 +245,17 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   Object.assign(discoverSession, { queryKey: key, games: games.value, total: total.value, hiddenTotal: hiddenTotal.value, nextOffset: nextOffset.value });
   if (offset === 0) hiddenListShown(revision, before);
   if (shownRevision !== hiddenRevision.value) void refreshLoaded();
+  else loadWantedCards();
   return true;
+}
+
+/** As many cards as the page showed before it was unloaded in the tray. */
+let wantedCards: { key: string; count: number } | null = null;
+function loadWantedCards(): void {
+  if (!wantedCards) return;
+  const next = nextOffset.value;
+  if (wantedCards.key === queryKey.value && next !== null && games.value.length < wantedCards.count) void loadPage(next);
+  else wantedCards = null;
 }
 
 const results = computed(() =>
@@ -720,6 +732,24 @@ const chooseTag = (name: string) => {
 // found only on them).
 const sitesOff = useSitesOff();
 const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !sitesOff.value.includes(site.key)));
+
+// A page in the tray may be unloaded (utils/pageResume.ts). The filters are
+// stored; the search and the number of loaded cards are only here.
+usePageResume("discover", () => (previewKey.value || cardMenu.value || hiddenListOpen.value || retrying.value ? "Discover is in use" : ""));
+useKeptValue("discover.tagSearch", tagSearch);
+onScopeDispose(keepValue({
+  key: "discover.results",
+  read: () => ({ search: search.value, showHidden: showHidden.value, count: games.value.length }),
+  write: (value) => {
+    const kept = value as { search?: unknown; showHidden?: unknown; count?: unknown } | null;
+    if (typeof kept?.search === "string") search.value = kept.search;
+    if (typeof kept?.showHidden === "boolean") showHidden.value = kept.showHidden;
+    if (typeof kept?.count !== "number") return;
+    wantedCards = { key: queryKey.value, count: kept.count };
+    if (ready.value && !loading.value) loadWantedCards();
+  },
+}));
+useKeptScroll("discover", () => scroller.value);
 </script>
 
 <template>
@@ -973,7 +1003,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             </div>
             <div v-show="view.sections.tags" id="discover-filter-tags" class="mt-2">
               <p id="discover-filter-tags-hint" class="filter-section-note mb-2.5">F95Zone and LewdCorner tags.</p>
-              <input v-model="tagSearch" type="search" aria-label="Search all tags" placeholder="Search all tags…" class="discover-input w-full rounded-lg px-3 py-2 text-xs mb-3" />
+              <input v-model="tagSearch" data-page-kept type="search" aria-label="Search all tags" placeholder="Search all tags…" class="discover-input w-full rounded-lg px-3 py-2 text-xs mb-3" />
               <div id="discover-filter-tag-list" class="discover-pill-list" role="group" aria-labelledby="discover-filter-tags-label" aria-describedby="discover-filter-tags-hint">
                 <FilterPill
                   v-for="tag in tagList.shown"
@@ -1059,6 +1089,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             <input
               ref="searchInput"
               v-model="search"
+              data-page-kept
               type="text"
               aria-label="Search the catalog"
               :placeholder="searchPlaceholder"
@@ -1071,7 +1102,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
           <div class="discover-toolbar-controls">
             <label class="flex items-center gap-2 text-sm">
               <span style="color: var(--text-secondary)">Sort</span>
-              <select v-model="view.sort" aria-label="Sort by" class="discover-input rounded-lg px-3 py-2 text-sm">
+              <select v-model="view.sort" data-page-kept aria-label="Sort by" class="discover-input rounded-lg px-3 py-2 text-sm">
                 <option v-for="sort in DISCOVER_SORTS" :key="sort.key" :value="sort.key">{{ sort.label }}</option>
               </select>
             </label>

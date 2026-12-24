@@ -158,7 +158,7 @@ Build options:
 
 Keep the whole extracted portable folder, including `_internal/`, beside `wLib.exe`. Both ZIP and MSI launches use `%LOCALAPPDATA%\wLib` for user data and browser downloads, so the portable ZIP does not store the library in its extraction directory.
 
-The MSI installs per-user beneath `%LOCALAPPDATA%\Programs\wLib`, creates a Start Menu shortcut, and never targets `%LOCALAPPDATA%\wLib` user data. Its setup wizard (WiX UI extension, added automatically by the build script) offers an unchecked desktop-shortcut option and a "Launch wLib" option on the finish page; silent installs can pass `INSTALLDESKTOPSHORTCUT=1`. Validate install, repair, major upgrade, installed smoke, uninstall, shortcut cleanup, and data retention with:
+The MSI installs per-user beneath `%LOCALAPPDATA%\Programs\wLib`, creates a Start Menu shortcut, and never targets `%LOCALAPPDATA%\wLib` user data. Its setup wizard (WiX UI extension, added automatically by the build script) offers an unchecked desktop-shortcut option and a "Launch wLib" option on the finish page; silent installs can pass `INSTALLDESKTOPSHORTCUT=1`. Validate install, repair, major upgrade, installed smoke, uninstall, shortcut cleanup, and data retention with the script below. An uninstall runs `wLib.exe --remove-login-entry` before the files go (custom action `RemoveLoginEntry`, not in a major upgrade, result ignored), so no entry for a removed program stays at login. Run:
 
 For a new user the setup also shows a **Data folder** page. A library or a chosen folder in `%LOCALAPPDATA%\wLib` skips it. The public property `WLIBDATAFOLDER` does the same for a silent install:
 

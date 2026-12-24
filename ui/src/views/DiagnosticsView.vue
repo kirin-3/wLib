@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconAppWindow, IconArrowLeft, IconClipboardText, IconCopy, IconCpu, IconDatabase, IconFolderOpen, IconLoader2, IconPuzzle, IconRefresh, IconStethoscope, IconTools, IconWorld } from "@tabler/icons-vue";
 import { api, onWebviewReady, type DiagnosticsBasic, type DiagnosticsSourceStatus, type DiagnosticsTools } from "../services/api";
@@ -145,6 +146,9 @@ async function openLogs() {
 }
 onMounted(() => onWebviewReady(() => { void refresh(); }));
 onBeforeUnmount(() => { request++; });
+
+// A page in the tray may be unloaded (utils/pageResume.ts).
+usePageResume("diagnostics", () => (manualReport.value ? "a report waits to be copied" : ""));
 </script>
 
 <template>

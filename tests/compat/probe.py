@@ -1496,6 +1496,22 @@ def _queue_rows(database: Any) -> list[dict[str, object]]:
         ]
 
 
+def check_frequency(chosen: str) -> dict[str, object]:
+    """Choose the automatic check frequency through Api, or only read it."""
+    database = _init()
+    from core.api import Api
+
+    api = Api()
+    if chosen:
+        answer = api.set_auto_check_setting(chosen)
+        if answer.get("success") is not True:
+            raise RuntimeError(f"frequency {chosen!r} was refused: {answer}")
+    return {
+        "frequency": api.get_auto_check_setting()["frequency"],
+        "legacy": database.get_setting("auto_update_check"),
+    }
+
+
 def queue(remove: list[str]) -> dict[str, object]:
     """Start the backend on the saved queue, list it, remove `remove`, list again."""
     database = _init()
@@ -1883,6 +1899,9 @@ def main(argv: list[str]) -> int:
     presets_cmd.add_argument("out")
     account_cmd = commands.add_parser("account")
     account_cmd.add_argument("out")
+    frequency_cmd = commands.add_parser("frequency")
+    frequency_cmd.add_argument("--set", default="")
+    frequency_cmd.add_argument("out")
     where_cmd = commands.add_parser("where")
     where_cmd.add_argument("out")
     ver_state_cmd = commands.add_parser("versions-state")
@@ -1954,6 +1973,10 @@ def main(argv: list[str]) -> int:
         _write(args.out, presets_list())
     elif args.command == "account":
         _write(args.out, account_state())
+    elif args.command == "frequency":
+        _write(args.out, check_frequency(args.set))
+        sys.stdout.flush()
+        os._exit(0)
     elif args.command == "where":
         database = _database()
         _write(

@@ -148,7 +148,7 @@ const commit = async (field: TorrentField) => {
               <label for="torrent-upload-limit" class="settings-field-label">Upload limit (KiB/s)</label>
               <FieldSaveFeedback part="status" :state="status.upload.state.value" :error="status.upload.error.value" />
             </div>
-            <input id="torrent-upload-limit" v-model="text.upload" inputmode="numeric" class="settings-input w-full mt-1" placeholder="No limit" :disabled="!loaded" :aria-invalid="!!errors.upload || !!status.upload.error.value" :aria-describedby="errors.upload ? 'torrent-upload-problem' : 'torrent-upload-size'" @change="commit('upload')" />
+            <input id="torrent-upload-limit" data-saves-itself v-model="text.upload" inputmode="numeric" class="settings-input w-full mt-1" placeholder="No limit" :disabled="!loaded" :aria-invalid="!!errors.upload || !!status.upload.error.value" :aria-describedby="errors.upload ? 'torrent-upload-problem' : 'torrent-upload-size'" @change="commit('upload')" />
             <p v-if="errors.upload" id="torrent-upload-problem" class="save-status-error mt-1" role="alert">{{ errors.upload }}</p>
             <p v-else id="torrent-upload-size" class="text-xs mt-1" style="color:var(--text-muted)" data-testid="torrent-upload-size">{{ limitInMebibytes(text.upload.trim() || 0) }}. 1024 KiB/s is 1 MiB/s.</p>
             <FieldSaveFeedback part="error" class="mt-1" :state="status.upload.state.value" :error="status.upload.error.value" :retry="status.upload.retry.value" subject="Upload limit" />
@@ -163,7 +163,7 @@ const commit = async (field: TorrentField) => {
             <span class="flex items-center gap-3 shrink-0">
               <FieldSaveFeedback part="status" class="save-status-slot" :state="status.ports.state.value" :error="status.ports.error.value" />
               <span class="relative inline-flex">
-                <input type="checkbox" role="switch" :checked="portMapping" :disabled="!loaded" class="sr-only peer" aria-label="Ask my router to open a port" aria-describedby="torrent-port-mapping-help" :aria-invalid="status.ports.error.value ? 'true' : undefined" @change="savePortMapping" />
+                <input type="checkbox" role="switch" data-saves-itself :checked="portMapping" :disabled="!loaded" class="sr-only peer" aria-label="Ask my router to open a port" aria-describedby="torrent-port-mapping-help" :aria-invalid="status.ports.error.value ? 'true' : undefined" @change="savePortMapping" />
                 <span class="ui-toggle"></span>
               </span>
             </span>

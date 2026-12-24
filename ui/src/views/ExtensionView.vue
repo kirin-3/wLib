@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { usePageResume } from "../composables/usePageResume";
 import { computed, nextTick, ref, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -162,6 +163,9 @@ onUnmounted(() => {
   connectionPoller?.stop();
   connectionPoller = null;
 });
+
+// A page in the tray may be unloaded (utils/pageResume.ts).
+usePageResume("extension");
 </script>
 
 <template>
