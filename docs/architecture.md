@@ -4,99 +4,179 @@ wLib uses the same Vue frontend, Python backend, and Qt WebEngine desktop shell 
 
 ## High-Level System Diagram
 
+The diagrams show areas, not files. The [module map](#backend-module-map) lists the files of each area.
+
+**Inside wLib:** the page calls Python through the bridge, and Python sends events back.
+
 ```mermaid
 flowchart TD
-    %% Define Styles
-    classDef frontend fill:#4dba87,stroke:#333,stroke-width:2px,color:#fff;
-    classDef backend fill:#4584b6,stroke:#333,stroke-width:2px,color:#fff;
-    classDef storage fill:#f39c12,stroke:#333,stroke-width:2px,color:#fff;
-    classDef external fill:#95a5a6,stroke:#333,stroke-width:2px,color:#fff;
-    classDef diagnostics fill:#9b59b6,stroke:#333,stroke-width:2px,color:#fff;
+    classDef ui fill:#2f8f63,stroke:#333,color:#fff;
+    classDef py fill:#336791,stroke:#333,color:#fff;
+    classDef disk fill:#b9630a,stroke:#333,color:#fff;
 
-    %% Components
-    subgraph "Frontend Context (Webview)"
-        UI[Vue 3 UI Components]:::frontend
-        API_TS[api.ts Proxy]:::frontend
+    subgraph WINDOW["Window (Qt WebEngine)"]
+        UI["Vue 3 pages"]:::ui
+        APITS["ui/src/services/api.ts"]:::ui
     end
 
-    subgraph "Backend Context (Python)"
-        MAIN[main.py App Core]:::backend
-        API_PY[core/api.py + core/api_mixins/]:::backend
-        DB[core/database.py]:::backend
-        BACKUP[core/library_backup.py]:::backend
-        SCRAPER[core/scraper.py]:::backend
-        CATALOG[core/catalog.py]:::backend
-        LAUNCHER[core/launcher.py]:::backend
-        EXT_SERVER[Extension HTTP Server]:::backend
-        RENDERER[Renderer Diagnostics]:::diagnostics
-        SSL[SSL Certificate Config]:::diagnostics
+    subgraph APP["Python process"]
+        BRIDGE["Bridge<br>core/api.py, core/api_mixins/"]:::py
+        BG["Tray and background checks"]:::py
+        FEATURES["Features<br>library, sources, Discover,<br>downloads, saves, mods,<br>storage, launching, sync"]:::py
+        EVENTS["UI events<br>core/ui_events.py"]:::py
     end
 
-    subgraph "Local OS & Storage"
-        SQLITE[(SQLite DB)]:::storage
-        CATALOG_DB[(Catalog cache)]:::storage
-        FS[Filesystem / Games]:::storage
-        DIAG_LOG[Renderer Diagnostics Log]:::storage
-    end
+    DB[("wlib.db")]:::disk
+    CATDB[("catalog.db and<br>Discover index")]:::disk
+    FOLDERS[("Game folders and<br>save backups")]:::disk
 
-    subgraph "External Systems"
-        F95[F95Zone Web]:::external
-        R2[Catalog on Cloudflare R2]:::external
-        EXT[Browser Extension]:::external
-    end
-
-    %% Flow
-    UI <-->|Async Promises| API_TS
-    API_TS <-->|pywebview bridge| API_PY
-    
-    API_PY <--> DB
-    API_PY --> BACKUP
-    BACKUP <--> DB
-    API_PY --> SCRAPER
-    API_PY --> CATALOG
-    API_PY --> LAUNCHER
-    MAIN --> API_PY
-    MAIN -.-> EXT_SERVER
-    MAIN --> RENDERER
-    MAIN --> SSL
-
-    DB <--> SQLITE
-    CATALOG <--> CATALOG_DB
-    SCRAPER <-->|Paced HTTP: checker.php and thread pages| F95
-    CATALOG -->|Manifest + snapshot| R2
-    LAUNCHER -->|Subprocess / Native / Wine / Proton / RPGMaker Linux| FS
-    
-    EXT <-->|CORS HTTP| EXT_SERVER
-    EXT_SERVER -.->|UI Event Bus| UI
-    
-    RENDERER --> DIAG_LOG
-    RENDERER -.->|WebGL Probe| UI
+    UI <--> APITS
+    APITS <-->|pywebview bridge| BRIDGE
+    BRIDGE --> FEATURES
+    BG --> FEATURES
+    FEATURES --> EVENTS
+    EVENTS -->|window events| UI
+    FEATURES <--> DB
+    FEATURES <--> CATDB
+    FEATURES <--> FOLDERS
 ```
+
+**Around wLib:** the other processes and services that each area uses.
+
+```mermaid
+flowchart LR
+    classDef py fill:#336791,stroke:#333,color:#fff;
+    classDef proc fill:#7d3c98,stroke:#333,color:#fff;
+    classDef ext fill:#5f6a6a,stroke:#333,color:#fff;
+
+    LAUNCH["Launching"]:::py --> GAMES["Games<br>native, Wine, Proton, EasyRPG"]:::proc
+    LAUNCH --> PLAYER["Web game player"]:::proc
+    STEAM["Steam launch runner<br>(Linux)"]:::proc --> GAMES
+    STEAM -->|asks before a start| SERVER["Extension server<br>127.0.0.1:8183"]:::py
+
+    UPD["Sources and<br>update checks"]:::py -->|pages that need a sign-in| SERVER
+    SERVER <-->|HTTP, WebSocket| EXT["Browser extension"]:::ext
+    EXT -->|the user's browser| SITES["Game sites"]:::ext
+    UPD -->|paced HTTP| SITES
+
+    DL["Downloads"]:::py --> HOSTS["File hosts"]:::ext
+    DL <-->|JSON lines| TORRENT["Torrent helper"]:::proc
+    TORRENT <--> PEERS["Torrent peers"]:::ext
+    DL --> SIGNIN["DLsite sign-in window"]:::proc
+
+    CAT["Catalog and Discover"]:::py -->|manifest, snapshot, patches, packages| R2["Cloudflare R2"]:::ext
+    SYNC["Sync"]:::py <--> CLOUD["Sync folder, Dropbox,<br>Google Drive"]:::ext
+    SELF["wLib updates and tools"]:::py --> GITHUB["GitHub"]:::ext
+```
+
+Blue: the wLib process. Purple: a separate process. Gray: outside wLib.
+
+### Separate processes
+
+`main.py` starts all of these. It handles the option before it imports the API, Qt or the server.
+
+| Option | Process | Loads |
+|---|---|---|
+| (none) | The app | Everything |
+| `--torrent-helper` | Torrent engine, `core/downloads/torrent_helper.py` | `libtorrent`; not the API, the database or Qt. A crash there cannot take the app down |
+| `--play-web` | Built-in web game player, `core/web_player.py` | Its own window; not the API, the database or the extension server |
+| `--dlsite-sign-in` | DLsite sign-in window, `core/dlsite_login.py` | An off-the-record browser profile. It writes the session as one JSON line and exits |
+| `--launch <game id>` | Steam launch runner (Linux), `core/steam_runner.py` | The database, but no window. It asks a running wLib before it starts the game |
+| `--apply-update` | Update helper of the Windows portable build, `core/app_update.py` | No window. It swaps the install folder after wLib exits |
+
+A move of the data folder also runs on its own, between two starts of wLib (`core/data_folder_start.py`).
 
 ## Backend Module Map
 
+Files are in `core/` unless a path is shown. The bridge method of a feature is in the module of the same name in `core/api_mixins/`; the table names a mixin only when that is not obvious.
+
+### App, bridge and window
+
 | Area | Modules |
-|------|---------|
-| App shell and bridge | `main.py`, `core/api.py`, `core/api_mixins/`, `core/database.py`, `core/iso_times.py` (local times with UTC offset), `core/host_platform.py`, `core/ui_events.py`, `core/native_drop.py` (desktop drops) |
-| Closing and running without a window | `core/background.py` (connects the parts below for `Api`), `core/app_close.py` (what a close does), `core/running_work.py` (what runs right now), `core/main_window.py` (show the window, run code on the GUI thread), `core/tray.py`, `core/download_notifications.py`, `core/keep_awake.py`, `core/api_mixins/closing.py` (the question), `core/page_unload.py` (may the hidden page go, and its state) |
-| Working all day | `core/background_schedule.py` (the thread with the automatic checks), `core/update_frequency.py`, `core/api_mixins/schedule.py` (the jobs of the thread), `core/login_entry.py` and `core/api_mixins/login.py` (start at login) |
-| Stats page | `core/play_stats.py` (the numbers and badges, pure), `core/api_mixins/stats.py`, `core/play_history.py` (forgetting) |
-| Library migration and sync | `core/library_backup.py`, `core/library_sync.py`, `core/play_history.py` (history of removed games, combining two copies of play data), `core/external_import.py`, `core/litedb.py`, `core/backup_format.py` |
-| Game files and library tools | `core/archive_install.py`, `core/unpack_memory.py`, `core/game_scan.py`, `core/game_saves.py`, `core/save_backup_folder.py`, `core/save_backup_move.py`, `core/game_attachments.py`, `core/game_covers.py` |
-| Game artwork and tags | `core/image_validation.py` (shared file type and size checks), `core/artwork.py` (gallery choice, content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `core/api_mixins/artwork.py` (gallery choice and cover picker), `core/source_tags.py` and `core/api_mixins/tag_policy.py` (tag policy and edits) |
-| Mod tools and save editors | `core/game_tools.py`, `core/renpy_tools.py`, `core/rpgm_tools.py`, `core/rpgm_plugins.py`, `core/rgss_tools.py`, `core/unity_tools.py`, `core/rpgm_saves.py`, `core/rgss_saves.py`, `core/ruby_marshal.py`, `core/_save_io.py`, `core/lzstring.py` |
-| Launching and updates | `core/launcher.py`, `core/game_sandbox.py`, `core/umu.py`, `core/umu_launch_wrapper.py`, `core/host_jobs.py` (installers that can be cancelled), `core/desktop_notify.py` |
-| Built-in web player | `core/web_launch.py`, `core/web_player.py`, `core/web_variables.py`, `core/web_variables_pane.py`, `core/web_video.py`, `core/api_mixins/web_media.py` |
-| Game sources (providers) | `core/sources/` (`registry.py` providers and capabilities, `identity.py` game identities and source use, `state.py` and `legacy_state.py` version and status reconciliation, `state_storage.py` provider state storage, `checkers.py` and `f95_checks.py` update checks (with `VndbChecker` and `SteamChecker`, the live-values checkers), `game_sources.py`, `resolve.py`, `service.py` field resolution) |
-| Live site reads | `core/vndb.py` (VNDB kana API, values and development status), `core/vndb_text.py` (VNDB text and tag rules shared with the catalog builder), `core/steam_store.py` (Steam `GetItems`, values and tags) |
-| DLsite account and Ryuugames | `core/dlsite_login.py` (sign-in window), `core/dlsite_account.py` (session and requests), `core/dlsite_purchases.py` and `core/dlsite_import.py` (purchase read and import), `core/downloads/hosts/dlsite.py` (purchase downloads), `core/ryuugames.py` (live versions and post downloads) |
-| Scraping, catalog, and extension bridge | `core/scraper.py`, `core/f95zone.py`, `core/catalog.py`, `core/catalog_format.py`, `core/catalog_updates.py` (updates found in the catalog), `core/game_lookup.py`, `core/store_links.py`, `core/extension_server.py`, `core/extension_bridge.py`, `core/extension_ws.py` |
-| In-app downloads | `core/downloads/roots.py` (in-app download root model, `in_app_download_folder` and `download_roots`), `core/downloads/queue.py` (one ordered queue, slots, holds and retries over both workers), `core/downloads/pacing.py` (the shared speed limit), `core/power.py` (battery state for the battery hold), `core/downloads/manager.py` and `core/downloads/transfer.py` (file hosts), `core/downloads/torrents.py` (torrent helper supervisor), `core/update_downloads.py` |
-| Diagnostics and logs | `core/app_log.py`, `core/diagnostics.py` |
+|---|---|
+| Start and bridge | `main.py`, `api.py`, `api_mixins/` (`base.py` shared helpers, `types.py`), `bridge_exposure.py` (names hidden from JavaScript), `app_version.py`, `host_platform.py` (paths, capabilities, host commands) |
+| Database | `database.py` (schema, migrations, CRUD), `iso_times.py` (local times with UTC offset) |
+| One process per data folder | `instance_lock.py`, `exit_watchdog.py` (ends a process that does not exit) |
+| Data folder | `data_folder.py`, `data_choice.py` (the saved choice), `data_folder_check.py`, `data_folder_start.py` and `data_folder_ui.py` (the step at start), `data_folder_move.py`, `data_folder_paths.py` (stored paths follow the folder) |
+| Main window | `main_window.py` (show the window, run code on the GUI thread), `window_state.py`, `display_info.py`, `render_mode.py` (GPU or software), `controllers.py`, `native_drop.py` (desktop drops) |
+| Qt WebEngine page | `ui_events.py` (events to the page), `page_server.py`, `page_unload.py` (may the hidden page go, and its state), `webview_threads.py`, `webview_permissions.py`, `renderer_network_guard.py` |
+| Closing and running without a window | `background.py` (connects the parts below for `Api`), `app_close.py` (what a close does), `running_work.py` (what runs right now), `tray.py`, `keep_awake.py`, `api_mixins/closing.py` (the question) |
+| Working all day | `background_schedule.py` (the thread with the automatic checks), `update_frequency.py`, `api_mixins/schedule.py` (the jobs of the thread), `login_entry.py` and `api_mixins/login.py` (start at login) |
+| Notifications | `desktop_notify.py`, `download_notifications.py` |
+| Updates of wLib itself | `app_update.py` (pure steps), `api_mixins/app_update.py` |
+| Diagnostics and logs | `app_log.py`, `diagnostics.py` |
+
+### Library
+
+| Area | Modules |
+|---|---|
+| Game details | `ownership.py` (owned, wishlisted, installed), `manual_details.py`, `thread_details.py`, `personal_bookmarks.py`, `series.py`, `f95_rating.py`, `game_attachments.py` |
+| Covers and artwork | `game_covers.py`, `cover_cards.py` (small copies of animated covers), `webp_anim.py`, `image_validation.py` (shared file type and size checks), `artwork.py` (content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `gallery_choice.py` |
+| Tags | `source_tags.py` and `api_mixins/tag_policy.py` (tag policy and edits), `f95_tags.py` (merge with the user's changes), `tag_keys.py` (compare spellings) |
+| Adding and finding games | `add_game_lookup.py` (the Add game input), `game_scan.py` (folder scan), `game_match.py` (match folder names), `match_selection.py`, `match_review.py` (background review of unlinked games) |
+| Play data and Stats | `play_history.py` (history of removed games, combining two copies of play data), `play_stats.py` (the numbers and badges, pure) |
+
+### Sources, catalog and Discover
+
+| Area | Modules |
+|---|---|
+| Source providers | `sources/`: `registry.py` (providers and capabilities), `identity.py` (game identities and source use), `state.py`, `legacy_state.py` and `state_storage.py` (version and status), `checkers.py` and `f95_checks.py` (update checks, with `VndbChecker` and `SteamChecker` for live values), `health.py` and `issues.py` (failures and source problems), `game_sources.py` |
+| Field values | `sources/`: `service.py`, `resolve.py`, `selection.py` (which source wins), `fields.py`, `field_state.py`, `evidence.py`, `evidence_storage.py`, `preferences.py`. Beside it: `field_evidence.py`, `metadata_preferences.py`, `metadata_locks.py` |
+| Tracked version and status | `sources/tracking.py`, `tracking_policy.py`, `versions.py` (version comparison, shared with the UI) |
+| Which sites may be used | `source_choices.py` (the user's choices), `network_policy.py` (checks each request, **Local only**) |
+| F95Zone | `scraper.py` (paced requests, page parsing), `f95zone.py`, `f95_lists.py` (Watched and Bookmarked lists) |
+| LewdCorner | `lewdcorner.py`, `lewdcorner_updates.py`, `lewdcorner_plus.py` |
+| VNDB and Steam | `vndb.py` (VNDB kana API, values and development status), `vndb_text.py` (text and tag rules shared with the catalog builder), `steam_store.py` (Steam `GetItems`, values and tags) |
+| DLsite and Ryuugames | `dlsite_login.py` (sign-in window), `dlsite_account.py` (session and requests), `dlsite_purchases.py` and `dlsite_import.py` (purchase read and import), `ryuugames.py` (live versions and post downloads) |
+| Game changelogs | `changelog.py` |
+| Catalog | `catalog.py` (download and read), `catalog_format.py` (contract with the builder), `catalog_packages.py` (optional data), `catalog_updates.py` (updates found in the catalog), `game_lookup.py`, `store_links.py` |
+| Discover | `catalog_discover.py` (the index), `recommendations.py` ("For you", pure), `discover_taste.py`, `discover_hidden.py`, `discover_searches.py`, `discover_seen.py` |
+| Browser extension | `extension_server.py`, `extension_bridge.py` (page loads through the browser), `extension_ws.py`, `extension_pairing.py` (which extensions may connect), `browsers.py` (installed browsers) |
+
+### Downloads and installs
+
+| Area | Modules |
+|---|---|
+| Finding a download | `update_downloads.py`, `download_links.py` (mirrors in a thread), `download_policy.py` (the user's order), `download_ranking.py` |
+| Queue | `downloads/`: `queue.py` (one ordered queue, slots, holds and retries), `workers.py`, `queue_settings.py`, `pacing.py` (the shared speed limit), `failures.py`, `roots.py` (download folders). Beside it: `power.py` (battery state) |
+| File hosts | `downloads/`: `manager.py`, `transfer.py`, `network.py`, `accounts.py`, `credentials.py`, `hosts/` (one module per host) |
+| Torrents | `downloads/`: `torrents.py` (supervises the helper), `torrent_helper.py`, `torrent_settings.py`, `seeding.py`, `torrent_export.py`, `bencode.py`, `rpdl_match.py` |
+| Archives | `archive_install.py`, `archive_formats.py`, `archive_volumes.py` (multi-part archives), `unpack_memory.py`, `drive_names.py` (file names a drive allows), `added_files.py` (files the user added by hand) |
+
+### Game files, saves, mods and storage
+
+| Area | Modules |
+|---|---|
+| Uninstall, move, parts | `game_files.py`, `game_parts.py` (seasons and episodes) |
+| Storage page | `storage_usage.py` (the scan), `storage_cleanup.py`, `filesystems.py` |
+| Saves | `game_saves.py`, `save_backup_folder.py`, `save_backup_move.py`, `rpgm_saves.py`, `rgss_saves.py`, `ruby_marshal.py`, `lzstring.py`, `_save_io.py` |
+| Mods and recipes | `game_mods.py`, `game_mods_staging.py`, `recipes.py`, `recipe_apply.py` ([Game Mods](game-mods.md)) |
+| Engine tools | `game_tools.py`, `renpy_tools.py`, `rpgm_tools.py`, `rpgm_plugins.py`, `rpgm_plugin_shelf.py`, `rgss_tools.py`, `unity_tools.py`, `unity_decensor.py`, `unity_decensor_scan.py` |
+
+### Launching
+
+| Area | Modules |
+|---|---|
+| Start and track a game | `launcher.py` (command and process), `game_launch.py` (tracked launch and play sessions), `game_run_lock.py`, `launch_commands.py` (before and after), `nwjs_compat.py`, `wine_process_names.py` |
+| Sandbox | `game_sandbox.py` |
+| Wine and Proton (Linux) | `umu.py`, `umu_launch_wrapper.py`, `host_jobs.py` (installers that can be cancelled), `api_mixins/runtimes.py`, `api_mixins/rpgm_runtime.py` |
+| Other runners | `rpgmaker_runner.py` (Linux), `easyrpg.py`, `locale_emulator.py` (Windows) |
+| Display (Linux) | `gamescope.py`, `game_native_size.py`, `display_server.py` |
+| Built-in web player | `web_launch.py`, `web_player.py`, `web_variables.py`, `web_variables_pane.py`, `web_video.py`, `api_mixins/web_media.py` |
+| Steam (Linux) | `steam_env.py`, `steam_shortcuts.py`, `steam_sync.py` (keeps the shortcuts up to date), `steam_script.py` (what a shortcut starts), `steam_runner.py` |
+
+### Backup, sync and import
+
+| Area | Modules |
+|---|---|
+| Backup and sync | `library_backup.py`, `backup_format.py`, `library_sync.py` (folder, Dropbox, Google Drive) |
+| Import from other apps | `external_import.py`, `litedb.py`, `gamelist_hyperfile.py` |
+
+### How sources work together
 
 F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing are source providers. VNDB and Steam also read their values live during update checks (`live_values`; VNDB also `dev_status`), at most once per game link in 20 hours. itch.io and Anime-Sharing values come only from the catalog. `game_identities()` reads a game's own identities. `sources_in_use()` applies per-game choices (an own link turned off, a site turned off in Settings with `sources_off`), and `has_version_source()` decides whether a game can be checked. Each provider with builds reads its own build picker site (`read_builds()`). An own LC thread is used unless it is turned off in Sources. **Find LewdCorner threads** controls discovery and LC catalog-group matches. `check_game_for_updates(game_id)` and bulk checks use the registered version checkers. F95 and LC identities live in the legacy thread columns. Provider state lives in `game_source_state`, with version and status also written to the legacy columns that older wLib, backups and sync read. [Backend Systems](backend.md#coresources-source-provider-registry-and-field-resolver)
 
-`core/versions.py` holds the normalized version comparison shared with the UI. See [Backend Systems](backend.md) for runtime behavior and [Database & Schema](database.md) for persistence.
+See [Backend Systems](backend.md) for runtime behavior and [Database & Schema](database.md) for persistence.
 
 ## Tech Stack Overview
 
@@ -191,7 +271,7 @@ Both platforms support per-game network isolation (**No internet** / `block_netw
 
 ## Process Isolation & Communication
 
-wLib operates across two distinct contexts that never directly share memory:
+The app itself runs in two contexts that never directly share memory. The other processes are listed under [Separate processes](#separate-processes).
 
 1. **Python Backend Process (`main.py`)**:
    - Manages the entire lifecycle of the application.
