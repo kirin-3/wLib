@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import io
 import json
 import os
 import ssl
@@ -19,6 +20,12 @@ from enum import Enum
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
 from collections.abc import Buffer, Callable, MutableMapping
 from urllib.parse import quote
+
+# Windows writes redirected output in the system code page. A path with other
+# letters must not stop the start: write such letters as escapes.
+for _stream in (sys.stdout, sys.stderr):
+    if isinstance(_stream, io.TextIOWrapper):
+        _stream.reconfigure(errors="backslashreplace")
 
 # --smoke-test must never touch the user's real library. core.database resolves
 # the data directory at import time, so pick an isolated temporary one before

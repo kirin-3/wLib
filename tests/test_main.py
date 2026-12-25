@@ -2676,3 +2676,25 @@ def test_a_hidden_window_keeps_its_state(monkeypatch):
     native.calls.clear()
     hidden.prepare()
     assert native.calls == [("restoreGeometry", b"wrong")]
+
+
+def test_redirected_output_takes_letters_outside_the_code_page(tmp_path):
+    # Windows writes redirected output in the system code page.
+    import subprocess
+
+    env = {
+        **os.environ,
+        "PYTHONUTF8": "0",
+        "PYTHONIOENCODING": "cp1252",
+        "WLIB_DATA_DIR": str(tmp_path / "data"),
+    }
+    result = subprocess.run(
+        [sys.executable, "-c", "import main; print('folder \u591c')"],
+        cwd=os.path.dirname(os.path.abspath(main.__file__)),
+        env=env,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert b"folder \\u591c" in result.stdout

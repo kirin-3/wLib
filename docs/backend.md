@@ -20,6 +20,9 @@ main and worker exceptions while preserving terminal output. The file rotates at
 controls per-game launch output. Logs are local and never exported or synced.
 Setup failure prints one warning and leaves the original streams and hooks intact.
 Backend and packaged smoke tests do not install logging.
+Before that, `main.py` sets stdout and stderr to write letters that the output
+encoding does not have as escapes, so a folder name cannot stop a start with
+redirected output on Windows.
 
 The log also records uncaught UI errors under `wlib.ui` with the source, page
 path, error location, repeat count, app version, and stack trace when available.
