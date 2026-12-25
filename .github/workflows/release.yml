@@ -439,11 +439,15 @@ jobs:
             echo "checksums=$(link 'SHA256SUMS.txt')"
           } >> "$GITHUB_OUTPUT"
 
+      # Releases are immutable once published, so all files must go up first.
+      # For stable tags the action does that itself. It publishes a pre-release
+      # before the upload, so keep that one a draft and publish it below.
       - name: Create Release
+        id: release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           name: wLib ${{ github.ref_name }}
-          draft: false
+          draft: ${{ contains(github.ref_name, '-') }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: false
           files: release-artifacts/**
@@ -468,6 +472,13 @@ jobs:
             ### Full Changelog
 
             ${{ steps.changelog.outputs.compare }}
+
+      - name: Publish the pre-release draft
+        if: contains(github.ref_name, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -F draft=false --jq .html_url
 
   aur:
     name: Publish AUR Package
