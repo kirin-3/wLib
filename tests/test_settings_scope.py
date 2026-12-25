@@ -28,14 +28,12 @@ SYNCED_ELSEWHERE = {
     "lc_plus",  # the old form of lc_plus_mode
     "f95_list_tag_colors_seeded",
     "onboarding",
-    "stats_enabled",  # its switch comes with the Stats page
 }
 # In the settings payload, but not a row of the Settings page.
 NOT_ON_THE_PAGE = {
     "update_notifications",
     "torrent_export_warning_accepted",  # the download picker
     "whats_new_seen_version",
-    "stats_enabled",  # its switch comes with the Stats page
 }
 
 

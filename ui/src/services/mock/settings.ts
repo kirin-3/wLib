@@ -8,6 +8,7 @@ import { parseOwnership } from "../../utils/ownership";
 import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, normalizeSourceIssueFilters, type FilterInstallState, type FilterMinRating, type FilterOwnership } from "../../utils/libraryViewState";
 import { isRecord } from "./games";
 import { mockSaveBackupsAvailable } from "./saveBackupsAvailable";
+import { mockRemovedGames } from "./stats";
 import { normalizeDisplayServer } from "../../utils/displayServer";
 
 const MOCK_SETTINGS_STORAGE_KEY = "wlib-mock-settings";
@@ -106,6 +107,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   ],
   source_tags_enabled: true,
   stats_enabled: true,
+  removed_games_count: 0,
   artwork_show_mature: true,
   artwork_show_unclassified: true,
   lc_enabled: false,
@@ -364,6 +366,7 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     providers: DEFAULT_MOCK_SETTINGS.providers,
     source_tags_enabled: source.source_tags_enabled !== false,
     stats_enabled: source.stats_enabled !== false,
+    removed_games_count: mockRemovedGames().length,
     artwork_show_mature: source.artwork_show_mature !== false,
     artwork_show_unclassified: source.artwork_show_unclassified !== false,
     lc_enabled: source.lc_enabled === true,

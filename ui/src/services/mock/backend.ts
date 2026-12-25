@@ -33,6 +33,7 @@ import { withMockChangedGameIds } from "./changedGames";
 import { MockGameFiles } from "./gameFiles";
 import { MockDiscover, validateMockAddMatch } from "./discover";
 import { mockDiscoverSearches } from "./discoverSearches";
+import { mockPlayStats } from "./stats";
 import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
 import { mockSaveBackupFolder } from "./saveBackupFolder";
@@ -702,6 +703,10 @@ export class MockBackend {
       case "restore_discover_search":
       case "set_default_discover_search":
         return mockDiscoverSearches(method, args);
+      case "get_play_stats":
+      case "forget_removed_game":
+      case "forget_removed_games":
+        return mockPlayStats(method, args);
       case "get_discover_status":
       case "get_discover_filters":
       case "search_discover":

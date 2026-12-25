@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the app itself keeps when its page is unloaded in the tray
 // (utils/pageResume.ts): what it has already told the user, so the next page
-// does not say it again, the search of Discover, and the notices that nobody
-// has read yet.
+// does not say it again, the search of Discover, the period of Stats, and the
+// notices that nobody has read yet.
 import { APP_VALUE, keepValue } from "./pageResume.ts";
 import { dataFolderFailure, restoreDataFolderFailure } from "./dataFolder.ts";
 import { discoverSession } from "./discoverView.ts";
+import { restoreStatsPeriod, statsPeriod } from "./playStats.ts";
 import { notify, toastComesBack, toasts, type ToastType } from "./toast.ts";
 
 interface PollMemory {
@@ -74,6 +75,7 @@ export const keepAppState = (memory: AppMemory): void => {
       discoverSession.activeSearch = text(kept.activeSearch);
     },
   });
+  keepValue({ key: `${APP_VALUE}stats`, read: () => ({ kind: statsPeriod.kind, year: statsPeriod.year, month: statsPeriod.month }), write: restoreStatsPeriod });
   keepValue({ key: `${APP_VALUE}dataFolder`, read: dataFolderFailure, write: restoreDataFolderFailure });
   keepValue({
     key: `${APP_VALUE}notices`,

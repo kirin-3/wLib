@@ -471,7 +471,7 @@ storage under `<data dir>/sandbox/<game id>/` is excluded from JSON backups and
 sync. Missing sandbox fields in older backups preserve a matched game's local
 value.
 
-`stats_enabled` (`"true"`/`"false"`, missing or blank means on) decides if wLib keeps the play history of a removed game (`play_history.stats_enabled()`). It is in `GENERAL_SETTINGS_KEYS` and `BOOLEAN_SETTINGS_KEYS`. Turning it off deletes nothing; while it is off, a removal stores only the identity in `forgotten_games`.
+`stats_enabled` (`"true"`/`"false"`, missing or blank means on) decides if the Stats page exists and if wLib keeps the play history of a removed game (`play_history.stats_enabled()`). It is in `GENERAL_SETTINGS_KEYS` and `BOOLEAN_SETTINGS_KEYS`. Turning it off deletes nothing; while it is off, a removal stores only the identity in `forgotten_games`.
 
 `auto_update_check_frequency` (`start`, `daily`, `weekly`, `monthly`, `catalog` or `off`) is how often wLib checks the library by itself (`core/update_frequency.py`). It is in `GENERAL_SETTINGS_KEYS`. `auto_update_check` stays for wLib 2.0.0 and older, which know only `weekly`, `monthly` and `off`: both keys are written in one transaction, and the old one gets `weekly` for `start` and `daily`, and `off` for `catalog` ("Catalog only": no check, updates come from the game catalog). The new key counts only while the old key still has the value that belongs to it; else an older wLib or an old backup changed the old key, and that one wins. A missing or unknown new key also means the old one.
 

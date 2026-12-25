@@ -76,6 +76,12 @@
     "keys": [
      "storage_recount_after_changes"
     ]
+   },
+   "general-stats": {
+    "scope": "synced",
+    "keys": [
+     "stats_enabled"
+    ]
    }
   }
  },

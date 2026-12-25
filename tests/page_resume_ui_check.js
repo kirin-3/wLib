@@ -301,8 +301,25 @@ if (await page.getByRole('button', { name: "See what's new" }).count()) {
     await mayGo('After the selected updates');
     await show();
 
+    step = 'stats: the period';
+    await open('/#/stats');
+    await page.getByTestId('stats-library').waitFor();
+    await page.locator('[data-stats-kind="year"]').click();
+    await page.locator('[data-stats-step="-1"]').click();
+    const statsPeriod = await page.getByTestId('stats-period-text').innerText();
+    await started();
+    await reload('Stats');
+    await page.getByTestId('stats-library').waitFor();
+    check(await page.getByTestId('stats-period-text').innerText() === statsPeriod, 'Stats shows another period');
+    await started();
+    await page.getByRole('button', { name: 'Forget all' }).click();
+    await staysFor('A question of Stats', /history|dialog/);
+    await page.keyboard.press('Escape');
+    await mayGo('After the question of Stats'); await show();
+    await plainStart();
+
     step = 'every other page';
-    for (const path of ['downloads', 'storage', 'diagnostics', 'extension', 'sync', 'whats-new', 'import-export']) {
+    for (const path of ['downloads', 'stats', 'storage', 'diagnostics', 'extension', 'sync', 'whats-new', 'import-export']) {
       await open(`/#/${path}`);
       await started();
       await mayGo(path);
@@ -317,7 +334,7 @@ if (await page.getByRole('button', { name: "See what's new" }).count()) {
     await started();
     check(await page.evaluate(() => document.querySelector('main').scrollTop) === 0, 'The scroll position of another page was used');
     check(!errors.length, `Page errors: ${errors.join('; ')}`);
-    return 'PASS: library, Settings, Discover and Updates come back as they were; selections, menus, dialogs, Undo and typed text keep the page';
+    return 'PASS: library, Settings, Discover, Stats and Updates come back as they were; selections, menus, dialogs, Undo and typed text keep the page';
   } catch (error) {
     throw Error(`${step}: ${error.message}`);
   } finally {

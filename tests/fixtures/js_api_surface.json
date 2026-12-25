@@ -364,6 +364,10 @@
   "forget_download_root": [
     "path"
   ],
+  "forget_removed_game": [
+    "uid"
+  ],
+  "forget_removed_games": [],
   "get_added_game_files": [
     "game_id",
     "target_id"
@@ -513,6 +517,11 @@
     "refresh"
   ],
   "get_platform_capabilities": [],
+  "get_play_stats": [
+    "kind",
+    "year",
+    "month"
+  ],
   "get_proton_download_status": [],
   "get_recipe_apply_status": [
     "game_id",

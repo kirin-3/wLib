@@ -34,6 +34,7 @@ from core.api_mixins.saves import SavesMixin
 from core.api_mixins.schedule import ScheduleMixin
 from core.api_mixins.settings import SettingsMixin
 from core.api_mixins.sources import SourcesMixin
+from core.api_mixins.stats import StatsMixin
 from core.api_mixins.storage import StorageMixin
 from core.api_mixins.sync import SyncMixin
 from core.api_mixins.tag_policy import TagPolicyMixin
@@ -80,6 +81,7 @@ class Api(
     TrackingMixin,
     DownloadPolicyMixin,
     OnboardingMixin,
+    StatsMixin,
     StorageMixin,
     WebMediaMixin,
     # Before ModsMixin, which it extends.

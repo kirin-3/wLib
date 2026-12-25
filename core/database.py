@@ -108,6 +108,7 @@ from core.play_history import (
     COMPLETED_PLAY_STATUS as COMPLETED_PLAY_STATUS,
     STATS_SETTING as STATS_SETTING,
 )
+from core.play_stats import StatsGame, StatsSession
 from core.versions import normalize_version, same_version
 from core.series import normalize_series_name, normalize_series_order
 from core.launch_commands import normalize_command
@@ -6818,6 +6819,95 @@ def get_play_history() -> tuple[
             dict(row)
         )
     return totals, sessions
+
+
+def _stats_sessions(
+    conn: sqlite3.Connection, table: str, owner: str
+) -> dict[object, list[StatsSession]]:
+    rows = cast(
+        list[tuple[object, object, object, object]],
+        conn.execute(
+            f"SELECT {owner}, version, started_at, duration_seconds FROM {table}"
+        ).fetchall(),
+    )
+    sessions: dict[object, list[StatsSession]] = {}
+    for key, version, started_at, duration in rows:
+        sessions.setdefault(key, []).append(
+            StatsSession(
+                str(version or ""), str(started_at or ""), int(str(duration or 0))
+            )
+        )
+    return sessions
+
+
+def get_stats_records() -> list[StatsGame]:
+    """What the Stats page needs of all games and removed games, read together."""
+    with closing(get_connection()) as conn:
+        conn.row_factory = None
+        _ = conn.execute("BEGIN")
+        try:
+            games = cast(
+                list[tuple[object, ...]],
+                conn.execute(
+                    "SELECT id, title, tags, playtime_seconds, date_added, completed_at, "
+                    + "exe_path, ownership, play_status, status FROM games ORDER BY id"
+                ).fetchall(),
+            )
+            sessions = _stats_sessions(conn, "play_sessions", "game_id")
+            removed = cast(
+                list[tuple[object, ...]],
+                conn.execute(
+                    "SELECT uid, title, tags, playtime_seconds, date_added, completed_at, "
+                    + "removed_at, play_status FROM removed_games ORDER BY removed_at, uid"
+                ).fetchall(),
+            )
+            removed_sessions = _stats_sessions(conn, "removed_play_sessions", "uid")
+        finally:
+            conn.rollback()
+    records: list[StatsGame] = []
+    for row in games:
+        game_id, title, tags, playtime, added, done, exe, owned, status, legacy = row
+        play_status = normalize_play_status(status, legacy)
+        records.append(
+            StatsGame(
+                title=str(title or ""),
+                game_id=int(str(game_id)),
+                tags=str(tags or ""),
+                playtime=int(str(playtime or 0)),
+                date_added=str(added or ""),
+                completed_at=str(done or ""),
+                completed=play_status == COMPLETED_PLAY_STATUS,
+                installed=bool(str(exe or "").strip()),
+                wishlisted=resolve_ownership(owned, exe) == OWNERSHIP_WISHLIST,
+                play_status=play_status,
+                sessions=tuple(sessions.get(game_id, ())),
+            )
+        )
+    for row in removed:
+        uid, title, tags, playtime, added, done, removed_at, status = row
+        records.append(
+            StatsGame(
+                title=str(title or ""),
+                uid=str(uid),
+                removed_at=str(removed_at or ""),
+                tags=str(tags or ""),
+                playtime=int(str(playtime or 0)),
+                date_added=str(added or ""),
+                completed_at=str(done or ""),
+                completed=normalize_play_status(status) == COMPLETED_PLAY_STATUS,
+                sessions=tuple(removed_sessions.get(uid, ())),
+            )
+        )
+    return records
+
+
+def count_removed_games() -> int:
+    """How many removed games have a kept play history."""
+    with closing(get_connection()) as conn:
+        row = cast(
+            tuple[int], conn.execute("SELECT COUNT(*) FROM removed_games").fetchone()
+        )
+    return row[0]
 
 
 # Settings Operations

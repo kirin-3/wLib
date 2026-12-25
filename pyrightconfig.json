@@ -41,6 +41,7 @@
     "core/page_server.py",
     "core/personal_bookmarks.py",
     "core/play_history.py",
+    "core/play_stats.py",
     "core/render_mode.py",
     "core/ui_events.py",
     "core/scraper.py",

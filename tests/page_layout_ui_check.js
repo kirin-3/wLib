@@ -7,7 +7,7 @@ async (page) => {
   const viewport = page.viewportSize();
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
   const near = (a, b, tolerance = 1) => Math.abs(a - b) <= tolerance;
-  const centered = ["/updates", "/downloads", "/storage", "/import-export", "/sync", "/extension", "/settings", "/diagnostics", "/whats-new"];
+  const centered = ["/updates", "/downloads", "/stats", "/storage", "/import-export", "/sync", "/extension", "/settings", "/diagnostics", "/whats-new"];
   const open = async (path) => {
     await page.evaluate((path) => { location.hash = `#${path}`; }, path);
     await page.waitForFunction((path) => {
@@ -80,7 +80,7 @@ async (page) => {
       }
     }
 
-    // Sidebar: the gap between Downloads and Storage, expanded and collapsed.
+    // Sidebar: the gap between Stats and Storage, expanded and collapsed.
     await page.setViewportSize({ width: 1200, height: 800 });
     await open("/");
     const gaps = () => page.evaluate(() => {
@@ -92,13 +92,13 @@ async (page) => {
         bottom: boxes.at(-1).bottom, height: innerHeight,
       };
     });
-    const groupIndex = 3;
+    const groupIndex = 4;
     const checkGap = (state, label) => {
       const others = state.gaps.filter((_, index) => index !== groupIndex);
       assert(state.gaps[groupIndex] >= Math.max(...others) + 12, `${label}: gaps ${state.gaps}`);
     };
     const expanded = await gaps();
-    assert(expanded.names[groupIndex] === "#/downloads" && expanded.names[groupIndex + 1] === "#/storage", `Order: ${expanded.names}`);
+    assert(expanded.names[groupIndex - 1] === "#/downloads" && expanded.names[groupIndex] === "#/stats" && expanded.names[groupIndex + 1] === "#/storage", `Order: ${expanded.names}`);
     checkGap(expanded, "Expanded sidebar");
     await page.getByRole("button", { name: "Collapse navigation" }).click();
     await page.waitForTimeout(300);
@@ -106,13 +106,13 @@ async (page) => {
     await page.getByRole("button", { name: "Expand navigation" }).click();
     await page.waitForTimeout(300);
 
-    // Focus goes from Downloads to Storage, with Tab and with a controller.
-    await page.locator('aside nav a[href="#/downloads"]').focus();
+    // Focus goes from Stats to Storage, with Tab and with a controller.
+    await page.locator('aside nav a[href="#/stats"]').focus();
     await page.keyboard.press("Tab");
-    assert(await page.evaluate(() => document.activeElement?.getAttribute("href")) === "#/storage", "Tab does not go from Downloads to Storage");
-    await page.locator('aside nav a[href="#/downloads"]').focus();
+    assert(await page.evaluate(() => document.activeElement?.getAttribute("href")) === "#/storage", "Tab does not go from Stats to Storage");
+    await page.locator('aside nav a[href="#/stats"]').focus();
     await page.evaluate(async () => (await import("/src/utils/controllerActions.ts")).dispatchController({ type: "move", direction: "down" }, () => {}));
-    assert(await page.evaluate(() => document.activeElement?.getAttribute("href")) === "#/storage", "Controller Down does not go from Downloads to Storage");
+    assert(await page.evaluate(() => document.activeElement?.getAttribute("href")) === "#/storage", "Controller Down does not go from Stats to Storage");
 
     // A short window takes the gap away before it cuts an entry off.
     await page.setViewportSize({ width: 1200, height: 520 });
@@ -127,7 +127,7 @@ async (page) => {
     await page.locator("html.tv-mode").waitFor({ state: "attached" });
     await page.locator("aside nav a").first().waitFor();
     const tv = await gaps();
-    assert(tv.names.length === 9 && tv.bottom <= tv.height, `TV mode cuts entries off: ${tv.bottom} of ${tv.height}`);
+    assert(tv.names.length === 10 && tv.bottom <= tv.height, `TV mode cuts entries off: ${tv.bottom} of ${tv.height}`);
     await page.evaluate(() => localStorage.removeItem("wlib-tv-mode"));
     await page.reload();
     await page.locator("aside nav a").first().waitFor();

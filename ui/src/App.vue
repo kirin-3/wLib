@@ -25,6 +25,7 @@ import {
   IconBrandDiscord,
   IconBrandGithub,
   IconCloud,
+  IconChartBar,
   IconChartPie,
   IconDatabaseExport,
   IconCompass,
@@ -44,6 +45,7 @@ import { api, onWebviewReady, type ApiErrorResult, type CloseWorkItem, type Data
 import { APP_RELEASE_EVENT, isNewerVersion } from "./utils/appVersion";
 import { decideWhatsNew } from "./utils/whatsNew";
 import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
+import { loadStatsEnabled, statsEnabled } from "./composables/useStatsEnabled";
 import { providerForMediaUrl, setNetworkPolicyState } from "./utils/networkPolicy";
 import { bundledNoteVersions } from "./utils/bundledReleaseNotes";
 import type { OnboardingStateResponse } from "./services/api";
@@ -88,6 +90,7 @@ const updateDownloads = useUpdateDownloads();
 const onboarding = useOnboarding();
 // Keep remote media out of the renderer until both startup reads finish.
 void loadSitesOff();
+void loadStatsEnabled();
 watch([onboarding.setupHeld, policyLoaded], ([held, loaded]) => {
   setNetworkPolicyState({ setupHold: held || !loaded });
 }, { immediate: true });
@@ -99,6 +102,11 @@ import { updateTrialToastText } from "./utils/updateTrial";
 const router = useRouter();
 const route = useRoute();
 const openGameMods = useOpenGameMods();
+
+// Turned off on the page, in Settings or by a sync.
+watch(statsEnabled, (on) => {
+  if (!on && route.name === "stats") void router.replace("/");
+});
 
 const openFooterLink = async (url: string) => {
   try {
@@ -1167,6 +1175,26 @@ onUnmounted(() => {
               aria-hidden="true"
               data-testid="downloads-warning"
             ></span>
+          </router-link>
+
+          <router-link
+            v-if="statsEnabled"
+            to="/stats"
+            :title="navCollapsed ? 'Stats' : ''"
+            aria-label="Stats"
+            :class="[
+              'nav-link flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
+              navCollapsed ? 'justify-center' : 'gap-3',
+            ]"
+            active-class="nav-active"
+            exact-active-class="nav-active"
+          >
+            <IconChartBar class="shrink-0" :size="18" />
+            <span
+              class="whitespace-nowrap transition-opacity duration-150"
+              :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
+              >Stats</span
+            >
           </router-link>
 
           <!-- Daily pages above, utility pages below. -->

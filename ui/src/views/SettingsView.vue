@@ -39,6 +39,7 @@ import { siteHealthStatusLine } from "../utils/sourceHealth";
 import { sectionScope } from "../utils/settingsScope";
 import { loadingSummary, sitesSummary as sitesSummaryOf } from "../utils/settingsSummary";
 import { setNetworkPolicy } from "../composables/useSitesOff";
+import { saveStatsEnabled, setStatsEnabled, statsEnabled, turnStatsOff } from "../composables/useStatsEnabled";
 import { effectiveSourcesOff } from "../utils/networkPolicy";
 import { gamingMode, setTvPreference, tvModeActive, tvPreference } from "../utils/tvMode";
 import { folderSpaceText } from "../utils/installArchive";
@@ -247,6 +248,25 @@ const saveSourceTags = async (event: Event) => {
   sourceTagsSaving.value = true;
   if (!(await saveNow(sourceTagsStatus, { source_tags_enabled: sourceTagsEnabled.value }, repeatChange(event, saveSourceTags)))) sourceTagsEnabled.value = previous;
   sourceTagsSaving.value = false;
+};
+// The Stats page. Turning it off asks first (composables/useStatsEnabled.ts).
+const statsStatus = useSaveStatus();
+const statsBusy = ref(false);
+const changeStats = async (event: Event) => {
+  const box = event.target as HTMLInputElement;
+  const save = (work: () => Promise<void>): Promise<boolean> => statsStatus.run(work, () => save(work));
+  statsBusy.value = true;
+  try {
+    if (box.checked) await save(() => saveStatsEnabled(true));
+    else await turnStatsOff(save);
+  } catch (error) {
+    statsStatus.fail(errorReason(error));
+  } finally {
+    statsBusy.value = false;
+    // Cancelled or not saved: the switch shows what is true.
+    box.checked = statsEnabled.value;
+    void focusIfLost(() => box);
+  }
 };
 // Store artwork content switches (device-local, on by default): a hidden
 // class is never requested, a cached copy included.
@@ -1185,6 +1205,7 @@ const applySettings = (data: SettingsResponse) => {
   syncUiNetworkPolicy();
   for (const { key } of lcSettings) if (!lcSaving[key]) lcValues[key] = !!data[key];
   if (!sourceTagsSaving.value) sourceTagsEnabled.value = data.source_tags_enabled !== false;
+  if (!statsBusy.value) setStatsEnabled(data.stats_enabled !== false);
   for (const key of artworkKeys) if (!artworkSaving[key]) artworkValues[key] = data[key] !== false;
   if (!lcPlusSaving.value) applyLcPlus(data);
   customStatuses.value = [...(data.custom_play_statuses || [])];
@@ -3211,6 +3232,27 @@ onScopeDispose(keepValue({
               :disabled="!!settingsLoadError || settingsLoading"
               class="sr-only peer"
               aria-label="Count a game's size again after install, update or move"
+            />
+            <div class="ui-toggle"></div>
+          </label>
+        </SettingRow>
+
+        <SettingRow id="stats" data-settings-row="general-stats" data-settings-bound
+          data-keywords="stats statistics playtime sessions tags badges achievements recap history privacy forget removed games"
+          v-show="settingsRowVisible('general-stats')"
+          label="Stats" control-id="settings-stats"
+          help="Shows the Stats page with your playtime, tags and badges, and keeps the play history of games that you remove. wLib works it out on this computer and sends it to nobody. Off hides the page; sessions are still recorded for the Journal."
+          :save-state="statsStatus.state.value" :save-error="statsStatus.error.value" :save-retry="statsStatus.retry.value">
+          <label class="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              id="settings-stats"
+              type="checkbox"
+              role="switch"
+              :checked="statsEnabled"
+              :disabled="settingsLoading || !!settingsLoadError || statsBusy"
+              class="sr-only peer"
+              aria-label="Stats"
+              @change="changeStats"
             />
             <div class="ui-toggle"></div>
           </label>

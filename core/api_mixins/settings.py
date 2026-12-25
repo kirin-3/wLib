@@ -178,6 +178,7 @@ class SettingsMixin(ApiBase):
             AUTO_SAVE_BACKUP_KEEP_SETTING,
             DEFAULT_LIBRARY_FOLDER_PATTERN,
             auto_backup_saves_enabled,
+            count_removed_games,
             get_auto_save_backup_keep,
             get_collections,
             get_custom_play_statuses,
@@ -340,6 +341,8 @@ class SettingsMixin(ApiBase):
                 STATS_SETTING: play_history.enabled_value(
                     get_setting_fn(STATS_SETTING)
                 ),
+                # For the question that turns Stats off.
+                "removed_games_count": count_removed_games(),
                 # Device-local (core/artwork.py): store artwork classes shown
                 # on this device. Never exported or synced.
                 SHOW_MATURE_SETTING: ContentFilter.from_settings(

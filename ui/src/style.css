@@ -144,6 +144,18 @@ html { zoom: var(--ui-scale, 1); }
   --chart-game-data: #05b06d;
   --chart-app-data: #725a9a;
   --chart-other: #a8a8b8;
+  /* Playtime on the Stats page: one hue, more play is lighter here and darker on white. Checked with the dataviz
+     palette validator (--ordinal) on --bg-surface: 2.33:1 or more; next to each other 1.62:1 or more; from an empty
+     day (0) 1.83:1 or more. The accent is not used: the user can choose one that makes no scale. */
+  --stats-0: #2d2d38;
+  --stats-1: #853388;
+  --stats-2: #b646bb;
+  --stats-3: #e37ee7;
+  --stats-4: #f9cbf9;
+  --stats-bar: var(--stats-2);
+  /* The day number on steps 1 and 2, and on 3 and 4: 4.5:1 or more. */
+  --stats-ink-low: #ffffff;
+  --stats-ink-high: #0f0f14;
   /* Switch colors. Each reaches 3:1 on surface, raised and overlay cards (WCAG 1.4.11),
      and the white knob reaches 3:1 on the on color. Off: 3.99:1 on surface. On: 3.85:1 on surface. */
   --toggle-active: #3a8559;
@@ -264,6 +276,14 @@ html { zoom: var(--ui-scale, 1); }
   --chart-game-data: #20a76a;
   --chart-app-data: #5f3695;
   --chart-other: #7a7a88;
+  /* The same scale on white: 2.16:1 or more on surface, 1.72:1 or more between steps, 1.84:1 or more from an empty day. */
+  --stats-0: #ececf2;
+  --stats-1: #e296e4;
+  --stats-2: #c757cc;
+  --stats-3: #962c9b;
+  --stats-4: #5d1360;
+  --stats-ink-low: #0f0f14;
+  --stats-ink-high: #ffffff;
   /* Off: 4.22:1 on surface, 3.46:1 on the inset track behind the knob. On: 4.54:1 on surface. */
   --toggle-active: #2f855a;
   --toggle-off: #7a7a8a;

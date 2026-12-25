@@ -82,6 +82,7 @@ test("what is edited without typing holds the page by itself", () => {
     "views/DiscoverView.vue": ["previewKey", "cardMenu", "hiddenListOpen"],
     "views/UpdatesView.vue": ["selectedUpdateIds", "review", "bulkBusy", "bulkDownloading", "startingCheck", "needsChoice", "settingsOpen", "changelogGame"],
     "views/DownloadsView.vue": ["settingsOpen", "forgettingRoot", "draggedId"],
+    "views/StatsView.vue": ["working"],
     "views/StorageView.vue": ["busyAction", "uninstallOpen"],
     "views/SettingsView.vue": ["renameCollectionDraft", "newStatus", "newCollectionName"],
     "views/LibraryBackupView.vue": ["activeTab", "exportPath", "importPath", "exportSections", "importSections", "inspectResult",

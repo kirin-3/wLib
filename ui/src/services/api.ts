@@ -2405,6 +2405,98 @@ export interface GameRecord {
   metadata_pending?: boolean;
 }
 
+export type StatsPeriodKind = "month" | "year" | "all";
+/** `game_id` is null for a removed game. */
+export interface StatsGameRef {
+  game_id: number | null;
+  title: string;
+  removed: boolean;
+}
+export interface StatsRankedGame extends StatsGameRef {
+  seconds: number;
+}
+export interface StatsTag {
+  name: string;
+  seconds: number;
+  /** Shares go from 0 to 1. */
+  share: number;
+  library_share: number;
+  played_games: number;
+  in_library: boolean;
+}
+/** Days are "2027-03-04" on the clock where the game was played. */
+export interface StatsDay {
+  date: string;
+  seconds: number;
+}
+export interface StatsStreak {
+  days: number;
+  start: string;
+  end: string;
+}
+/** `month` is "2027-03". */
+export interface StatsMonth {
+  month: string;
+  seconds: number;
+}
+export type StatsBadgeId =
+  | "time_well_spent" | "around_the_block" | "going_steady" | "regular" | "one_more_scene"
+  | "night_owl" | "happy_ending" | "patch_notes_fan" | "old_flame" | "backlog_buster";
+/** Time values are in seconds. `level` 0 is not earned. */
+export interface StatsBadge {
+  id: StatsBadgeId;
+  levels: number[];
+  value: number;
+  level: number;
+}
+export interface StatsRemovedGame {
+  uid: string;
+  title: string;
+  seconds: number;
+  removed_at: string;
+}
+export interface StatsRecap {
+  finished: boolean;
+  seconds: number;
+  seconds_before: number | null;
+  top_games: StatsRankedGame[];
+  tags: StatsTag[];
+  first_played: StatsGameRef[];
+  completed: StatsGameRef[];
+  longest_streak: StatsStreak | null;
+  busiest_month: StatsMonth | null;
+}
+/** The numbers of a period (core/play_stats.py). Library, badges and removed games are the same for every period. */
+export interface PlayStats {
+  success: true;
+  period: { kind: StatsPeriodKind; year: number; month: number };
+  today: string;
+  first_month: string;
+  played_ever: boolean;
+  totals: { seconds: number; sessions: number; games: number; completed: number; undated_seconds: number };
+  calendar: { start: string; end: string; days: StatsDay[] };
+  games: StatsRankedGame[];
+  tags: { top: StatsTag[]; standout: StatsTag[]; games_missing: number };
+  records: {
+    longest_session: (StatsRankedGame & { date: string }) | null;
+    longest_streak: StatsStreak | null;
+    best_day: StatsDay | null;
+    busiest_month: StatsMonth | null;
+    /** Only for All time. */
+    current_streak: number | null;
+  };
+  recap: StatsRecap | null;
+  library: {
+    games: number;
+    installed: number;
+    wishlisted: number;
+    never_played: number;
+    statuses: { status: string; games: number }[];
+  };
+  badges: StatsBadge[];
+  removed: StatsRemovedGame[];
+}
+
 export interface PlaySession {
   id: number;
   game_id: number;
@@ -2640,7 +2732,7 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   local_only?: boolean;
   /** "Add tags from LC, DLsite, VNDB, Steam and itch.io". In backups and sync. */
   source_tags_enabled?: boolean;
-  /** Keep the play history of removed games (on by default). In backups and sync. */
+  /** The Stats page, and keeping the play history of removed games (on by default). In backups and sync. */
   stats_enabled?: boolean;
   /** Device-local store artwork content switches. */
   artwork_show_mature?: boolean;
@@ -3115,8 +3207,10 @@ export interface SettingsResponse extends GamescopeSettings {
   local_only: boolean;
   /** "Add tags from LC, DLsite, VNDB, Steam and itch.io" (on by default). In backups and sync. */
   source_tags_enabled: boolean;
-  /** Keep the play history of removed games (on by default). In backups and sync. */
+  /** The Stats page, and keeping the play history of removed games (on by default). In backups and sync. */
   stats_enabled: boolean;
+  /** Removed games with a kept play history, for the question that turns Stats off. */
+  removed_games_count: number;
   /** Device-local: show store artwork classed as mature (on by default). */
   artwork_show_mature: boolean;
   /** Device-local: show store artwork with no class (on by default). */
@@ -6456,6 +6550,20 @@ class ApiService {
 
   async openGameSaveBackup(gameId: number, backupName: string): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("open_game_save_backup", gameId, backupName);
+  }
+
+  /** The numbers of the Stats page. `error_code` "stats_off": Stats is turned off. */
+  async getPlayStats(kind: StatsPeriodKind, year: number, month: number): Promise<PlayStats | ApiErrorResult> {
+    return this.invoke<PlayStats | ApiErrorResult>("get_play_stats", kind, year, month);
+  }
+
+  /** Deletes the kept play history of a removed game for good. */
+  async forgetRemovedGame(uid: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("forget_removed_game", uid);
+  }
+
+  async forgetRemovedGames(): Promise<ApiBasicResponse & { forgotten?: number }> {
+    return this.invoke<ApiBasicResponse & { forgotten?: number }>("forget_removed_games");
   }
 
   async getStorageState(): Promise<StorageStateResponse> {
