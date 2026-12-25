@@ -14,6 +14,7 @@ from core.api_mixins.base import (
     SOURCES_RESOLVED_ONCE_SETTING,
     SOURCE_TAGS_MERGED_ONCE_SETTING,
 )
+from core import database
 from core.database import (
     add_game,
     add_game_launch_target,
@@ -6941,3 +6942,92 @@ def test_seen_date_round_trip_without_the_start_date(tmp_path):
     assert Api().import_library_backup(path, sections)["success"]
     assert get_setting("discover_seen_until") == SEEN
     assert get_setting("discover_seen_start") == SEEN_EARLIER
+
+
+# ── A target's own launch mode ──
+
+MODES_URL = "https://f95zone.to/threads/modes.322/"
+
+
+def _modes_library(default_mode="", target_mode="", other_mode="") -> int:
+    game_id = add_game("Modes", "/g/0.9/game.sh", f95_url=MODES_URL)
+    assert game_id is not None
+    update_game(game_id, {"default_launch_mode": default_mode})
+    for label, mode in (("v0.8", target_mode), ("Config", other_mode)):
+        database.add_game_launch_target(
+            game_id, label, f"/g/{label}/game.exe", launch_mode=mode
+        )
+    return game_id
+
+
+def _own_modes() -> tuple[object, dict[str, str]]:
+    game = get_all_games()[0]
+    return game["default_launch_mode"], {
+        t["label"]: t["launch_mode"]
+        for t in database.list_game_launch_targets(int(str(game["id"])))
+    }
+
+
+def _modes_backup(default_mode, target_mode) -> dict[str, object]:
+    target: dict[str, object] = {"label": "v0.8", "exe_path": "/g/v0.8/game.exe"}
+    game: dict[str, object] = {
+        "metadata": {"title": "Modes", "f95_url": MODES_URL},
+        SECTION_LAUNCH_TARGETS: [target],
+    }
+    if default_mode != "absent":
+        game["default_launch_mode"] = default_mode
+    if target_mode != "absent":
+        target["launch_mode"] = target_mode
+    return base_backup([game])
+
+
+def test_own_launch_modes_round_trip_in_a_backup_and_never_sync():
+    game_id = _modes_library("wine_proton", "native", "")
+    update_game(game_id, {"launch_mode": "rpgmaker_linux"})
+    sections = {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    backup = json.loads(json.dumps(build_library_backup(sections)))
+    assert backup["format_version"] == 1
+    sync = json.dumps(build_sync_backup("2026-01-01T00:00:00Z", "device")["games"])
+    assert "launch_mode" not in sync
+    without = build_library_backup({"sections": [SECTION_METADATA]})
+    assert "launch_mode" not in json.dumps(without)
+
+    # On this computer, and on another one.
+    expected = ("wine_proton", {"v0.8": "native", "Config": ""})
+    update_game(game_id, {"default_launch_mode": "auto"})
+    for target in database.list_game_launch_targets(game_id):
+        database.update_game_launch_target(target["id"], {"launch_mode": "auto"})
+    apply_library_backup(backup, sections)
+    assert _own_modes() == expected
+    with database.get_connection() as conn:
+        conn.execute("DELETE FROM game_launch_targets")
+        conn.execute("DELETE FROM games")
+        conn.commit()
+    apply_library_backup(backup, sections)
+    assert _own_modes() == expected
+    assert get_all_games()[0]["launch_mode"] == "auto"
+
+
+@pytest.mark.parametrize("merge_mode", ["overwrite", "fill_missing"])
+def test_a_backup_without_own_launch_modes_keeps_the_local_ones(merge_mode):
+    _modes_library("wine_proton", "native", "auto")
+    apply_library_backup(_modes_backup("absent", "absent"), merge_mode=merge_mode)
+    default, targets = _own_modes()
+    assert (default, targets["v0.8"]) == ("wine_proton", "native")
+
+
+def test_fill_missing_keeps_and_fills_own_launch_modes():
+    game_id = _modes_library("wine_proton", "", "")
+    apply_library_backup(_modes_backup("auto", "native"), merge_mode="fill_missing")
+    # Local targets stay as they are, like their other fields.
+    assert _own_modes() == ("wine_proton", {"v0.8": "", "Config": ""})
+    update_game(game_id, {"default_launch_mode": ""})
+    apply_library_backup(_modes_backup("auto", "native"), merge_mode="fill_missing")
+    assert _own_modes()[0] == "auto"
+
+
+@pytest.mark.parametrize("bad", ["custom", "future", 5, True, ["native"], {}])
+def test_a_bad_own_launch_mode_in_a_backup_counts_as_none(bad):
+    _modes_library("wine_proton", "native", "")
+    apply_library_backup(_modes_backup(bad, bad))
+    assert _own_modes() == ("", {"v0.8": ""})

@@ -272,6 +272,7 @@ LAUNCH_TARGET_FIELDS = (
     "version",
     "install_root",
     "version_kind",
+    "launch_mode",
     "created_at",
     "updated_at",
 )
@@ -690,6 +691,9 @@ def build_library_backup(
             exported_game["default_target_label"] = _coerce_text(
                 game.get("default_target_label")
             ).strip()
+            exported_game["default_launch_mode"] = (
+                database.normalize_target_launch_mode(game.get("default_launch_mode"))
+            )
             # Only while the default is a part without the installed release.
             part_version = database.default_part_version(game)
             if part_version is not None:
@@ -2264,9 +2268,13 @@ def _normalize_launch_target(raw_target: object) -> dict[str, object] | None:
         if has_version_kind
         else ""
     )
+    # A mode that this wLib does not know counts as none; the target stays.
+    has_launch_mode = target.get("launch_mode") is not None
     return {
         "label": label,
         "exe_path": exe_path,
+        "launch_mode": database.normalize_target_launch_mode(target.get("launch_mode")),
+        "_has_launch_mode": has_launch_mode,
         "sort_order": _coerce_non_negative_int(target.get("sort_order")),
         "version": version,
         "install_root": install_root,
@@ -2295,11 +2303,11 @@ def _replace_launch_targets(
     existing_rows = cast(
         list[sqlite3.Row],
         cursor.execute(
-            "SELECT exe_path, version, install_root, version_kind, trial_root, trial_seconds FROM game_launch_targets WHERE game_id = ?",
+            "SELECT exe_path, version, install_root, version_kind, trial_root, trial_seconds, launch_mode FROM game_launch_targets WHERE game_id = ?",
             (game_id,),
         ).fetchall(),
     )
-    existing_by_exe: dict[str, tuple[str, str, str, str, int]] = {}
+    existing_by_exe: dict[str, tuple[str, str, str, str, int, str]] = {}
     for row in existing_rows:
         exe = str(cast(object, row[0]) or "").strip()
         if exe and exe not in existing_by_exe:
@@ -2309,6 +2317,7 @@ def _replace_launch_targets(
                 database.normalize_launch_target_version_kind(cast(object, row[3])),
                 str(cast(object, row[4]) or ""),
                 max(0, int(str(cast(object, row[5]) or 0))),
+                database.normalize_target_launch_mode(cast(object, row[6])),
             )
     _ = cursor.execute("DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,))
     for target in targets:
@@ -2333,8 +2342,13 @@ def _replace_launch_targets(
         )
         trial_root = local[3] if local is not None else ""
         trial_seconds = local[4] if local is not None else 0
+        launch_mode = (
+            str(target["launch_mode"])
+            if target["_has_launch_mode"]
+            else (local[5] if local is not None else "")
+        )
         _ = cursor.execute(
-            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, trial_root, trial_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, trial_root, trial_seconds, launch_mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 game_id,
                 target["label"],
@@ -2345,10 +2359,29 @@ def _replace_launch_targets(
                 version_kind,
                 trial_root,
                 trial_seconds,
+                launch_mode,
                 target["created_at"],
                 target["updated_at"],
             ),
         )
+
+
+def _import_default_launch_mode(
+    cursor: sqlite3.Cursor,
+    game_id: int,
+    imported_game: Mapping[str, object],
+    *,
+    keep_local: bool,
+) -> None:
+    """Set the default target's own launch mode. Older backups have no key."""
+    raw_mode = imported_game.get("default_launch_mode")
+    if raw_mode is None:
+        return
+    _ = cursor.execute(
+        "UPDATE games SET default_launch_mode = ? WHERE id = ?"
+        + (" AND default_launch_mode = ''" if keep_local else ""),
+        (database.normalize_target_launch_mode(raw_mode), game_id),
+    )
 
 
 def _import_default_part(
@@ -3629,6 +3662,13 @@ def apply_library_backup(
                                 "UPDATE games SET default_target_label = ? WHERE id = ?",
                                 (imported_label, game_id),
                             )
+                    _import_default_launch_mode(
+                        cursor,
+                        game_id,
+                        imported_game,
+                        keep_local=merge_mode == "fill_missing"
+                        and local_id is not None,
+                    )
                     if SECTION_EXECUTABLE_PATHS in sections:
                         _import_default_part(cursor, game_id, imported_game)
                     if merge_mode == "fill_missing" and local_id is not None:

@@ -468,6 +468,9 @@ _LEGACY_RECOVERABLE_PLAY_STATUSES = {
 }
 
 _CANONICAL_LAUNCH_MODE_SET = set(CANONICAL_LAUNCH_MODES)
+# The modes one launch target can have of its own. "custom" is not one of them:
+# `games.command_line_args` holds the game's only custom command.
+TARGET_LAUNCH_MODES = tuple(mode for mode in CANONICAL_LAUNCH_MODES if mode != "custom")
 
 
 LAUNCH_TARGET_VERSION_COLUMNS = ("version", "install_root", "version_kind")
@@ -497,6 +500,7 @@ class LaunchTarget(TypedDict):
     version_kind: str
     trial_root: str
     trial_seconds: int
+    launch_mode: str
     created_at: str
     updated_at: str
 
@@ -575,6 +579,26 @@ def normalize_launch_mode(launch_mode: object) -> str:
     if normalized in _CANONICAL_LAUNCH_MODE_SET:
         return normalized
     return DEFAULT_LAUNCH_MODE
+
+
+def normalize_target_launch_mode(value: object) -> str:
+    """A target's own launch mode on read; "" (also for bad values) follows the game."""
+    normalized = value.strip().lower() if isinstance(value, str) else ""
+    return normalized if normalized in TARGET_LAUNCH_MODES else ""
+
+
+def validate_target_launch_mode(value: object) -> str:
+    """Validate a target's own launch mode being written; "" follows the game."""
+    if not isinstance(value, str):
+        raise ValueError("The launch mode of a launch target must be text")
+    normalized = value.strip().lower()
+    if normalized == "custom":
+        raise ValueError(
+            "Custom command is for the whole game. A launch target cannot have its own."
+        )
+    if normalized and normalized not in TARGET_LAUNCH_MODES:
+        raise ValueError("Unknown launch mode for a launch target")
+    return normalized
 
 
 def normalize_html_player(value: object) -> str:
@@ -896,6 +920,62 @@ def default_target_version(game: Mapping[str, object]) -> str:
     return str(game.get("version") or "").strip() if own is None else own
 
 
+def game_as_launched(
+    game: Mapping[str, object], exe_path: object = ""
+) -> dict[str, object]:
+    """A copy of a game row as a launch of `exe_path` (default: the default target) sees it.
+
+    Holds that executable and the launch mode it starts with: the target's own
+    mode on Linux, else the game's. The default target wins a shared path, then
+    the first target. A target with its own mode does not use the game's custom
+    command. The copy is for reading only; never save it.
+    """
+    default_exe = str(game.get("exe_path") or "").strip()
+    launched = str(exe_path or "").strip() or default_exe
+    mode = normalize_launch_mode(game.get("launch_mode"))
+    result = {**game, "exe_path": launched, "launch_mode": mode}
+    own = target_launch_mode(game, launched)
+    if own:
+        result["launch_mode"] = own
+        if mode == "custom":
+            result["command_line_args"] = ""
+    return result
+
+
+def target_launch_mode(game: Mapping[str, object], exe_path: object) -> str:
+    """The own launch mode of the target with this path, or "". Windows has none."""
+    default_exe = str(game.get("exe_path") or "").strip()
+    launched = str(exe_path or "").strip()
+    if not launched or is_windows():
+        return ""
+    default_mode = normalize_target_launch_mode(game.get("default_launch_mode"))
+    if launched == default_exe:
+        return default_mode
+    stored = game.get("launch_targets")
+    if isinstance(stored, list):
+        targets = [
+            cast(Mapping[str, object], target)
+            for target in cast(list[object], stored)
+            if isinstance(target, Mapping)
+        ]
+    elif isinstance(game.get("id"), int):
+        targets = list_game_launch_targets(cast(int, game["id"]))
+    else:
+        targets = []
+    if not default_mode and not any(
+        normalize_target_launch_mode(target.get("launch_mode")) for target in targets
+    ):
+        return ""
+    wanted = os.path.normcase(_resolved_path(launched))
+    if default_exe and os.path.normcase(_resolved_path(default_exe)) == wanted:
+        return default_mode
+    for target in targets:
+        path = str(target.get("exe_path") or "").strip()
+        if path and os.path.normcase(_resolved_path(path)) == wanted:
+            return normalize_target_launch_mode(target.get("launch_mode"))
+    return ""
+
+
 def _settle_installed_version(
     conn: sqlite3.Connection, game_id: int, gone: str, replacement: str = ""
 ) -> None:
@@ -998,6 +1078,11 @@ def _row_to_launch_target(row: sqlite3.Row) -> LaunchTarget:
             _coerce_trial_seconds(cast(object, row["trial_seconds"]))
             if "trial_seconds" in keys
             else 0
+        ),
+        "launch_mode": (
+            normalize_target_launch_mode(cast(object, row["launch_mode"]))
+            if "launch_mode" in keys
+            else ""
         ),
         "created_at": str(cast(object, row["created_at"] or "")),
         "updated_at": str(cast(object, row["updated_at"] or "")),
@@ -2306,6 +2391,12 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         _ = cursor.execute(
             "ALTER TABLE game_launch_targets ADD COLUMN trial_seconds INTEGER NOT NULL DEFAULT 0"
         )
+    # The target's own launch mode; "" follows `games.launch_mode`. Device-local
+    # like that column: backups export it, library sync never does.
+    if "launch_mode" not in launch_target_columns:
+        _ = cursor.execute(
+            "ALTER TABLE game_launch_targets ADD COLUMN launch_mode TEXT NOT NULL DEFAULT ''"
+        )
     _ = cursor.execute("""
         CREATE TABLE IF NOT EXISTS game_links (
             id INTEGER PRIMARY KEY,
@@ -2701,6 +2792,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # Device-local, never synced: {"exe_path", "version"} while the default
         # target is a part that does not hold the installed release (`version`).
         ("default_part", "TEXT DEFAULT ''"),
+        # The default target's own launch mode; "" follows `launch_mode`.
+        # Device-local, never synced; exported in backups with the targets.
+        ("default_launch_mode", "TEXT NOT NULL DEFAULT ''"),
         ("sync_uid", "TEXT"),
         # F95 first-post details (core/thread_details.py); lists are JSON text.
         ("overview", "TEXT DEFAULT ''"),
@@ -3496,6 +3590,7 @@ def _insert_game_launch_target(
     version_kind: object = "",
     trial_root: object = "",
     trial_seconds: object = 0,
+    launch_mode: object = "",
 ) -> LaunchTarget:
     target_label = _normalize_launch_target_label(label)
     target_path = _normalize_launch_target_path(exe_path)
@@ -3508,6 +3603,7 @@ def _insert_game_launch_target(
         trial_root, "trial folder"
     )
     target_trial_seconds = _coerce_trial_seconds(trial_seconds)
+    target_launch_mode = validate_target_launch_mode(launch_mode)
     now_iso = local_now_iso()
 
     conn.row_factory = sqlite3.Row
@@ -3523,7 +3619,7 @@ def _insert_game_launch_target(
         target_order = _coerce_sort_order(sort_order)
 
     _ = cursor.execute(
-        "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, trial_root, trial_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, trial_root, trial_seconds, launch_mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             game_id,
             target_label,
@@ -3534,6 +3630,7 @@ def _insert_game_launch_target(
             target_version_kind,
             target_trial_root,
             target_trial_seconds,
+            target_launch_mode,
             now_iso,
             now_iso,
         ),
@@ -3557,6 +3654,7 @@ def add_game_launch_target(
     version_kind: object = "",
     trial_root: object = "",
     trial_seconds: object = 0,
+    launch_mode: object = "",
 ) -> LaunchTarget:
     with closing(get_connection()) as conn:
         target = _insert_game_launch_target(
@@ -3570,6 +3668,7 @@ def add_game_launch_target(
             version_kind=version_kind,
             trial_root=trial_root,
             trial_seconds=trial_seconds,
+            launch_mode=launch_mode,
         )
         conn.commit()
     return target
@@ -3595,6 +3694,8 @@ def _checked_launch_target_fields(fields: Mapping[str, object]) -> dict[str, obj
         safe_fields["version_kind"] = validate_launch_target_version_kind(
             fields["version_kind"]
         )
+    if "launch_mode" in fields:
+        safe_fields["launch_mode"] = validate_target_launch_mode(fields["launch_mode"])
     if safe_fields:
         safe_fields["updated_at"] = local_now_iso()
     return safe_fields
@@ -3731,6 +3832,8 @@ def add_game_part(
             changes["default_part"] = (
                 "" if is_release else encode_default_part(part_exe, part_version)
             )
+            # The old default keeps its own mode; the new files follow the game.
+            changes["default_launch_mode"] = ""
             target = _insert_game_launch_target(
                 conn,
                 game_id,
@@ -3739,6 +3842,9 @@ def add_game_part(
                 version=old_version,
                 install_root=default_root,
                 version_kind=LAUNCH_TARGET_PART_KIND,
+                launch_mode=normalize_target_launch_mode(
+                    game.get("default_launch_mode")
+                ),
             )
         else:
             changes["default_target_label"] = old_label
@@ -3779,7 +3885,8 @@ def swap_default_with_launch_target(
 
     Leaves latest_version, skipped_version, and finished_version untouched. With
     `keep_installed_version` (a game with parts) `games.version` stays too, and
-    `default_part` holds the new default's version when it is another one.
+    `default_part` holds the new default's version when it is another one. The
+    two own launch modes swap too; `games.launch_mode` stays.
     """
     default_exe = _normalize_launch_target_path(new_default_exe)
     default_version = _normalize_launch_target_optional_text(
@@ -3807,11 +3914,15 @@ def swap_default_with_launch_target(
         cursor = conn.cursor()
         _ = cursor.execute("BEGIN IMMEDIATE")
         row = cast(
-            tuple[object] | None,
+            tuple[object, object] | None,
             cursor.execute(
-                "SELECT version FROM games WHERE id = ?", (game_id,)
+                "SELECT version, default_launch_mode FROM games WHERE id = ?",
+                (game_id,),
             ).fetchone(),
         )
+        target_row = _launch_target_in(conn, target_id)
+        default_mode = target_row["launch_mode"] if target_row is not None else ""
+        target_mode = normalize_target_launch_mode(row[1] if row is not None else "")
         installed_version = default_version
         default_part = ""
         if keep_installed_version and row is not None:
@@ -3821,20 +3932,28 @@ def swap_default_with_launch_target(
             ):
                 default_part = encode_default_part(default_exe, default_version)
         _ = cursor.execute(
-            "UPDATE games SET exe_path = ?, version = ?, default_target_label = ?, default_part = ? WHERE id = ?",
-            (default_exe, installed_version, default_label, default_part, game_id),
+            "UPDATE games SET exe_path = ?, version = ?, default_target_label = ?, default_part = ?, default_launch_mode = ? WHERE id = ?",
+            (
+                default_exe,
+                installed_version,
+                default_label,
+                default_part,
+                default_mode,
+                game_id,
+            ),
         )
         if cursor.rowcount == 0:
             conn.rollback()
             return None, None
         _ = cursor.execute(
-            "UPDATE game_launch_targets SET label = ?, exe_path = ?, version = ?, install_root = ?, version_kind = ?, updated_at = ? WHERE id = ? AND game_id = ?",
+            "UPDATE game_launch_targets SET label = ?, exe_path = ?, version = ?, install_root = ?, version_kind = ?, launch_mode = ?, updated_at = ? WHERE id = ? AND game_id = ?",
             (
                 target_label,
                 target_exe,
                 target_version,
                 target_install_root,
                 target_version_kind,
+                target_mode,
                 now_iso,
                 target_id,
                 game_id,
@@ -4052,6 +4171,9 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             game_dict.get("ownership"), game_dict.get("exe_path")
         )
         game_dict["launch_mode"] = normalize_launch_mode(game_dict.get("launch_mode"))
+        game_dict["default_launch_mode"] = normalize_target_launch_mode(
+            game_dict.get("default_launch_mode")
+        )
         collections = game_dict.get("collections")
         game_dict["collections"] = (
             []
@@ -4790,7 +4912,7 @@ def clear_game_install(game_id: int) -> None:
                 ).fetchall(),
             )
             cursor = conn.execute(
-                "UPDATE games SET exe_path = '', default_part = '', ownership = ? WHERE id = ?",
+                "UPDATE games SET exe_path = '', default_part = '', default_launch_mode = '', ownership = ? WHERE id = ?",
                 (OWNERSHIP_OWNED, game_id),
             )
             if cursor.rowcount == 0:
@@ -5564,6 +5686,7 @@ def update_game(
         "proton_version",
         "save_path_override",
         "default_target_label",
+        "default_launch_mode",
         "launch_mode",
         "ownership",
         "play_status",
@@ -5843,6 +5966,13 @@ def update_game(
         )
     if "launch_mode" in safe_fields:
         safe_fields["launch_mode"] = normalize_launch_mode(safe_fields["launch_mode"])
+    if "default_launch_mode" in safe_fields:
+        safe_fields["default_launch_mode"] = validate_target_launch_mode(
+            safe_fields["default_launch_mode"]
+        )
+    if "exe_path" in safe_fields and not str(safe_fields["exe_path"]).strip():
+        # Without files there is no default target that could have its own mode.
+        safe_fields["default_launch_mode"] = ""
     if "latest_site" in safe_fields:
         safe_fields["latest_site"] = lewdcorner.normalize_latest_site(
             safe_fields["latest_site"]
@@ -6169,6 +6299,19 @@ def update_game(
             if sources_change
             else frozenset[tuple[str, str]]()
         )
+        kept_launch_mode = ""
+        if kept_version_target is not None:
+            # The kept version is the old default: its own mode goes with it.
+            mode_row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    "SELECT default_launch_mode FROM games WHERE id = ?", (game_id,)
+                ).fetchone(),
+            )
+            if mode_row is not None:
+                kept_launch_mode = normalize_target_launch_mode(
+                    cast(object, mode_row["default_launch_mode"])
+                )
         prev_exe_for_trial = ""
         existing_targets_for_trial: list[LaunchTarget] = []
         trial_mode = ""
@@ -6283,6 +6426,7 @@ def update_game(
                     version_kind=kept_version_target.get("version_kind", "kept"),
                     trial_root=kept_version_target.get("trial_root", ""),
                     trial_seconds=kept_version_target.get("trial_seconds", 0),
+                    launch_mode=kept_launch_mode,
                 )
                 if kept_target_out is not None:
                     kept_target_out.append(created_target)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { normalizeTargetLaunchMode } from "../../utils/launchMode";
 import type { GameRecord, LaunchTarget, LaunchTargetVersionKind, UpdateTrial } from "../api";
 import { isRecord } from "./games";
 
@@ -53,6 +54,7 @@ const normalizeMockLaunchTarget = (value: unknown): LaunchTarget | null => {
       typeof value.trial_seconds === "number" && Number.isFinite(value.trial_seconds)
         ? Math.max(0, Math.trunc(value.trial_seconds))
         : 0,
+    launch_mode: normalizeTargetLaunchMode(value.launch_mode),
     created_at: typeof value.created_at === "string" ? value.created_at : "",
     updated_at: typeof value.updated_at === "string" ? value.updated_at : "",
   };
@@ -118,6 +120,19 @@ export const nextMockLaunchTargetId = (targets: LaunchTarget[]): number => {
 export const sortMockLaunchTargets = (targets: LaunchTarget[]): LaunchTarget[] => {
   return [...targets].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
 };
+
+/** `validate_target_launch_mode()`: why a target cannot get this own launch mode, or null. */
+export const mockTargetLaunchModeRefusal = (value: unknown) =>
+  typeof value === "string" && normalizeTargetLaunchMode(value) === value
+    ? null
+    : {
+        success: false,
+        mock: true,
+        error: value === "custom"
+          ? "Custom command is for the whole game. A launch target cannot have its own."
+          : "Unknown launch mode for a launch target",
+        error_code: "invalid_launch_mode",
+      };
 
 /** The mock's `games.default_part` column: the version of a default part that does not hold the installed release. */
 type MockGameWithPart = GameRecord & { default_part?: { exe_path: string; version: string } | undefined };

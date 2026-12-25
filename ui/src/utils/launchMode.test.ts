@@ -5,14 +5,36 @@ import assert from "node:assert/strict";
 import {
   LAUNCH_MODE_OPTIONS,
   commandLineArgsPlaceholder,
+  effectiveLaunchMode,
   getAutoWineControlsVisibility,
   getLaunchModeOptions,
+  getTargetLaunchModeOptions,
   isClearlyNativeTarget,
   launchModeHelp,
   normalizeLaunchMode,
+  normalizeTargetLaunchMode,
   resolveLaunchRuntimeOverrides,
   usesWineProtonControls,
 } from "./launchMode.ts";
+import type { LaunchMode } from "./launchMode.ts";
+
+/** The visibility for a game mode and its targets: a path, or a path with its own mode. */
+const visibility = (input: {
+  wineProtonSupported: boolean;
+  launchMode: LaunchMode;
+  targets: (string | [path: string, ownMode: string])[];
+  resolvedToRpgmakerLinux: boolean;
+  rpgMaker: boolean;
+}) => {
+  const { launchMode, targets, ...rest } = input;
+  return getAutoWineControlsVisibility({
+    ...rest,
+    targets: targets.map((target) => {
+      const [path, own] = typeof target === "string" ? [target, ""] : target;
+      return { path, launchMode: effectiveLaunchMode(launchMode, own, "linux") };
+    }),
+  });
+};
 
 test("only unambiguous host-native extensions count as clearly native", () => {
   for (const path of ["a/game.sh", "g.jar", "i.html", "i.htm", "G.SH", "  game.sh \n", "flash/game.swf", "G.SWF"])
@@ -119,7 +141,7 @@ test("unsupported hosts preserve stored Wine and Proton overrides", () => {
 });
 
 test("Auto detect resolved to the RPG Maker Linux runner hides only the RTP installer and labels the option", () => {
-  const resolved = getAutoWineControlsVisibility({
+  const resolved = visibility({
     wineProtonSupported: true,
     launchMode: "auto",
     targets: ["/games/mv/Game.exe"],
@@ -128,7 +150,7 @@ test("Auto detect resolved to the RPG Maker Linux runner hides only the RTP inst
   });
   assert.deepEqual(resolved, { showWineControls: true, showRtpInstaller: false });
 
-  const wineDefault = getAutoWineControlsVisibility({
+  const wineDefault = visibility({
     wineProtonSupported: true,
     launchMode: "auto",
     targets: ["/games/mv/Game.exe"],
@@ -137,7 +159,7 @@ test("Auto detect resolved to the RPG Maker Linux runner hides only the RTP inst
   });
   assert.deepEqual(wineDefault, { showWineControls: true, showRtpInstaller: true });
 
-  const explicitWine = getAutoWineControlsVisibility({
+  const explicitWine = visibility({
     wineProtonSupported: true,
     launchMode: "wine_proton",
     targets: ["/games/mv/Game.exe"],
@@ -146,7 +168,7 @@ test("Auto detect resolved to the RPG Maker Linux runner hides only the RTP inst
   });
   assert.deepEqual(explicitWine, { showWineControls: true, showRtpInstaller: true });
 
-  const nativeAuto = getAutoWineControlsVisibility({
+  const nativeAuto = visibility({
     wineProtonSupported: true,
     launchMode: "auto",
     targets: ["/games/renpy/game.sh"],
@@ -168,15 +190,15 @@ test("the RTP installer shows only for RPG Maker games", () => {
   const base = { wineProtonSupported: true, targets: ["/games/x/Game.exe"], resolvedToRpgmakerLinux: false };
   // A Unity game under Wine keeps the Wine controls but has no RTP installer.
   assert.deepEqual(
-    getAutoWineControlsVisibility({ ...base, launchMode: "wine_proton", rpgMaker: false }),
+    visibility({ ...base, launchMode: "wine_proton", rpgMaker: false }),
     { showWineControls: true, showRtpInstaller: false },
   );
   assert.deepEqual(
-    getAutoWineControlsVisibility({ ...base, launchMode: "auto", rpgMaker: false }),
+    visibility({ ...base, launchMode: "auto", rpgMaker: false }),
     { showWineControls: true, showRtpInstaller: false },
   );
   assert.deepEqual(
-    getAutoWineControlsVisibility({ ...base, launchMode: "wine_proton", rpgMaker: true }),
+    visibility({ ...base, launchMode: "wine_proton", rpgMaker: true }),
     { showWineControls: true, showRtpInstaller: true },
   );
 });
@@ -198,4 +220,81 @@ test("the arguments example fits the platform and mode", () => {
   assert.match(commandLineArgsPlaceholder("auto", "linux"), /gamemoderun/);
   assert.doesNotMatch(commandLineArgsPlaceholder("auto", "windows"), /gamemoderun/);
   assert.match(commandLineArgsPlaceholder("custom", "linux"), /onscripter/);
+});
+
+const SHOWN = { showWineControls: true, showRtpInstaller: false };
+const HIDDEN = { showWineControls: false, showRtpInstaller: false };
+const plain = { wineProtonSupported: true, resolvedToRpgmakerLinux: false, rpgMaker: false };
+
+test("games without own modes show the Wine controls as before", () => {
+  const cases: [LaunchMode, string[], typeof SHOWN][] = [
+    ["auto", ["game.sh"], HIDDEN],
+    ["auto", ["game.swf"], HIDDEN],
+    ["auto", ["Game.exe"], SHOWN],
+    ["auto", ["game.sh", "Game.exe"], SHOWN],
+    ["auto", ["game.x86_64"], SHOWN],
+    ["auto", ["game"], SHOWN],
+    ["auto", [""], SHOWN],
+    ["wine_proton", ["game.sh"], SHOWN],
+    ["native", ["Game.exe"], HIDDEN],
+    ["rpgmaker_linux", ["Game.exe"], HIDDEN],
+    ["custom", ["Game.exe"], HIDDEN],
+  ];
+  for (const [launchMode, targets, expected] of cases) {
+    assert.deepEqual(visibility({ ...plain, launchMode, targets }), expected, `${launchMode} ${targets.join()}`);
+  }
+  assert.deepEqual(visibility({ ...plain, wineProtonSupported: false, launchMode: "auto", targets: ["Game.exe"] }), HIDDEN);
+});
+
+test("one target that can use Wine shows the Wine controls", () => {
+  for (const launchMode of ["native", "custom", "rpgmaker_linux"] as const) {
+    assert.deepEqual(visibility({ ...plain, launchMode, targets: ["game.sh", ["old/Game.exe", "wine_proton"]] }), SHOWN);
+    assert.deepEqual(visibility({ ...plain, launchMode, targets: ["game.sh", ["old/Game.exe", "auto"]] }), SHOWN);
+    assert.deepEqual(visibility({ ...plain, launchMode, targets: ["game.sh", ["old/game.sh", "auto"]] }), HIDDEN);
+    assert.deepEqual(visibility({ ...plain, launchMode, targets: ["game.sh", ["old/Game.exe", "native"]] }), HIDDEN);
+  }
+  // A Windows version with a native mode needs none.
+  assert.deepEqual(visibility({ ...plain, launchMode: "auto", targets: ["game.sh", ["Game.exe", "rpgmaker_linux"]] }), HIDDEN);
+  assert.deepEqual(visibility({ ...plain, launchMode: "wine_proton", targets: [["Game.exe", "native"]] }), HIDDEN);
+});
+
+test("a Wine version keeps the RTP installer when the default uses the runner", () => {
+  const game = { ...plain, rpgMaker: true, resolvedToRpgmakerLinux: true, launchMode: "auto" as const };
+  assert.deepEqual(visibility({ ...game, targets: ["Game.exe", "old/Game.exe"] }), SHOWN);
+  assert.deepEqual(
+    visibility({ ...game, targets: ["Game.exe", ["old/Game.exe", "wine_proton"]] }),
+    { showWineControls: true, showRtpInstaller: true },
+  );
+});
+
+test("a target uses its own mode only on Linux", () => {
+  assert.equal(effectiveLaunchMode("native", "wine_proton", "linux"), "wine_proton");
+  assert.equal(effectiveLaunchMode("native", "auto", "linux"), "auto");
+  assert.equal(effectiveLaunchMode("native", "", "linux"), "native");
+  assert.equal(effectiveLaunchMode("custom", undefined, "linux"), "custom");
+  assert.equal(effectiveLaunchMode("native", "custom", "linux"), "native");
+  assert.equal(effectiveLaunchMode("auto", "wine_proton", "windows"), "auto");
+  for (const bad of ["custom", "future", 5, null, undefined, ""]) assert.equal(normalizeTargetLaunchMode(bad), "");
+});
+
+test("a target can follow the game or have a mode of its own, never a custom command", () => {
+  const linux = {
+    launch_modes: ["auto", "native", "wine_proton", "rpgmaker_linux", "custom"] as const,
+    rpgmaker_linux: true,
+  };
+  assert.deepEqual(getTargetLaunchModeOptions(linux, true, "custom", ""), [
+    { value: "", label: "Same as game (Custom command)" },
+    { value: "auto", label: "Auto detect" },
+    { value: "native", label: "Linux native" },
+    { value: "wine_proton", label: "Wine / Proton" },
+    { value: "rpgmaker_linux", label: "RPG Maker Linux runner" },
+  ]);
+  const values = (own: string) => getTargetLaunchModeOptions(linux, false, "auto", own).map((option) => option.value);
+  assert.deepEqual(values(""), ["", "auto", "native", "wine_proton"]);
+  // The runner is gone, but this target is set to it: the select still shows its value.
+  assert.deepEqual(values("rpgmaker_linux"), ["", "auto", "native", "wine_proton", "rpgmaker_linux"]);
+  assert.equal(
+    getTargetLaunchModeOptions(linux, false, "auto", "rpgmaker_linux").at(-1)?.label,
+    "RPG Maker Linux runner (not available)",
+  );
 });

@@ -136,6 +136,7 @@ def test_saves_in_the_user_profile_stay_with_the_other_parts(
 
 def test_uninstalling_the_game_removes_every_part(library, api):
     game_id, _part = _older_default(library)
+    db.update_game(game_id, {"default_launch_mode": "native"})
     plan = api.plan_game_uninstall([game_id])["games"][0]
     assert plan["root"] == str(library / "Title" / "0.7")
     assert [(v["label"], v["root"], v["part"]) for v in plan["versions"]] == [
@@ -150,6 +151,7 @@ def test_uninstalling_the_game_removes_every_part(library, api):
         "S3 v0.19",
         "",
     )
+    assert game["default_launch_mode"] == ""
 
 
 def test_moving_the_game_moves_every_part(library, api, tmp_path):

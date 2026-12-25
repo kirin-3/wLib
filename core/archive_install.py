@@ -4003,7 +4003,7 @@ def _update_writes(
 
     `games.version` changes only for the thread's current release and for the
     target that holds the installed release; another part keeps its version to
-    itself.
+    itself. The target with the new files follows the game's launch mode again.
     """
     from core.database import (
         LAUNCH_TARGET_PART_KIND,
@@ -4030,7 +4030,7 @@ def _update_writes(
     is_current = part_current or is_latest_version(game, version)
     default_part: str | None = None
     if target is None:
-        fields: dict[str, object] = {"exe_path": exe_path}
+        fields: dict[str, object] = {"exe_path": exe_path, "default_launch_mode": ""}
         if new_name != name:
             fields["default_target_label"] = new_name
         # A first install of a part leaves the installed version alone: other
@@ -4040,7 +4040,7 @@ def _update_writes(
         if release:
             fields["version"] = version
         return _UpdateWrites(fields, default_part, None)
-    target_fields: dict[str, object] = {"exe_path": exe_path}
+    target_fields: dict[str, object] = {"exe_path": exe_path, "launch_mode": ""}
     if new_name != name:
         target_fields["label"] = new_name
     if not (is_part_target(target) or same_part(new_name, part)):

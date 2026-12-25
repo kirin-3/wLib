@@ -6,7 +6,12 @@ import sys
 import pytest
 
 from core.api import Api
-from core.database import add_game, update_game, update_setting
+from core.database import (
+    add_game,
+    add_game_launch_target,
+    update_game,
+    update_setting,
+)
 
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="Wine prefix tools are Linux only"
@@ -57,3 +62,44 @@ def test_launch_argument_prefix_wins_for_runtime_tools(tmp_path):
         str(tmp_path / "custom"), "/usr/bin/wine", plain
     )
     assert custom["base_prefix"] == os.path.abspath(str(tmp_path / "custom"))
+
+
+@pytest.mark.parametrize(
+    ("default_mode", "target_mode", "target_exe", "uses_command"),
+    [
+        ("", "", "/games/b.exe", True),
+        ("native", "rpgmaker_linux", "/games/b.exe", True),
+        ("", "auto", "/games/b.sh", True),
+        ("wine_proton", "", "/games/b.exe", False),
+        ("", "wine_proton", "/games/b.exe", False),
+        ("", "auto", "/games/b.exe", False),
+    ],
+)
+def test_prefix_tools_skip_a_custom_command_beside_a_wine_target(
+    tmp_path, default_mode, target_mode, target_exe, uses_command
+):
+    api = Api()
+    game_id = add_game("Game", "/games/game.exe")
+    assert game_id is not None
+    update_game(
+        game_id,
+        {
+            "command_line_args": f"WINEPREFIX={tmp_path / 'command'} wine %command%",
+            "launch_mode": "custom",
+            "default_launch_mode": default_mode,
+        },
+    )
+    add_game_launch_target(game_id, "v2", target_exe, launch_mode=target_mode)
+    target = api._resolve_runtime_install_target(
+        str(tmp_path / "fields"), "/usr/bin/wine", game_id
+    )
+    assert target["base_prefix"] == str(
+        tmp_path / ("command" if uses_command else "fields")
+    )
+
+    # In another mode the arguments still belong to every target.
+    update_game(game_id, {"launch_mode": "auto"})
+    target = api._resolve_runtime_install_target(
+        str(tmp_path / "fields"), "/usr/bin/wine", game_id
+    )
+    assert target["base_prefix"] == str(tmp_path / "command")

@@ -96,7 +96,7 @@ export class MockGameFiles {
     const games = readMockGames();
     if (!options.target_id) writeMockGames(options.remove_from_library
       ? games.filter((g) => !done.has(g.id))
-      : games.map((g) => (done.has(g.id) ? { ...g, exe_path: "", ownership: "owned" as const } : g)));
+      : games.map((g) => (done.has(g.id) ? { ...g, exe_path: "", default_launch_mode: "" as const, ownership: "owned" as const } : g)));
     const gone = readMockLaunchTargets().find((t) => t.id === options.target_id && done.has(t.game_id));
     writeMockLaunchTargets(readMockLaunchTargets().filter((t) => !done.has(t.game_id) || (!!options.target_id && t.id !== options.target_id)));
     if (gone) settleMockVersion(gone.game_id, gone.version ?? "");

@@ -175,7 +175,7 @@ def desired_games(
     games: list[dict[str, object]], mode: str, script: Path
 ) -> dict[int, dict[str, object]]:
     """Build shortcut fields for installed games selected by the local mode."""
-    from core.database import html_builtin_player_enabled
+    from core.database import game_as_launched, html_builtin_player_enabled
     from core.web_launch import resolve_web_player
 
     desired: dict[int, dict[str, object]] = {}
@@ -185,7 +185,6 @@ def desired_games(
     for game in games:
         game_id = game.get("id")
         exe = os.path.expanduser(str(game.get("exe_path") or "").strip())
-        launch_mode = str(game.get("launch_mode") or "auto")
         if not isinstance(game_id, int) or not exe or not os.path.isfile(exe):
             continue
         if mode == "marked" and not game.get("steam_shortcut"):
@@ -193,7 +192,10 @@ def desired_games(
         # Only games that open in the system browser have no process to launch.
         if (
             resolve_web_player(
-                exe, launch_mode, game.get("html_player"), builtin_setting
+                exe,
+                game_as_launched(game)["launch_mode"],
+                game.get("html_player"),
+                builtin_setting,
             )
             == "browser"
         ):

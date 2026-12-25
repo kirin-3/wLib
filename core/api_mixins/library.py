@@ -2042,6 +2042,7 @@ class LibraryMixin(ApiBase):
                     changes: dict[str, object] = {
                         "exe_path": exe_path,
                         "default_target_label": name,
+                        "default_launch_mode": "",
                     }
                     if release:
                         changes["version"] = version
@@ -2610,6 +2611,19 @@ class LibraryMixin(ApiBase):
             updated_fields["launch_mode"] = normalize_launch_mode(
                 updated_fields["launch_mode"]
             )
+        if "default_launch_mode" in updated_fields:
+            try:
+                updated_fields["default_launch_mode"] = (
+                    database.validate_target_launch_mode(
+                        updated_fields["default_launch_mode"]
+                    )
+                )
+            except ValueError as exc:
+                return {
+                    "success": False,
+                    "error": str(exc),
+                    "error_code": "invalid_launch_mode",
+                }
         if "ownership" in updated_fields:
             raw_ownership = updated_fields["ownership"]
             if raw_ownership is None:

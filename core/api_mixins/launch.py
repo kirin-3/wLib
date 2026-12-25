@@ -544,6 +544,7 @@ class LaunchMixin(ApiBase):
             get_game_launch_target,
             update_game_launch_target,
             validate_launch_target_version_kind,
+            validate_target_launch_mode,
         )
 
         coerced_id = self._coerce_db_id(target_id)
@@ -575,6 +576,17 @@ class LaunchMixin(ApiBase):
         for key in ("label", "exe_path", "sort_order"):
             if key in raw_fields:
                 db_fields[key] = raw_fields[key]
+        if "launch_mode" in raw_fields:
+            try:
+                db_fields["launch_mode"] = validate_target_launch_mode(
+                    raw_fields["launch_mode"]
+                )
+            except ValueError as exc:
+                return {
+                    "success": False,
+                    "error": str(exc),
+                    "error_code": "invalid_launch_mode",
+                }
 
         not_a_version = False
         if "not_a_version" in raw_fields:

@@ -335,3 +335,21 @@ def test_unreadable_cover_is_converted_by_the_window(tmp_path, monkeypatch):
     assert sync_games(root, "123", tmp_path / "script")["convert"] == []
     link = database.list_steam_shortcuts("123")[0]
     assert (config / "grid" / f"{link['app_id']}_hero.png").is_file()
+
+
+def test_desired_games_follow_the_own_mode_of_an_html_default(tmp_path, monkeypatch):
+    from core.steam_shortcuts import desired_games
+
+    monkeypatch.setattr("core.database.get_setting", lambda key: None)
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    monkeypatch.setattr("core.web_launch.is_windows", lambda: False)
+    html = tmp_path / "index.html"
+    html.write_text("")
+    game = {"title": "G", "exe_path": str(html), "html_player": "browser"}
+    games = [
+        {**game, "id": 1, "launch_mode": "auto"},
+        {**game, "id": 2, "launch_mode": "auto", "default_launch_mode": "wine_proton"},
+        {**game, "id": 3, "launch_mode": "wine_proton"},
+        {**game, "id": 4, "launch_mode": "wine_proton", "default_launch_mode": "auto"},
+    ]
+    assert set(desired_games(games, "all-installed", tmp_path / "script")) == {2, 3}

@@ -89,13 +89,13 @@ export const addMockPart = (game: GameRecord, part: MockNewPart): LaunchTarget |
     id: nextMockLaunchTargetId(targets), game_id: game.id, version_kind: "part",
     sort_order: targets.filter((item) => item.game_id === game.id).length, created_at: now, updated_at: now,
     ...(part.makeDefault
-      ? { label: defaultName, exe_path: game.exe_path, version: oldVersion, install_root: parent(game.exe_path) }
+      ? { label: defaultName, exe_path: game.exe_path, version: oldVersion, install_root: parent(game.exe_path), launch_mode: game.default_launch_mode ?? "" }
       : { label: part.name, exe_path: part.exePath, version: part.version, install_root: part.installRoot }),
   };
   writeMockLaunchTargets([...targets, target]);
   const version = release ? part.version : (game.version ?? "").trim();
   if (part.makeDefault) {
-    const next = { ...game, exe_path: part.exePath, default_target_label: part.name, version };
+    const next = { ...game, exe_path: part.exePath, default_target_label: part.name, default_launch_mode: "" as const, version };
     saveGame(withMockDefaultPart(next, release ? null : part.version));
     return null;
   }
@@ -116,7 +116,7 @@ export const nameMockUpdatedTarget = (gameId: number, targetId: number | null, e
     return;
   }
   writeMockLaunchTargets(readMockLaunchTargets().map((target) => (target.id === targetId
-    ? { ...target, label: rename(target.label), exe_path: exePath, install_root: parent(exePath), version, version_kind: part ? "part" as const : target.version_kind ?? "" }
+    ? { ...target, label: rename(target.label), exe_path: exePath, install_root: parent(exePath), launch_mode: "" as const, version, version_kind: part ? "part" as const : target.version_kind ?? "" }
     : target)));
   if (release) {
     const own = mockDefaultTargetVersion(game);
@@ -150,7 +150,7 @@ export const addMockGamePart = (rawId: unknown, rawFields: unknown): Record<stri
   const version = text("version");
   if (!game.exe_path.trim()) {
     const release = holdsLatest(game, version);
-    const next = { ...game, exe_path: exePath, default_target_label: name, ...(release ? { version } : {}) };
+    const next = { ...game, exe_path: exePath, default_target_label: name, default_launch_mode: "" as const, ...(release ? { version } : {}) };
     saveGame(withMockDefaultPart(next, release ? null : version));
     return { success: true, mock: true, changed_game_ids: [game.id] };
   }

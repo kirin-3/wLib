@@ -204,13 +204,17 @@ import type {
 } from "../../services/api";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../services/api";
 import {
+  effectiveLaunchMode,
   getAutoWineControlsVisibility,
   getLaunchModeOptions,
+  getTargetLaunchModeOptions,
+  launchModeLabel,
   normalizeLaunchMode,
+  normalizeTargetLaunchMode,
   resolveLaunchRuntimeOverrides,
   usesWineProtonControls,
 } from "../../utils/launchMode";
-import type { LaunchMode } from "../../utils/launchMode";
+import type { LaunchMode, TargetLaunchMode } from "../../utils/launchMode";
 import { performanceToolName, performanceToolState } from "../../utils/performanceTools";
 import { FILTER_OPTIONS, SCALER_OPTIONS, argsError, gamescopeEnabledForGame, normalizeResolution, resolutionError } from "../../utils/gamescope";
 import { displayServerChip, gameDisplayServerOptions, normalizeDisplayServer, normalizeGameDisplayServer } from "../../utils/displayServer";
@@ -1546,16 +1550,24 @@ const launchMode = ref<LaunchMode>("auto");
 // EasyRPG Player for RPG Maker 2000/2003 games: "" host default, "on", "off".
 const easyrpgMode = ref<EasyRpgMode>("");
 const easyrpgStatus = ref<EasyRpgStatus | null>(null);
+// The default target's own mode. On Linux each target can have one; without it, it follows Runtime mode.
+const defaultLaunchMode = ref<TargetLaunchMode>("");
+const targetMode = (ownMode: unknown): LaunchMode =>
+  effectiveLaunchMode(launchMode.value, ownMode, platformCapabilities.value.platform);
+const defaultMode = computed(() => targetMode(defaultLaunchMode.value));
+// Every executable of the game with the mode it starts with, the default first.
+const modeTargets = computed(() => [
+  { path: exePath.value, launchMode: defaultMode.value },
+  ...launchTargets.value.map((target) => ({ path: target.exe_path, launchMode: targetMode(target.launch_mode) })),
+]);
 // Which player the default target opens in, as the launcher will resolve it.
 const resolvedPlayer = computed(() =>
-  resolveWebPlayer(exePath.value, launchMode.value, htmlPlayer.value, htmlBuiltinDefault.value, platformCapabilities.value.platform),
+  resolveWebPlayer(exePath.value, defaultMode.value, htmlPlayer.value, htmlBuiltinDefault.value, platformCapabilities.value.platform),
 );
 // "Opens in" applies to any HTML launch target, default or additional.
-const htmlTargetPath = computed(() =>
-  [exePath.value, ...launchTargets.value.map((target) => target.exe_path)].find(isHtmlTarget) ?? "",
-);
+const htmlTarget = computed(() => modeTargets.value.find((target) => isHtmlTarget(target.path)));
 const resolvedHtmlPlayer = computed(() =>
-  resolveWebPlayer(htmlTargetPath.value, launchMode.value, htmlPlayer.value, htmlBuiltinDefault.value, platformCapabilities.value.platform),
+  resolveWebPlayer(htmlTarget.value?.path ?? "", htmlTarget.value?.launchMode, htmlPlayer.value, htmlBuiltinDefault.value, platformCapabilities.value.platform),
 );
 const platformCapabilities = ref<PlatformCapabilities>({
   ...CONSERVATIVE_PLATFORM_CAPABILITIES,
@@ -1594,6 +1606,8 @@ const editingTargetId = ref<number | null>(null);
 const editTargetLabel = ref("");
 const editTargetPath = ref("");
 const editTargetVersion = ref("");
+const editTargetLaunchMode = ref<TargetLaunchMode>("");
+const defaultLaunchModeDraft = ref<TargetLaunchMode>("");
 const editTargetDetectedRoot = ref("");
 const loadingLaunchTargets = ref(false);
 const savingTargetId = ref<number | null>(null);
@@ -1755,24 +1769,20 @@ const statuses = computed(() => getPlayStatusOptions([...customStatuses.value, p
 const runnerOptions = computed(() => protonVersion.value && !availableRunners.value.some((runner) => runner.path === protonVersion.value)
   ? [...availableRunners.value, { path: protonVersion.value, name: `${protonVersion.value} (custom)` }]
   : availableRunners.value);
-const isNativeLaunchMode = computed(
-  () => !usesWineProtonControls(launchMode.value),
-);
 const isRm2kGame = computed(() => autoLaunchRuntime.value?.engine === "rm2k");
 const easyrpgReasonNote = computed(() =>
   easyrpgReasonText(autoLaunchRuntime.value?.engine, autoLaunchRuntime.value?.reason),
 );
 const autoResolvedToRpgmakerLinux = computed(
   () =>
-    launchMode.value === "auto" &&
+    defaultMode.value === "auto" &&
     autoLaunchRuntime.value?.runtime === "rpgmaker_linux",
 );
-// Visibility only: saved prefix/runner/CE values are untouched (see isNativeLaunchMode).
+// Visibility only: saved prefix/runner/CE values are untouched (see buildLaunchPayload).
 const wineControlsVisibility = computed(() =>
   getAutoWineControlsVisibility({
     wineProtonSupported: platformCapabilities.value.wine_proton,
-    launchMode: launchMode.value,
-    targets: [exePath.value, ...launchTargets.value.map((t) => t.exe_path)],
+    targets: modeTargets.value,
     resolvedToRpgmakerLinux: autoResolvedToRpgmakerLinux.value,
     // The picker shows an engine it does not list as "Others": read the stored name then.
     rpgMaker: isRpgMakerEngine(
@@ -1788,7 +1798,7 @@ const hideWineControlsForAuto = computed(
   () => !wineControlsVisibility.value.showWineControls,
 );
 const showCheatEngineRow = computed(
-  () => platformCapabilities.value.cheat_engine_injection && !isNativeLaunchMode.value && !hideWineControlsForAuto.value,
+  () => platformCapabilities.value.cheat_engine_injection && !hideWineControlsForAuto.value,
 );
 // Help for the selected runtime mode only; the warnings below the select stay as they are.
 const runtimeModeHint = computed(() => {
@@ -1873,9 +1883,17 @@ const launchModeOptions = computed(() =>
     platformCapabilities.value,
     rpgmakerLinuxRunnerAvailable.value,
     launchMode.value,
-    autoResolvedToRpgmakerLinux.value,
+    launchMode.value === "auto" && autoResolvedToRpgmakerLinux.value,
   ),
 );
+const ownModesSupported = computed(() => platformCapabilities.value.platform === "linux");
+const targetModeOptions = (ownMode: unknown) =>
+  getTargetLaunchModeOptions(platformCapabilities.value, rpgmakerLinuxRunnerAvailable.value, launchMode.value, ownMode);
+/** The badge of a target with its own mode, or "". */
+const ownModeBadge = (ownMode: unknown): string => {
+  const mode = ownModesSupported.value ? normalizeTargetLaunchMode(ownMode) : "";
+  return mode ? launchModeLabel(mode) : "";
+};
 const rpgmakerLinuxModeUnavailable = computed(
   () =>
     launchMode.value === "rpgmaker_linux" &&
@@ -2721,6 +2739,7 @@ watch(
         title.value = g.title || "";
         exePath.value = g.exe_path || "";
         defaultLabel.value = g.default_target_label || "";
+        defaultLaunchMode.value = normalizeTargetLaunchMode(g.default_launch_mode);
         editingDefaultLabel.value = false;
         f95Url.value = g.f95_url || "";
         lcUrl.value = g.lc_url || "";
@@ -2920,6 +2939,14 @@ watch(
   },
 );
 
+// An update that installs new files makes the default follow the game again.
+watch(
+  () => props.game?.default_launch_mode,
+  (mode) => {
+    if (isOpen.value) defaultLaunchMode.value = normalizeTargetLaunchMode(mode);
+  },
+);
+
 watch(
   () => props.game?.launch_targets,
   () => {
@@ -3016,7 +3043,7 @@ const scheduleAutoLaunchRuntimeCheck = (immediate = false) => {
   }
   autoLaunchRuntimeRequestId++;
   // Windows asks too: the answer says if the game is RPG Maker 2000/2003.
-  if (!isOpen.value || launchMode.value !== "auto") {
+  if (!isOpen.value || defaultMode.value !== "auto") {
     autoLaunchRuntime.value = null;
     return;
   }
@@ -3063,7 +3090,7 @@ const scheduleAutoLaunchRuntimeCheck = (immediate = false) => {
 };
 
 watch(
-  [isOpen, () => platformCapabilities.value.rpgmaker_linux, launchMode, rpgmakerLinuxRunnerAvailable],
+  [isOpen, () => platformCapabilities.value.rpgmaker_linux, defaultMode, rpgmakerLinuxRunnerAvailable],
   () => {
     scheduleAutoLaunchRuntimeCheck(true);
   },
@@ -3705,37 +3732,43 @@ const browseEditTargetPath = async () => {
 
 const defaultLabelInput = useTemplateRef<HTMLInputElement>("defaultLabelInput");
 
-const startRenameDefaultTarget = () => {
+const startEditDefaultTarget = () => {
   defaultLabelDraft.value = defaultLabel.value;
+  defaultLaunchModeDraft.value = defaultLaunchMode.value;
   editingDefaultLabel.value = true;
   void nextTick(() => defaultLabelInput.value?.focus());
 };
 
-const cancelRenameDefaultTarget = () => {
+const cancelEditDefaultTarget = () => {
   editingDefaultLabel.value = false;
   defaultLabelDraft.value = "";
 };
 
-const saveDefaultTargetLabel = async () => {
+const saveDefaultTarget = async () => {
   if (savingDefaultLabel.value) return;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
   const label = defaultLabelDraft.value.trim();
+  const mode = defaultLaunchModeDraft.value;
   savingDefaultLabel.value = true;
   try {
-    const res = await api.updateGame(gameId, { default_target_label: label });
+    const res = await api.updateGame(gameId, {
+      default_target_label: label,
+      ...(ownModesSupported.value ? { default_launch_mode: mode } : {}),
+    });
     if (res && res.success === false) {
-      notifyError("Failed to rename the default target: " + (res.error || "Unknown error"));
+      notifyError("Failed to save the default target: " + (res.error || "Unknown error"));
       return;
     }
     if (isCurrentGame(gameId)) {
       defaultLabel.value = label;
-      cancelRenameDefaultTarget();
+      if (ownModesSupported.value) defaultLaunchMode.value = mode;
+      cancelEditDefaultTarget();
     }
     emit("targets-changed");
   } catch (e) {
-    console.error("Failed to rename the default target", e);
-    notifyError("Error renaming the default target: " + String(e));
+    console.error("Failed to save the default target", e);
+    notifyError("Error saving the default target: " + String(e));
   } finally {
     savingDefaultLabel.value = false;
   }
@@ -3824,6 +3857,7 @@ const startEditLaunchTarget = (target: LaunchTarget) => {
   editTargetLabel.value = target.label;
   editTargetPath.value = target.exe_path;
   editTargetVersion.value = target.version ?? "";
+  editTargetLaunchMode.value = normalizeTargetLaunchMode(target.launch_mode);
   editTargetDetectedRoot.value = target.install_root ?? "";
 };
 
@@ -3894,6 +3928,7 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
       exe_path: path,
       sort_order: target.sort_order,
       version: targetVersion,
+      ...(ownModesSupported.value ? { launch_mode: editTargetLaunchMode.value } : {}),
     });
     if (res && res.success === false) {
       notifyError("Failed to save launch target: " + (res.error || "Unknown error"));
@@ -3965,6 +4000,7 @@ const applyVersionDefaultResult = (
     if (typeof nextDefaultLabel === "string") {
       defaultLabel.value = nextDefaultLabel;
     }
+    if (res.game) defaultLaunchMode.value = normalizeTargetLaunchMode(res.game.default_launch_mode);
     launchTargets.value = nextTargets;
     cancelEditLaunchTarget();
     emit("targets-changed");
@@ -4270,11 +4306,13 @@ const fileAction = (kind: "uninstall" | "move", targetId?: number) => {
   else emit("move", game);
 };
 
-const buildLaunchPayload = (targetPath: string): GameRecord | null => {
+// `launch_mode` stays the game's: the backend knows which target has its own.
+const buildLaunchPayload = (targetPath: string, mode: LaunchMode): GameRecord | null => {
   if (props.game) {
+    const usesWine = usesWineProtonControls(mode);
     const runtimeOverrides = resolveLaunchRuntimeOverrides({
       wineProtonSupported: platformCapabilities.value.wine_proton,
-      usesWineProtonRuntime: !isNativeLaunchMode.value,
+      usesWineProtonRuntime: usesWine,
       useCustomPrefix: useCustomPrefix.value,
       customPrefix: customPrefix.value,
       protonVersion: protonVersion.value,
@@ -4301,7 +4339,7 @@ const buildLaunchPayload = (targetPath: string): GameRecord | null => {
         : !!props.game.run_wayland,
       ...(platformCapabilities.value.wayland ? { display_server: displayServer.value } : {}),
       auto_inject_ce: platformCapabilities.value.cheat_engine_injection
-        ? !isNativeLaunchMode.value && !!autoInjectCe.value
+        ? usesWine && !!autoInjectCe.value
         : !!props.game.auto_inject_ce,
       custom_prefix: runtimeOverrides.custom_prefix,
       proton_version: runtimeOverrides.proton_version,
@@ -4313,7 +4351,7 @@ const buildLaunchPayload = (targetPath: string): GameRecord | null => {
 
 const launchGame = () => {
   if (props.isRunning || props.backingUpSaves) return;
-  const payload = buildLaunchPayload(exePath.value);
+  const payload = buildLaunchPayload(exePath.value, defaultMode.value);
   if (payload) emit("launch", payload);
 };
 
@@ -4374,7 +4412,7 @@ watch([footerMain, updateReady], () => { void nextTick(refreshControllerHints); 
 
 const launchTarget = (target: LaunchTarget) => {
   if (props.isRunning || props.backingUpSaves) return;
-  const payload = buildLaunchPayload(target.exe_path);
+  const payload = buildLaunchPayload(target.exe_path, targetMode(target.launch_mode));
   if (payload) emit("launch", payload);
 };
 
@@ -5812,23 +5850,32 @@ const removeAttachment = async (name: string) => {
                           type="text"
                           class="settings-input w-full"
                           placeholder="Default"
-                          @keydown.enter.prevent="saveDefaultTargetLabel"
-                          @keydown.esc.stop.prevent="cancelRenameDefaultTarget"
+                          @keydown.enter.prevent="saveDefaultTarget"
+                          @keydown.esc.stop.prevent="cancelEditDefaultTarget"
                         />
                       </label>
+                      <label v-if="ownModesSupported" class="launch-target-field">
+                        <span class="launch-target-field-label">Runtime mode</span>
+                        <select v-model="defaultLaunchModeDraft" class="settings-input w-full" data-testid="default-target-mode" @keydown.esc.stop.prevent="cancelEditDefaultTarget">
+                          <option v-for="option in targetModeOptions(defaultLaunchMode)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                        </select>
+                      </label>
                       <div class="launch-target-form-actions">
-                        <button @click="cancelRenameDefaultTarget" class="ui-card-btn">Cancel</button>
+                        <button @click="cancelEditDefaultTarget" class="ui-card-btn">Cancel</button>
                         <button
-                          @click="saveDefaultTargetLabel"
+                          @click="saveDefaultTarget"
                           :disabled="savingDefaultLabel"
                           class="ui-card-btn"
                         >
-                          {{ savingDefaultLabel ? "Saving…" : "Save name" }}
+                          {{ savingDefaultLabel ? "Saving…" : "Save target" }}
                         </button>
                       </div>
                     </div>
-                    <div v-else class="launch-target-name" data-testid="default-target-label"><VersionText :text="defaultTargetDisplayLabel" :versions="[formatVersionTargetLabel(defaultTargetVersion)]" />
+                    <div v-else class="launch-target-name-row">
+                      <div class="launch-target-name" data-testid="default-target-label"><VersionText :text="defaultTargetDisplayLabel" :versions="[formatVersionTargetLabel(defaultTargetVersion)]" />
                       <span v-if="defaultPartVersion" class="launch-target-version-badge ml-2" data-testid="default-part-version">{{ defaultPartVersion }}</span>
+                      </div>
+                      <span v-if="ownModeBadge(defaultLaunchMode)" class="launch-target-version-badge launch-target-mode-badge" title="Runtime mode of this target" data-testid="target-mode-badge">{{ ownModeBadge(defaultLaunchMode) }}</span>
                     </div>
                     <div class="launch-target-path" :title="exePath">
                       {{ exePath || "No executable selected" }}
@@ -5839,8 +5886,8 @@ const removeAttachment = async (name: string) => {
                     <IconPlayerPlayFilled v-else class="ui-action-icon" />
                     {{ backingUpSaves ? "Backing up saves…" : "Play" }}
                   </button>
-                  <button v-if="game && !editingDefaultLabel" @click="startRenameDefaultTarget" class="launch-target-action">
-                    Rename
+                  <button v-if="game && !editingDefaultLabel" @click="startEditDefaultTarget" class="launch-target-action" aria-label="Edit default target" data-testid="edit-default-target">
+                    Edit
                   </button>
                 </div>
 
@@ -5900,6 +5947,12 @@ const removeAttachment = async (name: string) => {
                           data-testid="edit-target-version"
                         />
                       </label>
+                      <label v-if="ownModesSupported" class="launch-target-field">
+                        <span class="launch-target-field-label">Runtime mode</span>
+                        <select v-model="editTargetLaunchMode" class="settings-input w-full" data-testid="edit-target-mode">
+                          <option v-for="option in targetModeOptions(target.launch_mode)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                        </select>
+                      </label>
                       <div
                         v-if="showEditDetectedFolder"
                         class="launch-target-field launch-target-detected-root"
@@ -5951,6 +6004,7 @@ const removeAttachment = async (name: string) => {
                         <div class="launch-target-name-row">
                           <span class="launch-target-name"><VersionText :text="launchTargetDisplayLabel(target)" :versions="[target.version, formatVersionTargetLabel(target.version)]" /></span>
                           <span v-if="launchTargetVersionBadge(target)" class="launch-target-version-badge">{{ launchTargetVersionBadge(target) }}</span>
+                          <span v-if="ownModeBadge(target.launch_mode)" class="launch-target-version-badge launch-target-mode-badge" title="Runtime mode of this target" data-testid="target-mode-badge">{{ ownModeBadge(target.launch_mode) }}</span>
                         </div>
                         <div class="launch-target-path" :title="target.exe_path">
                           {{ target.exe_path }}
@@ -6113,7 +6167,7 @@ const removeAttachment = async (name: string) => {
               <p v-if="launchMode === 'custom'" class="text-xs mt-2" style="color: var(--text-muted)">Use %command% for the target path, or run a command as written in the game folder.</p>
             </div>
 
-            <div v-if="htmlTargetPath">
+            <div v-if="htmlTarget">
               <div class="field-label-row">
                 <label for="detail-html-player" class="settings-field-label">Opens in</label>
                 <FieldSaveFeedback v-bind="statusOf('html_player')" />
@@ -6230,6 +6284,9 @@ const removeAttachment = async (name: string) => {
                 style="color: var(--text-secondary)"
               >
                 Auto detect → Wine / Proton (Wine/Proton settings are active on this game).
+              </p>
+              <p v-if="ownModeBadge(defaultLaunchMode)" data-testid="default-target-mode-note" class="text-xs mt-2" style="color: var(--text-secondary)">
+                Play uses {{ ownModeBadge(defaultLaunchMode) }}. It is set on the default target in Launch.
               </p>
               <p v-if="runtimeModeHint" class="text-xs mt-2" style="color: var(--text-muted)">{{ runtimeModeHint }}</p>
               <p
@@ -8963,6 +9020,10 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.75rem;
   line-height: 1.3;
+}
+
+.launch-target-mode-badge {
+  font-family: inherit;
 }
 
 .launch-target-separator {

@@ -19,6 +19,21 @@ export const normalizeLaunchMode = (value: unknown): LaunchMode => {
     : DEFAULT_LAUNCH_MODE;
 };
 
+/** A launch target's own mode. "" follows the game; a custom command is for the whole game. */
+export type TargetLaunchMode = "" | Exclude<LaunchMode, "custom">;
+
+export const normalizeTargetLaunchMode = (value: unknown): TargetLaunchMode => {
+  const mode = LAUNCH_MODE_OPTIONS.find((option) => option.value === value)?.value;
+  return mode && mode !== "custom" ? mode : "";
+};
+
+export const launchModeLabel = (mode: LaunchMode): string =>
+  LAUNCH_MODE_OPTIONS.find((option) => option.value === mode)?.label ?? mode;
+
+/** The mode a target starts with. Own modes count only on Linux (core/database.py target_launch_mode). */
+export const effectiveLaunchMode = (gameMode: unknown, ownMode: unknown, platform: string): LaunchMode =>
+  (platform === "linux" && normalizeTargetLaunchMode(ownMode)) || normalizeLaunchMode(gameMode);
+
 export const usesWineProtonControls = (value: unknown): boolean => {
   const mode = normalizeLaunchMode(value);
   return mode === "auto" || mode === "wine_proton";
@@ -75,28 +90,34 @@ export interface AutoWineControlsVisibility {
   showRtpInstaller: boolean;
 }
 
+/** An executable of the game with the mode it starts with. */
+export interface WineControlsTarget {
+  path: string;
+  launchMode: LaunchMode;
+}
+
+/** Shown when at least one target can start with Wine or Proton. */
 export const getAutoWineControlsVisibility = (input: {
   wineProtonSupported: boolean;
-  launchMode: unknown;
-  targets: readonly string[];
+  /** The default target first. */
+  targets: readonly WineControlsTarget[];
+  /** Auto detect starts the default target with the runner. */
   resolvedToRpgmakerLinux: boolean;
   /** The game is an RPG Maker game: only those use RPG Maker runtime files (RTP). */
   rpgMaker: boolean;
 }): AutoWineControlsVisibility => {
-  if (!input.wineProtonSupported || !usesWineProtonControls(input.launchMode)) {
-    return { showWineControls: false, showRtpInstaller: false };
-  }
-  const mode = normalizeLaunchMode(input.launchMode);
-  if (
-    mode === "auto" &&
-    input.targets.length > 0 &&
-    input.targets.every(isClearlyNativeTarget)
-  ) {
+  const wineTargets = input.targets.filter(
+    ({ path, launchMode }) =>
+      launchMode === "wine_proton" || (launchMode === "auto" && !isClearlyNativeTarget(path)),
+  );
+  if (!input.wineProtonSupported || wineTargets.length === 0) {
     return { showWineControls: false, showRtpInstaller: false };
   }
   return {
     showWineControls: true,
-    showRtpInstaller: input.rpgMaker && !(mode === "auto" && input.resolvedToRpgmakerLinux),
+    showRtpInstaller:
+      input.rpgMaker &&
+      !(input.resolvedToRpgmakerLinux && wineTargets.every((target) => target.launchMode === "auto")),
   };
 };
 
@@ -124,6 +145,24 @@ export const getLaunchModeOptions = (
           ? "Auto detect → RPG Maker Linux runner"
           : option.label,
   }));
+};
+
+/** The choices of one launch target. The runner stays listed for a target that is set to it. */
+export const getTargetLaunchModeOptions = (
+  capabilities: LaunchModeCapabilities,
+  rpgmakerLinuxRunnerAvailable: boolean,
+  gameMode: unknown,
+  ownMode: unknown,
+): { value: TargetLaunchMode; label: string }[] => {
+  const own = normalizeTargetLaunchMode(ownMode);
+  const available = getLaunchModeOptions(capabilities, rpgmakerLinuxRunnerAvailable).map((option) => option.value);
+  return [
+    { value: "", label: `Same as game (${launchModeLabel(normalizeLaunchMode(gameMode))})` },
+    ...LAUNCH_MODE_OPTIONS.flatMap(({ value, label }) => {
+      if (value === "custom" || (value !== own && !available.includes(value))) return [];
+      return [{ value, label: available.includes(value) ? label : `${label} (not available)` }];
+    }),
+  ];
 };
 
 const LAUNCH_MODE_HELP: Record<LaunchMode, string> = {

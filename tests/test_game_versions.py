@@ -857,3 +857,291 @@ def test_a_target_can_be_marked_and_unmarked_as_a_part(tmp_path, monkeypatch):
     )
     unnamed = api.create_launch_target(gid, "", exe, None, "", "part")
     assert unnamed["error_code"] == "invalid_target"
+
+
+# ── A target's own launch mode ──
+
+
+def _modes(gid):
+    """(game's mode, default's own mode, own mode of each target by label)."""
+    game = database.get_games_by_ids([gid])[0]
+    return (
+        game["launch_mode"],
+        game["default_launch_mode"],
+        {t["label"]: t["launch_mode"] for t in database.list_game_launch_targets(gid)},
+    )
+
+
+def _modes_game(tmp_path, monkeypatch, *, default_mode="", target_mode="wine_proton"):
+    """Default 0.9 and kept version "v0.8" in a game set to Linux native."""
+    monkeypatch.setattr(database, "is_windows", lambda: False)
+    api, library = _setup_api(tmp_path, monkeypatch)
+    old = _make_build(library, "Eternum", "0.8", {"Game.exe": b"8"})
+    new = _make_build(library, "Eternum", "0.9", {"Game.sh": b"9"})
+    gid = database.add_game("Eternum", str(new / "Game.sh"), version="0.9")
+    assert gid is not None
+    database.update_game(
+        gid, {"launch_mode": "native", "default_launch_mode": default_mode}
+    )
+    target = database.add_game_launch_target(
+        gid,
+        "v0.8",
+        str(old / "Game.exe"),
+        version="0.8",
+        install_root=str(old),
+        version_kind="kept",
+        launch_mode=target_mode,
+    )
+    return api, gid, target["id"], old, new
+
+
+def test_launch_mode_migration_is_additive_and_idempotent(tmp_path):
+    database.init_db()
+    gid = database.add_game("Old", str(tmp_path / "Game.exe"))
+    assert gid is not None
+    target = database.add_game_launch_target(gid, "Config", str(tmp_path / "C.exe"))
+    with database.get_connection() as conn:
+        conn.execute("ALTER TABLE game_launch_targets DROP COLUMN launch_mode")
+        conn.execute("ALTER TABLE games DROP COLUMN default_launch_mode")
+        # Another wLib version touched the file: the migration runs again.
+        conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+    database.init_db()
+    assert _modes(gid) == ("auto", "", {"Config": ""})
+    database.update_game(gid, {"default_launch_mode": "native"})
+    database.update_game_launch_target(target["id"], {"launch_mode": "wine_proton"})
+    with database.get_connection() as conn:
+        conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+    database.init_db()
+    assert _modes(gid) == ("auto", "native", {"Config": "wine_proton"})
+
+
+@pytest.mark.parametrize("bad", ["custom", "future", 5, True, ["native"]])
+def test_bad_own_launch_modes_are_refused_and_read_as_none(tmp_path, bad):
+    database.init_db()
+    gid = database.add_game("Game", str(tmp_path / "Game.exe"))
+    assert gid is not None
+    target = database.add_game_launch_target(
+        gid, "Config", str(tmp_path / "C.exe"), launch_mode="native"
+    )
+    database.update_game(gid, {"default_launch_mode": "auto"})
+    with pytest.raises(ValueError):
+        database.update_game(gid, {"default_launch_mode": bad})
+    with pytest.raises(ValueError):
+        database.update_game_launch_target(target["id"], {"launch_mode": bad})
+    with pytest.raises(ValueError):
+        database.add_game_launch_target(gid, "X", "/x", launch_mode=bad)
+    assert _modes(gid) == ("auto", "auto", {"Config": "native"})
+    # A value that another wLib version stored counts as none.
+    with database.get_connection() as conn:
+        conn.execute("UPDATE games SET default_launch_mode = ?", (str(bad),))
+        conn.execute("UPDATE game_launch_targets SET launch_mode = ?", (str(bad),))
+        conn.commit()
+    assert _modes(gid) == ("auto", "", {"Config": ""})
+
+
+def test_game_as_launched_uses_the_mode_of_each_target(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "is_windows", lambda: False)
+    database.init_db()
+    paths = {
+        name: str(tmp_path / f"{name}.exe") for name in ("default", "v1", "part", "cfg")
+    }
+    gid = database.add_game("Game", paths["default"])
+    assert gid is not None
+    ids = {
+        name: database.add_game_launch_target(
+            gid, name, paths[name], version_kind=kind
+        )["id"]
+        for name, kind in (("v1", "installed"), ("part", "part"), ("cfg", ""))
+    }
+    database.update_game(gid, {"launch_mode": "native"})
+
+    def mode(name):
+        # A raw row and a library row (which holds its targets) agree.
+        raw = database.get_game(gid)
+        full = database.get_games_by_ids([gid])[0]
+        before = (dict(raw), dict(full))
+        results = [database.game_as_launched(row, paths[name]) for row in (raw, full)]
+        assert (raw, full) == before
+        assert {r["exe_path"] for r in results} == {paths[name]}
+        assert results[0]["launch_mode"] == results[1]["launch_mode"]
+        return results[0]["launch_mode"]
+
+    assert {name: mode(name) for name in paths} == dict.fromkeys(paths, "native")
+    database.update_game(gid, {"default_launch_mode": "auto"})
+    database.update_game_launch_target(ids["v1"], {"launch_mode": "wine_proton"})
+    database.update_game_launch_target(ids["part"], {"launch_mode": "rpgmaker_linux"})
+    expected = {
+        "default": "auto",
+        "v1": "wine_proton",
+        "part": "rpgmaker_linux",
+        "cfg": "native",
+    }
+    assert {name: mode(name) for name in paths} == expected
+    game = database.get_game(gid)
+    assert game is not None
+    assert database.game_as_launched(game)["launch_mode"] == "auto"
+    assert database.game_as_launched(game, "/elsewhere")["launch_mode"] == "native"
+
+    # A shared path: the default wins, then the first target.
+    database.add_game_launch_target(
+        gid, "again", paths["default"], launch_mode="native"
+    )
+    database.add_game_launch_target(gid, "twice", paths["v1"], launch_mode="native")
+    assert (mode("default"), mode("v1")) == ("auto", "wine_proton")
+
+    monkeypatch.setattr(database, "is_windows", lambda: True)
+    assert {name: mode(name) for name in paths} == dict.fromkeys(paths, "native")
+
+
+def test_game_as_launched_drops_a_custom_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "is_windows", lambda: False)
+    game = {
+        "exe_path": "/g/a.sh",
+        "launch_mode": "custom",
+        "command_line_args": "run %command%",
+        "launch_targets": [{"exe_path": "/g/b.sh", "launch_mode": "native"}],
+    }
+    assert database.game_as_launched(game)["command_line_args"] == "run %command%"
+    assert database.game_as_launched(game, "/g/b.sh")["command_line_args"] == ""
+    game["launch_mode"] = "auto"
+    assert database.game_as_launched(game, "/g/b.sh")["command_line_args"] == (
+        "run %command%"
+    )
+
+
+def test_make_default_and_undo_swap_the_launch_modes(tmp_path, monkeypatch):
+    api, gid, target, _old, _new = _modes_game(tmp_path, monkeypatch)
+    reply = api.make_version_default(gid, target)
+    assert reply["success"], reply
+    assert _modes(gid) == ("native", "wine_proton", {"v0.9": ""})
+    assert reply["game"]["default_launch_mode"] == "wine_proton"
+    assert reply["game"]["launch_mode"] == "native"
+    assert reply["target"]["launch_mode"] == ""
+    assert [t["launch_mode"] for t in reply["targets"]] == [""]
+    _undo(api, gid, target, reply)
+    assert _modes(gid) == ("native", "", {"v0.8": "wine_proton"})
+
+
+def test_make_default_on_a_part_swaps_the_launch_modes(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "is_windows", lambda: False)
+    api, gid, season3, _kept, _roots = _parts_game(tmp_path, monkeypatch)
+    database.update_game(gid, {"default_launch_mode": "rpgmaker_linux"})
+    database.update_game_launch_target(season3, {"launch_mode": "auto"})
+    reply = api.make_version_default(gid, season3)
+    assert reply["success"], reply
+    assert _modes(gid) == ("auto", "auto", {"Season 1": "rpgmaker_linux", "v0.18": ""})
+    _undo(api, gid, season3, reply)
+    assert _modes(gid) == ("auto", "rpgmaker_linux", {"Season 3": "auto", "v0.18": ""})
+
+
+def test_a_new_part_as_default_leaves_the_mode_with_the_old_default(tmp_path):
+    gid = _seasons(tmp_path)
+    database.update_game(gid, {"default_launch_mode": "rpgmaker_linux"})
+    _part(gid, tmp_path, "Season 2")
+    assert _modes(gid) == ("auto", "rpgmaker_linux", {"Season 2": ""})
+    _part(gid, tmp_path, "Season 1", make_default=True)
+    assert _modes(gid) == ("auto", "", {"Season 2": "", "Season 3": "rpgmaker_linux"})
+
+
+def test_a_move_and_a_new_path_keep_the_launch_modes(tmp_path, monkeypatch):
+    api, gid, target, old, new = _modes_game(tmp_path, monkeypatch, default_mode="auto")
+    before = _modes(gid)
+    for root in (old, new):
+        database.repoint_game_paths(gid, str(root), str(root) + "-moved")
+    assert database.get_game(gid)["exe_path"] == str(new) + f"-moved{os.sep}Game.sh"
+    assert _modes(gid) == before
+    # The user picks other files by hand.
+    assert api.update_game(gid, {"exe_path": str(new / "Game.sh")})["success"]
+    assert api.update_launch_target(target, {"exe_path": str(old / "Game.exe")})[
+        "success"
+    ]
+    assert _modes(gid) == before
+
+
+def test_no_executable_means_no_own_launch_mode(tmp_path, monkeypatch):
+    api, gid, _target, _old, new = _modes_game(
+        tmp_path, monkeypatch, default_mode="auto"
+    )
+    assert api.update_game(gid, {"exe_path": ""})["success"]
+    assert _modes(gid)[1] == ""
+    database.update_game(
+        gid, {"exe_path": str(new / "Game.sh"), "default_launch_mode": "auto"}
+    )
+    assert _modes(gid)[1] == "auto"
+    database.clear_game_install(gid)
+    assert _modes(gid) == ("native", "", {})
+
+
+def test_marking_and_unmarking_a_target_keeps_its_launch_mode(tmp_path, monkeypatch):
+    api, gid, target, _old, _new = _modes_game(tmp_path, monkeypatch)
+    for fields in (
+        {"not_a_version": True},
+        {"version": "0.8"},
+        {"not_a_version": True},
+        {"version_kind": "part"},
+    ):
+        reply = api.update_launch_target(target, fields)
+        assert reply["success"], reply
+        assert reply["target"]["launch_mode"] == "wine_proton"
+
+
+def test_bridge_sets_and_clears_own_launch_modes(tmp_path, monkeypatch):
+    api, gid, target, _old, _new = _modes_game(tmp_path, monkeypatch)
+    assert api.update_game(gid, {"default_launch_mode": "wine_proton"})["success"]
+    reply = api.update_launch_target(target, {"label": "Old", "launch_mode": ""})
+    assert reply["success"] and reply["target"]["launch_mode"] == ""
+    game = next(g for g in api.get_games() if g["id"] == gid)
+    assert game["default_launch_mode"] == "wine_proton"
+    assert game["launch_targets"][0]["launch_mode"] == ""
+    before = _modes(gid)
+    for bad in ("custom", "future", 5, None, ["native"]):
+        for refused in (
+            api.update_game(gid, {"default_launch_mode": bad, "title": "X"}),
+            api.update_launch_target(target, {"launch_mode": bad, "label": "X"}),
+        ):
+            assert refused["success"] is False
+            assert refused["error_code"] == "invalid_launch_mode"
+            assert refused["error"]
+    assert _modes(gid) == before
+    assert database.get_game(gid)["title"] == "Eternum"
+    # The game's mode changes; targets with their own mode keep it.
+    assert api.update_game(gid, {"launch_mode": "auto"})["success"]
+    assert _modes(gid) == ("auto", "wine_proton", {"Old": ""})
+
+
+def test_added_versions_follow_the_game(tmp_path, monkeypatch):
+    api, gid, _target, old, _new = _modes_game(
+        tmp_path, monkeypatch, default_mode="auto"
+    )
+    reply = api.create_launch_target(gid, "Again", str(old / "Game.exe"), None, "0.7")
+    assert reply["success"] and reply["target"]["launch_mode"] == ""
+
+
+def test_saves_and_tools_of_a_version_use_its_launch_mode(tmp_path, monkeypatch):
+    from core import game_saves
+
+    api, gid, target, old, new = _modes_game(tmp_path, monkeypatch)
+    prefix = str(tmp_path / "prefix")
+    database.update_game(gid, {"custom_prefix": prefix})
+    seen = []
+
+    def detect(exe_path, _title, custom_prefix, *_args, **_kwargs):
+        seen.append((exe_path, custom_prefix))
+        return []
+
+    monkeypatch.setattr(game_saves, "detect_save_locations", detect)
+    old_exe, new_exe = str(old / "Game.exe"), str(new / "Game.sh")
+    api._saves_game_state(gid)
+    api._saves_game_state(gid, old_exe)
+    # Linux native has no prefix; the Wine version looks in the game's prefix.
+    assert seen == [(new_exe, ""), (old_exe, prefix)]
+    assert api._version_game(gid, target)["launch_mode"] == "wine_proton"
+    assert api._version_game(gid, None)["launch_mode"] == "native"
+    seen.clear()
+    database.update_game(gid, {"launch_mode": "wine_proton"})
+    database.update_game_launch_target(target, {"launch_mode": "native"})
+    api._saves_game_state(gid)
+    api._saves_game_state(gid, old_exe)
+    assert seen == [(new_exe, prefix), (old_exe, "")]

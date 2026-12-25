@@ -1576,3 +1576,204 @@ def test_launch_saved_game_says_what_is_wrong(tmp_path):
     game_id = int(str(database.get_all_games()[0]["id"]))
     result = api.launch_saved_game(game_id)
     assert result["success"] is False and str(result["error"]).startswith("Alpha: ")
+
+
+# ── A target's own launch mode ──
+
+
+@pytest.fixture
+def modes(tmp_path, monkeypatch):
+    """A game with a default, a version and an ordinary target, and a recorder
+    of what reaches Launcher.launch for each way to start a game."""
+    from types import SimpleNamespace
+
+    from core import database, launcher as launcher_module, steam_runner
+    from core.api import Api
+
+    monkeypatch.setattr(database, "is_windows", lambda: False)
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr(
+        "core.game_run_lock.acquire_launch_lock",
+        lambda _game_id: os.open(os.devnull, os.O_RDONLY),
+    )
+    exes = {}
+    for name in ("default.sh", "version.exe", "Launcher.sh"):
+        exes[name] = str(tmp_path / name)
+        (tmp_path / name).write_text("#!/bin/sh\n", encoding="utf-8")
+    game_id = database.add_game("Game", exes["default.sh"], version="0.9")
+    assert game_id is not None
+    version = database.add_game_launch_target(
+        game_id, "v0.8", exes["version.exe"], version="0.8", version_kind="kept"
+    )
+    database.add_game_launch_target(game_id, "Launcher", exes["Launcher.sh"])
+    api = Api()
+    calls = []
+
+    def launch(*args, **kwargs):
+        # (executable, arguments, prefix, runner, mode)
+        calls.append((args[0], args[1], args[5], args[6], args[7]))
+        kwargs["on_exit_callback"](0, True)
+        return {"success": True}
+
+    monkeypatch.setattr(api.launcher, "launch", launch)
+    monkeypatch.setattr(
+        launcher_module, "Launcher", lambda: SimpleNamespace(launch=launch)
+    )
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+
+    def play(path="", **request):
+        """What Game Detail and the library send: the game's launch settings."""
+        game = database.get_games_by_ids([game_id])[0]
+        fields = {
+            key: game[key]
+            for key in (
+                "command_line_args",
+                "custom_prefix",
+                "proton_version",
+                "launch_mode",
+            )
+        }
+        result = api.launch_game(
+            game_id, path or game["exe_path"], **{**fields, **request}
+        )
+        assert result["success"], result
+        return calls.pop()
+
+    def saved(way):
+        if way == "tray":
+            result = api.launch_saved_game(game_id)
+            assert result["success"], result
+        else:
+            assert steam_runner.run(game_id) == 0
+        return calls.pop()
+
+    return SimpleNamespace(
+        game_id=game_id,
+        version_id=version["id"],
+        exes=exes,
+        play=play,
+        saved=saved,
+        db=database,
+        api=api,
+        calls=calls,
+        set=lambda **fields: database.update_game(game_id, fields),
+        set_version=lambda mode: database.update_game_launch_target(
+            version["id"], {"launch_mode": mode}
+        ),
+    )
+
+
+def test_each_target_starts_with_its_own_launch_mode(modes):
+    modes.set(launch_mode="native", custom_prefix="/prefix", proton_version="/proton")
+    version = modes.exes["version.exe"]
+    assert modes.play()[-1] == modes.play(version)[-1] == "native"
+    modes.set_version("wine_proton")
+    assert modes.play()[-1] == "native"
+    # The game's prefix, runner and arguments stay in use.
+    modes.set(command_line_args="--windowed")
+    assert modes.play(version) == (
+        version,
+        "--windowed",
+        "/prefix",
+        "/proton",
+        "wine_proton",
+    )
+    # Auto detect is a choice of its own, not "Same as game".
+    modes.set_version("auto")
+    assert modes.play(version)[-1] == "auto"
+    # Game Detail starts with the mode shown there, for targets without their own.
+    modes.set(default_launch_mode="")
+    assert modes.play(launch_mode="rpgmaker_linux")[-1] == "rpgmaker_linux"
+    assert modes.play(version, launch_mode="rpgmaker_linux")[-1] == "auto"
+
+
+@pytest.mark.parametrize("way", ["tray", "steam"])
+def test_the_tray_and_steam_use_the_defaults_own_launch_mode(modes, way):
+    modes.set(launch_mode="native", default_launch_mode="wine_proton")
+    assert modes.play()[-1] == "wine_proton"
+    assert modes.saved(way)[-1] == "wine_proton"
+    modes.set(default_launch_mode="")
+    assert modes.saved(way)[-1] == "native"
+
+
+@pytest.mark.parametrize("way", ["tray", "steam"])
+def test_a_fallback_uses_the_mode_of_the_target_that_starts(modes, way):
+    modes.set(launch_mode="native", default_launch_mode="wine_proton")
+    os.remove(modes.exes["default.sh"])
+    started = modes.saved(way)
+    assert (started[0], started[-1]) == (modes.exes["Launcher.sh"], "native")
+    assert modes.play()[-1] == "native"
+
+
+def test_a_target_with_its_own_mode_does_not_use_the_custom_command(modes):
+    version = modes.exes["version.exe"]
+    line = "WINEPREFIX=/other LANG=C onscripter %command%"
+    modes.set(launch_mode="custom", command_line_args=line)
+    assert modes.play(version)[1::3] == (line, "custom")
+    modes.set_version("native")
+    assert modes.play(version)[1::3] == ("", "native")
+    assert modes.play()[1::3] == (line, "custom")
+    modes.set(default_launch_mode="auto")
+    for way in ("tray", "steam"):
+        assert modes.saved(way)[1::3] == ("", "auto")
+    # Arguments of another mode are not a command.
+    modes.set(launch_mode="wine_proton", command_line_args="-x")
+    assert modes.play(version)[1::3] == ("-x", "native")
+
+
+def test_windows_starts_every_target_with_the_games_mode(modes, monkeypatch):
+    modes.set(launch_mode="auto", default_launch_mode="wine_proton")
+    modes.set_version("wine_proton")
+    monkeypatch.setattr(modes.db, "is_windows", lambda: True)
+    assert modes.play()[-1] == modes.play(modes.exes["version.exe"])[-1] == "auto"
+    assert modes.db.get_game(modes.game_id)["default_launch_mode"] == "wine_proton"
+
+
+def test_the_browser_check_follows_the_defaults_own_mode(monkeypatch):
+    monkeypatch.setattr("core.database.is_windows", lambda: False)
+    monkeypatch.setattr("core.web_launch.is_windows", lambda: False)
+    game = {"exe_path": "/index.html", "html_player": "browser", "launch_mode": "auto"}
+    with pytest.raises(ValueError):
+        request_from_game(game)
+    request = request_from_game({**game, "default_launch_mode": "wine_proton"})
+    # launch_tracked still has to see the game's mode.
+    assert request["launch_mode"] == "auto"
+    custom = {**game, "launch_mode": "custom", "command_line_args": "run"}
+    assert request_from_game(custom)["launch_mode"] == "custom"
+    with pytest.raises(ValueError):
+        request_from_game({**custom, "default_launch_mode": "native"})
+
+
+def test_save_backups_detect_with_the_mode_of_the_started_target(
+    modes, tmp_path, monkeypatch
+):
+    from core import game_saves
+
+    seen = []
+
+    def detect(exe_path, _title, custom_prefix, *_args, **_kwargs):
+        seen.append((exe_path, custom_prefix))
+        return []
+
+    monkeypatch.setattr(game_saves, "detect_save_locations", detect)
+    modes.set(launch_mode="native", custom_prefix="/prefix")
+    modes.set_version("wine_proton")
+    modes.db.start_play_session(modes.game_id, "0.9")
+    version = modes.exes["version.exe"]
+    modes.play(version)
+    # The version switch backup looks in the prefix that this version uses.
+    assert (version, "/prefix") in seen
+    assert (version, "") not in seen
+    seen.clear()
+    from core.game_launch import _back_up_session
+
+    for exe in (version, modes.exes["default.sh"]):
+        _ = _back_up_session(
+            modes.game_id,
+            modes.db.get_game(modes.game_id),
+            exe,
+            "",
+            save_operation=MagicMock(),
+            backups_root=str(tmp_path),
+        )
+    assert seen == [(version, "/prefix"), (modes.exes["default.sh"], "")]

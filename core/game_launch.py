@@ -11,7 +11,11 @@ from contextlib import AbstractContextManager, contextmanager
 from typing import TypedDict, cast
 
 from core import display_server, gamescope, steam_env
-from core.database import normalize_launch_mode
+from core.database import (
+    game_as_launched,
+    normalize_launch_mode,
+    target_launch_mode,
+)
 from core.display_server import DisplayMode
 from core.gamescope import GamescopeOptions
 from core.launcher import Launcher
@@ -101,7 +105,11 @@ def _normalize_compare_path(value: object) -> str:
 
 
 def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
-    """Build a launch request from the persisted game settings."""
+    """Build a launch request from the persisted game settings.
+
+    The request carries the game's launch mode. launch_tracked() puts the
+    target's own mode in its place once it knows which target starts.
+    """
     path = str(game.get("exe_path") or "").strip()
     if not path:
         raise ValueError("Uninstalled games cannot be launched.")
@@ -110,7 +118,10 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
 
     if (
         resolve_web_player(
-            path, mode, game.get("html_player"), html_builtin_player_enabled()
+            path,
+            game_as_launched(game)["launch_mode"],
+            game.get("html_player"),
+            html_builtin_player_enabled(),
         )
         == "browser"
     ):
@@ -201,7 +212,7 @@ def _back_up_session(
     )
 
     # Detect from the executable that ran, like the version switch backup.
-    saves_game = {**game, "exe_path": launch_exe} if launch_exe else game
+    saves_game = game_as_launched(game, launch_exe)
     effective, _detected = resolve_game_saves_folder(saves_game, game_id)
     if not effective or not has_content(effective):
         return False
@@ -375,7 +386,7 @@ def _maybe_backup_saves_before_switch(
     if not is_version_switch(launch_version, last_version):
         return None, False
     # Detect from the launched executable, like the Saves section of a version.
-    saves_game = {**stored_game, "exe_path": launch_exe} if launch_exe else stored_game
+    saves_game = game_as_launched(stored_game, launch_exe)
     effective, _detected = resolve_game_saves_folder(saves_game, game_id)
     if not effective or not has_content(effective):
         return None, False
@@ -459,6 +470,9 @@ def launch_tracked(
 ) -> Mapping[str, object]:
     """Launch a game and track its run.
 
+    The target that starts decides the launch mode: its own mode, else the
+    requested one (the game's).
+
     Before the game starts, the global then the game's Before launch command
     runs (core/launch_commands.py); a failure stops the launch. After the
     final exit (also after Stop), a daemon thread makes the automatic save
@@ -529,10 +543,6 @@ def launch_tracked(
             target_path or os.path.expanduser(canonical_path),
         )
 
-    print(
-        f"Launching {target_path} (Args: {command_line_args}, JP Locale: {run_japanese_locale}, Xwayland fixes: {run_wayland}, Auto Inject CE: {auto_inject_ce}, Custom Prefix: {custom_prefix}, Proton Version: {proton_version}, Launch Mode: {launch_mode})"
-    )
-
     from core.database import (
         UpdateTrial,
         get_all_games,
@@ -552,6 +562,17 @@ def launch_tracked(
         if game_id is not None
         else empty_game
     )
+    own_mode = target_launch_mode(stored_game, target_path)
+    if own_mode:
+        if normalize_launch_mode(launch_mode) == "custom":
+            # The whole line is the game's custom command, not arguments.
+            command_line_args = ""
+        launch_mode = own_mode
+
+    print(
+        f"Launching {target_path} (Args: {command_line_args}, JP Locale: {run_japanese_locale}, Xwayland fixes: {run_wayland}, Auto Inject CE: {auto_inject_ce}, Custom Prefix: {custom_prefix}, Proton Version: {proton_version}, Launch Mode: {launch_mode})"
+    )
+
     from core.database import get_setting, normalize_tool_override
 
     def tool_enabled(name: str) -> bool:

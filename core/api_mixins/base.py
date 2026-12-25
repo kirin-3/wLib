@@ -21,6 +21,7 @@ from core import database, lewdcorner, lewdcorner_updates, source_choices, ui_ev
 from core.controllers import ControllerWatcher
 from core.database import (
     init_db,
+    normalize_launch_mode,
     updates_muted,
 )
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
@@ -320,6 +321,41 @@ class UpdateCheckSink:
 
         self.health.record_success(site, cast(HealthOperation, operation))
         self._publish_source_failures()
+
+
+# Auto detect starts these on Linux without Wine or Proton (the UI has the same
+# list in utils/launchMode.ts).
+_AUTO_NATIVE_EXTENSIONS = (".sh", ".jar", ".html", ".htm", ".swf")
+
+
+def _custom_command_beside_wine(game: Mapping[str, object]) -> bool:
+    """Whether a target's own mode can use Wine in a game set to Custom command.
+
+    That target starts without the command, so a WINEPREFIX= in it does not
+    count: prefix tools must change the prefix of the prefix fields.
+    """
+    from core.database import list_game_launch_targets, normalize_target_launch_mode
+
+    if is_windows() or normalize_launch_mode(game.get("launch_mode")) != "custom":
+        return False
+    targets: list[tuple[object, object]] = [
+        (game.get("default_launch_mode"), game.get("exe_path")),
+        *(
+            (target["launch_mode"], target["exe_path"])
+            for target in list_game_launch_targets(int(str(game["id"])))
+        ),
+    ]
+    for raw_mode, exe_path in targets:
+        mode = normalize_target_launch_mode(raw_mode)
+        if mode == "wine_proton" or (
+            mode == "auto"
+            and not str(exe_path or "")
+            .strip()
+            .lower()
+            .endswith(_AUTO_NATIVE_EXTENSIONS)
+        ):
+            return True
+    return False
 
 
 class ApiBase:
@@ -825,7 +861,7 @@ class ApiBase:
             from core.database import get_game
 
             row = get_game(coerced_id)
-            if row is not None:
+            if row is not None and not _custom_command_beside_wine(row):
                 # Like the launcher, a WINEPREFIX= in the saved launch arguments
                 # wins over the prefix fields.
                 launch_prefix = (
@@ -2933,6 +2969,7 @@ class ApiBase:
         """Resolve only stored versions of this game, leaving its default unchanged."""
         from core.database import (
             default_target_version,
+            game_as_launched,
             get_game,
             get_game_launch_target,
             is_version_launch_target,
@@ -2943,7 +2980,7 @@ class ApiBase:
             return None
         if target_id is None:
             # The default can be an older part than the installed release.
-            return {**game, "version": default_target_version(game)}
+            return {**game_as_launched(game), "version": default_target_version(game)}
         tid = self._coerce_db_id(target_id)
         target = get_game_launch_target(tid) if tid else None
         if (
@@ -2952,7 +2989,10 @@ class ApiBase:
             or not is_version_launch_target(target)
         ):
             return None
-        return {**game, "exe_path": target["exe_path"], "version": target["version"]}
+        return {
+            **game_as_launched(game, target["exe_path"]),
+            "version": target["version"],
+        }
 
     def _tool_game(
         self, game_id: object, target_id: object = None
@@ -3141,7 +3181,7 @@ class ApiBase:
         self, game_id: object, version_exe: str = ""
     ) -> tuple[int, dict[str, object], str, list[dict[str, object]]] | None:
         """(id, row, effective folder, detected) from the stored row, or None."""
-        from core.database import get_game
+        from core.database import game_as_launched, get_game
         from core.game_saves import resolve_game_saves_folder
 
         coerced_id = self._coerce_db_id(game_id)
@@ -3150,8 +3190,7 @@ class ApiBase:
         row = get_game(coerced_id)
         if row is None:
             return None
-        if version_exe:
-            row["exe_path"] = version_exe
+        row = game_as_launched(row, version_exe)
         effective, locations = resolve_game_saves_folder(row, coerced_id)
         detected: list[dict[str, object]] = [dict(location) for location in locations]
         return coerced_id, row, effective, detected

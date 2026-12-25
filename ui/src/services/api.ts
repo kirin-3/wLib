@@ -6,7 +6,7 @@
  */
 
 import type { DiagnosticsRendering, GraphicsFallback, GraphicsRendering } from "../utils/renderingMode";
-import type { LaunchMode } from "../utils/launchMode";
+import type { LaunchMode, TargetLaunchMode } from "../utils/launchMode";
 import type { GallerySourceId } from "../utils/galleryChoice";
 import { LibraryChangeCollector, changedGameIds, libraryRefreshEvent } from "../utils/libraryRefresh";
 import { createSharedRequest, shouldInvalidateSharedSettings } from "../utils/sharedRequest";
@@ -29,7 +29,7 @@ import type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetail
 export type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
 import type { LockableField } from "../utils/metadataLocks";
 export type { LockableField } from "../utils/metadataLocks";
-export type { LaunchMode } from "../utils/launchMode";
+export type { LaunchMode, TargetLaunchMode } from "../utils/launchMode";
 export { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../utils/platformPolicy";
 
 type ApiInvoker = (...args: unknown[]) => Promise<unknown> | unknown;
@@ -1599,6 +1599,8 @@ export interface LaunchTarget {
   version_kind?: LaunchTargetVersionKind;
   trial_root?: string;
   trial_seconds?: number;
+  /** The target's own launch mode (Linux); empty follows the game's. */
+  launch_mode?: TargetLaunchMode;
   created_at?: string;
   updated_at?: string;
 }
@@ -2382,6 +2384,8 @@ export interface GameRecord {
   /** Version of the default target. It differs from `version` when the default is a part that does not hold the installed release. */
   default_target_version?: string;
   launch_mode?: LaunchMode;
+  /** The default target's own launch mode (Linux); empty follows `launch_mode`. */
+  default_launch_mode?: TargetLaunchMode;
   is_favorite?: boolean;
   rating_graphics?: number;
   rating_story?: number;
@@ -5679,7 +5683,7 @@ class ApiService {
     fields: Partial<
       Pick<
         LaunchTarget,
-        "label" | "exe_path" | "sort_order" | "version" | "version_kind" | "install_root"
+        "label" | "exe_path" | "sort_order" | "version" | "version_kind" | "install_root" | "launch_mode"
       >
     > & { not_a_version?: boolean },
   ): Promise<LaunchTargetResponse> {

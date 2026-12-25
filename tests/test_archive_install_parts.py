@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import threading
 import zipfile
@@ -973,3 +974,97 @@ def test_update_preview_of_a_part_uses_its_folder(tmp_path, library, api):
     )
     assert preview["destination"] == str(beside)
     assert preview["can_keep_old_version"] is False
+
+
+# --- A target's own launch mode --------------------------------------------
+
+
+def _modes(game_id):
+    game = db.get_games_by_ids([game_id])[0]
+    return game["default_launch_mode"], {
+        t["label"]: t["launch_mode"] for t in db.list_game_launch_targets(game_id)
+    }
+
+
+@pytest.mark.parametrize(
+    ("old_version", "kept"),
+    [("keep", {"v0.8": "wine_proton"}), ("remove", {}), ("leave", {})],
+)
+def test_an_updated_default_follows_the_game_again(
+    tmp_path, library, old_version, kept
+):
+    game_id = _game(library, version="0.8", latest="0.9", label="")
+    db.update_game(game_id, {"default_launch_mode": "wine_proton"})
+    _install(
+        tmp_path, library, game_id, "", "0.9", mode="update", old_version=old_version
+    )
+    assert _modes(game_id) == ("", kept)
+    assert db.get_games_by_ids([game_id])[0]["launch_mode"] == "auto"
+
+
+def test_an_updated_target_follows_the_game_again(tmp_path, library):
+    game_id = _game_with_older_default(library)
+    config = db.add_game_launch_target(
+        game_id,
+        "Config",
+        _build(library / "Dev/Title/config"),
+        launch_mode="native",
+    )
+    season3 = _part_id(game_id, "Season 3")
+    db.update_game(game_id, {"default_launch_mode": "auto"})
+    db.update_game_launch_target(season3, {"launch_mode": "wine_proton"})
+    _install(
+        tmp_path,
+        library,
+        game_id,
+        "Season 3",
+        "S3 v0.20",
+        mode="update",
+        target_id=season3,
+    )
+    assert _modes(game_id) == ("auto", {"Season 3": "", "Config": "native"})
+    _install(tmp_path, library, game_id, "", "9", mode="update", target_id=config["id"])
+    assert _modes(game_id) == ("auto", {"Season 3": "", "Config": ""})
+
+
+def test_a_new_part_follows_the_game(tmp_path, library):
+    game_id = _game(library, version="S3 v0.24", latest="S4 v0.25")
+    db.update_game(game_id, {"default_launch_mode": "rpgmaker_linux"})
+    _install(tmp_path, library, game_id, "Season 2")
+    assert _modes(game_id) == ("rpgmaker_linux", {"Season 2": ""})
+    _install(tmp_path, library, game_id, "Season 4", "S4 v0.25", make_default=True)
+    assert _modes(game_id) == ("", {"Season 2": "", "Season 3": "rpgmaker_linux"})
+
+
+def test_a_new_version_follows_the_game(tmp_path, library):
+    game_id = _game(library, version="0.8", latest="0.8", label="")
+    db.update_game(game_id, {"default_launch_mode": "native"})
+    _install(
+        tmp_path, library, game_id, "", "0.8", mode="version", version_name="Japanese"
+    )
+    assert _modes(game_id) == ("native", {"Japanese": ""})
+
+
+@pytest.mark.parametrize("target", [False, True])
+def test_a_failed_update_keeps_the_launch_modes(tmp_path, library, monkeypatch, target):
+    game_id = _game_with_older_default(library)
+    season3 = _part_id(game_id, "Season 3")
+    db.update_game(game_id, {"default_launch_mode": "native"})
+    db.update_game_launch_target(season3, {"launch_mode": "wine_proton"})
+    # The last write of the library transaction fails.
+    with db.get_connection() as conn:
+        conn.execute(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON games BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+        conn.commit()
+    with pytest.raises(sqlite3.Error):
+        _install(
+            tmp_path,
+            library,
+            game_id,
+            "Season 3" if target else "Season 1",
+            "S3 v0.20" if target else "0.8",
+            mode="update",
+            target_id=season3 if target else None,
+        )
+    assert _modes(game_id) == ("native", {"Season 3": "wine_proton"})

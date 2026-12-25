@@ -736,6 +736,7 @@ REQUIRED_VERSION_SCHEMA: Mapping[str, Mapping[str, object]] = {
             "version": "TEXT",
             "install_root": "TEXT",
             "version_kind": "TEXT",
+            "launch_mode": "TEXT",
         },
     },
     "table:game_version_events": {
@@ -2289,6 +2290,47 @@ def _event_tuples(state: object) -> list[tuple[str, str, str]]:
 
 PART_LABEL = "Season 1"
 
+# The own launch mode of the seeded default (None) and targets.
+OWN_LAUNCH_MODES: Mapping[str | None, str] = {
+    None: "wine_proton",
+    "v0.8": "native",
+    "JP 0.9": "auto",
+    "Config": "",
+}
+
+
+def _set_launch_modes(home: Home) -> None:
+    with contextlib.closing(sqlite3.connect(home.data_dir / "wlib.db")) as conn, conn:
+        _ = conn.execute(
+            "UPDATE games SET default_launch_mode = ? WHERE title = ?",
+            (OWN_LAUNCH_MODES[None], GAME_VERSIONS_TITLE),
+        )
+        for label, mode in OWN_LAUNCH_MODES.items():
+            if label is not None:
+                _ = conn.execute(
+                    "UPDATE game_launch_targets SET launch_mode = ? WHERE label = ?",
+                    (mode, label),
+                )
+
+
+def _launch_mode_problems(what: str, home: Home, labels: Sequence[str]) -> list[str]:
+    """The default and the targets `labels` still have their own launch mode."""
+    with contextlib.closing(sqlite3.connect(home.data_dir / "wlib.db")) as conn:
+        found: dict[str | None, object] = dict(
+            conn.execute("SELECT label, launch_mode FROM game_launch_targets")
+        )
+        row = conn.execute(
+            "SELECT default_launch_mode FROM games WHERE title = ?",
+            (GAME_VERSIONS_TITLE,),
+        ).fetchone()
+    found[None] = row[0] if row is not None else None
+    return [
+        f"launch modes: {what}: {label or 'default'} has {found.get(label)!r}, "
+        + f"expected {OWN_LAUNCH_MODES[label]!r}"
+        for label in (None, *labels)
+        if found.get(label) != OWN_LAUNCH_MODES[label]
+    ]
+
 
 def _add_part(home: Home) -> str:
     """Add a part and an older default part to the seeded game; returns the marker."""
@@ -2346,6 +2388,9 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
        and kind, along with version events and both settings. A part ("Season
        1") starts in the baseline and is still a part afterwards, and so is
        the default part's own version.
+    The default and two targets have their own launch mode. The baseline
+    imports the backup with them, and they are still there after its backup
+    comes back and after the downgrade. No sync file holds them.
     """
     problems: list[str] = []
     here = new_home(scratch, "versions-current")
@@ -2358,6 +2403,7 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
         "--versions-root",
         str(folders_root),
     )
+    _set_launch_modes(here)
     original_state = probe_json(current, here, "versions-state")
     original_targets = _targets_by_label(original_state)
     if set(original_targets) != {"v0.8", "JP 0.9", "Config"}:
@@ -2384,6 +2430,16 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
             )
     if any("launch_targets" in g for g in sync_data.get("games") or []):
         problems.append("game versions: sync file carries launch_targets")
+    if '"default_launch_mode": "wine_proton"' not in backup.read_text(encoding="utf-8"):
+        problems.append("launch modes: the backup has no default_launch_mode")
+    for game in sync_data.get("games") or []:
+        if "launch_mode" in json.dumps(game):
+            problems.append("launch modes: the sync file carries a launch mode")
+    exported_home = new_home(scratch, "versions-round-trip")
+    _ = probe(current, exported_home, "import", str(backup), "--mode", "backup")
+    problems += _launch_mode_problems(
+        "backup round trip", exported_home, ("v0.8", "JP 0.9", "Config")
+    )
 
     # 1. Backup into the baseline: generated backup and committed fixture.
     backup_inputs: list[tuple[str, Path, Mapping[str, dict[str, object]] | None]] = [
@@ -2429,6 +2485,11 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
                 _ = probe(current, back_home, "import", str(back), "--mode", "backup")
                 back_targets = _targets_by_label(
                     probe_json(current, back_home, "versions-state")
+                )
+                problems += _launch_mode_problems(
+                    f"backup back from {baseline.name}",
+                    back_home,
+                    ("v0.8", "JP 0.9", "Config"),
                 )
             except (RuntimeError, CheckFailed) as exc:
                 problems.append(f"game versions: backup back into current: {exc}")
@@ -2510,6 +2571,9 @@ def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[st
         return [*problems, f"game versions: downgrade: {exc}"]
 
     problems.extend(_part_problems(down, part_marker))
+    problems.extend(
+        _launch_mode_problems("downgrade and back", down, ("v0.8", "JP 0.9"))
+    )
     reopened_targets = _targets_by_label(reopened)
     if set(reopened_targets) != {"v0.8", "JP 0.9", PART_LABEL}:
         problems.append(

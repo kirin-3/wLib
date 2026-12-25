@@ -5,7 +5,7 @@ import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, LoginEntryState, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
-import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
+import { LAUNCH_MODE_OPTIONS, effectiveLaunchMode, normalizeTargetLaunchMode } from "../../utils/launchMode";
 import { hasAvailableUpdate, updatesMuted, isArchived, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
 import { normalizePlayStatus, validateCustomPlayStatuses } from "../../utils/playStatus";
@@ -49,6 +49,7 @@ import {
   normalizeMockLaunchTargetVersionKind,
   withMockDefaultPart,
   formatMockVersionTargetLabel,
+  mockTargetLaunchModeRefusal,
   nextMockLaunchTargetId,
   readMockLaunchTargets,
   sortMockLaunchTargets,
@@ -1147,6 +1148,11 @@ export class MockBackend {
         if (current && "tags" in fields && fields.tags_user_edited === true) {
           recordMockTagEdit(current.id, String(current.tags ?? ""), String(fields.tags ?? ""));
         }
+        if ("default_launch_mode" in fields) {
+          const refusal = mockTargetLaunchModeRefusal(fields.default_launch_mode);
+          if (refusal) return refusal;
+        }
+        if (typeof fields.exe_path === "string" && !fields.exe_path.trim()) fields.default_launch_mode = "";
         const commandError = applyMockLaunchCommandFields(fields);
         if (commandError) return commandError;
         const seriesError = applyMockSeriesFields(games, Number(args[0]), fields);
@@ -1361,7 +1367,10 @@ export class MockBackend {
           ? Math.max(0, Number(localStorage.getItem("wlib-mock-switch-backup-delay") || 0) || 0)
           : 0;
         const finishLaunch = (): unknown => {
-          const mode = args[8] || "auto";
+          const ownMode = args[1] === game?.exe_path
+            ? game?.default_launch_mode
+            : readMockLaunchTargets().find((target) => target.game_id === gameId && target.exe_path === args[1])?.launch_mode;
+          const mode = effectiveLaunchMode(args[8], ownMode, localStorage.getItem("wlib-mock-platform") === "windows" ? "windows" : "linux");
           // Windows mock: an .exe with the Japanese locale option needs Locale Emulator.
           if (localStorage.getItem("wlib-mock-platform") === "windows" && args[3] && /\.exe$/i.test(String(args[1]))) {
             const locale = mockLocaleEmulatorStatus(readMockSettings().locale_emulator_path);
@@ -3202,7 +3211,7 @@ export class MockBackend {
                 const newVer = String(options.version || existingGame.version || "").trim();
                 const nextGames = games.map((entry) =>
                   entry.id === existingGame.id
-                    ? { ...entry, exe_path: installedExe, version: newVer }
+                    ? { ...entry, exe_path: installedExe, version: newVer, default_launch_mode: "" as const }
                     : entry,
                 );
                 localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
@@ -3222,6 +3231,7 @@ export class MockBackend {
                     version_kind: "kept",
                     trial_root: oldVersionChoice === "try" ? destination : "",
                     trial_seconds: 0,
+                    launch_mode: existingGame.default_launch_mode ?? "",
                     created_at: nowIso,
                     updated_at: nowIso,
                   };
@@ -4004,6 +4014,11 @@ export class MockBackend {
           }
           nextTarget.exe_path = exePath;
         }
+        if (Object.prototype.hasOwnProperty.call(fields, "launch_mode")) {
+          const refusal = mockTargetLaunchModeRefusal(fields.launch_mode);
+          if (refusal) return refusal;
+          nextTarget.launch_mode = normalizeTargetLaunchMode(fields.launch_mode);
+        }
         if (Object.prototype.hasOwnProperty.call(fields, "sort_order")) {
           const sortOrder = Number(fields.sort_order);
           nextTarget.sort_order = Number.isFinite(sortOrder) ? Math.max(0, Math.trunc(sortOrder)) : nextTarget.sort_order;
@@ -4141,7 +4156,7 @@ export class MockBackend {
         const nowIso = new Date().toISOString();
 
         // In a game with parts the installed version stays.
-        const swapped: GameRecord = { ...game, exe_path: targetExe, version: withParts ? game.version ?? "" : targetVer, default_target_label: newDefaultLabel };
+        const swapped: GameRecord = { ...game, exe_path: targetExe, version: withParts ? game.version ?? "" : targetVer, default_target_label: newDefaultLabel, default_launch_mode: target.launch_mode ?? "" };
         const updatedGame = withMockDefaultPart(swapped, withParts && (game.version || "").trim() !== targetVer ? targetVer : null);
         const updatedTarget: LaunchTarget = {
           ...target,
@@ -4150,6 +4165,7 @@ export class MockBackend {
           version: oldVer,
           install_root: oldDir,
           version_kind: undoKind || (withParts ? "part" : target.version_kind),
+          launch_mode: game.default_launch_mode ?? "",
           updated_at: nowIso,
         };
         let relocated = 0;

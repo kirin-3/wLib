@@ -136,6 +136,7 @@ class LaunchTargetRecord(TypedDict):
     label: str
     exe_path: str
     sort_order: int
+    launch_mode: NotRequired[str]
     created_at: str
     updated_at: str
 
@@ -163,6 +164,7 @@ class GameRecord(TypedDict):
     update_checked_at: NotRequired[str]
     update_check_failed_at: NotRequired[str]
     launch_mode: NotRequired[str]
+    default_launch_mode: NotRequired[str]
     launch_targets: NotRequired[list[LaunchTargetRecord]]
     thread_main_post_last_edit_at: NotRequired[str | None]
     thread_main_post_checked_at: NotRequired[str | None]

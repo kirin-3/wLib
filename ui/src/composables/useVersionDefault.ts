@@ -46,6 +46,7 @@ async function makeVersionTargetDefault(
       ...(typeof game?.version === "string" ? { version: game.version } : {}),
       ...(typeof game?.default_target_version === "string" ? { default_target_version: game.default_target_version } : {}),
       ...(typeof game?.default_target_label === "string" ? { default_target_label: game.default_target_label } : {}),
+      ...(typeof game?.default_launch_mode === "string" ? { default_launch_mode: game.default_launch_mode } : {}),
       ...(game && "update_trial" in game ? { update_trial: game.update_trial ?? null } : {}),
       launch_targets: result.targets || [],
     });
