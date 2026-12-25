@@ -28,6 +28,8 @@ const SECTION_TITLES: Record<ReleaseNotesSectionName, string> = {
   Updating: "Updating",
 };
 
+const REVIEW_URL = "https://f95zone.to/threads/288927/reviews/";
+
 const loading = ref(true);
 const loadError = ref("");
 const bundled = ref<BundledReleaseNotes[]>([]);
@@ -115,6 +117,11 @@ usePageResume("whats-new");
       <p class="text-sm" style="color: var(--text-secondary)">
         Release notes for each wLib version, newest first.
       </p>
+      <p class="text-sm mt-1" style="color: var(--text-secondary)" @click="openNotesLink">
+        Do you like wLib?
+        <a :href="REVIEW_URL" class="review-link" data-testid="whats-new-review">Write a review on F95Zone</a>
+        to help other people find it.
+      </p>
     </header>
 
     <p v-if="loading" class="text-sm" style="color: var(--text-muted)" role="status">Loading release notes…</p>
@@ -179,6 +186,9 @@ usePageResume("whats-new");
 </template>
 
 <style scoped>
+.review-link { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+.review-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 0.25rem; }
+
 .release-entry {
   background: var(--bg-surface);
   border: 1px solid var(--border);

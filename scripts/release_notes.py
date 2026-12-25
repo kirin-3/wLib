@@ -27,6 +27,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NOTES_DIR = ROOT / "release-notes"
 RELEASE_URL = "https://github.com/kirin-3/wLib/releases/tag/v{version}"
+REVIEW_LINE = (
+    "Do you like wLib? "
+    + "[URL='https://f95zone.to/threads/288927/reviews/']Write a review[/URL] "
+    + "to help other people find it."
+)
 MARKER_START = "<!-- wlib-release-notes:start -->"
 MARKER_END = "<!-- wlib-release-notes:end -->"
 DISCORD_LIMIT = 2000
@@ -549,6 +554,7 @@ def forum_post(version: str, notes: Notes) -> str:
         elif section.blocks and isinstance(section.blocks[0], Heading):
             lines.append("")
         lines += body
+    lines += ["", REVIEW_LINE]
     return "\n".join(lines) + "\n"
 
 
@@ -615,6 +621,11 @@ def main(argv: list[str], notes_dir: Path = NOTES_DIR) -> int:
         return 1
     if command == "forum":
         sys.stdout.write(forum_post(parsed.version, notes))
+        print(
+            "note: the last line asks for a review on F95Zone; "
+            + "delete it on LewdCorner.",
+            file=sys.stderr,
+        )
         return 0
     post = discord_post(parsed.version, notes)
     sys.stdout.write(post)

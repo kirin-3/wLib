@@ -120,7 +120,9 @@ Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.
    python3 scripts/release_notes.py discord 1.2.0
    ```
 
-   The forum post is BBCode for F95Zone and LewdCorner. The Discord command warns on stderr when the post is longer than 2000 characters.
+   The forum post is BBCode for F95Zone and LewdCorner. Its last line asks for a review on F95Zone. Delete that line on LewdCorner, where threads have no reviews. The Discord command warns on stderr when the post is longer than 2000 characters.
+
+4. If the rating on F95Zone changed, update the F95Zone badge in `README.md` and `src/data/numbers.ts` in the website repository.
 
 The app bundles every notes file for its "What's new" page and reads the notes part of newer releases from GitHub, so the notes are the text users see in the app.
 

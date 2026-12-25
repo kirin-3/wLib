@@ -83,6 +83,10 @@ async (page) => {
       const opened = await page.evaluate(() => window.__opened);
       check(opened.length === 1 && opened[0] === "https://github.com/kirin-3/wLib/issues/90", `Link must open externally: ${opened}`);
       check(page.url().includes("#/whats-new"), "Link click must not navigate the app");
+      await page.getByTestId("whats-new-review").click();
+      const review = await page.evaluate(() => window.__opened.at(-1));
+      check(review === "https://f95zone.to/threads/288927/reviews/", `Review link must open externally: ${review}`);
+      check(page.url().includes("#/whats-new"), "Review link must not navigate the app");
     }
 
     // 2. Keyboard: Tab reaches the entry and its Fixes toggle; Enter opens it.

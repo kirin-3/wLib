@@ -271,6 +271,8 @@ FORUM_GOLDEN = """[B][SIZE=5]wLib 1.1.0[/SIZE][/B]
 [LIST]
 [*]Your library carries over as is.
 [/LIST]
+
+Do you like wLib? [URL='https://f95zone.to/threads/288927/reviews/']Write a review[/URL] to help other people find it.
 """
 
 
@@ -279,7 +281,9 @@ def test_forum_post_matches_golden(
 ) -> None:
     _write(tmp_path, "1.1.0", VALID)
     assert notes.main(["x", "forum", "1.1.0"], tmp_path) == 0
-    assert capsys.readouterr().out == FORUM_GOLDEN
+    printed = capsys.readouterr()
+    assert printed.out == FORUM_GOLDEN
+    assert "delete it on LewdCorner" in printed.err
 
 
 def test_forum_post_unescapes_and_autolinks() -> None:
