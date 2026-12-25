@@ -63,7 +63,7 @@ async (page) => {
       await entries().first().waitFor();
       await page.getByTestId("whats-new-not-installed").nth(1).waitFor();
       const versions = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
-      check(versions.slice(0, 5).join() === "1.4.0,1.3.0,1.2.0,1.1.0,1.0.0", `Order: ${versions.join()}`);
+      check(versions.slice(0, 5).join() === "2.0.0,1.3.0,1.2.0,1.1.0,1.0.0", `Order: ${versions.join()}`);
       check(versions.includes("0.4.0") && !versions.includes("0.4.1") && !versions.includes("0.4.3"), `Hotfixes must not show: ${versions.join()}`);
       check(await page.getByTestId("whats-new-not-installed").count() === 4, "Four newer entries must be not installed");
       check(await page.getByTestId("whats-new-open-updates").count() === 4, "Newer entries need Open Updates");
@@ -96,7 +96,7 @@ async (page) => {
       order.push(await page.evaluate(() => document.activeElement?.tagName + (document.activeElement?.closest("article")?.dataset.version ? `@${document.activeElement.closest("article").dataset.version}` : "")));
       if (order.at(-1).startsWith("SUMMARY")) break;
     }
-    check(order.at(-1) === "SUMMARY@1.4.0", `Tab must reach the first Fixes toggle: ${order.join(" > ")}`);
+    check(order.at(-1) === "SUMMARY@2.0.0", `Tab must reach the first Fixes toggle: ${order.join(" > ")}`);
     await page.keyboard.press("Enter");
     check(await page.locator("details[data-testid=whats-new-fixes]").first().evaluate((d) => d.open), "Enter must open Fixes");
     await page.keyboard.press("Tab");
@@ -124,7 +124,7 @@ async (page) => {
     await entries().first().waitFor();
     await page.waitForTimeout(300);
     const offlineVersions = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
-    check(offlineVersions[0] === "1.4.0" && offlineVersions.includes("1.0.0"), `Offline first entry: ${offlineVersions[0]}`);
+    check(offlineVersions[0] === "2.0.0" && offlineVersions.includes("1.0.0"), `Offline first entry: ${offlineVersions[0]}`);
     check(await page.getByTestId("whats-new-not-installed").count() === 4, "Offline page identifies newer bundled notes");
     check(!(await page.getByRole("alert").count()), "Offline page must not show an error");
 
