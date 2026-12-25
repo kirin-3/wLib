@@ -310,7 +310,7 @@ def test_every_text_column_follows_except_what_the_user_typed(
         ("games", "gamescope_args"),
         ("games", "progress"),
         ("companion_tools", "arguments"),
-    }
+    } | paths.IDENTITY_COLUMNS
     assert _left_after_the_change(old) == typed
     # The guard sees a column that the change forgets.
     forgotten = ("games", "proton_version")

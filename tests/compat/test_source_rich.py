@@ -33,6 +33,7 @@ RICH_SETTINGS = (
     "download_policy",
     "discover_hidden",
     "discover_saved_searches",
+    "stats_enabled",
 )
 # `latest_site` values the oldest supported release (v1.1.0) knows.
 LEGACY_LATEST_SITES = frozenset(
@@ -100,6 +101,8 @@ def _reset_library() -> None:
     with closing(database.get_connection()) as conn:
         _ = conn.execute("DELETE FROM games")
         _ = conn.execute("DELETE FROM game_links")
+        for table in ("removed_play_sessions", "removed_games", "forgotten_games"):
+            _ = conn.execute(f"DELETE FROM {table}")
         _ = conn.execute(
             "DELETE FROM settings WHERE key IN ({})".format(
                 ", ".join("?" for _ in RICH_SETTINGS)
@@ -107,6 +110,15 @@ def _reset_library() -> None:
             RICH_SETTINGS,
         )
         conn.commit()
+
+
+def _history(dump: Mapping[str, object]) -> dict[str, object]:
+    """The kept play history and every completion date."""
+    games = dump["games"]
+    assert isinstance(games, list)
+    history = dump["play_history"]
+    assert isinstance(history, dict)
+    return {**history, "completed": {g["title"]: g["completed_at"] for g in games}}
 
 
 def _strip_newer_keys(data: dict[str, object]) -> dict[str, object]:
@@ -117,6 +129,8 @@ def _strip_newer_keys(data: dict[str, object]) -> dict[str, object]:
     for game in games:
         for column in probe.RICH_COLUMNS:
             _ = game["metadata"].pop(column, None)
+        _ = game["user_state"].pop("completed_at", None)
+    _ = old.pop("play_history", None)
     settings = old.get("settings")
     if isinstance(settings, dict):
         general = settings.get("general")
@@ -149,6 +163,11 @@ def test_fixture_survives_its_own_round_trip(
     after = probe.dump()
     assert _rich(after) == _rich(original)
     assert _settings(after) == _settings(original)
+    assert _history(after) == _history(original)
+    assert [game["uid"] for game in after["play_history"]["removed"]] == [
+        probe.KEPT_UID
+    ]
+    assert after["play_history"]["forgotten"] == [probe.FORGOTTEN_UID]
     # Protected blanks stay apart: never written is not an explicit clear.
     cleared = _rich(after)["Compat Rich Cleared"]
     blank = _rich(after)["Compat Rich Never Written"]
@@ -209,6 +228,7 @@ def test_older_file_keeps_newer_choices_and_takes_legacy_edit(
     after = probe.dump()
     assert _rich(after) == _rich(original)
     assert _settings(after) == _settings(original)
+    assert _history(after) == _history(original)
     game = next(g for g in after["games"] if g["title"] == RICH_TITLE)
     assert game["play_status"] == "Completed"
     assert game["finished_version"] == "1.1"

@@ -96,9 +96,18 @@ from core.store_links import (
     LINK_ORIGINS,
     MATCHABLE_SOURCES,
     StoreLink,
+    link_match_allowed as link_match_allowed,
     normalize_store_links,
 )
-from core import display_server, gamescope, lewdcorner
+from core import display_server, gamescope, lewdcorner, play_history
+from core.iso_times import (
+    local_now_iso as local_now_iso,
+    with_local_offset as with_local_offset,
+)
+from core.play_history import (
+    COMPLETED_PLAY_STATUS as COMPLETED_PLAY_STATUS,
+    STATS_SETTING as STATS_SETTING,
+)
 from core.versions import normalize_version, same_version
 from core.series import normalize_series_name, normalize_series_order
 from core.launch_commands import normalize_command
@@ -233,6 +242,9 @@ GENERAL_SETTINGS_KEYS = (
     "source_tags_enabled",
     # True once the F95 account import gave its two list tags default colors.
     "f95_list_tag_colors_seeded",
+    # Keep the play history of removed games (core/play_history.py); missing or
+    # blank: on. wLib 2.0.0 and older ignore it.
+    STATS_SETTING,
     "onboarding",
     # Sites turned off in Settings, a JSON list of provider ids (design D11).
     # wLib 1.1.0 ignores it and keeps using every site.
@@ -367,6 +379,7 @@ SYNC_GAME_COLUMNS = (
     "ownership",
     "play_status",
     "finished_version",
+    "completed_at",
     "last_played_version",
     "skipped_version",
     "is_favorite",
@@ -501,27 +514,9 @@ class SourceHealthOutcome(TypedDict):
     at: str
 
 
-def local_now_iso() -> str:
-    """Local time with its UTC offset, so synced times read the same anywhere."""
-    return datetime.now().astimezone().isoformat()
-
-
 def iso_from_epoch(seconds: float) -> str:
     """`local_now_iso()` for another moment."""
     return datetime.fromtimestamp(seconds).astimezone().isoformat()
-
-
-def with_local_offset(value: object) -> object:
-    """Add this device's offset to a stored time written without one."""
-    if not isinstance(value, str) or not value.strip():
-        return value
-    try:
-        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return value
-    if moment.tzinfo is not None:
-        return value
-    return moment.astimezone().isoformat()
 
 
 def _normalize_status_key(value: object) -> str:
@@ -1681,6 +1676,7 @@ def attach_lc_thread(
             (*fields.values(), game_id),
         )
         _ = _reconcile_source_state([game_id], conn)
+        _ = play_history.give_back(conn.cursor(), [game_id])
         conn.commit()
     return True
 
@@ -2174,6 +2170,26 @@ def _init_schema() -> None:
         conn.close()
 
 
+def _add_session_offsets(cursor: sqlite3.Cursor) -> None:
+    """Give session times from before wLib 1.0 this device's UTC offset.
+
+    Without one, a session reads as another moment after a time zone change
+    and no longer equals its copy in the sync file. Times that have an offset
+    stay as they are, so this is safe to run again.
+    """
+    rows = cast(
+        list[tuple[int, object, object]],
+        cursor.execute("SELECT id, started_at, ended_at FROM play_sessions").fetchall(),
+    )
+    for session_id, started_at, ended_at in rows:
+        zoned = (with_local_offset(started_at), with_local_offset(ended_at))
+        if zoned != (started_at, ended_at):
+            _ = cursor.execute(
+                "UPDATE play_sessions SET started_at = ?, ended_at = ? WHERE id = ?",
+                (*zoned, session_id),
+            )
+
+
 def _migrate_schema(conn: sqlite3.Connection) -> None:
     cursor = conn.cursor()
 
@@ -2332,6 +2348,47 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_play_sessions_game_started ON play_sessions(game_id, started_at)"
     )
+    # Play history of games that left the library, and the identities of
+    # forgotten ones (core/play_history.py). Exported and synced with the user
+    # state. Older wLib ignores the three tables.
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS removed_games (
+            uid TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            developer TEXT NOT NULL DEFAULT '',
+            engine TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '',
+            f95_url TEXT NOT NULL DEFAULT '',
+            lc_url TEXT NOT NULL DEFAULT '',
+            links TEXT NOT NULL DEFAULT '[]',
+            playtime_seconds INTEGER NOT NULL DEFAULT 0,
+            last_played TEXT NOT NULL DEFAULT '',
+            last_played_version TEXT NOT NULL DEFAULT '',
+            play_status TEXT NOT NULL DEFAULT '',
+            completed_at TEXT NOT NULL DEFAULT '',
+            date_added TEXT NOT NULL DEFAULT '',
+            removed_at TEXT NOT NULL DEFAULT ''
+        )
+    """)
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS removed_play_sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            uid TEXT NOT NULL REFERENCES removed_games(uid) ON DELETE CASCADE,
+            version TEXT NOT NULL DEFAULT '',
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            duration_seconds INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+    _ = cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_removed_play_sessions_uid ON removed_play_sessions(uid, started_at)"
+    )
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS forgotten_games (
+            uid TEXT PRIMARY KEY,
+            at TEXT NOT NULL DEFAULT ''
+        )
+    """)
     # Device-local version install and lifecycle history. Additive, never
     # exported or synced, and watched by no sync trigger; older wLib ignores it.
     _ = cursor.execute("""
@@ -2613,6 +2670,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("thread_states_at", "TEXT"),
         ("launch_mode", f"TEXT DEFAULT '{DEFAULT_LAUNCH_MODE}'"),
         ("finished_version", "TEXT DEFAULT ''"),
+        # When the game was set to Completed; blank: not known. Exported and
+        # synced in user_state.
+        ("completed_at", "TEXT NOT NULL DEFAULT ''"),
         ("last_played_version", "TEXT DEFAULT ''"),
         ("skipped_version", "TEXT DEFAULT ''"),
         ("collections", "TEXT DEFAULT '[]'"),
@@ -2809,13 +2869,22 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         f"CREATE TRIGGER sync_games_update AFTER UPDATE OF {columns} ON games WHEN {changed} BEGIN {bump_sync_time} END"
     )
+    # Without its trigger: the added offsets are no change of the library.
+    _ = cursor.execute("DROP TRIGGER IF EXISTS sync_play_sessions_update")
+    _add_session_offsets(cursor)
     keys = ", ".join(f"'{key}'" for key in GENERAL_SETTINGS_KEYS)
     for action in ("INSERT", "UPDATE", "DELETE"):
-        trigger = f"sync_play_sessions_{action.lower()}"
-        _ = cursor.execute(f"DROP TRIGGER IF EXISTS {trigger}")
-        _ = cursor.execute(
-            f"CREATE TRIGGER {trigger} AFTER {action} ON play_sessions BEGIN {bump_sync_time} END"
-        )
+        for table in (
+            "play_sessions",
+            "removed_games",
+            "removed_play_sessions",
+            "forgotten_games",
+        ):
+            trigger = f"sync_{table}_{action.lower()}"
+            _ = cursor.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            _ = cursor.execute(
+                f"CREATE TRIGGER {trigger} AFTER {action} ON {table} BEGIN {bump_sync_time} END"
+            )
         row = "OLD" if action == "DELETE" else "NEW"
         condition = f"{row}.key IN ({keys})"
         if action == "UPDATE":
@@ -2977,6 +3046,7 @@ def add_game(
             _ = _reconcile_source_state([game_id], conn)
             if user_links:
                 replace_game_links(game_id, "user", user_links, connection=conn)
+            _ = play_history.give_back(cursor, [game_id])
         conn.commit()
     return game_id
 
@@ -3009,12 +3079,13 @@ def insert_wishlist_game(
     rating: str = "",
     thread_completed: bool | None = None,
     ownership: Ownership = OWNERSHIP_WISHLIST,
+    link: Mapping[str, object] | None = None,
 ) -> int:
     """Insert a pathless game (empty executable) inside the caller's transaction.
 
     ``f95_tags`` (the thread's tags, possibly empty) is the game's F95 tag
     baseline, so ``extra_tags`` count as user-added tags on later refreshes.
-    The game joins the collection chosen for new games.
+    The game joins the collection chosen for new games; ``link`` is its store link.
     Raises ``sqlite3.IntegrityError`` when the thread is already in the library."""
     normalized_url = normalize_thread_url(f95_url)
     if normalized_url and find_matching_game_row(cursor, normalized_url) is not None:
@@ -3054,6 +3125,9 @@ def insert_wishlist_game(
     if game_id is None:
         raise sqlite3.DatabaseError("game insert returned no id")
     _ = _reconcile_source_state([game_id], cursor.connection)
+    if link is not None:
+        add_game_link(game_id, link, connection=cursor.connection)
+    _ = play_history.give_back(cursor, [game_id])
     return game_id
 
 
@@ -3244,12 +3318,15 @@ def replace_game_links(
     *,
     connection: sqlite3.Connection | None = None,
     replace_all: bool = False,
+    give_back: bool = True,
 ) -> None:
     """Replace only this origin's links, leaving identical rows untouched.
 
     An identity already owned by another origin stays with that origin; the
     per-game uniqueness constraint prevents duplicate links from two sources.
     URL changes use delete/insert so both are covered by sync triggers.
+    A new link can give the game its kept play history back; an import passes
+    `give_back=False` and does that once at its end.
     """
     if origin not in LINK_ORIGINS:
         raise ValueError("Invalid store link origin")
@@ -3293,17 +3370,8 @@ def replace_game_links(
                 "INSERT INTO game_links (game_id, source, external_id, url, origin, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (game_id, source, identity, url, origin, local_now_iso()),
             )
-
-
-def link_match_allowed(
-    local_game: Mapping[str, object], f95_url: str, lc_url: str
-) -> bool:
-    """A store link cannot identify two different threads on the same site."""
-    local_f95 = local_game.get("f95_url")
-    local_lc = local_game.get("lc_url")
-    return (not f95_url or not local_f95 or thread_urls_match(local_f95, f95_url)) and (
-        not lc_url or not local_lc or lewdcorner.thread_urls_match(local_lc, lc_url)
-    )
+    if give_back and incoming.keys() - keep:
+        _ = play_history.give_back(conn.cursor(), [game_id])
 
 
 def find_games_by_links(
@@ -4541,10 +4609,29 @@ def store_thread_update(
 
 
 def delete_game(game_id: int) -> None:
+    """Remove a game; its play history stays (core/play_history.py)."""
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        play_history.retire(cursor, game_id)
         _ = cursor.execute("DELETE FROM games WHERE id = ?", (game_id,))
         conn.commit()
+
+
+def forget_removed_game(uid: str) -> bool:
+    """Delete the kept play history of one removed game for good."""
+    with closing(get_connection()) as conn, conn:
+        cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        return play_history.forget(cursor, uid)
+
+
+def forget_removed_games() -> int:
+    """Delete the kept play history of all removed games for good."""
+    with closing(get_connection()) as conn, conn:
+        cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        return play_history.forget_all(cursor)
 
 
 def _resolved_path(path: str) -> str:
@@ -5464,6 +5551,7 @@ def update_game(
         "ownership",
         "play_status",
         "finished_version",
+        "completed_at",
         "skipped_version",
         "is_favorite",
         "last_installed_at",
@@ -5713,6 +5801,11 @@ def update_game(
         )
     if "finished_version" in safe_fields:
         safe_fields["finished_version"] = str(safe_fields["finished_version"]).strip()
+    if "completed_at" in safe_fields:
+        completed_at = str(safe_fields["completed_at"]).strip()
+        if completed_at and play_history.moment(completed_at) is None:
+            raise ValueError("The completion date is not a valid date")
+        safe_fields["completed_at"] = completed_at
     if "default_target_label" in safe_fields:
         safe_fields["default_target_label"] = str(
             safe_fields["default_target_label"]
@@ -5991,14 +6084,34 @@ def update_game(
                 safe_fields["skipped_version"] = ""
 
         if (
-            safe_fields.get("play_status") == "Completed"
-            and "finished_version" not in safe_fields
+            safe_fields.get("play_status") == COMPLETED_PLAY_STATUS
+            or "finished_version" in safe_fields
         ):
             _ = cursor.execute(
-                "SELECT play_status, version FROM games WHERE id = ?", (game_id,)
+                "SELECT play_status, version, finished_version FROM games WHERE id = ?",
+                (game_id,),
             )
             stored = cast(sqlite3.Row | None, cursor.fetchone())
-            if stored is not None and stored["play_status"] != "Completed":
+            completed_now = (
+                stored is not None
+                and safe_fields.get("play_status") == COMPLETED_PLAY_STATUS
+                and stored["play_status"] != COMPLETED_PLAY_STATUS
+            )
+            if "completed_at" not in safe_fields:
+                if completed_now:
+                    safe_fields["completed_at"] = local_now_iso()
+                elif (
+                    stored is not None
+                    and safe_fields.get("finished_version") == ""
+                    and str(stored["finished_version"] or "").strip()
+                ):
+                    # An emptied finished version means "not finished".
+                    safe_fields["completed_at"] = ""
+            if (
+                stored is not None
+                and completed_now
+                and "finished_version" not in safe_fields
+            ):
                 # An explicitly sent version wins even when it is empty: the
                 # finished version must match the installed version this call
                 # stores, not the one it replaced.
@@ -6156,6 +6269,17 @@ def update_game(
                 )
                 if kept_target_out is not None:
                     kept_target_out.append(created_target)
+            if (
+                safe_fields.get("f95_url") or safe_fields.get("lc_url")
+            ) and play_history.give_back(cursor, [game_id]):
+                given = cast(
+                    sqlite3.Row,
+                    conn.execute(
+                        f"SELECT {', '.join(PLAY_TOTAL_FIELDS)}, completed_at FROM games WHERE id = ?",
+                        (game_id,),
+                    ).fetchone(),
+                )
+                safe_fields.update(dict(given))
         conn.commit()
     # Callers see the same shapes as get_all_games: lists, no merge state.
     _ = safe_fields.pop(BASELINE_COLUMN, None)

@@ -1307,6 +1307,16 @@ export class MockBackend {
               String(fields.version ?? "").trim() || String(game.version ?? "").trim();
             merged.finished_version = filledFinishedVersion;
           }
+          if (fields.completed_at === undefined || fields.completed_at === null) {
+            // Mirrors the backend: reaching Completed records the date, and
+            // emptying a finished version clears it.
+            merged.completed_at = game.completed_at ?? "";
+            if (merged.play_status === "Completed" && game.play_status !== "Completed") {
+              merged.completed_at = new Date().toISOString();
+            } else if (finishedSupplied && !merged.finished_version && game.finished_version) {
+              merged.completed_at = "";
+            }
+          }
           return merged;
         });
         localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
@@ -2234,6 +2244,7 @@ export class MockBackend {
             matched_games: 0,
             new_games: 0,
             ambiguous_games: 0,
+            removed_games: 2,
             warnings: 1,
           },
           warnings: [

@@ -40,6 +40,10 @@ USER_TEXT_COLUMNS = frozenset(
         ("companion_tools", "arguments"),
     }
 )
+# Random IDs that rows of another table refer to, never a path.
+IDENTITY_COLUMNS = frozenset(
+    {("removed_games", "uid"), ("removed_play_sessions", "uid")}
+)
 USER_TEXT_SETTINGS = frozenset(
     {"pre_launch_command", "post_exit_command", "gamescope_args", ROOT_SETTING}
 )
@@ -147,7 +151,8 @@ def _tables(conn: sqlite3.Connection) -> list[tuple[str, list[str]]]:
             conn.execute(f'PRAGMA table_info("{name}")').fetchall(),
         )
         columns = [row[1] for row in rows if str(row[2]).upper().startswith("TEXT")]
-        columns = [item for item in columns if (name, item) not in USER_TEXT_COLUMNS]
+        kept = USER_TEXT_COLUMNS | IDENTITY_COLUMNS
+        columns = [item for item in columns if (name, item) not in kept]
         if columns:
             found.append((name, columns))
     return found

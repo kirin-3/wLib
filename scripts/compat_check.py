@@ -24,7 +24,9 @@ network access, and checks:
    same type, on a new database and on one the baseline made. Objects only
    this tree has are listed;
 4. mixed-version folder sync: a baseline and a current device sync through one
-   folder three times with edits in between and end equal;
+   folder three times with edits in between and end equal. Then both play
+   and remove games: this tree keeps the play history of the removed ones,
+   writes it to the file again, and the exchange ends;
 5. catalog: a snapshot built here with Steam apps, itch.io games, Anime-Sharing
    threads, their groups, links and tag map rows and VNDB status gives a
    baseline without those sites (v1.1.0) the same Discover cards and catalog
@@ -47,7 +49,8 @@ network access, and checks:
    patch, and falls back to the full snapshot once when the patch is damaged
    or missing.
 9. source rich: a library with every per-game preference column of the
-   multisource milestone, a filled Hidden list of Discover, protected blanks, two DLsite editions, an offline
+   multisource milestone, a filled Hidden list of Discover, the kept play
+   history of a removed game with the Stats setting, protected blanks, two DLsite editions, an offline
    local game and device-local account data. The baseline reads new backup
    and sync files; its legacy edit comes back by file, database downgrade and
    re-upgrade and mixed folder sync without losing a newer choice; this tree
@@ -857,6 +860,70 @@ def check_mixed_sync(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     for _tree, _home, _thread, title, _latest in edits:
         if title not in titles:
             problems.append(f"mixed sync: edit {title!r} did not reach both devices")
+    return problems + _mixed_play_problems(baseline, current, old, new, folder)
+
+
+def _mixed_play_problems(
+    baseline: Tree, current: Tree, old: Home, new: Home, folder: Path
+) -> list[str]:
+    """Both devices play and remove games. The baseline writes files without
+    kept play history; this tree keeps its own, uploads it again and stops."""
+
+    def file_bytes() -> bytes:
+        return (folder / "wlib-library.json").read_bytes()
+
+    def history() -> dict[str, list[int]]:
+        dump = probe_json(current, new, "dump")
+        raw = dump.get("play_history") if isinstance(dump, Mapping) else None
+        removed = raw.get("removed") if isinstance(raw, Mapping) else None
+        if not isinstance(removed, list):
+            raise CheckFailed("the dump has no play history")
+        return {
+            str(game["title"]): [int(session[3]) for session in game["sessions"]]
+            for game in removed
+        }
+
+    problems: list[str] = []
+    try:
+        # Here: one game played and removed, two more played.
+        for thread, seconds in (("100005", 500), ("100001", 600), ("100002", 700)):
+            _ = probe(
+                current, new, "play", "--thread", thread, "--seconds", str(seconds)
+            )
+        _ = probe(current, new, "remove", "--thread", "100005")
+        _sync(current, new, folder)
+        _sync(baseline, old, folder)
+        # There: one of them played, the other one removed.
+        _ = probe(baseline, old, "play", "--thread", "100002", "--seconds", "800")
+        _ = probe(baseline, old, "remove", "--thread", "100001")
+        _sync(baseline, old, folder)
+        if "play_history" in json.loads(file_bytes()):
+            print(f"mixed play: {baseline.name} writes play_history itself")
+        _sync(current, new, folder)
+        want = {"Compat Archived": [500], "Compat F95 Only R1": [600]}
+        if history() != want:
+            problems.append(f"mixed play: kept histories {history()}, expected {want}")
+        stored = json.loads(file_bytes()).get("play_history") or {}
+        if len(stored.get("removed_games") or []) != 2:
+            problems.append("mixed play: the file did not get the histories again")
+        for tree, home in ((baseline, old), (current, new)):
+            _sync(tree, home, folder)
+        settled = file_bytes()
+        for tree, home in ((baseline, old), (current, new), (baseline, old)):
+            _sync(tree, home, folder)
+        if file_bytes() != settled:
+            problems.append("mixed play: the exchange does not end")
+        for tree, home in ((baseline, old), (current, new)):
+            games = _by(_games(probe_json(tree, home, "dump")), "title")
+            sessions = games["Compat Both Tie R2"].get("sessions")
+            if sessions != [700, 800]:
+                problems.append(f"mixed play: {tree.name} has sessions {sessions}")
+            if want.keys() & games.keys():
+                problems.append(f"mixed play: {tree.name} still has a removed game")
+        if history() != want:
+            problems.append(f"mixed play: the histories changed to {history()}")
+    except (CheckFailed, RuntimeError, KeyError) as exc:
+        problems.append(f"mixed play: {exc}")
     return problems
 
 
@@ -1906,7 +1973,11 @@ RICH_SETTINGS = (
     "download_policy",
     "discover_hidden",
     "discover_saved_searches",
+    "stats_enabled",
 )
+KEPT_TITLE = str(_PROBE["KEPT_TITLE"])
+KEPT_UID = str(_PROBE["KEPT_UID"])
+FORGOTTEN_UID = str(_PROBE["FORGOTTEN_UID"])
 RICH_GAME = "Compat Rich Choices"
 RICH_THREAD = "100201"
 ACCOUNT_MARKER = str(_PROBE["ACCOUNT_MARKER"])
@@ -1931,9 +2002,13 @@ def _rich_state(dump: object) -> dict[str, object]:
     settings = settings if isinstance(settings, Mapping) else {}
     return {
         "games": {
-            title: {col: _decoded(game.get(col)) for col in RICH_COLUMNS}
+            title: {
+                col: _decoded(game.get(col)) for col in (*RICH_COLUMNS, "completed_at")
+            }
             for title, game in games.items()
         },
+        # The kept play history of removed games and the forgotten identities.
+        "play_history": dump.get("play_history") if isinstance(dump, Mapping) else None,
         "settings": {key: _decoded(settings.get(key)) for key in RICH_SETTINGS},
     }
 
@@ -1961,6 +2036,11 @@ def _rich_problems(
     if got["settings"] != want["settings"]:
         problems.append(
             f"{name}: settings {got['settings']!r}, expected {want['settings']!r}"
+        )
+    if got["play_history"] != want["play_history"]:
+        problems.append(
+            f"{name}: play history {got['play_history']!r}, "
+            + f"expected {want['play_history']!r}"
         )
     if play_status:
         game = _by(_games(dump), "title").get(RICH_GAME) or {}
@@ -2014,6 +2094,8 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
     if set(cast(Mapping[str, object], original["games"])) != set(RICH_TITLES):
         return [f"source rich: seeded games are {sorted(original['games'])}"]
     problems = _account_problems("source rich: seed", current, here, SEEDED_ACCOUNT)
+    if KEPT_TITLE not in str(original["play_history"]):
+        problems.append("source rich: the seed holds no kept play history")
     backup = here.path / "rich-backup.json"
     sync = here.path / "rich-sync.json"
     _ = probe(current, here, "export", str(backup), str(sync))
@@ -2025,6 +2107,13 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
             problems.append(f"source rich: {path.name} lacks the Hidden list")
         if "Compat Saved Search" not in str(general.get("discover_saved_searches")):
             problems.append(f"source rich: {path.name} lacks the saved searches")
+        history = json.loads(path.read_text(encoding="utf-8")).get("play_history") or {}
+        for section, uid in (
+            ("removed_games", KEPT_UID),
+            ("forgotten", FORGOTTEN_UID),
+        ):
+            if [item["uid"] for item in history.get(section) or []] != [uid]:
+                problems.append(f"source rich: {path.name} lacks {section}")
     problems += [
         f"source rich: {problem}"
         for problem in _latest_site_problems(scratch, baseline, (backup, sync))
@@ -2041,6 +2130,10 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
         try:
             _ = probe(baseline, there, "import", str(path), "--mode", kind)
             old_games = _games(probe_json(baseline, there, "dump"))
+            if KEPT_TITLE in {str(game.get("title")) for game in old_games}:
+                problems.append(
+                    f"source rich: {kind} into {baseline.name}: a removed game is back"
+                )
             problems += _compare(
                 f"source rich: {kind} into {baseline.name}",
                 [g for g in new_games if g.get("title") in RICH_TITLES],

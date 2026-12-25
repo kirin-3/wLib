@@ -292,6 +292,7 @@ usePageHold(() => {
                 <template v-if="dialog === 'choice'">
                   <h3 id="sync-dialog-title">Choose which library to use</h3>
                   <p>{{ choiceMessage }} No library has been changed yet.</p>
+                  <p data-testid="sync-choice-history">With every choice, wLib keeps the play sessions of both.</p>
                 </template>
                 <template v-else-if="dialog === 'restore' && !restoreTarget">
                   <h3 id="sync-dialog-title">Restore an earlier library</h3>
@@ -310,7 +311,7 @@ usePageHold(() => {
             </div>
             <div v-if="dialog === 'choice'" class="sync-options">
               <button type="button" class="sync-option" :disabled="busy" @click="choose('use-remote')"><strong>Use sync file</strong><span>Replace this library, including deletions. Keep local launch options for matching games.</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />Games that are not in the sync file are removed from this machine.</span></button>
-              <button type="button" class="sync-option" :disabled="busy" @click="choose('use-local')"><strong>Use this machine</strong><span>Replace the sync file with this machine's library.</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />Changes that other machines saved to the sync file are lost.</span></button>
+              <button type="button" class="sync-option" :disabled="busy" @click="choose('use-local')"><strong>Use this machine</strong><span>Replace the sync file with this machine's library.</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />Other changes that other machines saved to the sync file are lost.</span></button>
               <button type="button" class="sync-option" :disabled="busy" @click="choose('merge-once')"><strong>Merge once</strong><span>Combine both libraries, using sync file values for matches, then upload. Delete nothing.</span></button>
             </div>
             <template v-else-if="dialog === 'restore' && !restoreTarget">

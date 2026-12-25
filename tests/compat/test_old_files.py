@@ -64,7 +64,7 @@ def _normalize_game(
 ) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in game.items():
-        if key in VOLATILE_COLUMNS or key == "source_state":
+        if key in VOLATILE_COLUMNS or key in ("source_state", "sessions"):
             continue
         if key == "sync_uid" and value and value not in known_uids:
             # A UID this run generated (a new or seeded game).

@@ -78,6 +78,10 @@ async (page) => {
     await importPath.fill("/tmp/normal.json");
     await page.getByRole("button", { name: "Inspect Backup", exact: true }).click();
     await waitFor(() => ![...document.querySelectorAll("button")].find(button => button.textContent.includes("Import Selected"))?.disabled, "a normal backup inspection does not enable Import Selected");
+    check(
+      (await page.getByTestId("backup-removed-games").innerText()).includes("play history of 2 removed games"),
+      "The import summary must name the play history of removed games",
+    );
 
     // 2. A late library inspection must not fill the preview for another source.
     await page.evaluate(() => {
@@ -141,7 +145,7 @@ async (page) => {
       await externalPath.inputValue() === "/tmp/manual.db",
       "Auto-detection must not overwrite a path the user typed while it was running",
     );
-    return "PASS: export folders show Found, late backup and external inspections stay with their path/source, auto-detection respects a typed path";
+    return "PASS: export folders show Found, the summary names kept play history, late backup and external inspections stay with their path/source, auto-detection respects a typed path";
   } finally {
     await page.evaluate(previous => {
       delete window.pywebview;

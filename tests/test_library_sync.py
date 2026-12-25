@@ -1515,7 +1515,7 @@ def test_gdrive_404_outside_file_request_is_request_failed(monkeypatch):
     assert exc.value.error_code == "gdrive_request_failed"
 
 
-def test_journal_push_pull_replaces_matched_sessions_and_skip_marks_local_change():
+def test_journal_push_pull_combines_matched_sessions_and_skip_marks_local_change():
     location = MemoryLocation()
     sync = manager(location)
     game_id = database.add_game("Journal", "/game", version="0.7")
@@ -1532,13 +1532,16 @@ def test_journal_push_pull_replaces_matched_sessions_and_skip_marks_local_change
     pushed = json.loads(location.data)
     assert pushed["games"][0]["user_state"]["skipped_version"] == "0.8"
     state = pushed["games"][0]["user_state"]
-    state["play_sessions"] *= 2
+    added = {**state["play_sessions"][0], "started_at": "2026-01-01T10:00:00+00:00"}
+    state["play_sessions"] = [added]
     state["last_played_version"] = "0.6"
     pushed["sync"]["modified_at"] = "2099-01-01T00:00:00Z"
     location.change(pushed)
     assert sync.run()["state"] == "idle"
+    # Both sides' sessions, although the file has only the other one.
     assert len(database.get_play_sessions(game_id)) == 2
     assert database.get_all_games()[0]["last_played_version"] == "0.6"
+    assert database.get_all_games()[0]["playtime_seconds"] == 600
 
 
 def test_save_path_override_never_syncs_and_survives_a_pull(tmp_path, monkeypatch):

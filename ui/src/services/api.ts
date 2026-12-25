@@ -1702,6 +1702,8 @@ export interface LibraryBackupCounts {
   matched_games: number;
   new_games: number;
   ambiguous_games: number;
+  /** Removed games whose play history the file holds. */
+  removed_games?: number;
   warnings: number;
 }
 
@@ -2353,6 +2355,8 @@ export interface GameRecord {
   status?: string;
   play_status?: string;
   finished_version?: string;
+  /** When the game was set to Completed; "" when it is not known. */
+  completed_at?: string;
   last_played_version?: string;
   skipped_version?: string;
   update_checks_off?: boolean;
@@ -2636,6 +2640,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   local_only?: boolean;
   /** "Add tags from LC, DLsite, VNDB, Steam and itch.io". In backups and sync. */
   source_tags_enabled?: boolean;
+  /** Keep the play history of removed games (on by default). In backups and sync. */
+  stats_enabled?: boolean;
   /** Device-local store artwork content switches. */
   artwork_show_mature?: boolean;
   artwork_show_unclassified?: boolean;
@@ -3109,6 +3115,8 @@ export interface SettingsResponse extends GamescopeSettings {
   local_only: boolean;
   /** "Add tags from LC, DLsite, VNDB, Steam and itch.io" (on by default). In backups and sync. */
   source_tags_enabled: boolean;
+  /** Keep the play history of removed games (on by default). In backups and sync. */
+  stats_enabled: boolean;
   /** Device-local: show store artwork classed as mature (on by default). */
   artwork_show_mature: boolean;
   /** Device-local: show store artwork with no class (on by default). */

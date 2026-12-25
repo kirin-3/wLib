@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit, urlunsplit
 
 
 from core import lewdcorner
+from core.f95zone import thread_urls_match
 
 
 class StoreLink(TypedDict):
@@ -277,3 +278,14 @@ def coerce_store_links(value: object) -> list[StoreLink]:
         if isinstance(row, dict)
     ]
     return normalize_store_links(rows)
+
+
+def link_match_allowed(
+    local_game: Mapping[str, object], f95_url: str, lc_url: str
+) -> bool:
+    """A store link cannot identify two different threads on the same site."""
+    local_f95 = local_game.get("f95_url")
+    local_lc = local_game.get("lc_url")
+    return (not f95_url or not local_f95 or thread_urls_match(local_f95, f95_url)) and (
+        not lc_url or not local_lc or lewdcorner.thread_urls_match(local_lc, lc_url)
+    )

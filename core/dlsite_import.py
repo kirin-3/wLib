@@ -199,8 +199,8 @@ def import_purchases(
                         developer=str(row.get("maker_name") or ""),
                         cover_image=str(row.get("image_url") or ""),
                         ownership=database.OWNERSHIP_OWNED,
+                        link=link,
                     )
-                    database.add_game_link(game_id, link, connection=conn)
                     added_ids.append(game_id)
                 elif match.group == LINK:
                     game_id = next(iter(match.game_ids))

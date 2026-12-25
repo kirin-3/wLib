@@ -533,6 +533,11 @@ usePageResume("import-export", () => {
             <span v-if="importCounts?.companion_tools">Custom tools: {{ importCounts.companion_tools }}</span>
           </div>
 
+          <div v-if="importCounts?.removed_games" class="backup-note" data-testid="backup-removed-games">
+            <IconInfoCircle />
+            <span>Holds the play history of {{ importCounts.removed_games }} removed {{ importCounts.removed_games === 1 ? "game" : "games" }}. It comes with user state.</span>
+          </div>
+
           <div class="backup-note">
             <IconInfoCircle />
             <span>

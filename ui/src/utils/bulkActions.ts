@@ -71,7 +71,8 @@ export const versionSnapshot = (game: GameRecord, update: UpdateGame): Restore =
 export const statusSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
   const playStatus = game.play_status || "";
   const finishedVersion = game.finished_version || "";
-  return () => update(game.id, { play_status: playStatus, finished_version: finishedVersion });
+  const completedAt = game.completed_at || "";
+  return () => update(game.id, { play_status: playStatus, finished_version: finishedVersion, completed_at: completedAt });
 };
 
 /** Launch modes that never go through Wine/Proton. */

@@ -32,7 +32,8 @@ from core.api_mixins.base import ApiBase
 from core.app_close import CHOICES, CLOSE_BEHAVIOR_SETTING, normalize_choice
 from core.download_notifications import DOWNLOAD_NOTIFICATIONS_SETTING
 from core.keep_awake import KEEP_AWAKE_SETTING
-from core import display_server, lewdcorner, render_mode, source_tags
+from core import display_server, lewdcorner, play_history, render_mode, source_tags
+from core.play_history import STATS_SETTING
 from core.source_choices import (
     ALL_POLICY_SETTINGS,
     LOCAL_ONLY_SETTING,
@@ -335,6 +336,9 @@ class SettingsMixin(ApiBase):
                 ],
                 "source_tags_enabled": source_tags.setting_enabled(
                     get_setting_fn(source_tags.SETTING)
+                ),
+                STATS_SETTING: play_history.enabled_value(
+                    get_setting_fn(STATS_SETTING)
                 ),
                 # Device-local (core/artwork.py): store artwork classes shown
                 # on this device. Never exported or synced.
@@ -723,6 +727,14 @@ class SettingsMixin(ApiBase):
                     "error": "Local only must be true or false",
                 }
             local_only_value = raw_local_only
+        if STATS_SETTING in settings_map and not isinstance(
+            settings_map[STATS_SETTING], bool
+        ):
+            return {
+                "success": False,
+                "field": STATS_SETTING,
+                "error": "Stats must be true or false",
+            }
         lc_plus_mode: str | None = None
         if lewdcorner.LC_PLUS_MODE in settings_map:
             raw_mode = settings_map[lewdcorner.LC_PLUS_MODE]
@@ -1033,6 +1045,7 @@ class SettingsMixin(ApiBase):
                 "web_player_devtools",
                 "backup_saves_on_version_switch",
                 AUTO_BACKUP_SAVES_SETTING,
+                STATS_SETTING,
             ):
                 if tool_key in settings_map:
                     update_setting_fn(

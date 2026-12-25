@@ -20,12 +20,18 @@ test("bulk actions serialize, count failures and restore only successes", async 
   assert.deepEqual(order, ["apply1", "apply2", "apply3", "undo1"]);
 });
 
-test("snapshots restore version before skipped version and status with finished version", async () => {
+test("snapshots restore version before skipped version and status with finished version and completion date", async () => {
   const calls: Record<string, unknown>[] = [];
   const update = async (_id: number, fields: Record<string, unknown>) => { calls.push(fields); return { success: true }; };
   await versionSnapshot(game(1), update)();
   await statusSnapshot(game(1), update)();
-  assert.deepEqual(calls, [{ version: "1" }, { skipped_version: "2" }, { play_status: "Playing", finished_version: "0" }]);
+  await statusSnapshot({ ...game(1), completed_at: "2026-05-03T12:00:00+02:00" }, update)();
+  assert.deepEqual(calls, [
+    { version: "1" },
+    { skipped_version: "2" },
+    { play_status: "Playing", finished_version: "0", completed_at: "" },
+    { play_status: "Playing", finished_version: "0", completed_at: "2026-05-03T12:00:00+02:00" },
+  ]);
 });
 
 test("wine and launch-mode helpers skip games they cannot affect", () => {

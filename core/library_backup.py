@@ -13,7 +13,8 @@ import sqlite3
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from datetime import datetime, UTC
+from dataclasses import replace
+from datetime import datetime, timedelta, UTC
 from typing import Literal, cast
 
 from cryptography.exceptions import InvalidTag
@@ -33,6 +34,7 @@ from core import (
     display_server,
     gamescope,
     lewdcorner,
+    play_history,
     source_tags,
 )
 from core.database import (
@@ -57,6 +59,7 @@ from core.f95zone import (
     thread_urls_match,
 )
 from core.host_platform import is_windows
+from core.play_history import valid_uid
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
 from core.download_policy import (
     DOWNLOAD_POLICY_COLUMN,
@@ -209,6 +212,8 @@ USER_STATE_FIELDS = (
     "ownership",
     "play_status",
     "finished_version",
+    # Blank: not known. An older file without the key keeps the local date.
+    "completed_at",
     "last_played_version",
     "skipped_version",
     database.UPDATE_CHECKS_OFF_COLUMN,
@@ -303,6 +308,7 @@ BOOLEAN_SETTINGS_KEYS = frozenset(
         "source_tags_enabled",
         "backup_saves_on_version_switch",
         "auto_backup_saves",
+        database.STATS_SETTING,
     }
 )
 # Exported with the path settings but not filesystem paths, so never host-checked.
@@ -335,7 +341,12 @@ REAL_GAME_FIELDS = (
     "rating_fappability",
     "rating_gameplay",
 )
-TIMESTAMP_GAME_FIELDS = ("last_played", "last_installed_at", "date_added")
+TIMESTAMP_GAME_FIELDS = (
+    "last_played",
+    "last_installed_at",
+    "date_added",
+    "completed_at",
+)
 IMPORTABLE_GAME_FIELDS = (
     *(field for field in METADATA_FIELDS if field != "links"),
     *USER_STATE_FIELDS,
@@ -590,6 +601,7 @@ _TIME_FIELDS = (
     "last_played",
     "last_installed_at",
     "date_added",
+    "completed_at",
     "created_at",
     "updated_at",
     "started_at",
@@ -641,7 +653,7 @@ def build_library_backup(
         exported_game: dict[str, object] = {
             "metadata": _portable_metadata(game),
         }
-        sync_uid = _sync_uid(game.get("sync_uid"))
+        sync_uid = valid_uid(game.get("sync_uid"))
         if sync_uid:
             exported_game["uid"] = sync_uid
         if SECTION_USER_STATE in sections:
@@ -705,6 +717,14 @@ def build_library_backup(
         settings["paths"] = paths
     if settings:
         backup["settings"] = settings
+    if SECTION_USER_STATE in sections:
+        # Older wLib ignores the key; under `games` it would import the
+        # removed games as library games.
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            _ = cursor.execute("BEGIN")
+            backup[play_history.BACKUP_KEY] = play_history.file_payload(cursor)
+            conn.rollback()
 
     return backup
 
@@ -1073,16 +1093,6 @@ def _fallback_identity_key(game_metadata: Mapping[str, object]) -> tuple[str, st
     )
 
 
-def _sync_uid(value: object) -> str:
-    """Return a well-formed per-game sync identity, or an empty string."""
-    if not isinstance(value, str):
-        return ""
-    text = value.strip().lower()
-    if len(text) != 32 or any(char not in "0123456789abcdef" for char in text):
-        return ""
-    return text
-
-
 class _LocalGameIndex:
     """Local games grouped by every identity an imported game can match on.
 
@@ -1222,7 +1232,7 @@ def _match_imported_game(
     ) or bool(matched_ids - thread_matches)
     # Sync can resolve an identity conflict by UID. Manual imports still
     # report it as ambiguous and skip the record.
-    sync_uid = _sync_uid(imported_game.get("uid"))
+    sync_uid = valid_uid(imported_game.get("uid"))
     if sync_uid and (sync or not identity_conflict):
         # Stored values are already lowercase hex (generated or validated).
         uid_matches = index.by_uid.get(sync_uid, [])
@@ -1454,7 +1464,7 @@ def _release_duplicate_claims(plan: list[dict[str, object]]) -> None:
         return _coerce_text(_game_section(game, "metadata").get("title")).strip()
 
     def uid(entry: Mapping[str, object]) -> str:
-        return _sync_uid(_coerce_mapping(entry.get("game")).get("uid"))
+        return valid_uid(_coerce_mapping(entry.get("game")).get("uid"))
 
     def threads(entry: Mapping[str, object]) -> set[tuple[str, str]]:
         # Only threads: a shared store link does not make two synced games
@@ -1774,6 +1784,7 @@ def inspect_library_backup(
             "matched_games": sum(1 for item in plan if item.get("status") == "matched"),
             "new_games": sum(1 for item in plan if item.get("status") == "new"),
             "ambiguous_games": len(ambiguous_games),
+            "removed_games": len(play_history.parse_file(backup).removed),
             "warnings": len(warnings),
         },
         "warnings": warnings,
@@ -1928,6 +1939,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return _coerce_non_negative_int(value)
     if field in REAL_GAME_FIELDS:
         return _coerce_float(value)
+    if field == "completed_at":
+        return _coerce_text(value).strip()
     if field in TIMESTAMP_GAME_FIELDS and value is None:
         return None
     return _coerce_text(value)
@@ -2036,6 +2049,11 @@ def _import_fields_for_game(
         if not fields.get("ownership"):
             # Missing or invalid ownership in older data preserves local choice.
             _ = fields.pop("ownership", None)
+        if fields.get("completed_at") and (
+            play_history.moment(fields["completed_at"]) is None
+        ):
+            # Only a blank value clears the date, not one nobody can read.
+            _ = fields.pop("completed_at")
         if not _coerce_text(fields.get("last_installed_at")).strip():
             _ = fields.pop("last_installed_at", None)
         if "rating_count" not in user_state and "rating" in user_state:
@@ -2134,7 +2152,7 @@ def _insert_game(
 
 def _adopt_sync_uid(cursor: sqlite3.Cursor, game_id: int, raw_uid: object) -> None:
     """Take the imported game's sync identity unless another row holds it."""
-    sync_uid = _sync_uid(raw_uid)
+    sync_uid = valid_uid(raw_uid)
     if not sync_uid:
         return
     _ = cursor.execute(
@@ -2345,28 +2363,6 @@ def _import_default_part(
     )
 
 
-def _play_session_row(raw: object) -> tuple[object, str, str | None, int] | None:
-    """(version, started_at, ended_at, duration) for a valid session, else None."""
-    session = _coerce_mapping(raw)
-    version = session.get("version")
-    started_at = session.get("started_at")
-    ended_at = session.get("ended_at")
-    duration = session.get("duration_seconds")
-    if (
-        not isinstance(version, str)
-        or not isinstance(started_at, str)
-        or not started_at.strip()
-        or (ended_at is not None and not isinstance(ended_at, str))
-        or not isinstance(duration, int)
-        or isinstance(duration, bool)
-        or duration < 0
-        # SQLite raises OverflowError past INTEGER's range at bind time.
-        or duration > SQLITE_INTEGER_MAX
-    ):
-        return None
-    return version, started_at, ended_at, duration
-
-
 def _invalid_play_session_count(imported_game: Mapping[str, object]) -> int:
     state = _game_section(imported_game, SECTION_USER_STATE)
     if "play_sessions" not in state:
@@ -2375,7 +2371,9 @@ def _invalid_play_session_count(imported_game: Mapping[str, object]) -> int:
     if not isinstance(raw_sessions, list):
         return 1
     return sum(
-        1 for raw in cast(list[object], raw_sessions) if _play_session_row(raw) is None
+        1
+        for raw in cast(list[object], raw_sessions)
+        if play_history.parse_session(raw) is None
     )
 
 
@@ -2396,9 +2394,17 @@ def _replace_play_sessions(
         return
     sessions: list[tuple[object, ...]] = []
     for raw in cast(list[object], raw_sessions):
-        row = _play_session_row(raw)
-        if row is not None:
-            sessions.append((game_id, *row))
+        session = play_history.parse_session(raw)
+        if session is not None:
+            sessions.append(
+                (
+                    game_id,
+                    session.version,
+                    session.started_at,
+                    session.ended_at,
+                    session.duration,
+                )
+            )
     if raw_sessions and not sessions:
         # Nothing usable came in; an empty replacement would wipe local history.
         return
@@ -2868,6 +2874,7 @@ def build_sync_backup(modified_at: str, device: str) -> dict[str, object]:
 
 
 MERGE_MODES = ("overwrite", "fill_missing")
+PlayMode = Literal["import", "combine", "replace"]
 
 
 def _is_thread_less_fallback(
@@ -3088,7 +3095,7 @@ def _prune_held_attachments() -> None:
             # An unreadable snapshot may still name a held game: keep all.
             return
         for game in _coerce_sequence(backup.get("games")):
-            uid = _sync_uid(_coerce_mapping(game).get("uid"))
+            uid = valid_uid(_coerce_mapping(game).get("uid"))
             if uid:
                 keep.add(uid)
     prune_held_attachments(keep)
@@ -3168,6 +3175,66 @@ def _merge_imported_lc_tags(
         _update_game_row(cursor, game_id, tag_updates)
 
 
+def _time_after(value: str) -> str:
+    """Now, or right after `value` when that is ahead of this clock."""
+    now = datetime.now(UTC)
+    base = play_history.moment(value)
+    if base is not None and base >= now:
+        now = base + timedelta(milliseconds=1)
+    return now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def combine_from_backup(backup: Mapping[str, object]) -> bool:
+    """Take only the play history of a sync file that is about to be replaced.
+
+    No other field of a library game changes. A played game that is only in the
+    file becomes a kept history. Returns True when something changed here.
+    """
+    backup = validate_library_backup(backup)
+    history = play_history.parse_file(backup)
+    with closing(get_connection()) as conn, conn:
+        cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        before = conn.total_changes
+        for item in _build_import_plan(backup, sync=True):
+            game = _coerce_mapping(item.get("game"))
+            state = _game_section(game, SECTION_USER_STATE)
+            copy = play_history.play_from_state(state)
+            if item.get("status") == "matched":
+                play_history.combine_into_game(
+                    cursor, int(str(item.get("local_id", 0))), copy
+                )
+                continue
+            metadata = _game_section(game, SECTION_METADATA)
+            removed = play_history.RemovedGame(
+                uid=valid_uid(game.get("uid")),
+                title=_coerce_text(metadata.get("title")).strip(),
+                developer=_coerce_text(metadata.get("developer")).strip(),
+                engine=_coerce_text(metadata.get("engine")).strip(),
+                tags=_coerce_text(metadata.get("tags")),
+                f95_url=normalize_thread_url(metadata.get("f95_url")),
+                lc_url=lewdcorner.normalize_thread_url(metadata.get("lc_url")),
+                links=tuple(
+                    (link["source"], link["id"], link["url"])
+                    for link in coerce_store_links(metadata.get("links"))
+                ),
+                play=copy,
+                play_status=normalize_play_status(state.get("play_status")),
+                completed_at=_coerce_text(state.get("completed_at")).strip(),
+                date_added=_coerce_text(state.get("date_added")).strip(),
+                removed_at=database.local_now_iso(),
+            )
+            play_history.keep_removed(
+                cursor,
+                removed
+                if removed.uid
+                else replace(removed, uid=play_history.identity_uid(removed)),
+            )
+        play_history.apply_file(cursor, history)
+        _ = play_history.give_back(cursor)
+        return conn.total_changes != before
+
+
 def apply_library_backup(
     backup: Mapping[str, object],
     options: Mapping[str, object] | None = None,
@@ -3181,7 +3248,15 @@ def apply_library_backup(
     snapshot_empty: bool = False,
     merge_imported_source_tags: bool = False,
     apply_block_network_default: bool = False,
+    play_mode: PlayMode = "import",
 ) -> dict[str, object]:
+    """Write a backup or sync file into the library.
+
+    `play_mode` decides what happens to play history: "import" replaces the
+    sessions of matched games, "combine" (sync) keeps those of both sides, and
+    "replace" (a restored library copy) also replaces the kept histories of
+    removed games.
+    """
     backup = validate_library_backup(backup)
     merge_mode = _resolve_merge_mode(options, merge_mode)
     available_sections = _available_backup_sections(backup, source_covers=source_covers)
@@ -3209,6 +3284,10 @@ def apply_library_backup(
     snapshot: str | None = None
     # Launch commands this import set: they wait for Allow before they run.
     commands_to_review = 0
+    file_history = play_history.parse_file(backup)
+    # Library games with their play data in the file, for a combining sync.
+    file_play: list[tuple[int, play_history.PlayData]] = []
+    combine_play = play_mode == "combine" and SECTION_USER_STATE in sections
 
     with closing(get_connection()) as conn:
         conn.row_factory = sqlite3.Row
@@ -3276,7 +3355,7 @@ def apply_library_backup(
                 if status == "ambiguous":
                     ambiguous += 1
                     if item.get("thread_conflict") or not (
-                        sync and _sync_uid(imported_game.get("uid"))
+                        sync and valid_uid(imported_game.get("uid"))
                     ):
                         skipped += 1
                         continue
@@ -3312,6 +3391,9 @@ def apply_library_backup(
                         sections,
                         include_metadata=SECTION_METADATA in sections,
                     )
+                    if combine_play:
+                        for field in database.PLAY_TOTAL_FIELDS:
+                            _ = fields.pop(field, None)
                     if sync and not fields.get("cover_image_path"):
                         _ = fields.pop("cover_image_path", None)
                     if fields.get("display_server") == "default":
@@ -3440,6 +3522,8 @@ def apply_library_backup(
                             coerce_store_links(metadata["links"]),
                             connection=conn,
                             replace_all=True,
+                            # Once at the end, after the sessions are written.
+                            give_back=False,
                         )
 
                 if (
@@ -3454,7 +3538,18 @@ def apply_library_backup(
                         cursor, game_id, imported_game, merge_mode
                     )
 
-                if SECTION_USER_STATE in sections:
+                if combine_play:
+                    file_copy = play_history.play_from_state(
+                        _game_section(imported_game, SECTION_USER_STATE)
+                    )
+                    file_play.append((game_id, file_copy))
+                    if local_id is not None:
+                        play_history.combine_into_game(
+                            cursor, game_id, file_copy, prefer_copy=True
+                        )
+                    else:
+                        _replace_play_sessions(cursor, game_id, imported_game)
+                elif SECTION_USER_STATE in sections:
                     keep_local_sessions = False
                     if merge_mode == "fill_missing" and local_id is not None:
                         _ = cursor.execute(
@@ -3539,9 +3634,29 @@ def apply_library_backup(
                             str(cast(object, row["cover_local"]) or "")
                         )
                         deleted_uids[game_id] = str(cast(object, row["sync_uid"]) or "")
+                    if play_mode != "replace":
+                        # After the settings: a file that turns Stats off
+                        # already counts for its own removals.
+                        play_history.retire(cursor, game_id)
                     _ = cursor.execute("DELETE FROM games WHERE id = ?", (game_id,))
                     deleted += 1
-            for key, value in (sync_settings or {}).items():
+            if SECTION_USER_STATE in sections:
+                if play_mode == "replace" and play_history.BACKUP_KEY in backup:
+                    play_history.replace_removed(cursor, file_history)
+                else:
+                    play_history.apply_file(cursor, file_history)
+            _ = play_history.give_back(cursor)
+            written_settings = dict(sync_settings or {})
+            if (
+                combine_play
+                and "sync_local_modified_at" in written_settings
+                and play_history.file_lacks(cursor, file_history, file_play)
+            ):
+                # The sync then uploads what the file does not have.
+                written_settings["sync_local_modified_at"] = _time_after(
+                    written_settings["sync_local_modified_at"]
+                )
+            for key, value in written_settings.items():
                 if key.startswith("sync_"):
                     _ = cursor.execute(
                         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

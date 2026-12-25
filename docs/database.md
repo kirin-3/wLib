@@ -11,7 +11,7 @@ from an import leaves local colors intact.
 
 ## Library sync change tracking
 
-`init_db()` adds idempotent `sync_games_insert`, `sync_games_delete`, and `sync_games_update` SQLite triggers. Updates track only metadata/user-state columns, including ratings, favorites, play status, finished version, thread completion and the thread On Hold and Abandoned states, notes, links, block_network (No internet), playtime, and dates. Executable paths, launch modes/configuration, launch targets, and path settings do not mark shared data as changed. Settings insert/update/delete triggers track only `GENERAL_SETTINGS_KEYS`. No-op updates do not advance the time; writes within one millisecond advance monotonically. Triggers write UTC ISO `sync_local_modified_at` and never react to their own state writes. If the stored timestamp cannot be parsed by SQLite, the bump falls back to the current time instead of failing the original write. Because `CREATE TRIGGER IF NOT EXISTS` would keep a pre-existing trigger's SQL and column list, `init_db()` drops and recreates every sync trigger on each start so databases upgraded after new columns (such as `thread_completed`) or trigger changes watch them too.
+`init_db()` adds idempotent `sync_games_insert`, `sync_games_delete`, and `sync_games_update` SQLite triggers. Updates track only metadata/user-state columns, including ratings, favorites, play status, finished version, thread completion and the thread On Hold and Abandoned states, notes, links, block_network (No internet), playtime, and dates. Executable paths, launch modes/configuration, launch targets, and path settings do not mark shared data as changed. Settings insert/update/delete triggers track only `GENERAL_SETTINGS_KEYS`. `play_sessions`, `removed_games`, `removed_play_sessions` and `forgotten_games` have insert/update/delete triggers of their own. No-op updates do not advance the time; writes within one millisecond advance monotonically. Triggers write UTC ISO `sync_local_modified_at` and never react to their own state writes. If the stored timestamp cannot be parsed by SQLite, the bump falls back to the current time instead of failing the original write. Because `CREATE TRIGGER IF NOT EXISTS` would keep a pre-existing trigger's SQL and column list, `init_db()` drops and recreates every sync trigger on each start so databases upgraded after new columns (such as `thread_completed`) or trigger changes watch them too.
 
 Local settings keys, all excluded from manual exports/imports and the sync file:
 
@@ -172,6 +172,7 @@ Stores the library records and their associated configuration flags.
 | `status` | `TEXT` | Legacy status field (migrated to `play_status`, then cleared on startup). |
 | `play_status` | `TEXT` | Canonical or custom status, at most 40 characters. New games default to `Not Started`; legacy values are normalized during startup. |
 | `finished_version` | `TEXT` | Free-text version the user finished, independent of `version`. Empty means not finished. Values are trimmed on save. Added with `TEXT DEFAULT ''`; existing games are never backfilled — a `Completed` game may have been updated since it was finished, so copying the installed version would be a guess. |
+| `completed_at` | `TEXT NOT NULL DEFAULT ''` | When the user marked the game as finished (local ISO time with UTC offset), `''` when unknown. `update_game()` sets it when `play_status` changes to `Completed` from another status, also when the installed version is empty, keeps it on every other status change, and clears it when an explicit empty `finished_version` replaces a stored one. An explicit `completed_at` in the call wins (Undo sends the old value back); a value that is not a date is refused. Existing games stay blank. User state: exported and synced. A missing key keeps the local value, a blank one that is present counts. |
 | `is_favorite` | `BOOLEAN` | Favorite flag for library filtering. |
 | `thread_main_post_last_edit_at` | `TIMESTAMP` | Last edit timestamp from F95Zone thread main post. |
 | `thread_main_post_checked_at` | `TIMESTAMP` | When the thread was last checked for updates. |
@@ -348,7 +349,26 @@ Each tracked launch adds one row. `(game_id, started_at)` is indexed; deleting a
 | `ended_at` | `TEXT` | ISO exit timestamp, null until the final tick. A crash leaves it null. |
 | `duration_seconds` | `INTEGER NOT NULL DEFAULT 0` | Time counted toward the game's playtime. |
 
+`(game_id, started_at)` names a session: two rows of one game with the same start moment are the same session (`core/play_history.py`). wLib before 1.0 wrote times without a UTC offset. `_add_session_offsets()` adds the local offset to those values once and leaves all others byte for byte. The update trigger is dropped before it and created again after it, so the step does not mark the library as changed.
+
 INSERT, UPDATE, and DELETE triggers on this table bump `sync_local_modified_at` using the same monotonic timestamp statement as game changes. Both new game version columns belong to `SYNC_GAME_COLUMNS`. Settings triggers are recreated on startup so upgrades also track the new `update_notifications` general setting (`on` by default, `off` to disable).
+
+### Tables: `removed_games`, `removed_play_sessions` and `forgotten_games`
+
+Play history of games that left the library (`core/play_history.py`; the operations are in [Backend](backend.md)). `removed_games` has one row per kept history:
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `uid` | `TEXT PRIMARY KEY` | The `sync_uid` the game had. |
+| `title`, `developer`, `engine`, `tags`, `f95_url`, `lc_url` | `TEXT NOT NULL DEFAULT ''` | As they were at the removal. |
+| `links` | `TEXT NOT NULL DEFAULT '[]'` | Store links as JSON. |
+| `playtime_seconds` | `INTEGER NOT NULL DEFAULT 0` | Total playtime, also the part without a session. |
+| `last_played`, `last_played_version`, `play_status`, `completed_at`, `date_added` | `TEXT NOT NULL DEFAULT ''` | Copies of the game's columns. |
+| `removed_at` | `TEXT NOT NULL DEFAULT ''` | Local ISO time with UTC offset of the removal. |
+
+`removed_play_sessions` has the columns of `play_sessions` with `uid` in place of `game_id`; it references `removed_games(uid) ON DELETE CASCADE` and is indexed on `(uid, started_at)`. `forgotten_games` holds only `uid` (primary key) and `at` (the time): identities whose history must never be kept again. It names no game.
+
+All three have sync triggers, and they travel with the user-state section of backups and sync (`play_history`, see **JSON Migration Backups**). No library query reads them, so a removed game shows in no list and gets no update check. Older wLib versions ignore the tables.
 
 ### Table: `game_version_events`
 
@@ -451,6 +471,8 @@ storage under `<data dir>/sandbox/<game id>/` is excluded from JSON backups and
 sync. Missing sandbox fields in older backups preserve a matched game's local
 value.
 
+`stats_enabled` (`"true"`/`"false"`, missing or blank means on) decides if wLib keeps the play history of a removed game (`play_history.stats_enabled()`). It is in `GENERAL_SETTINGS_KEYS` and `BOOLEAN_SETTINGS_KEYS`. Turning it off deletes nothing; while it is off, a removal stores only the identity in `forgotten_games`.
+
 `auto_update_check_frequency` (`start`, `daily`, `weekly`, `monthly`, `catalog` or `off`) is how often wLib checks the library by itself (`core/update_frequency.py`). It is in `GENERAL_SETTINGS_KEYS`. `auto_update_check` stays for wLib 2.0.0 and older, which know only `weekly`, `monthly` and `off`: both keys are written in one transaction, and the old one gets `weekly` for `start` and `daily`, and `off` for `catalog` ("Catalog only": no check, updates come from the game catalog). The new key counts only while the old key still has the value that belongs to it; else an older wLib or an old backup changed the old key, and that one wins. A missing or unknown new key also means the old one.
 
 Other persisted keys: `auto_update_check` (`weekly` by default), `last_update_check` (the last completed check of the whole library) and `last_update_check_try` (the last one, however it ended) and `last_update_check_failures` (failed ones in a row, or `cancelled`; all three local-only), `update_notifications` (`on` by default), `library_folder` (default), `library_folders` (JSON array of paths, seeded from the existing default), `library_folder_pattern` (`{creator}/{title}/{version}`), `downloads_folder` (XDG Downloads with a `~/Downloads` fallback), `download_detection_enabled` (`true`), `dismissed_download_archives` (`[]`, local-only), `catalog_enabled` (`"1"`/`"0"`, missing means on, local-only), `urm_rpa_path` (empty by default), and `whats_new_seen_version` (the last app version whose "wLib updated" notice this device showed or skipped, empty by default, local-only: never exported or synced).
@@ -505,9 +527,18 @@ wLib's import/export flow uses a semantic JSON file rather than copying `wlib.db
 - **Always-included game metadata**: Every exported game includes title, developer, engine, tags, F95 URL, local/latest version fields, thread completion flag, store links, screenshot URLs, and a cover reference.
 - **Optional sections**: Users can include user state (play status, ratings, notes, favorites, playtime, timestamps), launch configuration, executable paths, additional launch targets, general settings, and machine-specific path settings. External-library imports also offer a `covers` section that copies the source app's local cover images.
 - **Import matching**: Imports match by normalized F95 thread identity first, then by an exact shared store identity. Games without F95 URLs fall back to normalized title/developer only when the match is unambiguous; records with no developer or executable match a unique same-title local game that has no F95 URL or developer. A record whose thread URL is not in the library merges into a unique URL-less local game with the same title/developer.
-- **Merge semantics**: For matched games, backup values win for always-included metadata and selected optional sections; unselected optional sections preserve local values. Playtime is overwritten from the backup when user state is selected and is not summed.
+- **Merge semantics**: For matched games, backup values win for always-included metadata and selected optional sections; unselected optional sections preserve local values. A manual import overwrites playtime from the backup when user state is selected and does not sum it; for sync see **Play history** below.
 - **Excluded data**: Cookies, webview storage, downloaded runtimes, extension copies, caches, logs, local cover files, cover cache files, save backups, game attachments (PDF, TXT, MD), and embedded cover image files are not part of JSON backups.
-- **Journal user state**: `last_played_version`, `skipped_version`, `update_checks_off`, and `play_sessions` travel with user state. Sessions include only version, start/end time, and duration. Imports replace sessions only when that key is present, and fill-missing imports keep a game's existing sessions; missing scalar fields also preserve local values. The additive fields keep format version 1. Sync uses the same replacement rule; it does not merge sessions from two machines. An invalid session is skipped with an `invalid_play_session` preview warning instead of failing the import, and a list with no valid session keeps the local ones.
+- **Journal user state**: `last_played_version`, `skipped_version`, `update_checks_off`, and `play_sessions` travel with user state. Sessions include only version, start/end time, and duration. Manual imports replace sessions only when that key is present, and fill-missing imports keep a game's existing sessions; missing scalar fields also preserve local values. The additive fields keep format version 1. Sync does not replace: it combines the sessions of both machines, and playtime follows from the combined sessions (next entry). An invalid session is skipped with an `invalid_play_session` preview warning instead of failing the import, and a list with no valid session keeps the local ones.
+- **Play history** (`core/play_history.py`). The top-level key `play_history` is written with the user-state section: `{"removed_games": [{uid, title, developer, engine, tags, f95_url, lc_url, links, playtime_seconds, last_played, last_played_version, play_status, completed_at, date_added, removed_at, play_sessions}], "forgotten": [{uid, at}]}`. Entries are not under `games`, because older wLib versions would import them as games. A bad entry or session is skipped, never the file. Inspection counts the valid entries as `counts.removed_games`. `apply_library_backup(play_mode=...)` decides what happens:
+
+  | `play_mode` | Used by | Sessions of matched games | Kept histories |
+  |---|---|---|---|
+  | `import` (default) | Manual import, other launchers | Replaced (kept with fill-missing) | Combined |
+  | `combine` | Sync pull, "Use sync file", "Merge once" | Combined | Combined |
+  | `replace` | Restore of an earlier library | Replaced | Replaced by the copy's when it has the key; forgotten games stay forgotten |
+
+  Combining two copies: sessions with the same start moment are one session (longer duration, later end). Playtime is the sum of the combined sessions plus the larger of the two parts without a session. The later last-played time counts, with its version. A copy without a session list (a file from before the journal) adds no session, and the larger total counts. The order does not matter, and combining the same data again changes nothing.
 - **Fill-missing defaults**. A launch mode of `auto` or an override of `default` for GameMode, MangoHud, gamescope, or the display server counts as empty. An imported or synced display server of `default`, including a missing or unknown value, preserves an explicit local choice in every merge mode.
 - **Duplicate weak matches**: when several imported games claim one local game only by store link or title, the one titled exactly like the local game keeps the match (the first in file order on a tie) and the others are imported as new games, so none overwrites another.
 - **Game attachments**: attached PDF, TXT and MD files live under `<data dir>/attachments/<game id>/` and are local-only; exports and sync never include attachment data or attachment names. Deleting a game removes its folder; mirror imports and sync deletions prune orphan numeric folders after the commit, and startup prunes folders for IDs not in the library. A reset or replaced database therefore removes orphan attachment folders (IDs are `AUTOINCREMENT` and never reused).

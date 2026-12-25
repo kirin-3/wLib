@@ -29,6 +29,7 @@ from core.library_backup import (
     BackupValidationError,
     apply_library_backup,
     build_sync_backup,
+    combine_from_backup,
     decrypt_library_backup,
     derive_backup_key,
     encrypt_library_backup,
@@ -1334,6 +1335,7 @@ class SyncManager:
             {"sections": SYNC_SECTIONS},
             mirror=True,
             sync=True,
+            play_mode="combine",
             sync_settings=settings,
             expected_local_modified_at=local_modified,
         )
@@ -1344,6 +1346,25 @@ class SyncManager:
             )
         if self._on_pull is not None:
             self._on_pull()
+
+    def _push_combined(self, location: SyncLocation, revision: str) -> None:
+        """Upload play history that the file just applied does not have."""
+        if not self.local_changed():
+            return
+        try:
+            self._push(location, revision)
+        except SyncConflict:
+            # Another device wrote the file meanwhile. The library here still
+            # counts as changed, so the next run looks at the new file.
+            pass
+
+    def _push_over(
+        self, location: SyncLocation, backup: dict[str, object], revision: str
+    ) -> None:
+        """Replace the sync file with this library, but keep its play history."""
+        if combine_from_backup(backup) and self._on_pull is not None:
+            self._on_pull()
+        self._push(location, revision)
 
     def _push(self, location: SyncLocation, revision: str | None) -> None:
         # Capture payload and its timestamp under one SQLite write lock.
@@ -1619,7 +1640,10 @@ class SyncManager:
                 return
             if choice == "merge-once":
                 result = apply_library_backup(
-                    backup, {"sections": SYNC_SECTIONS}, sync=True
+                    backup,
+                    {"sections": SYNC_SECTIONS},
+                    sync=True,
+                    play_mode="combine",
                 )
                 if self._on_pull is not None:
                     self._on_pull()
@@ -1632,9 +1656,10 @@ class SyncManager:
             elif choice == "use-local" or (
                 choice is None and local_games and not remote_games
             ):
-                self._push(location, revision)
+                self._push_over(location, backup, revision)
             elif not push_only:
                 self._pull(backup, revision, local_modified)
+                self._push_combined(location, revision)
             return
         if remote_changed:
             assert backup is not None
@@ -1670,6 +1695,7 @@ class SyncManager:
                     self._newer_remote = (revision, remote_time)
                 else:
                     self._pull(backup, revision, local_modified)
+                    self._push_combined(location, revision)
                 return
         self._choice_revision, self._choice_reason = None, ""
         if local_changed:
@@ -1763,11 +1789,17 @@ class SyncManager:
         """
         if choice == "use-remote":
             self._pull(backup, revision, local_modified)
+            # Applied: a failing upload below must not ask again.
+            self._choice_revision, self._choice_reason = None, ""
+            self._push_combined(location, revision)
         elif choice == "use-local":
-            self._push(location, revision)
+            self._push_over(location, backup, revision)
         else:
             result = apply_library_backup(
-                backup, {"sections": SYNC_SECTIONS}, sync=True
+                backup,
+                {"sections": SYNC_SECTIONS},
+                sync=True,
+                play_mode="combine",
             )
             if self._on_pull is not None:
                 self._on_pull()
@@ -2108,6 +2140,7 @@ class SyncManager:
                     mirror=True,
                     sync=True,
                     snapshot_empty=True,
+                    play_mode="replace",
                 )
             except BackupValidationError as error:
                 return {

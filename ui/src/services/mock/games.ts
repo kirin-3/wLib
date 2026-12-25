@@ -14,6 +14,7 @@ export const RECENT_ACTIVITY_MOCK_GAMES: GameRecord[] = [
     id: 2, title: "Beta", exe_path: "/games/beta/game.exe",
     display_server: "default",
     date_added: "2026-11-02T12:00:00Z", last_installed_at: "2026-11-25T12:00:00Z",
+    completed_at: "2026-11-10T12:00:00Z",
   },
   {
     id: 3, title: "Gamma", exe_path: "/games/gamma/game.exe",

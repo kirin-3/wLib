@@ -100,6 +100,7 @@ async (page) => {
       for (const choice of ["Use sync file", "Use this machine", "Merge once"]) {
         await setState("needs_choice");
         await page.getByRole("dialog").waitFor();
+        check((await page.getByTestId("sync-choice-history").innerText()).includes("keeps the play sessions of both"), "The choice must say that play sessions of both sides are kept");
         await page.evaluate(() => {
           window.syncChoiceCall = null;
           window.pywebview = { api: { resolve_sync_choice: choice => {
