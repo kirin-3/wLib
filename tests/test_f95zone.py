@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import pytest
 
-from core.f95zone import split_thread_title
+from core.f95zone import MAX_THREAD_TITLE_CHARS, split_thread_title
 
 
 @pytest.mark.parametrize(
@@ -20,3 +20,11 @@ from core.f95zone import split_thread_title
 )
 def test_split_thread_title(heading, expected):
     assert split_thread_title(heading) == expected
+
+
+@pytest.mark.parametrize("filler", ["[", "[\\", "[0", "0"])
+def test_split_thread_title_cuts_an_overlong_title(filler):
+    # Uncut, text like this keeps the title patterns busy for minutes.
+    title, version, developer = split_thread_title("Game v" + filler * 100_000)
+    assert title.startswith("Game")
+    assert len(title) + len(version) + len(developer) <= MAX_THREAD_TITLE_CHARS

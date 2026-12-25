@@ -177,9 +177,15 @@ _TITLE_CHAPTER_RE = re.compile(
 )
 
 
+# The title patterns get much slower as the text grows. Real titles stay far
+# below this, so a longer one is cut before the patterns read it.
+MAX_THREAD_TITLE_CHARS = 500
+
+
 def split_thread_title(h1_text: str) -> tuple[str, str, str]:
     """Split the thread heading into title, version and developer."""
-    text = re.sub(r"^(?:xLibrary|wLib)\s*-\s*", "", h1_text.strip(), flags=re.I)
+    heading = h1_text.strip()[:MAX_THREAD_TITLE_CHARS]
+    text = re.sub(r"^(?:xLibrary|wLib)\s*-\s*", "", heading, flags=re.I)
     while match := re.match(r"^\[([^\]]+)\]\s*", text):
         inner = match[1].strip()
         if _TITLE_VERSION_RE.match(inner) or _TITLE_CHAPTER_RE.match(inner):

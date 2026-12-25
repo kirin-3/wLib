@@ -184,6 +184,8 @@ def legacy_lc_active(game: Mapping[str, object], lc_enabled: bool) -> bool:
 
 
 _TRAILING_GROUP_RE = re.compile(r"\s*\[([^\[\]]*)\]\s*$")
+# The pattern gets much slower as the text grows; real titles stay far below this.
+MAX_TITLE_CHARS = 500
 
 
 def split_title(text: str) -> tuple[str, str | None]:
@@ -191,9 +193,9 @@ def split_title(text: str) -> tuple[str, str | None]:
     last group when there are two or more ("[v1.2.0] [opopoworld]").
 
     A copy of the catalog builder's `split_title` (catalog_server/sources/lc_plus.py),
-    which the app bundle must not import."""
+    which the app bundle must not import. Only this copy cuts an overlong title."""
     groups: list[str] = []
-    rest = text
+    rest = text.strip()[:MAX_TITLE_CHARS]
     while (match := _TRAILING_GROUP_RE.search(rest)) is not None and match.start() > 0:
         groups.insert(0, match.group(1).strip())
         rest = rest[: match.start()]

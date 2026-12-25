@@ -551,6 +551,15 @@ def test_split_title(heading, expected):
     assert page_title(heading) == expected[0]
 
 
+def test_split_title_cuts_an_overlong_title():
+    from core.lewdcorner import MAX_TITLE_CHARS, split_title
+
+    # Uncut, this many spaces keep the title pattern busy for about a minute.
+    title, developer = split_title("Game" + " " * 300_000 + "x")
+    assert (title, developer) == ("Game", None)
+    assert len(split_title("x" * 300_000)[0]) == MAX_TITLE_CHARS
+
+
 @pytest.mark.parametrize(
     ("body", "status", "expected"),
     [
