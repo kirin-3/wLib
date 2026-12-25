@@ -13,6 +13,12 @@ on:
 permissions:
   contents: read
 
+# A new push stops the older run of the same branch or pull request. Manual
+# runs and the checks of a release get their own group: nothing stops them.
+concurrency:
+  group: python-checks-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')) && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 env:
   # Use the setup-python interpreter; never download another Python.
   UV_PYTHON_DOWNLOADS: never
@@ -120,8 +126,16 @@ jobs:
           npm run build
 
   windows-checks:
-    name: Windows Checks (Python 3.12)
+    name: Windows Checks (${{ matrix.shard }} of ${{ strategy.job-total }})
     runs-on: windows-2022
+    strategy:
+      # A failure in one part must not hide the results of the others.
+      fail-fast: false
+      # Windows runs the tests about 3 times slower than Linux, so each job
+      # runs one part of them (tests/sharding.py). To change the number of
+      # parts, change only this list; it must stay 1, 2, 3, ...
+      matrix:
+        shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout
@@ -150,23 +164,38 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           uv sync --locked
 
-      # Built first: the source smoke-mode test needs ui/dist.
-      - name: Run frontend checks
+      # Every part needs both: tests that need ui/dist or ui/node_modules
+      # skip themselves without them.
+      - name: Build the frontend
         working-directory: ui
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           npm ci
-          npm run test:unit
-          npm run typecheck
           npm run build
 
+      # The checks that are not pytest run once, in the last part: it has
+      # fewer slow tests than the first ones.
+      - name: Run frontend checks
+        if: matrix.shard == strategy.job-total
+        working-directory: ui
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm run test:unit
+          npm run typecheck
+
       # pyrightconfig.json resolves imports from ./.venv.
-      - name: Run backend checks
+      - name: Run static backend checks
+        if: matrix.shard == strategy.job-total
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           . .venv\Scripts\Activate.ps1
           ruff check .
           ruff format --check .
           basedpyright
-          pytest
           python scripts/smoke_backend.py
+
+      - name: Run backend tests
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          . .venv\Scripts\Activate.ps1
+          pytest --shard ${{ matrix.shard }}/${{ strategy.job-total }}

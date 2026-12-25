@@ -243,6 +243,31 @@ def _isolated_extension_pairing(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(pairing, "_store", store)
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--shard",
+        metavar="PART/PARTS",
+        help="run one part of the tests, such as 2/4 (tests/sharding.py)",
+    )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    value = config.getoption("--shard")
+    if value is None:
+        return
+    from sharding import parse_shard, shard_numbers
+
+    try:
+        part, parts = parse_shard(value)
+    except ValueError as error:
+        raise pytest.UsageError(f"--shard: {error}") from None
+    numbers = shard_numbers([str(item.path) for item in items], parts)
+    pairs = list(zip(items, numbers, strict=True))
+    config.hook.pytest_deselected(items=[i for i, n in pairs if n != part])
+    items[:] = [i for i, n in pairs if n == part]
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "slow: takes several seconds (real network loopback)"

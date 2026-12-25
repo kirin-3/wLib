@@ -53,8 +53,10 @@ Backend changes are validated through `.github/workflows/python-checks.yml`, whi
 - It targets Python 3.12, matching the supported backend development toolchain and the GitHub Actions build environment.
 - The Ubuntu job runs `bash scripts/check-python-clean.sh`, which creates a fresh virtual environment from `uv.lock` (`uv sync --locked`).
 - The clean check executes `ruff check`, `ruff format --check`, `basedpyright`, `scripts/smoke_backend.py`, and the full `pytest` suite.
-- The Windows job creates `.venv` with `uv sync --locked` and runs those tools directly in PowerShell; the Bash wrappers assume Linux virtual-environment paths.
-- The Windows job also runs frontend unit tests, typecheck, and production build with Python 3.12 and Node 22. For local development, use Node 22.12+ to meet both Vite and unit-test requirements.
+- A new push to `master` or to a pull request stops the older run of the same branch, so a commit that was followed quickly by another one can have no finished run. Manual runs and the checks of a release are never stopped.
+- The tests run in 4 parallel Windows jobs, because one Windows job took 40 to 60 minutes. Each runs `pytest --shard PART/PARTS`, which keeps files whole and in order and gives each part about the same number of tests (`tests/sharding.py`). To change the number of parts, change the `shard` list in the workflow.
+- Each Windows job creates `.venv` with `uv sync --locked` and runs those tools directly in PowerShell; the Bash wrappers assume Linux virtual-environment paths.
+- Each Windows job also builds the frontend with Node 22, because some tests skip themselves without `ui/dist` or `ui/node_modules`. The last one also runs the frontend unit tests, typecheck, `ruff`, `basedpyright` and the smoke check. For local development, use Node 22.12+ to meet both Vite and unit-test requirements.
 
 ### Compatibility suite
 
