@@ -80,6 +80,10 @@ export class MockDiscoverHidden {
     };
   }
 
+  hiddenTags(): readonly string[] {
+    return read().tags;
+  }
+
   respond(method: string, args: unknown[], ready: boolean): unknown {
     const kind = args[0] as DiscoverHiddenKind;
     switch (method) {

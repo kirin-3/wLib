@@ -210,6 +210,9 @@ test("the no-results text names the search and the active filters", () => {
   assert.deepEqual(describeDiscoverNoResults("", chips.slice(0, 1)), { title: "No games match your filters", detail: "Filter on: VNDB." });
   assert.equal(describeDiscoverNoResults("echo", []).detail, "Check the spelling, or search by original title or developer.");
   assert.deepEqual(describeDiscoverNoResults("", []), { title: "No games to show", detail: "" });
+  const owned = "The sort “For you” leaves out games from your library.";
+  assert.equal(describeDiscoverNoResults("echo", [], 6, 0, true).detail, `Check the spelling, or search by original title or developer. ${owned}`);
+  assert.equal(describeDiscoverNoResults("", chips.slice(0, 1), 6, 0, true).detail, `Filter on: VNDB. ${owned}`);
   assert.equal(describeDiscoverNoResults("", chips, 1).detail, "Filters on: VNDB and 1 more.");
   assert.match(describeDiscoverNoResults("x".repeat(80), []).title, /^No games match “x{47}…”$/);
 });

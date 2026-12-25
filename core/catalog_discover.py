@@ -11,19 +11,20 @@ catalog install and is never exported, synced or backed up.
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
-from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections import Counter, OrderedDict, defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from core import discover_hidden, f95zone, lewdcorner
+from core import discover_hidden, discover_taste, f95zone, lewdcorner, recommendations
 from core.catalog import remove_retrying, replace_retrying
 from core.catalog_format import (
     LISTING_RELATION_COLUMNS,
@@ -37,6 +38,8 @@ from core.metadata_preferences import (
 )
 from core.store_links import MATCHABLE_SOURCES
 from core.discover_hidden import HiddenList
+from core.discover_taste import TasteChoices
+from core.recommendations import CatalogRow, KnownGame, LibraryGame, Taste
 from core.tag_keys import developer_key, normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
@@ -1287,7 +1290,10 @@ SORTS: dict[str, str] = {
     "rating": "score DESC, sort_title, key",
     "released": "released_at DESC, sort_title, key",
     "title": "sort_title, key",
+    # The games that nothing matches; the ranked ones come before them.
+    "for_you": "score DESC, sort_title, key",
 }
+FOR_YOU = "for_you"
 RATING_STEPS = (3.5, 4.0, 4.5)
 _CARD_COLUMNS = (
     "key, title, developer, version, version_site, cover_url, sites, f95_id, lc_id, "
@@ -1471,29 +1477,58 @@ def library_identities(conn: sqlite3.Connection) -> list[LibraryIdentity]:
                 ).fetchall(),
             )
         ]
-    ranks: dict[int, int] = {}
+    links: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    for game_id, source, external_id in cast(
+        list[tuple[int, object, object]],
+        conn.execute("SELECT game_id, source, external_id FROM game_links").fetchall(),
+    ):
+        links[game_id].append((str(source), str(external_id)))
     for game_id, f95_url, lc_url, exe_path, raw_ownership in games:
         installed = is_installed_path(exe_path)
         ownership = resolve_ownership(raw_ownership, exe_path)
-        ranks[game_id] = 0 if ownership == "wishlist" else (2 if installed else 1)
-        if thread := f95zone.extract_thread_id(f95_url):
-            found.append(("f95", thread, game_id, ranks[game_id]))
-        if thread := lewdcorner.extract_thread_id(lc_url):
-            found.append(("lc", thread, game_id, ranks[game_id]))
-    for game_id, source, external_id in cast(
-        list[tuple[int, str, str]],
-        conn.execute("SELECT game_id, source, external_id FROM game_links").fetchall(),
-    ):
-        if game_id in ranks and source in MATCHABLE_SOURCES:
-            kind, value = _identity(str(source), str(external_id))
-            found.append((kind, value, game_id, ranks[game_id]))
+        rank = 0 if ownership == "wishlist" else (2 if installed else 1)
+        found.extend(
+            (kind, value, game_id, rank)
+            for kind, value in _stored_identities(
+                f95_url, lc_url, links.get(game_id, ())
+            )
+        )
     return found
 
 
-def _library_marks(
+def _stored_identities(
+    f95_url: object, lc_url: object, links: Iterable[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """What a library game can match in the index: its threads and store links."""
+    found: list[tuple[str, str]] = []
+    if thread := f95zone.extract_thread_id(f95_url):
+        found.append(("f95", thread))
+    if thread := lewdcorner.extract_thread_id(lc_url):
+        found.append(("lc", thread))
+    found.extend(
+        _identity(source, value)
+        for source, value in links
+        if source in MATCHABLE_SOURCES
+    )
+    return found
+
+
+def signal_identities(games: Iterable[LibraryGame]) -> list[LibraryIdentity]:
+    """The identities of "For you" games, removed ones (negative id) included.
+
+    Removed games rank last: a library game that matches the same card wins.
+    """
+    return [
+        (kind, value, game.id, 0 if game.id > 0 else -1)
+        for game in games
+        for kind, value in _stored_identities(game.f95_url, game.lc_url, game.links)
+    ]
+
+
+def _library_matches(
     conn: sqlite3.Connection, identities: Iterable[LibraryIdentity]
-) -> dict[str, LibraryMark]:
-    """Group key -> the library game it matches; non-wishlisted installed wins."""
+) -> list[tuple[str, int, int]]:
+    """`(group key, game id, state rank)` of each match, the highest rank first."""
     normalized_identities: list[tuple[str, str, int, int]] = []
     for kind, value, game_id, raw_rank in identities:
         # Accept legacy boolean (True -> installed/2, False -> wishlisted/0) as well as int ranks.
@@ -1515,19 +1550,21 @@ def _library_marks(
     _ = conn.executemany(
         "INSERT INTO temp.library_ids VALUES (?, ?, ?, ?)", normalized_identities
     )
-    marks: dict[str, LibraryMark] = {}
+    matches: list[tuple[str, int, int]] = []
     for key, game_id, rank, kind, card_f95, card_lc in cast(
         list[tuple[str, int, int, str, int | None, int | None]],
         conn.execute(
-            "SELECT e.key, l.game_id, l.rank, l.kind, g.f95_id, g.lc_id "
-            + "FROM temp.library_ids l "
             # hidden_ids: a library game stays marked when the site it is
-            # linked by is turned off on this device.
-            + "JOIN (SELECT kind, value, key FROM entry_ids "
-            + "UNION SELECT kind, value, key FROM hidden_ids) e "
-            + "ON e.kind = l.kind AND e.value = l.value "
-            + "JOIN games g ON g.key = e.key "
-            + "ORDER BY l.rank DESC, l.game_id"
+            # linked by is turned off on this device. CROSS JOIN looks each
+            # library identity up instead of reading both tables.
+            " UNION ".join(
+                "SELECT e.key, l.game_id, l.rank, l.kind, g.f95_id, g.lc_id "
+                + f"FROM temp.library_ids l CROSS JOIN {table} e "
+                + "ON e.kind = l.kind AND e.value = l.value "
+                + "CROSS JOIN games g ON g.key = e.key"
+                for table in ("entry_ids", "hidden_ids")
+            )
+            + " ORDER BY 3 DESC, 2, 1"
         ).fetchall(),
     ):
         # The games row holds the group's own threads. entry_ids also holds
@@ -1539,6 +1576,16 @@ def _library_marks(
                 card_lc is not None and local_lc and str(card_lc) != local_lc
             ):
                 continue
+        matches.append((key, game_id, rank))
+    return matches
+
+
+def _library_marks(
+    conn: sqlite3.Connection, identities: Iterable[LibraryIdentity]
+) -> dict[str, LibraryMark]:
+    """Group key -> the library game it matches; non-wishlisted installed wins."""
+    marks: dict[str, LibraryMark] = {}
+    for key, game_id, rank in _library_matches(conn, identities):
         state = (
             "installed" if rank >= 2 else ("in_library" if rank == 1 else "wishlisted")
         )
@@ -1714,6 +1761,376 @@ def _hidden_reasons(
     return reasons
 
 
+# --- For you ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Ranking:
+    """One "For you" order, and the taste that explains its games."""
+
+    keys: tuple[str, ...]
+    taste: Taste
+
+
+# Orders that are kept: the one on the page, and the one before it.
+RANKINGS_MAX = 2
+
+
+@dataclass(frozen=True, slots=True)
+class RankingInputs:
+    """What an order is made from. Equal inputs give the same order."""
+
+    # The index file: when it was built, and its size.
+    index: tuple[int, int]
+    games: Sequence[LibraryGame]
+    choices: TasteChoices
+    # How long ago a game was played counts by the day.
+    day: str
+
+    @property
+    def removed(self) -> set[str]:
+        return {game.removed_uid for game in self.games if game.removed_uid}
+
+
+class KeptRankings:
+    """The last "For you" orders by token, so that pages keep one order.
+
+    An order belongs to one index file. It is also dropped once the history of
+    a removed game that it used is gone (Stats turned off, a game forgotten):
+    its titles must not show any more.
+    """
+
+    def __init__(self) -> None:
+        self._lock: threading.Lock = threading.Lock()
+        self._kept: OrderedDict[str, tuple[RankingInputs, Ranking]] = OrderedDict()
+
+    def find(self, token: object, now: RankingInputs) -> tuple[str, Ranking] | None:
+        """The order of a token, whatever changed in the library since; for an
+        unknown token the order that the present inputs already gave."""
+        removed = now.removed
+        with self._lock:
+            for key, (inputs, _) in list(self._kept.items()):
+                if inputs.index != now.index or not inputs.removed <= removed:
+                    del self._kept[key]
+            if isinstance(token, str) and token in self._kept:
+                return token, self._kept[token][1]
+            return next(
+                (
+                    (key, ranking)
+                    for key, (inputs, ranking) in self._kept.items()
+                    if inputs == now
+                ),
+                None,
+            )
+
+    def add(self, inputs: RankingInputs, ranking: Ranking) -> str:
+        token = secrets.token_hex(8)
+        with self._lock:
+            self._kept[token] = (inputs, ranking)
+            while len(self._kept) > RANKINGS_MAX:
+                _ = self._kept.popitem(last=False)
+        return token
+
+
+def _fill_wanted_keys(conn: sqlite3.Connection, keys: Iterable[str]) -> None:
+    _ = conn.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS wanted_keys (key TEXT PRIMARY KEY) "
+        + "WITHOUT ROWID"
+    )
+    _ = conn.execute("DELETE FROM temp.wanted_keys")
+    _ = conn.executemany(
+        "INSERT OR IGNORE INTO temp.wanted_keys VALUES (?)", ((key,) for key in keys)
+    )
+
+
+def _developers_of(
+    conn: sqlite3.Connection, keys: Iterable[str]
+) -> dict[str, list[str]]:
+    """Every developer key of some game groups.
+
+    One pass over the table, which has no index by game: never call it per game.
+    """
+    _fill_wanted_keys(conn, keys)
+    found: dict[str, list[str]] = {}
+    for key, dev in cast(
+        list[tuple[str, str]],
+        conn.execute(
+            "SELECT key, dev FROM developers "
+            + "WHERE key IN (SELECT key FROM temp.wanted_keys)"
+        ).fetchall(),
+    ):
+        found.setdefault(key, []).append(dev)
+    return found
+
+
+def _ranking_developers(
+    conn: sqlite3.Connection, keys: Collection[str]
+) -> dict[str, list[str]]:
+    """The developers that can move one of the games `keys` in a ranking: those
+    in `temp.known_developers`, and those with too many games in it.
+
+    The games of a developer come as one text: 100,000 rows would take longer.
+    """
+    most = recommendations.DEVELOPER_GAMES
+    found: dict[str, list[str]] = {}
+    for dev, known, joined in cast(
+        Iterable[tuple[str, int, str | None]],
+        conn.execute(
+            "SELECT r.dev, r.known, (SELECT group_concat(key, char(10)) "
+            + "FROM developers d WHERE d.dev = r.dev) "
+            + "FROM (SELECT dev, MAX(known) AS known FROM ("
+            + "SELECT dev, 1 AS known FROM temp.known_developers UNION ALL "
+            + "SELECT dev, 0 FROM developer_names WHERE count > ?"
+            + ") GROUP BY dev) r",
+            (most,),
+        ),
+    ):
+        games = [key for key in (joined or "").split("\n") if key in keys]
+        if known or len(games) > most:
+            for key in games:
+                found.setdefault(key, []).append(dev)
+    return found
+
+
+def _tags_of(conn: sqlite3.Connection, keys: Iterable[str]) -> dict[str, list[str]]:
+    _fill_wanted_keys(conn, keys)
+    return {
+        key: [tag for tag in tags.split("|") if tag]
+        for key, tags in cast(
+            list[tuple[str, str]],
+            conn.execute(
+                "SELECT g.key, g.tags FROM temp.wanted_keys w "
+                + "CROSS JOIN games g ON g.key = w.key"
+            ).fetchall(),
+        )
+    }
+
+
+def _known_games(
+    conn: sqlite3.Connection,
+    games: Sequence[LibraryGame],
+    cards: Mapping[int, Sequence[str]],
+    tags: Collection[str],
+) -> list[KnownGame]:
+    """The games with the tag and developer keys that the index knows.
+
+    The library's own tags come first: the user can correct them. A game
+    without one the catalog knows takes those of the card it matches
+    (`cards`: game id -> group keys). The same goes for a missing developer.
+    """
+    own_tags = {
+        game.id: {
+            key for name in game.tags.split(",") if (key := tag_key(name)) in tags
+        }
+        for game in games
+    }
+    own_developer = {game.id: developer_key(game.developer) for game in games}
+    card_tags = _tags_of(
+        conn, (key for id, keys in cards.items() if not own_tags[id] for key in keys)
+    )
+    no_developer = {
+        key for id, keys in cards.items() if not own_developer[id] for key in keys
+    }
+    card_developers = _developers_of(conn, no_developer) if no_developer else {}
+    known: list[KnownGame] = []
+    for game in games:
+        of_card = cards.get(game.id, ())
+        known.append(
+            KnownGame(
+                game,
+                own_tags[game.id]
+                or {tag for key in of_card for tag in card_tags.get(key, ())},
+                [own_developer[game.id]]
+                if own_developer[game.id]
+                else sorted(
+                    {dev for key in of_card for dev in card_developers.get(key, ())}
+                ),
+            )
+        )
+    return known
+
+
+def _taste(
+    conn: sqlite3.Connection,
+    games: Sequence[LibraryGame],
+    choices: TasteChoices,
+    tagged_games: int,
+    now: datetime,
+) -> tuple[Taste, set[str]]:
+    """The taste, and the group keys of the user's own games."""
+    counts = dict(
+        cast(
+            list[tuple[str, int]],
+            conn.execute("SELECT key, count FROM tags").fetchall(),
+        )
+    )
+    cards: dict[int, list[str]] = defaultdict(list)
+    for key, game_id, _rank in _library_matches(conn, signal_identities(games)):
+        cards[game_id].append(key)
+    taste = recommendations.build_taste(
+        _known_games(conn, games, cards, counts),
+        counts,
+        tagged_games,
+        now=now,
+        boost=discover_taste.keys(choices["boost"]),
+        ignore=discover_taste.keys(choices["ignore"]),
+    )
+    return taste, {key for keys in cards.values() for key in keys}
+
+
+def rank_for_you(
+    path: str | os.PathLike[str],
+    games: Sequence[LibraryGame],
+    choices: TasteChoices,
+    now: datetime | None = None,
+) -> Ranking:
+    """The order of all games that fit the user's games, for `search()`."""
+    with closing(_open(path)) as conn:
+        rows = cast(
+            list[CatalogRow],
+            conn.execute(
+                "SELECT key, sort_title, tags, score FROM games WHERE tags != ''"
+            ).fetchall(),
+        )
+        taste, owned = _taste(conn, games, choices, len(rows), now or datetime.now(UTC))
+        keys: list[str] = []
+        if taste.enough:
+            # Games without tags count only by a developer the user knows.
+            _ = conn.execute("CREATE TEMP TABLE known_developers (dev TEXT)")
+            _ = conn.executemany(
+                "INSERT INTO temp.known_developers VALUES (?)",
+                ((dev,) for dev in taste.developers),
+            )
+            rows.extend(
+                cast(
+                    list[CatalogRow],
+                    conn.execute(
+                        "SELECT key, sort_title, tags, score FROM games "
+                        + "WHERE tags = '' AND key IN (SELECT d.key "
+                        + "FROM temp.known_developers k "
+                        + "CROSS JOIN developers d ON d.dev = k.dev)"
+                    ).fetchall(),
+                )
+            )
+            developers = _ranking_developers(conn, {row[0] for row in rows})
+            keys = recommendations.rank(taste, rows, developers, owned)
+    return Ranking(tuple(keys), taste)
+
+
+def _for_you_rows(
+    conn: sqlite3.Connection,
+    ranking: Ranking | None,
+    where: str,
+    args: Sequence[object],
+    query: DiscoverQuery,
+) -> tuple[list[dict[str, object]], int]:
+    """One page, and how many of its first rows are ranked games."""
+    _ = conn.execute("CREATE TEMP TABLE for_you (place INTEGER PRIMARY KEY, game TEXT)")
+    if ranking:
+        _ = conn.executemany(
+            "INSERT INTO temp.for_you VALUES (?, ?)", enumerate(ranking.keys)
+        )
+    ranked = f"FROM temp.for_you CROSS JOIN games ON key = game{where}"
+    rows = _rows_with_args(
+        conn,
+        f"SELECT {_CARD_COLUMNS}, tags {ranked} ORDER BY place LIMIT ? OFFSET ?",
+        [*args, query.limit, query.offset],
+    )
+    fitting = len(rows)
+    if fitting < query.limit:
+        # The page goes past the ranked games.
+        before = cast(
+            tuple[int], conn.execute(f"SELECT COUNT(*) {ranked}", args).fetchone()
+        )[0]
+        rest = (" AND " if where else " WHERE ") + (
+            "key NOT IN (SELECT game FROM temp.for_you)"
+        )
+        rows += _rows_with_args(
+            conn,
+            f"SELECT {_CARD_COLUMNS}, tags FROM games{where}{rest} "
+            + f"ORDER BY {SORTS[FOR_YOU]} LIMIT ? OFFSET ?",
+            [*args, query.limit - fitting, max(0, query.offset - before)],
+        )
+    return rows, fitting
+
+
+def _for_you_reasons(
+    conn: sqlite3.Connection, taste: Taste, cards: Sequence[Mapping[str, object]]
+) -> dict[str, dict[str, object]]:
+    """Why each of these ranked cards is there: `{kind, title, tags}`."""
+    if not cards:
+        return {}
+    names = _tag_names(conn)
+    developers = _developers_of(conn, (str(card["key"]) for card in cards))
+    reasons: dict[str, dict[str, object]] = {}
+    for card in cards:
+        key = str(card["key"])
+        why = recommendations.reason(taste, str(card["tags"]), developers.get(key, ()))
+        if why:
+            reasons[key] = {
+                "kind": why.kind,
+                "title": why.title,
+                "tags": [names.get(tag, tag) for tag in why.tags],
+            }
+    return reasons
+
+
+def _tag_names(conn: sqlite3.Connection) -> dict[str, str]:
+    return dict(
+        cast(
+            list[tuple[str, str]],
+            conn.execute("SELECT key, name FROM tags").fetchall(),
+        )
+    )
+
+
+TASTE_TAGS = 40
+
+
+def taste_overview(
+    path: str | os.PathLike[str],
+    games: Sequence[LibraryGame],
+    choices: TasteChoices,
+    hidden: HiddenList,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """What the taste window shows: `{tags, games, enough}`.
+
+    `tags` holds `{key, name, strength}`: the strongest first, at most
+    `TASTE_TAGS`, then every other tag that the user changed. Tags of the
+    Hidden list are not in it.
+    """
+    with closing(_open(path)) as conn:
+        tagged = cast(
+            tuple[int],
+            conn.execute("SELECT COUNT(*) FROM games WHERE tags != ''").fetchone(),
+        )[0]
+        taste, _ = _taste(conn, games, choices, tagged, now or datetime.now(UTC))
+        names = _tag_names(conn)
+    left_out = {tag_key(tag) for tag in hidden["tags"]}
+    strengths = [
+        item for item in recommendations.strengths(taste) if item[0] not in left_out
+    ]
+    changed = {tag_key(tag): tag for tag in (*choices["boost"], *choices["ignore"])}
+    shown = dict(strengths[:TASTE_TAGS])
+    known = dict(strengths)
+    for key in changed:
+        if key not in left_out:
+            _ = shown.setdefault(key, known.get(key, 0.0))
+    return {
+        "tags": [
+            {
+                "key": key,
+                "name": names.get(key) or changed.get(key, key),
+                "strength": round(strength, 3),
+            }
+            for key, strength in shown.items()
+        ],
+        "games": taste.games,
+        "enough": taste.enough,
+    }
+
+
 def search(
     path: str | os.PathLike[str],
     query: DiscoverQuery,
@@ -1721,6 +2138,7 @@ def search(
     *,
     prioritize_title: bool = False,
     hidden: HiddenList | None = None,
+    ranking: Ranking | None = None,
 ) -> dict[str, object]:
     """One page of games: `{games, total, hidden_total, next_offset}`.
 
@@ -1728,7 +2146,14 @@ def search(
     leaves its games out and `hidden_total` counts them. With
     `query.show_hidden` they are in the page and in `total`, and each has the
     reasons in `hidden`.
+
+    The sort `for_you` follows `ranking`, always leaves out the games of
+    `identities`, and gives each ranked card its `reason`. Without a ranking
+    the highest rated games come first.
     """
+    for_you = query.sort == FOR_YOU
+    if for_you:
+        query = replace(query, hide_library=True)
     hiding = hidden is not None and not discover_hidden.is_empty(hidden)
     with closing(_open(path)) as conn:
         marks = _library_marks(conn, identities)
@@ -1758,12 +2183,18 @@ def search(
             needle = normalize_text(query.search)
             order = "sort_title = ? DESC, instr(sort_title, ?) = 1 DESC, " + order
             args.extend((needle, needle))
-        rows = _rows_with_args(
-            conn,
-            f"SELECT {_CARD_COLUMNS}, tags FROM games{where} ORDER BY {order} "
-            + "LIMIT ? OFFSET ?",
-            [*args, query.limit, query.offset],
-        )
+        fits: dict[str, dict[str, object]] = {}
+        if for_you:
+            rows, fitting = _for_you_rows(conn, ranking, where, args, query)
+            if ranking:
+                fits = _for_you_reasons(conn, ranking.taste, rows[:fitting])
+        else:
+            rows = _rows_with_args(
+                conn,
+                f"SELECT {_CARD_COLUMNS}, tags FROM games{where} ORDER BY {order} "
+                + "LIMIT ? OFFSET ?",
+                [*args, query.limit, query.offset],
+            )
         reasons = (
             _hidden_reasons(conn, hidden, rows)
             if hidden is not None and hiding and query.show_hidden
@@ -1776,6 +2207,8 @@ def search(
         card = _card_dict(row, marks)
         if why := reasons.get(str(row["key"])):
             card["hidden"] = why
+        if fit := fits.get(str(row["key"])):
+            card["reason"] = fit
         games.append(card)
     return {
         "games": games,

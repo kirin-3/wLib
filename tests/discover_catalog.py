@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A small catalog for the Discover tests."""
 
+import json
+import sqlite3
+from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
 
 from catalog_server.store import CatalogStore
@@ -85,3 +89,53 @@ def make_catalog(tmp_path: Path, *, groups: bool = True) -> Path:
             _ = conn.execute("DROP TABLE game_groups")
     conn.close()
     return path
+
+
+FOR_YOU_TAGS = {
+    "rpg": ("rpg", "turn based combat", "fantasy", "monsters"),
+    "sim": ("dating sim", "romance", "school", "harem"),
+}
+
+
+def add_tagged_games(catalog: Path, per_kind: int = 100, untagged: int = 0) -> None:
+    """Role-playing games (thread 1000 on), dating sims (2000 on) and games
+    without tags (3000 on), for the "For you" order.
+
+    Each has 3 of the 4 tags of its kind, and every second one "animated". Every
+    game has its own developer, and the first ones have the best rating.
+    """
+    names = [*FOR_YOU_TAGS["rpg"], *FOR_YOU_TAGS["sim"], "animated"]
+    ids = {name: 100 + number for number, name in enumerate(names)}
+    rows: list[tuple[int, str, str, float, str]] = []
+    for start, kind in ((1000, "rpg"), (2000, "sim")):
+        for number in range(per_kind):
+            tags = [n for i, n in enumerate(FOR_YOU_TAGS[kind]) if i != number % 4]
+            tags += ["animated"] if number % 2 else []
+            rating = 4.5 - number / per_kind
+            rows.append(_thread(start + number, kind, rating, (ids[t] for t in tags)))
+    rows += [_thread(3000 + number, "plain", 4.0, ()) for number in range(untagged)]
+    with closing(sqlite3.connect(catalog)) as conn, conn:
+        _ = conn.executemany(
+            "INSERT INTO f95_tag_names (id, name) VALUES (?, ?)",
+            ((tag, name) for name, tag in ids.items()),
+        )
+        _ = conn.executemany(
+            "INSERT INTO f95_threads (thread_id, title, creator, version, ts, rating, "
+            + "prefixes, tags, url, first_seen, last_seen) VALUES "
+            + "(?, ?, ?, '1', 1500000000, ?, '[]', ?, '', '', '')",
+            rows,
+        )
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'game_groups'"
+        ).fetchone():
+            _ = conn.executemany(
+                "INSERT INTO game_groups (src, id, group_key) VALUES ('f95', ?, ?)",
+                ((str(row[0]), f"f95:{row[0]}") for row in rows),
+            )
+
+
+def _thread(
+    thread: int, kind: str, rating: float, tags: Iterable[int]
+) -> tuple[int, str, str, float, str]:
+    title = f"{kind} {thread}"
+    return (thread, title, f"Dev {thread}", rating, json.dumps(list(tags)))

@@ -38,6 +38,7 @@ export const DISCOVER_SORTS: { key: DiscoverSort; label: string }[] = [
   { key: "rating", label: "Highest rated" },
   { key: "released", label: "Latest release" },
   { key: "title", label: "Title A–Z" },
+  { key: "for_you", label: "For you" },
 ];
 /** The toolbar button and its chip. It hides installed and wishlisted library games. */
 export const HIDE_LIBRARY_LABEL = "Hide library games";
@@ -381,13 +382,15 @@ export const removeDiscoverFilter = (state: DiscoverViewState, chip: DiscoverFil
 /**
  * The no-results text: what is active, so the user sees what to remove. A long
  * search text is cut; more than `limit` filters end with "and N more". It
- * also says how many hidden games match (`hiddenTotal`).
+ * also says how many hidden games match (`hiddenTotal`), and under "For you"
+ * that games of the library are left out.
  */
 export const describeDiscoverNoResults = (
   search: string,
   chips: readonly DiscoverFilterChip[],
   limit = 6,
   hiddenTotal = 0,
+  forYou = false,
 ): { title: string; detail: string } => {
   const typed = search.trim();
   const shown = typed.length > 48 ? `${typed.slice(0, 47).trimEnd()}…` : typed;
@@ -398,14 +401,17 @@ export const describeDiscoverNoResults = (
   const hidden = hiddenTotal > 0
     ? `${hiddenTotal.toLocaleString("en-US")} hidden ${hiddenTotal === 1 ? "game matches" : "games match"}.`
     : "";
+  // A search for a game the user has finds nothing under "For you".
+  const owned = forYou ? "The sort “For you” leaves out games from your library." : "";
   const detail = [hidden, filters].filter(Boolean).join(" ");
+  const withOwned = (text: string) => [text, owned].filter(Boolean).join(" ");
   if (shown) {
     return {
       title: `No games match “${shown}”`,
-      detail: detail || "Check the spelling, or search by original title or developer.",
+      detail: withOwned(detail || "Check the spelling, or search by original title or developer."),
     };
   }
-  return { title: chips.length ? "No games match your filters" : "No games to show", detail };
+  return { title: chips.length ? "No games match your filters" : "No games to show", detail: withOwned(detail) };
 };
 
 /**
@@ -427,10 +433,17 @@ export interface DiscoverSession {
   total: number;
   hiddenTotal: number;
   nextOffset: number | null;
+  /** The token of the "For you" order the results are in; "" under another sort. */
+  ranking: string;
+  /** False when "For you" does not know the user's taste. */
+  enough: boolean;
+  /** The revision of the taste choices (useDiscoverTaste) the order follows. */
+  tasteRevision: number;
 }
 
 export const discoverSession: DiscoverSession = {
   opened: false, search: "", activeSearch: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
+  ranking: "", enough: true, tasteRevision: 0,
 };
 
 /** A stable key for the parts of a query that decide the result list. */

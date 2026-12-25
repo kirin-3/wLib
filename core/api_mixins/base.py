@@ -644,7 +644,7 @@ class ApiBase:
         self._web_media_cancel: threading.Event = threading.Event()
         self._web_media_converter: Converter | None = None
         _ = atexit.register(self._web_media_shutdown)
-        from core.catalog_discover import DiscoverIndex
+        from core.catalog_discover import DiscoverIndex, KeptRankings
         from core.metadata_preferences import read_field_orders
         from core.game_match import ExactNameCache
         from core.match_review import MatchReviewWorker
@@ -673,6 +673,7 @@ class ApiBase:
             self.discover_index.remove()
         # Games Discover created in this session; only these may be discarded.
         self._discover_created: set[int] = set()
+        self._for_you_rankings: KeptRankings = KeptRankings()
         self._discover_lock: threading.Lock = threading.Lock()
         from collections import OrderedDict
         from core.api_mixins.types import MigrateUndoSnapshot

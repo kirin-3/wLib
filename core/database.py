@@ -109,6 +109,7 @@ from core.play_history import (
     STATS_SETTING as STATS_SETTING,
 )
 from core.play_stats import StatsGame, StatsSession
+from core.recommendations import LibraryGame
 from core.versions import normalize_version, same_version
 from core.series import normalize_series_name, normalize_series_order
 from core.launch_commands import normalize_command
@@ -194,6 +195,7 @@ OWNERSHIP_REVIEW_DISMISSED_SETTING = "ownership_review_dismissed"
 NEW_GAME_COLLECTION_SETTING = "new_game_collection"
 DISCOVER_HIDDEN_SETTING = "discover_hidden"
 DISCOVER_SEARCHES_SETTING = "discover_saved_searches"
+DISCOVER_TASTE_SETTING = "discover_taste"
 GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
@@ -270,6 +272,10 @@ GENERAL_SETTINGS_KEYS = (
     # (core/discover_searches.py), a JSON object; blank: never set. wLib 2.0.0
     # and older ignore it and leave it in the database.
     DISCOVER_SEARCHES_SETTING,
+    # Boosted and ignored tags of the "For you" sort (core/discover_taste.py), a
+    # JSON object; blank: never set. wLib 2.0.0 and older ignore it and leave it
+    # in the database.
+    DISCOVER_TASTE_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library
@@ -6899,6 +6905,99 @@ def get_stats_records() -> list[StatsGame]:
             )
         )
     return records
+
+
+RATING_CATEGORY_COLUMNS = (
+    "rating_graphics",
+    "rating_story",
+    "rating_fappability",
+    "rating_gameplay",
+)
+
+
+def _mean_rating(values: Iterable[object]) -> float:
+    """The mean of the categories that the user rated (0 is not rated)."""
+    rated = [value for value in values if isinstance(value, (int, float)) and value > 0]
+    return sum(rated) / len(rated) if rated else 0.0
+
+
+def get_library_signals() -> list[LibraryGame]:
+    """What "For you" in Discover needs of each game, read together.
+
+    Removed games with a kept play history count too, with a negative `id`, but
+    only while Stats is on. While it is off their table is not read.
+    """
+    with closing(get_connection()) as conn:
+        conn.row_factory = None
+        cursor = conn.cursor()
+        _ = cursor.execute("BEGIN")
+        try:
+            rows = cast(
+                list[tuple[object, ...]],
+                cursor.execute(
+                    "SELECT id, title, tags, developer, is_favorite, playtime_seconds, "
+                    + "last_played, play_status, status, completed_at, f95_url, lc_url, "
+                    + ", ".join(RATING_CATEGORY_COLUMNS)
+                    + " FROM games ORDER BY id"
+                ).fetchall(),
+            )
+            links: dict[object, list[tuple[str, str]]] = {}
+            for game_id, source, external_id in cast(
+                list[tuple[object, object, object]],
+                cursor.execute(
+                    "SELECT game_id, source, external_id FROM game_links ORDER BY id"
+                ).fetchall(),
+            ):
+                links.setdefault(game_id, []).append((str(source), str(external_id)))
+            removed = (
+                play_history.load_removed(cursor, with_sessions=False)
+                if play_history.stats_enabled(cursor)
+                else {}
+            )
+        finally:
+            conn.rollback()
+    games: list[LibraryGame] = []
+    for row in rows:
+        game_id, title, tags, developer, favorite, playtime, played, *rest = row
+        status, legacy, completed_at, f95_url, lc_url, *ratings = rest
+        play_status = normalize_play_status(status, legacy)
+        games.append(
+            LibraryGame(
+                id=int(str(game_id)),
+                title=str(title or ""),
+                tags=str(tags or ""),
+                developer=str(developer or ""),
+                favorite=bool(favorite),
+                rating=_mean_rating(ratings),
+                playtime=int(str(playtime or 0)),
+                last_played=str(played or ""),
+                completed=play_status == COMPLETED_PLAY_STATUS or bool(completed_at),
+                archived=play_status == ARCHIVED_PLAY_STATUS,
+                f95_url=str(f95_url or ""),
+                lc_url=str(lc_url or ""),
+                links=tuple(links.get(game_id, ())),
+            )
+        )
+    for number, game in enumerate(removed.values(), start=1):
+        play_status = normalize_play_status(game.play_status)
+        games.append(
+            LibraryGame(
+                id=-number,
+                title=game.title,
+                tags=game.tags,
+                developer=game.developer,
+                playtime=game.play.playtime,
+                last_played=game.play.last_played,
+                completed=play_status == COMPLETED_PLAY_STATUS
+                or bool(game.completed_at),
+                archived=play_status == ARCHIVED_PLAY_STATUS,
+                f95_url=game.f95_url,
+                lc_url=game.lc_url,
+                links=tuple((source, value) for source, value, _url in game.links),
+                removed_uid=game.uid,
+            )
+        )
+    return games
 
 
 def count_removed_games() -> int:

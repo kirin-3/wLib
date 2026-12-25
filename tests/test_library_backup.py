@@ -6628,6 +6628,85 @@ def test_saved_searches_round_trip(tmp_path):
     assert json.loads(get_setting("discover_saved_searches")) == SEARCHES_INCOMING
 
 
+TASTE_LOCAL = {"boost": ["strategy"], "ignore": ["sandbox"]}
+TASTE_INCOMING = {"boost": ["Sandbox", "puzzle"], "ignore": ["Strategy", "ntr"]}
+
+
+def _import_taste(incoming: object, **options: object) -> object:
+    payload = base_backup([])
+    payload["settings"] = {"general": {"discover_taste": incoming}, "paths": {}}
+    mirror = options.pop("mirror", False) is True
+    _ = apply_library_backup(
+        payload,
+        {"sections": ["settings_general"], **options},
+        mirror=mirror,
+        sync=mirror,
+    )
+    raw = get_setting("discover_taste")
+    return json.loads(raw) if raw else raw
+
+
+@pytest.mark.parametrize("merge_mode", ["overwrite", "fill_missing"])
+@pytest.mark.parametrize("native", [False, True])
+def test_taste_import_adds_and_keeps_the_local_choice(merge_mode, native):
+    update_setting("discover_taste", json.dumps(TASTE_LOCAL))
+    incoming = TASTE_INCOMING if native else json.dumps(TASTE_INCOMING)
+    assert _import_taste(incoming, merge_mode=merge_mode) == {
+        "boost": ["strategy", "puzzle"],
+        "ignore": ["sandbox", "ntr"],
+    }
+
+
+def test_taste_import_into_an_untouched_library():
+    assert _import_taste(json.dumps(TASTE_INCOMING)) == TASTE_INCOMING
+
+
+def test_taste_import_stops_at_the_limit():
+    local = {"boost": [f"local {i}" for i in range(199)], "ignore": []}
+    update_setting("discover_taste", json.dumps(local))
+    incoming = {"boost": [f"file {i}" for i in range(5)], "ignore": ["ntr"]}
+    merged = _import_taste(json.dumps(incoming))
+    assert merged == {"boost": [*local["boost"], "file 0"], "ignore": ["ntr"]}
+
+
+def test_taste_mirror_matches_the_file_and_can_empty_the_lists():
+    update_setting("discover_taste", json.dumps(TASTE_LOCAL))
+    assert _import_taste(json.dumps(TASTE_INCOMING), mirror=True) == TASTE_INCOMING
+    empty = json.dumps({"boost": [], "ignore": []})
+    assert _import_taste(empty) == TASTE_INCOMING
+    assert _import_taste(empty, mirror=True) == {"boost": [], "ignore": []}
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize(
+    "incoming", ["", None, "not json", "[]", "{}", '{"boost": [1]}', 7, True]
+)
+def test_unreadable_taste_keeps_the_local_choices(mirror, incoming):
+    update_setting("discover_taste", json.dumps(TASTE_LOCAL))
+    assert _import_taste(incoming, mirror=mirror) == TASTE_LOCAL
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_file_without_taste_keeps_the_local_choices(mirror):
+    update_setting("discover_taste", json.dumps(TASTE_LOCAL))
+    payload = base_backup([])
+    payload["settings"] = {"general": {"enable_logging": "true"}, "paths": {}}
+    _ = apply_library_backup(
+        payload, {"sections": ["settings_general"]}, mirror=mirror, sync=mirror
+    )
+    assert json.loads(get_setting("discover_taste")) == TASTE_LOCAL
+
+
+def test_taste_round_trip(tmp_path):
+    update_setting("discover_taste", json.dumps(TASTE_LOCAL))
+    path = str(tmp_path / "taste.json")
+    sections = {"sections": ["settings_general"]}
+    assert Api().export_library_backup(sections, path)["success"]
+    update_setting("discover_taste", "")
+    assert Api().import_library_backup(path, sections)["success"]
+    assert json.loads(get_setting("discover_taste")) == TASTE_LOCAL
+
+
 def test_the_data_folder_never_leaves_the_device():
     from core.data_folder_paths import ROOT_SETTING
 

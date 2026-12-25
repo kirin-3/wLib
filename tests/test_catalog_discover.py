@@ -4,24 +4,38 @@ import os
 import sqlite3
 import threading
 from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-from discover_catalog import SHARED_ITCH_LINK_SQL, make_catalog
+from discover_catalog import (
+    FOR_YOU_TAGS,
+    SHARED_ITCH_LINK_SQL,
+    add_tagged_games,
+    make_catalog,
+)
 from core import catalog as catalog_module
-from core import catalog_discover, discover_hidden
+from core import catalog_discover, discover_hidden, discover_taste
 from core.catalog_discover import (
     INDEX_FORMAT,
+    KeptRankings,
+    Ranking,
+    RankingInputs,
     build_index,
     card_cover_url,
     index_is_current,
     normalize_text,
+    rank_for_you,
     tag_key,
+    taste_overview,
     weighted_rating,
 )
 from core.discover_hidden import HiddenList
+from core.discover_taste import TasteChoices
+from core.recommendations import LibraryGame, Taste
 from core.tag_keys import developer_key
 
 
@@ -1541,3 +1555,300 @@ def test_developer_filter_combines_with_search_filters_and_hidden_list(
 def test_developer_filter_drops_wrong_types(index: Path, bad: object) -> None:
     assert catalog_discover.parse_query({"developers": bad}).developers == []
     assert _search(index, developers=bad)["total"] == _search(index)["total"]
+
+
+# --- For you (add-for-you-sort) --------------------------------------------------
+
+NOW = datetime(2026, 12, 25, tzinfo=UTC)
+
+
+def _tagged_index(tmp_path: Path, untagged: int = 0) -> Path:
+    catalog = make_catalog(tmp_path)
+    add_tagged_games(catalog, untagged=untagged)
+    index = tmp_path / "discover-index.db"
+    _ = build_index(catalog, index)
+    return index
+
+
+def _mine(id: int, thread: int = 0, **fields: object) -> LibraryGame:
+    url = f"https://f95zone.to/threads/{thread}/" if thread else ""
+    game = LibraryGame(id, f"Mine {id}", f95_url=url)
+    return replace(game, **cast(dict, fields))
+
+
+# Six role-playing games of the catalog, without tags of their own.
+MINE = [_mine(number + 1, 1000 + number) for number in range(6)]
+
+
+def _for_you(
+    index: Path,
+    games: list[LibraryGame] = MINE,
+    hidden: HiddenList | None = None,
+    choices: TasteChoices | None = None,
+    **params: object,
+) -> dict[str, object]:
+    ranking = rank_for_you(index, games, choices or discover_taste.empty(), NOW)
+    return catalog_discover.search(
+        index,
+        catalog_discover.parse_query({"sort": "for_you", **params}),
+        catalog_discover.signal_identities(games),
+        hidden=hidden,
+        ranking=ranking,
+    )
+
+
+def _cards(result: dict[str, object]) -> list[dict[str, object]]:
+    return cast(list[dict[str, object]], result["games"])
+
+
+def _reason(card: dict[str, object]) -> dict[str, object]:
+    return cast(dict[str, object], card["reason"])
+
+
+def test_for_you_puts_fitting_games_first_and_leaves_out_owned_ones(
+    tmp_path: Path,
+) -> None:
+    index = _tagged_index(tmp_path)
+    result = _for_you(index)
+    keys = _keys(result)
+    # The user's games are matched by thread and leave the results.
+    mine = {f"f95:{1000 + number}" for number in range(6)}
+    assert not mine & set(keys)
+    assert result["total"] == 200 + 6 - len(mine)
+    assert all(key.startswith("f95:10") for key in keys[:94])
+    first = _cards(result)[0]
+    assert _reason(first)["kind"] == "tags"
+    assert set(cast(list[str], _reason(first)["tags"])) <= set(FOR_YOU_TAGS["rpg"])
+    assert first["library"] is None and "place" not in first and "tags" not in first
+    # The query itself keeps the choice of the other sorts.
+    query = catalog_discover.parse_query({"sort": "for_you"})
+    _ = catalog_discover.search(index, query)
+    assert query.hide_library is False
+
+
+def test_for_you_uses_the_librarys_tags_first(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path)
+    corrected = [
+        replace(game, tags="Dating Sim, romance, my own tag, School") for game in MINE
+    ]
+    keys = _keys(_for_you(index, corrected))
+    assert all(key.startswith("f95:20") for key in keys[:90])
+    # Tags that the catalog does not know leave the tags of the matched card.
+    custom = [replace(game, tags="my own tag") for game in MINE]
+    assert _keys(_for_you(index, custom)) == _keys(_for_you(index))
+
+
+def test_for_you_takes_a_missing_developer_from_the_card(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    games = [
+        *(_mine(number, tags="sandbox") for number in range(1, 6)),
+        _mine(6, 501, favorite=True, tags="sandbox"),
+    ]
+    result = _for_you(index, games)
+    cards = {str(card["key"]): card for card in _cards(result)}
+    # Miel Two and Three have no tags; "MIEL" is the same developer.
+    for key in ("f95:502", "f95:503"):
+        assert _reason(cards[key]) == {
+            "kind": "developer",
+            "title": "Mine 6",
+            "tags": [],
+        }
+    assert "reason" not in cards["f95:200"]
+
+
+def test_for_you_with_search_filters_and_the_hidden_list(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path)
+    plain = _keys(_for_you(index))
+    sims = _for_you(index, search="sim")
+    assert sims["total"] == 100
+    assert all(key.startswith("f95:20") for key in _keys(sims))
+    animated = _for_you(index, include_tags=["animated"])
+    assert animated["total"] == 100 - 3
+    assert (
+        _keys(animated)[:20]
+        == [key for key in plain if int(key.split(":")[1]) % 2 == 1][:20]
+    )
+    hidden = _hidden(tags=("fantasy",))
+    shown = _for_you(index, hidden=hidden)
+    # 75 role-playing games have it, and the user has 5 of them.
+    assert shown["hidden_total"] == 75 - 5
+    left = [key for key in plain if key in set(_keys(shown))]
+    assert left == [key for key in _keys(shown) if key in set(plain)]
+    everything = _for_you(index, hidden=hidden, show_hidden=True)
+    assert _keys(everything) == plain
+    marked = [card for card in _cards(everything) if "hidden" in card]
+    assert marked and all("reason" in card for card in marked)
+
+
+def test_for_you_pages_have_no_overlap_or_gap(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path, untagged=30)
+    ranking = rank_for_you(index, MINE, discover_taste.empty(), NOW)
+    identities = catalog_discover.signal_identities(MINE)
+    everything = [
+        card
+        for offset in range(0, 300, 35)
+        for card in _cards(
+            catalog_discover.search(
+                index,
+                catalog_discover.parse_query(
+                    {"sort": "for_you", "limit": 35, "offset": offset}
+                ),
+                identities,
+                ranking=ranking,
+            )
+        )
+    ]
+    keys = [str(card["key"]) for card in everything]
+    assert len(keys) == len(set(keys)) == 200 + 30 + 6 - 6
+    ranked = [key for key in ranking.keys if key in set(keys)]
+    assert 0 < len(ranked) < len(keys)
+    assert keys[: len(ranked)] == ranked
+    assert all("reason" in card for card in everything[: len(ranked)])
+    # The end of the list: no reason, the highest rated first.
+    rest = everything[len(ranked) :]
+    assert not any("reason" in card for card in rest)
+    scores = [cast(float | None, card["score"]) or 0 for card in rest]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_for_you_with_too_little_data_shows_the_highest_rated(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path)
+    ranking = rank_for_you(index, [], discover_taste.empty(), NOW)
+    assert ranking.keys == () and not ranking.taste.enough
+    result = _for_you(index, [])
+    assert _keys(result) == _keys(_search(index, sort="rating"))
+    assert not any("reason" in card for card in _cards(result))
+    boosted = _for_you(index, [], choices={"boost": ["Romance"], "ignore": []})
+    assert _reason(_cards(boosted)[0]) == {
+        "kind": "tags",
+        "title": "",
+        "tags": ["romance"],
+    }
+
+
+def test_for_you_with_an_index_without_tags(tmp_path: Path) -> None:
+    catalog = make_catalog(tmp_path)
+    index = tmp_path / "discover-index.db"
+    _ = build_index(catalog, index, sites_off=("f95", "lc"))
+    games = [_mine(number, tags="rpg") for number in range(1, 9)]
+    result = _for_you(index, games)
+    assert _keys(result) == _keys(_search(index, sort="rating"))
+    choices: TasteChoices = {"boost": ["rpg"], "ignore": ["sandbox"]}
+    assert _for_you(index, games, choices=choices)["games"] == result["games"]
+
+
+def test_other_sorts_have_no_reason(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path)
+    ranking = rank_for_you(index, MINE, discover_taste.empty(), NOW)
+    for sort in catalog_discover.SORTS:
+        if sort == "for_you":
+            continue
+        query = catalog_discover.parse_query({"sort": sort})
+        result = catalog_discover.search(
+            index, query, catalog_discover.signal_identities(MINE), ranking=ranking
+        )
+        assert not any("reason" in card for card in _cards(result))
+        assert result["total"] == 206
+
+
+def test_for_you_leaves_out_what_hide_library_games_hides(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path)
+    games = [
+        _mine(1, 100),
+        _mine(2, links=(("dlsite", "rj01234567"), ("other", "x"))),
+        _mine(3, lc_url="https://lewdcorner.com/threads/only.400/"),
+        # Removed games go too.
+        _mine(-1, 1003, removed_uid="a"),
+    ]
+    keys = {
+        str(card["key"])
+        for offset in (0, 120)
+        for card in _cards(_for_you(index, games, offset=offset))
+    }
+    same = {
+        str(card["key"])
+        for offset in (0, 120)
+        for card in _cards(
+            catalog_discover.search(
+                index,
+                catalog_discover.parse_query({"hide_library": True, "offset": offset}),
+                catalog_discover.signal_identities(games),
+            )
+        )
+    }
+    assert keys == same
+    assert not {"f95:100", "dlsite:RJ01234567", "lc:400", "f95:1003"} & keys
+
+
+def test_taste_overview(tmp_path: Path) -> None:
+    index = _tagged_index(tmp_path)
+    choices: TasteChoices = {"boost": ["Harem", "future tag"], "ignore": ["fantasy"]}
+    overview = taste_overview(
+        index, MINE, choices, _hidden(tags=("Turn-based combat",)), NOW
+    )
+    tags = cast(list[dict[str, object]], overview["tags"])
+    names = [tag["name"] for tag in tags]
+    assert (overview["games"], overview["enough"]) == (6, True)
+    assert "turn based combat" not in names
+    # The changed tags are always there; one that does not count is last.
+    assert {"harem", "future tag", "fantasy"} <= set(names)
+    strengths = [cast(float, tag["strength"]) for tag in tags]
+    assert strengths == sorted(strengths, reverse=True)
+    assert strengths[-2:] == [0, 0]
+    assert all(0 <= strength <= 1 for strength in strengths)
+    assert {tag["key"] for tag in tags} >= {"rpg", "monsters", "harem", "futuretag"}
+
+
+def test_taste_overview_shows_at_most_the_strongest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index = _tagged_index(tmp_path)
+    monkeypatch.setattr(catalog_discover, "TASTE_TAGS", 2)
+    empty = _hidden()
+    overview = taste_overview(index, MINE, discover_taste.empty(), empty, NOW)
+    strongest = cast(list[dict[str, object]], overview["tags"])
+    assert len(strongest) == 2 and strongest[0]["strength"] == 1
+    overview = taste_overview(
+        index, MINE, {"boost": [], "ignore": ["school"]}, empty, NOW
+    )
+    assert [tag["name"] for tag in cast(list[dict[str, object]], overview["tags"])] == [
+        *(tag["name"] for tag in strongest),
+        "school",
+    ]
+
+
+def test_kept_rankings() -> None:
+    def inputs(
+        *games: LibraryGame, index: int = 1, day: str = "2026-12-25", boost: str = ""
+    ) -> RankingInputs:
+        choices: TasteChoices = {"boost": [boost] if boost else [], "ignore": []}
+        return RankingInputs((index, 1), list(games), choices, day)
+
+    kept = KeptRankings()
+    a, b, c = (Ranking((key,), Taste()) for key in "abc")
+    gone = _mine(-1, removed_uid="u")
+    library = [_mine(1), _mine(2)]
+    first = kept.add(inputs(*library), a)
+    second = kept.add(inputs(*library, gone), b)
+    # A token keeps its order when the library changes.
+    now = inputs(_mine(3), gone)
+    assert kept.find(first, now) == (first, a)
+    assert kept.find(second, now) == (second, b)
+    for unknown in (None, "", "x", 5, [first], {"a": 1}):
+        assert kept.find(unknown, now) is None
+        # The same inputs do not need a new order.
+        assert kept.find(unknown, inputs(*library, gone)) == (second, b)
+    for other in (
+        inputs(*library, gone, day="2026-12-26"),
+        inputs(*library, gone, boost="rpg"),
+    ):
+        assert kept.find(None, other) is None
+    # Stats turned off, or the game forgotten: that history is gone.
+    assert kept.find(second, inputs(*library)) == (first, a)
+    assert kept.find(second, now) is None
+    # Two are kept, and none of another index.
+    tokens = [kept.add(inputs(_mine(n)), c) for n in (8, 9)]
+    assert kept.find(first, now) is None
+    assert [kept.find(token, now) for token in tokens] == [(t, c) for t in tokens]
+    assert kept.find(tokens[0], inputs(index=2)) is None
+    assert kept.find(tokens[0], inputs()) is None

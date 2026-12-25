@@ -3455,7 +3455,7 @@ export interface OnboardingReleaseHoldResponse extends ApiBasicResponse {
 }
 
 export type DiscoverSite = "f95" | "lc" | "dlsite" | "vndb" | "ryuugames" | "steam" | "itch" | "animesharing";
-export type DiscoverSort = "updated" | "rating" | "released" | "title";
+export type DiscoverSort = "updated" | "rating" | "released" | "title" | "for_you";
 export type DiscoverStatus = "ongoing" | "completed" | "onhold" | "abandoned";
 
 export interface DiscoverLibraryMark {
@@ -4136,6 +4136,49 @@ export interface DiscoverDevelopersResponse extends ApiBasicResponse {
   developers?: DiscoverDeveloperOption[];
 }
 
+/** Tags that the user boosted or ignored for "For you"; the newest are last. */
+export interface DiscoverTasteChoices {
+  boost: string[];
+  ignore: string[];
+}
+
+export type DiscoverTasteChoice = "boost" | "ignore" | "normal";
+
+export interface DiscoverTasteTag {
+  key: string;
+  name: string;
+  /** 0 to 1; the strongest tag has 1. */
+  strength: number;
+}
+
+export interface DiscoverTasteResponse extends ApiBasicResponse {
+  /** What is stored now, also after a refused change. */
+  taste?: DiscoverTasteChoices;
+}
+
+export interface DiscoverTasteOverview extends DiscoverTasteResponse {
+  /** The strongest first, then every other changed tag. No hidden tag. */
+  tags?: DiscoverTasteTag[];
+  /** Games of the user that have tags. */
+  games?: number;
+  /** False with too few games and no boosted tag: nothing is ranked. */
+  enough?: boolean;
+}
+
+export interface DiscoverTasteResetResponse extends DiscoverTasteResponse {
+  /** What `restoreDiscoverTaste` takes for the Undo. */
+  removed?: DiscoverTasteChoices;
+}
+
+/** Why "For you" shows a game. */
+export interface DiscoverReason {
+  kind: "liked" | "played" | "developer" | "tags";
+  /** The user's game; "" for `tags`. */
+  title: string;
+  /** Tag names, the one that counts most first; only for `tags`. */
+  tags: string[];
+}
+
 export interface DiscoverCard {
   key: string;
   title: string;
@@ -4169,6 +4212,8 @@ export interface DiscoverCard {
   library: DiscoverLibraryMark | null;
   /** Why the Hidden list leaves this game out; only on a game it matches. */
   hidden?: DiscoverHiddenReason[];
+  /** Only under "For you", on a game that fits the user's taste. */
+  reason?: DiscoverReason;
 }
 
 export interface DiscoverQuery {
@@ -4188,6 +4233,8 @@ export interface DiscoverQuery {
   /** Include the games of the Hidden list, with their reasons. */
   show_hidden?: boolean;
   sort?: DiscoverSort;
+  /** "For you" only: the `ranking` of an earlier answer keeps its order. */
+  ranking?: string;
   offset?: number;
   limit?: number;
 }
@@ -4219,6 +4266,10 @@ export interface DiscoverSearchResponse extends ApiBasicResponse {
   /** How many matching games are on the Hidden list. */
   hidden_total?: number;
   next_offset?: number | null;
+  /** "For you" only: the token of the order. */
+  ranking?: string;
+  /** "For you" only: false while wLib does not know the user's taste. */
+  enough?: boolean;
 }
 
 export interface DiscoverEntry {
@@ -5859,6 +5910,24 @@ class ApiService {
   /** A blank name leaves no default. */
   async setDefaultDiscoverSearch(name: string): Promise<DiscoverSearchesResponse> {
     return this.invoke<DiscoverSearchesResponse>("set_default_discover_search", name);
+  }
+
+  /** The taste behind "For you": the choices and the strongest tags. */
+  async getDiscoverTaste(): Promise<DiscoverTasteOverview> {
+    return this.invoke<DiscoverTasteOverview>("get_discover_taste");
+  }
+
+  async setDiscoverTaste(tag: string, choice: DiscoverTasteChoice): Promise<DiscoverTasteResponse> {
+    return this.invoke<DiscoverTasteResponse>("set_discover_taste", tag, choice);
+  }
+
+  async resetDiscoverTaste(): Promise<DiscoverTasteResetResponse> {
+    return this.invoke<DiscoverTasteResetResponse>("reset_discover_taste");
+  }
+
+  /** Undo of a reset; choices made since then win. */
+  async restoreDiscoverTaste(taste: DiscoverTasteChoices): Promise<DiscoverTasteResponse> {
+    return this.invoke<DiscoverTasteResponse>("restore_discover_taste", taste);
   }
 
   async searchDiscoverDevelopers(text: string): Promise<DiscoverDevelopersResponse> {

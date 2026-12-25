@@ -14,6 +14,7 @@ import { discoverCoverUrl, discoverSiteNames, discoverSourceSummary, discoverSta
 import { DISCOVER_LIBRARY_LABELS } from "../../utils/discoverActions";
 import { discoverCardDate } from "../../utils/discoverFacts";
 import { hiddenReasonText } from "../../utils/discoverHidden";
+import { reasonText } from "../../utils/discoverTaste";
 
 // `sort` is the order the cards are in: it picks the date the card shows.
 const props = defineProps<{ card: DiscoverCard; primary: boolean; sort: DiscoverSort }>();
@@ -75,11 +76,16 @@ const rating = computed(() => {
 });
 // "Show hidden" is on: why the Hidden list leaves this game out.
 const hiddenBy = computed(() => (props.card.hidden?.length ? hiddenReasonText(props.card.hidden) : ""));
+// Under "For you": why the game is here. Every card keeps the line, also an
+// empty one, so all rows have one height.
+const forYou = computed(() => props.sort === "for_you");
+const reason = computed(() => (forYou.value ? reasonText(props.card.reason) : ""));
 const label = computed(() =>
   [
     props.card.title,
     hiddenBy.value && `Hidden: ${hiddenBy.value}`,
     props.card.developer && `by ${props.card.developer}`,
+    reason.value,
     status.value,
     date.value?.spoken,
     props.card.engine,
@@ -144,13 +150,14 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
       </span>
     </div>
     <div class="ui-cover-card-text w-full flex flex-col min-w-0 flex-1">
-      <div class="discover-card-text flex flex-col gap-1">
+      <div class="discover-card-text flex flex-col gap-1" :class="{ 'discover-card-text--reason': forYou }">
         <p class="text-sm font-semibold leading-snug line-clamp-2">{{ card.title }}</p>
         <p class="discover-card-meta text-xs">
           <span v-if="card.developer" class="discover-card-dev">{{ card.developer }}</span>
           <span v-if="card.engine" class="shrink-0">{{ card.engine }}</span>
           <span v-if="card.version" class="discover-card-version">{{ card.version }}</span>
         </p>
+        <p v-if="forYou" class="discover-card-reason text-xs" :title="reason || undefined">{{ reason }}</p>
       </div>
       <div class="discover-card-foot mt-auto pt-1.5" aria-hidden="true">
         <span v-if="status" class="discover-status" :data-status="card.status">{{ status }}</span>
@@ -242,6 +249,17 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
    grid measures one row height; a one-line title leaves the space below. */
 .discover-card-text {
   min-height: calc(2 * 1.375 * 0.875rem + 0.25rem + 1rem);
+}
+.discover-card-text--reason {
+  min-height: calc(2 * 1.375 * 0.875rem + 0.5rem + 2rem);
+}
+.discover-card-reason {
+  min-height: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-weight: 600;
 }
 .discover-card-meta {
   display: flex;

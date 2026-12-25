@@ -3125,3 +3125,61 @@ def test_saved_searches_sync_between_data_directories(tmp_path, monkeypatch):
     a.run()
     assert database.get_setting("sync_last_device") == "older-device"
     assert read() == kept
+
+
+def test_taste_choices_sync_between_data_directories(tmp_path, monkeypatch):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    db_a, db_b = tmp_path / "a" / "wlib.db", tmp_path / "b" / "wlib.db"
+    db_a.parent.mkdir()
+    db_b.parent.mkdir()
+    key = "discover_taste"
+
+    def save(boost, ignore):
+        database.update_setting(key, json.dumps({"boost": boost, "ignore": ignore}))
+
+    def read():
+        taste = json.loads(database.get_setting(key))
+        return taste["boost"], taste["ignore"]
+
+    monkeypatch.setattr(database, "DB_PATH", str(db_a))
+    database.init_db()
+    database.add_game("Alpha", "/a/alpha.exe")
+    save(["strategy"], ["sandbox"])
+    a = SyncManager()
+    a.set_folder(str(folder))
+    a.run()
+
+    # A first sync that merges keeps the choices of both devices.
+    monkeypatch.setattr(database, "DB_PATH", str(db_b))
+    database.init_db()
+    database.add_game("Beta", "/b/beta.exe")
+    save(["sandbox"], [])
+    b = SyncManager()
+    b.set_folder(str(folder))
+    assert b.run()["state"] == "needs_choice"
+    assert b.run("merge-once")["state"] == "idle"
+    assert read() == (["sandbox", "strategy"], [])
+
+    # A newer file replaces them: a removal and emptied lists arrive.
+    monkeypatch.setattr(database, "DB_PATH", str(db_a))
+    a.run()
+    assert read() == (["sandbox", "strategy"], [])
+    for value in ((["strategy"], ["puzzle"]), ([], [])):
+        save(*value)
+        a.run()
+        monkeypatch.setattr(database, "DB_PATH", str(db_b))
+        assert b.run()["state"] == "idle"
+        assert read() == value
+        monkeypatch.setattr(database, "DB_PATH", str(db_a))
+
+    # A newer file of an older wLib has no key: nothing changes.
+    save(["strategy"], [])
+    a.run()
+    payload = build_sync_backup("2099-01-01T00:00:00Z", "older-device")
+    del payload["settings"]["general"][key]
+    (sync_file,) = folder.glob("*.json")
+    sync_file.write_text(json.dumps(payload), encoding="utf-8")
+    a.run()
+    assert database.get_setting("sync_last_device") == "older-device"
+    assert read() == (["strategy"], [])

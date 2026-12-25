@@ -15,6 +15,9 @@ range of each time (verify-multisource-metadata-integration).
 `--hidden` measures every query with a Hidden list of 1,000 games, 200
 developers and the 20 most frequent tags, taken from the index.
 
+"For you" is measured with a made-up library of 2,000 games of the index, with a
+new order each time.
+
     python scripts/bench_discover.py [catalog.db] [--library wlib.db] [--hidden]
     python scripts/bench_discover.py --generate 1000 --runs 5 --json out.json
 """
@@ -24,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import lzma
+import random
 import shutil
 import statistics
 import sqlite3
@@ -31,18 +35,24 @@ import sys
 import tempfile
 import time
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core import catalog_discover, discover_hidden  # noqa: E402
+from core import catalog_discover, discover_hidden, discover_taste  # noqa: E402
+from core.recommendations import LibraryGame  # noqa: E402
 
 TARGET_MS = 500.0
 DEFAULT_CATALOG = Path.home() / ".local/share/wLib/catalog.db"
 DEFAULT_LIBRARY = Path.home() / ".local/share/wLib/wlib.db"
 
 QUERIES: list[tuple[str, dict[str, object]]] = [
-    *((f"sort {sort}", {"sort": sort}) for sort in catalog_discover.SORTS),
+    *(
+        (f"sort {sort}", {"sort": sort})
+        for sort in catalog_discover.SORTS
+        if sort != catalog_discover.FOR_YOU
+    ),
     ("search 'the'", {"search": "the"}),
     ("search 'sister'", {"search": "sister"}),
     ("search two words", {"search": "my sister"}),
@@ -110,6 +120,32 @@ def hidden_list(index: Path) -> discover_hidden.HiddenList:
     )
 
 
+def made_up_library(index: Path, count: int = 2000) -> list[LibraryGame]:
+    """Tagged F95 games of the index: a fifth are favorites, a quarter played."""
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as conn:
+        rows = conn.execute(
+            "SELECT f95_id, title, tags, developer FROM games "
+            + "WHERE tags != '' AND f95_id IS NOT NULL ORDER BY key"
+        ).fetchall()
+    rng = random.Random(3)
+    played = datetime.now(UTC).isoformat()
+    return [
+        LibraryGame(
+            id=number + 1,
+            title=title,
+            tags=tags.strip("|").replace("|", ", "),
+            developer=developer,
+            favorite=number % 5 == 0,
+            playtime=rng.randrange(200_000) if number % 4 == 0 else 0,
+            last_played=played,
+            f95_url=f"https://f95zone.to/threads/{thread}/",
+        )
+        for number, (thread, title, tags, developer) in enumerate(
+            rng.sample(rows, min(count, len(rows)))
+        )
+    ]
+
+
 def measure(
     catalog: Path, library: str, folder: Path, with_hidden: bool = False
 ) -> tuple[dict[str, float], int]:
@@ -151,6 +187,20 @@ def measure(
         slow += elapsed > TARGET_MS
         flag = "  SLOW" if elapsed > TARGET_MS else ""
         print(f"{elapsed:8.1f} ms  {name:26} total {page['total']}{flag}")
+    games = made_up_library(index)
+    started = time.perf_counter()
+    page = catalog_discover.search(
+        index,
+        catalog_discover.parse_query({"sort": catalog_discover.FOR_YOU}),
+        catalog_discover.signal_identities(games),
+        hidden=hidden,
+        ranking=catalog_discover.rank_for_you(index, games, discover_taste.empty()),
+    )
+    elapsed = (time.perf_counter() - started) * 1000
+    times["sort for_you"] = elapsed
+    slow += elapsed > TARGET_MS
+    flag = "  SLOW" if elapsed > TARGET_MS else ""
+    print(f"{elapsed:8.1f} ms  {'sort for_you':26} total {page['total']}{flag}")
     started = time.perf_counter()
     _ = catalog_discover.filters(index)
     times["filters"] = (time.perf_counter() - started) * 1000

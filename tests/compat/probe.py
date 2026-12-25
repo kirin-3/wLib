@@ -976,6 +976,10 @@ SOURCE_RICH_SETTINGS: dict[str, str] = {
             "default": "Compat Saved Search",
         }
     ),
+    # v2.0.0 and older ignore the taste choices of Discover.
+    "discover_taste": json.dumps(
+        {"boost": ["compat boosted tag"], "ignore": ["compat ignored tag"]}
+    ),
 }
 # The play history of removed games; v2.0.0 and older ignore all of it.
 SOURCE_RICH_SETTINGS["stats_enabled"] = "false"

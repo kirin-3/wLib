@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from discover_catalog import SHARED_ITCH_LINK_SQL, make_catalog
+from discover_catalog import SHARED_ITCH_LINK_SQL, add_tagged_games, make_catalog
 
-from core import database
+from core import catalog_discover, database
 from core.api import Api
 from core.api_mixins.base import (
     SOURCES_RESOLVED_ONCE_SETTING,
@@ -628,3 +628,188 @@ def test_a_discover_add_joins_the_collection_for_new_games(
     assert result["success"] and result["created"] is True
     game = next(g for g in database.get_all_games() if g["id"] == result["game_id"])
     assert game["collections"] == ["Inbox"]
+
+
+# --- For you (add-for-you-sort) --------------------------------------------------
+
+
+@pytest.fixture
+def tagged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Api:
+    """A catalog with 100 role-playing games and 100 dating sims; the user has
+    six of the role-playing games."""
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    add_tagged_games(make_catalog(tmp_path))
+    api = Api()
+    monkeypatch.setattr(api.catalog, "installed_sha256", lambda: "sha")
+    assert api.discover_index.ensure(tmp_path / "catalog.db", "sha") is True
+    for number in range(1000, 1006):
+        _ = _own(number)
+    return api
+
+
+def _own(thread: int) -> int:
+    return database.add_game(
+        f"Mine {thread}",
+        "/games/x",
+        f95_url=f"https://f95zone.to/threads/{thread}/",
+        tags="rpg, fantasy",
+    )
+
+
+def _for_you(api: Api, **params: object) -> tuple[list[str], object]:
+    result = api.search_discover({"sort": "for_you", **params})
+    assert result["success"], result
+    games = cast(list[dict[str, object]], result["games"])
+    return [str(game["key"]) for game in games], result["ranking"]
+
+
+def _count_rankings(monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    made: list[None] = []
+    rank = catalog_discover.rank_for_you
+
+    def counted(*args: object, **kwargs: object) -> object:
+        made.append(None)
+        return rank(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(catalog_discover, "rank_for_you", counted)
+    return made
+
+
+def test_for_you_keeps_its_order_while_the_library_changes(
+    tagged: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = _count_rankings(monkeypatch)
+    before, token = _for_you(tagged)
+    assert token and isinstance(token, str)
+    assert tagged.add_discover_game(before[10])["success"]
+    # A favorite of the other kind would change a new order.
+    liked = _own(2000)
+    assert database.update_game(liked, {"is_favorite": True})
+    after, same = _for_you(tagged, ranking=token)
+    assert same == token and len(made) == 1
+    left = [key for key in before if key not in (before[10], "f95:2000")]
+    assert after[: len(left)] == left
+    # A hidden game leaves too.
+    assert tagged.hide_in_discover("game", after[3])["success"]
+    assert _for_you(tagged, ranking=token)[0][: len(left) - 1] == [
+        key for key in left if key != after[3]
+    ]
+    # A new search works out the taste of now.
+    fresh, other = _for_you(tagged)
+    assert other != token and len(made) == 2
+    assert fresh[:50] != after[:50]
+
+
+def test_for_you_works_out_nothing_for_another_sort(
+    tagged: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = _count_rankings(monkeypatch)
+    monkeypatch.setattr(
+        database, "get_library_signals", lambda: pytest.fail("read the signals")
+    )
+    result = tagged.search_discover({"sort": "rating", "ranking": "x"})
+    assert result["success"] and not made
+    assert "ranking" not in result and "enough" not in result
+
+
+@pytest.mark.parametrize("token", ["", "unknown", 5, None, ["a"], {"a": "b"}, True])
+def test_for_you_with_an_unknown_token(tagged: Api, token: object) -> None:
+    keys, first = _for_you(tagged, ranking=token)
+    assert first != token
+    liked = _own(2000)
+    assert database.update_game(liked, {"is_favorite": True})
+    again, second = _for_you(tagged, ranking=token)
+    # The taste of now.
+    assert again != keys and second not in (first, token)
+
+
+def test_a_new_filter_uses_the_order_of_an_unchanged_library(
+    tagged: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = _count_rankings(monkeypatch)
+    keys, token = _for_you(tagged)
+    animated, same = _for_you(tagged, include_tags=["animated"])
+    assert (len(made), same) == (1, token) and animated != keys
+    assert tagged.set_discover_taste("romance", "boost")["success"]
+    boosted, other = _for_you(tagged)
+    assert (len(made), other != token) == (2, True) and boosted != keys
+
+
+def test_for_you_says_whether_the_taste_is_known(tagged: Api) -> None:
+    assert tagged.search_discover({"sort": "for_you"})["enough"] is True
+    for game_id in list(database.get_all_game_ids())[:3]:
+        database.delete_game(game_id)
+    update_setting(database.STATS_SETTING, "false")
+    assert tagged.search_discover({"sort": "for_you"})["enough"] is False
+
+
+def test_a_new_index_drops_the_rankings(tagged: Api, tmp_path: Path) -> None:
+    _, token = _for_you(tagged)
+    assert _for_you(tagged, ranking=token)[1] == token
+    assert tagged.discover_index.ensure(tmp_path / "catalog.db", "other") is True
+    assert _for_you(tagged, ranking=token)[1] != token
+
+
+def test_removed_games_count_only_while_stats_is_on(tagged: Api) -> None:
+    game_id = _own(2001)
+    database.update_game(game_id, {"title": "Gone", "tags": "dating sim, romance"})
+    session = database.start_play_session(game_id, "1")
+    database.record_play_tick(game_id, session, 40 * 3600, True)
+    database.delete_game(game_id)
+    result = tagged.search_discover({"sort": "for_you", "search": "sim"})
+    games = cast(list[dict[str, object]], result["games"])
+    assert "f95:2001" not in {game["key"] for game in games}
+    assert {"kind": "played", "title": "Gone", "tags": []} in [
+        game.get("reason") for game in games
+    ]
+    token = result["ranking"]
+
+    assert tagged.save_settings({"stats_enabled": False})["success"]
+    result = tagged.search_discover(
+        {"sort": "for_you", "search": "sim", "ranking": token}
+    )
+    # The kept order with the title of the removed game is gone.
+    assert result["ranking"] != token
+    assert "Gone" not in str(result)
+    games = cast(list[dict[str, object]], result["games"])
+    assert "f95:2001" in {game["key"] for game in games}
+
+
+def test_for_you_with_a_site_turned_off(tagged: Api) -> None:
+    """Until the index is built again, the query leaves the site out."""
+    update_setting("sources_off", '["f95"]')
+    result = tagged.search_discover({"sort": "for_you"})
+    games = cast(list[dict[str, object]], result["games"])
+    assert result["success"] and games
+    assert all(game["sites"] != ["f95"] for game in games)
+
+
+def test_for_you_from_two_threads(tagged: Api) -> None:
+    _, token = _for_you(tagged)
+    answers: list[tuple[list[str], object]] = []
+
+    def search(ranking: object) -> None:
+        answers.append(_for_you(tagged, ranking=ranking))
+
+    threads = [
+        threading.Thread(target=search, args=(ranking,))
+        for ranking in (token, None, token, None)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert len(answers) == 4
+    assert all(keys == answers[0][0] for keys, _ in answers)
+
+
+def test_a_failed_read_is_an_answer(
+    tagged: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail() -> None:
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(database, "get_library_signals", fail)
+    result = tagged.search_discover({"sort": "for_you"})
+    assert result["success"] is False and "disk I/O" in str(result["error"])

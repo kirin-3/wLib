@@ -171,7 +171,8 @@ catalog is off or the index is not built.
   the query. With `show_hidden: true` the hidden games are in the page and in
   `total`, each with `hidden: [{kind, value, label}]`, one item per entry that
   hides it (`kind` and `value` are what `unhide_in_discover` takes). An empty
-  list skips all of this.
+  list skips all of this. The sort `for_you` is described in
+  [For you](#for-you).
 - `get_discover_game(key)` adds the preview details from the catalog: the
   entries with their page URLs and LC tier, the overview (F95, else LC), the
   original title, aliases, languages, DLsite genres, and `download:
@@ -253,6 +254,77 @@ method returns the whole object as `saved` (`{searches, default}`), also with an
 
 Error codes: `invalid_name`, `name_in_use`, `list_full`, `not_found` and
 `invalid_entry`. A database error has no code and no `saved`.
+
+### For you
+
+The sort `for_you` of `search_discover` puts the games first that fit the user's
+games. All of it is worked out on this computer; nothing is stored, and nothing
+of it runs under another sort.
+
+- **Signals:** `database.get_library_signals()` reads every library game in one
+  transaction (tags, developer, favorite, own ratings, playtime, last played,
+  play status, completion, thread URLs, links). While Stats is on it adds the
+  removed games with kept play history, with a negative ID; while Stats is off
+  it does not read them.
+- **Scoring:** `core/recommendations.py` is pure and holds every weight as a
+  constant at its top.
+  - *Interest* of a game, 0 to 1: favorite 0.8, own rating 0 (up to 3) to 1 (at
+    5), completed 0.5, playtime up to 0.8. Parts combine as `1 - (1-a)(1-b)…`.
+    Playtime is logarithmic and compared with the 75th percentile of the user's
+    played hours (at least 5), and falls to half over two years since the last
+    play. An own rating of 2 or less gives interest 0 and a library weight of
+    0.1; so does Archived, unless the game is a favorite or rated 4 or more.
+  - *Vector* of a game: `ln(tagged games / games with the tag)` per tag, scaled
+    to length 1, so rare tags count more.
+  - *Taste:* a blend of the mean vector of all games and the mean by interest.
+    The liked games' share is `L / (L + 3)`, at most 0.85, for the sum `L` of
+    all interests.
+  - *Score:* `(cosine + developer part) * (1 + 0.3 * (rating - 3.2))`. The
+    developer part is `0.05 + 0.15 * interest` for a developer of one of the
+    user's games (a disliked game gives a tenth of the 0.05). A game without
+    tags uses the cosine of the best fitting game by that developer times 0.8.
+    From the fourth game of one developer on, each loses another 20 %.
+- **The user's tags:** the library's tags that the index knows, else the tags of
+  the card that the game matches. A missing developer comes from that card too.
+- **Order:** `catalog_discover.rank_for_you()` gives a `Ranking`.
+  `KeptRankings` (`Api._for_you_rankings`) keeps the last two in memory. The
+  reply has `ranking`, a token; a request with that token gets the same order,
+  whatever happened to the library since. Without a known token the order
+  follows the taste of now, and is reused while the index, the signals, the
+  taste choices and the day are the same. An order is dropped with its index, and
+  when the history of a removed game that it used is gone (Stats turned off, or
+  the game forgotten).
+- **Results:** games that nothing matches come after the ranked ones, highest
+  rating first. The library's games are always left out, removed ones with kept
+  history included. `hide_library` in the query stays as it is.
+- `enough` in the reply is false with fewer than 5 games that have tags the
+  catalog knows and no boosted tag. Then nothing is ranked.
+- **`reason`** of each ranked card: `{kind, title, tags}`. `liked` or `played`
+  (playtime is the only signal): a game with interest 0.4 or more whose cosine
+  is at least 0.5. Else `developer`, with the title of the user's most liked game
+  by that developer. Else `tags`, up to three names, the strongest first.
+
+`core/api_mixins/discover_taste.py` (`DiscoverTasteMixin`) changes the synced
+setting `discover_taste` (format, limits and merge rule in
+`core/discover_taste.py`; import rule in [database.md](database.md)). A boosted
+tag counts three times, and at least as much as the strongest tag. An ignored tag
+is taken out of all vectors, so it counts neither for nor against a game. Every
+change is one `database.modify_setting()` call and returns the choices as `taste`
+(`{boost, ignore}`), also with an `error_code`.
+
+- `get_discover_taste()` returns `taste`, `tags` (`{key, name, strength}`: the
+  40 strongest first, then the other changed tags; no tag of the Hidden list),
+  `games` (games with tags) and `enough`. It needs the index; the other methods
+  do not.
+- `set_discover_taste(tag, choice)`: `choice` is `boost`, `ignore` or `normal`.
+- `reset_discover_taste()` also returns `removed`.
+- `restore_discover_taste(taste)` is the Undo of a reset. Choices made since win.
+
+Error codes: `invalid_tag`, `invalid_choice` and `list_full`. A database error
+has no code and no `taste`.
+
+`scripts/bench_discover.py` measures the first page with a made-up library of
+2,000 games; the target is 500 ms.
 
 ### Offline game-thread matching
 

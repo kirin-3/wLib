@@ -717,6 +717,10 @@ export class MockBackend {
       case "unhide_in_discover":
       case "restore_discover_hidden":
       case "search_discover_developers":
+      case "get_discover_taste":
+      case "set_discover_taste":
+      case "reset_discover_taste":
+      case "restore_discover_taste":
       case "add_discover_game":
       case "discard_discover_game":
       case "match_game_names":

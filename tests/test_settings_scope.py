@@ -25,6 +25,7 @@ SYNCED_ELSEWHERE = {
     "tag_colors",  # Library filters and Game details
     "discover_hidden",  # Discover → Hidden list
     "discover_saved_searches",  # Discover → saved searches
+    "discover_taste",  # Discover → For you → Your taste
     "lc_plus",  # the old form of lc_plus_mode
     "f95_list_tag_colors_seeded",
     "onboarding",

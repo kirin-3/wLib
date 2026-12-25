@@ -6,10 +6,13 @@ import sqlite3
 import threading
 import time
 from contextlib import closing
+from dataclasses import replace
 
 import pytest
 import os
 from typing import cast
+from core import database
+from core.recommendations import LibraryGame
 from core.database import (
     get_tag_colors,
     DEFAULT_PLAY_STATUS,
@@ -4058,3 +4061,108 @@ def test_part_kind_is_stored_and_unknown_kinds_read_as_installed():
     assert normalize_launch_target_version_kind("something new") == "installed"
     assert is_part_target({"version_kind": "part"}) is True
     assert is_part_target({"version_kind": "kept"}) is False
+
+
+# --- The library signals of "For you" (add-for-you-sort) ---
+
+
+def test_library_signals_of_a_game():
+    init_db()
+    game_id = add_game(
+        "Liked",
+        "",
+        f95_url="https://f95zone.to/threads/liked.10/",
+        lc_url="https://lewdcorner.com/threads/liked.20/",
+        tags="rpg, my own",
+        developer="Dev",
+    )
+    steam = "https://store.steampowered.com/app/77/"
+    database.add_game_links(game_id, [{"source": "steam", "id": "77", "url": steam}])
+    update_game(
+        game_id,
+        {
+            "is_favorite": True,
+            "rating_story": 5,
+            "rating_gameplay": 4,
+            "play_status": "Completed",
+        },
+    )
+    update_playtime(game_id, 7200)
+    plain = add_game("Plain", "")
+    archived = add_game("Archived", "")
+    update_game(archived, {"play_status": "Archived"})
+    (first, second, third) = database.get_library_signals()
+    assert first.last_played
+    assert replace(first, last_played="") == LibraryGame(
+        id=game_id,
+        title="Liked",
+        tags="rpg, my own",
+        developer="Dev",
+        favorite=True,
+        # Only the rated categories count.
+        rating=4.5,
+        playtime=7200,
+        completed=True,
+        f95_url=first.f95_url,
+        lc_url=first.lc_url,
+        links=(("steam", "77"),),
+    )
+    assert "10" in first.f95_url and "20" in first.lc_url
+    assert second == LibraryGame(id=plain, title="Plain")
+    assert third == LibraryGame(id=archived, title="Archived", archived=True)
+    # A game that was finished once still counts as completed.
+    update_game(game_id, {"play_status": "Playing"})
+    assert database.get_library_signals()[0].completed
+
+
+def test_library_signals_of_removed_games_need_stats():
+    init_db()
+    for number, title in enumerate(("Gone", "Forgotten"), start=1):
+        game_id = add_game(
+            title,
+            "",
+            f95_url=f"https://f95zone.to/threads/{number}/",
+            lc_url=f"https://lewdcorner.com/threads/{number + 10}/",
+            tags="rpg",
+            developer="Dev",
+        )
+        database.add_game_links(
+            game_id,
+            [
+                {
+                    "source": "steam",
+                    "id": str(number),
+                    "url": f"https://store.steampowered.com/app/{number}/",
+                }
+            ],
+        )
+        update_game(game_id, {"play_status": "Completed"})
+        session = start_play_session(game_id, "1.0")
+        record_play_tick(game_id, session, 40 * 3600, True)
+        delete_game(game_id)
+    kept = {game.title: game for game in database.get_library_signals()}
+    assert set(kept) == {"Gone", "Forgotten"}
+    gone = kept["Gone"]
+    assert gone.id < 0 and gone.removed_uid
+    assert len({game.id for game in kept.values()}) == 2
+    assert (gone.tags, gone.developer, gone.playtime) == ("rpg", "Dev", 40 * 3600)
+    assert gone.completed and gone.last_played
+    assert "/1/" in gone.f95_url and "11" in gone.lc_url
+    assert gone.links == (("steam", "1"),)
+
+    assert database.forget_removed_game(kept["Forgotten"].removed_uid)
+    assert [game.title for game in database.get_library_signals()] == ["Gone"]
+
+    library = add_game("Here", "")
+    update_setting(database.STATS_SETTING, "false")
+    assert [game.id for game in database.get_library_signals()] == [library]
+
+
+def test_removed_games_are_not_read_while_stats_is_off(monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise AssertionError("The history of removed games was read")
+
+    init_db()
+    update_setting(database.STATS_SETTING, "false")
+    monkeypatch.setattr(database.play_history, "load_removed", fail)
+    assert database.get_library_signals() == []

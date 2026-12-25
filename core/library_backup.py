@@ -31,6 +31,7 @@ from core import (
     database,
     discover_hidden,
     discover_searches,
+    discover_taste,
     display_server,
     gamescope,
     lewdcorner,
@@ -41,6 +42,7 @@ from core.database import (
     DEFAULT_PLAY_STATUS,
     DISCOVER_HIDDEN_SETTING,
     DISCOVER_SEARCHES_SETTING,
+    DISCOVER_TASTE_SETTING,
     GENERAL_SETTINGS_KEYS,
     ONBOARDING_FINISHED_STATES,
     RPGMAKER_LINUX_RUNNER_SETTING,
@@ -2795,6 +2797,29 @@ def _import_setting_groups(
                 _ = cursor.execute(
                     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (key, discover_searches.encode(incoming_searches)),
+                )
+                updated += 1
+                continue
+            if key == DISCOVER_TASTE_SETTING:
+                # The same rule as for the Hidden list. The local choice wins
+                # for a tag that both boost or ignore.
+                incoming_taste = discover_taste.parse(value)
+                if incoming_taste is None:
+                    continue
+                if not mirror:
+                    row = cast(
+                        tuple[object] | None,
+                        cursor.execute(
+                            "SELECT value FROM settings WHERE key = ?", (key,)
+                        ).fetchone(),
+                    )
+                    local_taste = discover_taste.stored(row[0] if row else None)
+                    incoming_taste = discover_taste.merge(local_taste, incoming_taste)
+                    if incoming_taste == local_taste:
+                        continue
+                _ = cursor.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, discover_taste.encode(incoming_taste)),
                 )
                 updated += 1
                 continue

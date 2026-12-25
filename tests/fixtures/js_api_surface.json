@@ -403,6 +403,7 @@
   ],
   "get_discover_searches": [],
   "get_discover_status": [],
+  "get_discover_taste": [],
   "get_dlsite_purchase_read_status": [],
   "get_download_accounts": [],
   "get_download_policy": [],
@@ -885,6 +886,7 @@
     "reason",
     "state"
   ],
+  "reset_discover_taste": [],
   "reset_download_policy": [],
   "reset_game_fields": [
     "game_id",
@@ -917,6 +919,9 @@
     "entry",
     "index",
     "was_default"
+  ],
+  "restore_discover_taste": [
+    "taste"
   ],
   "restore_game_saves_backup": [
     "game_id",
@@ -1006,6 +1011,10 @@
   ],
   "set_default_discover_search": [
     "name"
+  ],
+  "set_discover_taste": [
+    "tag",
+    "choice"
   ],
   "set_download_policy": [
     "policy"

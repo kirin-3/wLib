@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 from collections.abc import Collection, Mapping
 from contextlib import closing, suppress
+from datetime import date
 from typing import Literal, cast
 
 from core.source_choices import sites_off
@@ -14,6 +15,7 @@ from core import (
     catalog_discover,
     database,
     discover_hidden,
+    discover_taste,
     f95zone,
     game_lookup,
     game_match,
@@ -22,8 +24,9 @@ from core import (
 )
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.types import MigrateUndoSnapshot
-from core.catalog_discover import LibraryIdentity
+from core.catalog_discover import DiscoverQuery, LibraryIdentity, RankingInputs
 from core.discover_hidden import HiddenList
+from core.discover_taste import TasteChoices
 from core.match_review import game_revision, rejected_keys
 from core.sources.base import THREAD_COLUMNS, SourceRef
 from core.sources.identity import (
@@ -68,6 +71,12 @@ class DiscoverMixin(LibraryMixin):
             database.get_setting(database.DISCOVER_HIDDEN_SETTING)
         )
 
+    @staticmethod
+    def _discover_taste_choices() -> TasteChoices:
+        return discover_taste.stored(
+            database.get_setting(database.DISCOVER_TASTE_SETTING)
+        )
+
     def get_discover_status(self) -> dict[str, object]:
         enabled = self._catalog_enabled()
         installed = bool(enabled and self.catalog.installed_sha256())
@@ -104,6 +113,13 @@ class DiscoverMixin(LibraryMixin):
             query.include_sites = [s for s in query.include_sites if s not in off]
             query.exclude_sites = sorted({*query.exclude_sites, *off})
         try:
+            if query.sort == catalog_discover.FOR_YOU:
+                token = (
+                    cast(dict[str, object], params).get("ranking")
+                    if isinstance(params, dict)
+                    else None
+                )
+                return self._search_for_you(query, token)
             return {
                 "success": True,
                 **catalog_discover.search(
@@ -115,6 +131,42 @@ class DiscoverMixin(LibraryMixin):
             }
         except (sqlite3.Error, OSError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
+
+    def _search_for_you(self, query: DiscoverQuery, token: object) -> dict[str, object]:
+        """One page of "For you", with `ranking` (the token of the order) and
+        `enough` (whether the taste is known).
+
+        A known token keeps its order, whatever happened to the library since.
+        Else the order follows the taste of now.
+        """
+        path = self.discover_index.path
+        # Read before the ranking: an index replaced meanwhile drops it.
+        stat = path.stat()
+        games = database.get_library_signals()
+        inputs = RankingInputs(
+            (stat.st_mtime_ns, stat.st_size),
+            games,
+            self._discover_taste_choices(),
+            date.today().isoformat(),
+        )
+        kept = self._for_you_rankings.find(token, inputs)
+        if kept:
+            token, ranking = kept
+        else:
+            ranking = catalog_discover.rank_for_you(path, games, inputs.choices)
+            token = self._for_you_rankings.add(inputs, ranking)
+        return {
+            "success": True,
+            **catalog_discover.search(
+                path,
+                query,
+                catalog_discover.signal_identities(games),
+                hidden=self._discover_hidden_list(),
+                ranking=ranking,
+            ),
+            "ranking": token,
+            "enough": ranking.taste.enough,
+        }
 
     def lookup_add_game_input(self, query: object = "") -> dict[str, object]:
         """Read the shared Add game input from local data only.

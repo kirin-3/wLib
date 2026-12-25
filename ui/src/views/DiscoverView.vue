@@ -20,6 +20,7 @@ import {
   IconPlayerPause,
   IconProgress,
   IconRefresh,
+  IconSparkles,
   IconX,
   IconZoom,
 } from "@tabler/icons-vue";
@@ -28,14 +29,17 @@ import DiscoverCardView from "../components/discover/DiscoverCard.vue";
 import HiddenListDialog from "../components/discover/HiddenListDialog.vue";
 import SavedSearchRow from "../components/discover/SavedSearchRow.vue";
 import SearchNameField from "../components/discover/SearchNameField.vue";
+import TasteDialog from "../components/discover/TasteDialog.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
 import ContextMenu from "../components/ContextMenu.vue";
 import { useDiscoverHidden } from "../composables/useDiscoverHidden";
+import { useDiscoverTaste } from "../composables/useDiscoverTaste";
 import { useDiscoverWishlist } from "../composables/useDiscoverWishlist";
 import { useSavedSearchActions } from "../composables/useSavedSearchActions";
 import { copyLink } from "../utils/copyLink";
 import { discoverCardMenuItems, type DiscoverMenuAction } from "../utils/discoverCardMenu";
 import { focusIndexAfterHide, hiddenReasonOf, hiddenTagKeys, withoutHiddenTags } from "../utils/discoverHidden";
+import { discoverCountText } from "../utils/discoverTaste";
 import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
 import { dismissToast, notifyError, notifyUndo } from "../utils/toast";
@@ -50,6 +54,7 @@ import {
   type DiscoverCard,
   type DiscoverFiltersResponse,
   type DiscoverHiddenKind,
+  type DiscoverQuery,
   type DiscoverSort,
   type DiscoverStatus,
   type DiscoverStatusResponse,
@@ -79,9 +84,7 @@ import {
   activeDiscoverFilterCount,
   clearDiscoverFilters,
   describeDiscoverNoResults,
-  discoverCountLabel,
   discoverFilterChips,
-  discoverHiddenLabel,
   discoverQuery,
   discoverQueryKey,
   discoverResultsView,
@@ -158,6 +161,15 @@ const total = ref(0);
 /** How many matching games are on the Hidden list. */
 const hiddenTotal = ref(0);
 const nextOffset = ref<number | null>(null);
+// "For you": the token of the order the shown cards are in. Further pages send
+// it, so the order holds; a first page asks for a new order. `enough` is false
+// while wLib does not know the user's taste.
+const { revision: tasteRevision, refresh: refreshTaste } = useDiscoverTaste();
+let ranking = "";
+const enough = ref(true);
+const forYou = computed(() => view.value.sort === "for_you");
+/** The taste choices the shown order follows. */
+let shownTaste = tasteRevision.value;
 const loading = ref(false);
 /** The running request loads the first page of a new query. */
 const loadingFirstPage = ref(false);
@@ -173,8 +185,10 @@ const notInstalled = computed(() => status.value !== null && status.value.enable
 const building = computed(() => status.value !== null && !!status.value.installed && !status.value.ready);
 const filterCount = computed(() => activeDiscoverFilterCount(view.value));
 const filterChips = computed(() => discoverFilterChips(view.value));
-const noResults = computed(() => describeDiscoverNoResults(search.value, filterChips.value, undefined, hiddenTotal.value));
-const hiddenLabel = computed(() => discoverHiddenLabel(hiddenTotal.value));
+const noResults = computed(() => describeDiscoverNoResults(search.value, filterChips.value, undefined, hiddenTotal.value, cardsSort.value === "for_you"));
+// "without your games" is about the shown cards, so it follows their sort.
+const countText = computed(() => discoverCountText(total.value, hiddenTotal.value, cardsSort.value === "for_you"));
+const tasteUnknown = computed(() => forYou.value && cardsSort.value === "for_you" && !enough.value && results.value.body !== "error");
 // The sites the catalog covers, and the date of the installed catalog.
 const subtitle = computed(() => {
   const names = DISCOVER_SITES.map((site) => site.label);
@@ -235,6 +249,12 @@ const { asDrawer: filtersAsDrawer, drawerOpen: filtersDrawerOpen, shown: filters
 
 // --- Loading results ---------------------------------------------------------
 let request = 0;
+const pageQuery = (offset: number, token: string): DiscoverQuery => ({
+  ...discoverQuery(view.value, search.value, offset, showHidden.value),
+  ...(token && forYou.value ? { ranking: token } : {}),
+});
+/** The library changed while a page loaded: its cards can be out of date. */
+let changedWhileLoading = false;
 /**
  * Load one page. True when this page loaded. `keepError` leaves the error card
  * on screen while Try again runs, so its button keeps focus.
@@ -247,7 +267,10 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   const key = queryKey.value;
   const sort = view.value.sort;
   const revision = hiddenRevision.value;
-  const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset, showHidden.value));
+  const taste = tasteRevision.value;
+  const token = offset === 0 ? resumedRanking : ranking;
+  resumedRanking = "";
+  const result = await api.searchDiscover(pageQuery(offset, token));
   if (ticket !== request) return false;
   loading.value = false;
   loadingFirstPage.value = false;
@@ -266,6 +289,12 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
     return false;
   }
   loadError.value = "";
+  if (offset > 0 && (result.ranking ?? "") !== token) {
+    // The order is gone (wLib keeps two), and this page is from a new one.
+    ranking = result.ranking ?? "";
+    void refreshLoaded(offset + (result.games?.length ?? 0));
+    return true;
+  }
   const page = result.games ?? [];
   const before = games.value;
   games.value = offset === 0 ? page : [...games.value.slice(0, offset), ...page];
@@ -273,14 +302,26 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   total.value = result.total ?? games.value.length;
   hiddenTotal.value = result.hidden_total ?? 0;
   nextOffset.value = result.next_offset ?? null;
-  Object.assign(discoverSession, { queryKey: key, games: games.value, total: total.value, hiddenTotal: hiddenTotal.value, nextOffset: nextOffset.value });
+  ranking = result.ranking ?? "";
+  enough.value = result.enough !== false;
+  if (offset === 0) shownTaste = taste;
+  keepResults(key);
   if (offset === 0) hiddenListShown(revision, before);
   if (offset === 0 && focusFirstResult) void focusLinkResult(true);
-  if (shownRevision !== hiddenRevision.value) void refreshLoaded();
+  if (shownRevision !== hiddenRevision.value || changedWhileLoading) void refreshLoaded();
   else loadWantedCards();
   return true;
 }
 
+function keepResults(key: string): void {
+  Object.assign(discoverSession, {
+    queryKey: key, games: games.value, total: total.value, hiddenTotal: hiddenTotal.value, nextOffset: nextOffset.value,
+    ranking, enough: enough.value, tasteRevision: shownTaste,
+  });
+}
+
+/** The "For you" order the page had before it was unloaded in the tray; the first request takes it. */
+let resumedRanking = "";
 /** As many cards as the page showed before it was unloaded in the tray. */
 let wantedCards: { key: string; count: number } | null = null;
 function loadWantedCards(): void {
@@ -347,26 +388,48 @@ function hiddenListShown(revision: number, before: readonly DiscoverCard[]): voi
   if (changed) keepCardFocus(before);
 }
 
-/** Load the same range again after the library or the Hidden list changed. */
-async function refreshLoaded(): Promise<void> {
-  if (!ready.value || loading.value) return;
-  const count = Math.max(games.value.length, 1);
+/**
+ * Load the same range again after the library or the Hidden list changed, or
+ * the first `wanted` games after the order was lost.
+ */
+async function refreshLoaded(wanted = games.value.length): Promise<void> {
+  if (!ready.value) return;
+  if (loading.value) { changedWhileLoading = true; return; }
+  changedWhileLoading = false;
+  const count = Math.max(wanted, 1);
   const ticket = ++request;
   const sort = view.value.sort;
   const revision = hiddenRevision.value;
-  const fresh: DiscoverCard[] = [];
+  const taste = tasteRevision.value;
+  let token = ranking;
+  let restarts = 0;
+  let known = true;
+  let fresh: DiscoverCard[] = [];
   let totalCount = total.value;
   let hiddenCount = hiddenTotal.value;
   let next: number | null = null;
   for (let offset = 0; offset < count; offset += 120) {
-    const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset, showHidden.value));
+    const result = await api.searchDiscover(pageQuery(offset, token));
     if (ticket !== request) return;
     if (!result.success) {
       // Only markers can be old: keep the cards. A hidden game must not stay,
       // so load from the start, which also shows the error and Try again.
-      if (shownRevision !== hiddenRevision.value) loadFirstPage();
+      // Nor cards of an order that is gone: the next page would not fit them.
+      if (shownRevision !== hiddenRevision.value || token !== discoverSession.ranking) loadFirstPage();
       return;
     }
+    const answered = result.ranking ?? "";
+    if (answered !== token) {
+      token = answered;
+      if (offset > 0) {
+        // The earlier pages are from another order: start again, but not forever.
+        if (++restarts > 3) { loadFirstPage(); return; }
+        fresh = [];
+        offset = -120;
+        continue;
+      }
+    }
+    known = result.enough !== false;
     fresh.push(...(result.games ?? []));
     totalCount = result.total ?? fresh.length;
     hiddenCount = result.hidden_total ?? 0;
@@ -379,9 +442,20 @@ async function refreshLoaded(): Promise<void> {
   total.value = totalCount;
   hiddenTotal.value = hiddenCount;
   nextOffset.value = next;
-  Object.assign(discoverSession, { queryKey: queryKey.value, games: fresh, total: totalCount, hiddenTotal: hiddenCount, nextOffset: next });
+  if (token !== discoverSession.ranking) shownTaste = taste;
+  ranking = token;
+  enough.value = known;
+  keepResults(queryKey.value);
   hiddenListShown(revision, before);
+  // "For you" also loses a card that went to the wishlist.
+  if (sort === "for_you") keepCardFocus(before);
 }
+
+/** The taste choices changed: load the new order. The open window does it when it closes. */
+function followTaste(): void {
+  if (forYou.value && ready.value && !tasteOpen.value && shownTaste !== tasteRevision.value) loadFirstPage();
+}
+watch(tasteRevision, followTaste);
 
 // The place of the focused card that a hide took out of the results; null when
 // no focus has to move.
@@ -451,11 +525,16 @@ async function onReady(): Promise<void> {
 
 /** The results of the session when they belong to the current query, else a new request. */
 async function showKeptResults(): Promise<void> {
-  if (discoverSession.queryKey === queryKey.value && discoverSession.games.length) {
+  const orderHolds = !forYou.value || discoverSession.tasteRevision === tasteRevision.value;
+  if (discoverSession.queryKey === queryKey.value && discoverSession.games.length && orderHolds) {
     games.value = discoverSession.games;
     total.value = discoverSession.total;
     hiddenTotal.value = discoverSession.hiddenTotal;
     nextOffset.value = discoverSession.nextOffset;
+    cardsSort.value = view.value.sort;
+    ranking = discoverSession.ranking;
+    enough.value = discoverSession.enough;
+    shownTaste = discoverSession.tasteRevision;
     await nextTick();
     measureWindow();
     scroller.value?.scrollTo({ top: discoverSession.scrollTop });
@@ -682,6 +761,7 @@ const onLibraryChanged = (event: Event) => {
   if (refreshEventGameIds(event)) return;
   void loadHidden();
   void savedSearches.load();
+  if (tasteOpen.value) void refreshTaste();
   void refreshLoaded();
 };
 
@@ -690,7 +770,7 @@ interface FilterLinkSnapshot {
   view: DiscoverViewState;
   search: string;
   loadedName: string;
-  results: Pick<DiscoverSession, "scrollTop" | "queryKey" | "games" | "total" | "hiddenTotal" | "nextOffset">;
+  results: Omit<DiscoverSession, "opened" | "search" | "activeSearch" | "showHidden">;
 }
 let filterLinkToast: number | null = null;
 const closeFilterLinkToast = () => {
@@ -715,12 +795,12 @@ async function focusLinkResult(first: boolean): Promise<void> {
 }
 /** Show the games with one value as the only filter. `values` are its spellings. */
 function applyFilterTarget({ target, values }: FilterLink): void {
-  const { scrollTop, queryKey: resultsKey, games: cards, total: count, hiddenTotal: hiddenCount, nextOffset: next } = discoverSession;
+  const { opened: _opened, search: _search, activeSearch: _activeSearch, showHidden: _showHidden, ...shownResults } = discoverSession;
   const before: FilterLinkSnapshot = {
     view: view.value,
     search: search.value,
     loadedName: savedSearches.loadedName(),
-    results: { scrollTop, queryKey: resultsKey, games: cards, total: count, hiddenTotal: hiddenCount, nextOffset: next },
+    results: shownResults,
   };
   const shownKey = queryKey.value;
   view.value = discoverFilterView(view.value, target.kind, values);
@@ -876,6 +956,16 @@ const openHiddenList = (tab: DiscoverHiddenKind = "game") => {
   hiddenListTab.value = tab;
   hiddenListOpen.value = true;
 };
+// The "Your taste" window of "For you". On close the focus goes to the button
+// in the count row, also when the message for too little data opened it: that
+// message can be gone.
+const tasteOpen = ref(false);
+const tasteButton = useTemplateRef<HTMLButtonElement>("tasteButton");
+function closeTaste(): void {
+  tasteOpen.value = false;
+  void nextTick(() => tasteButton.value?.focus());
+  followTaste();
+}
 /** A tag pill: a hidden tag opens the Hidden list, any other tag filters. */
 const chooseTag = (name: string) => {
   if (tagPillState(view.value, name, hiddenTags.value) === "hidden") openHiddenList("tag");
@@ -888,15 +978,16 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 
 // A page in the tray may be unloaded (utils/pageResume.ts). The filters are
 // stored; the search and the number of loaded cards are only here.
-usePageResume("discover", () => (previewKey.value || cardMenu.value || hiddenListOpen.value || retrying.value ? "Discover is in use" : ""));
+usePageResume("discover", () => (previewKey.value || cardMenu.value || hiddenListOpen.value || tasteOpen.value || retrying.value ? "Discover is in use" : ""));
 useKeptValue("discover.tagSearch", tagSearch);
 onScopeDispose(keepValue({
   key: "discover.results",
-  read: () => ({ search: search.value, showHidden: showHidden.value, count: games.value.length }),
+  read: () => ({ search: search.value, showHidden: showHidden.value, count: games.value.length, ranking }),
   write: (value) => {
-    const kept = value as { search?: unknown; showHidden?: unknown; count?: unknown } | null;
+    const kept = value as { search?: unknown; showHidden?: unknown; count?: unknown; ranking?: unknown } | null;
     if (typeof kept?.search === "string") search.value = kept.search;
     if (typeof kept?.showHidden === "boolean") showHidden.value = kept.showHidden;
+    if (typeof kept?.ranking === "string" && !ready.value) resumedRanking = kept.ranking;
     if (typeof kept?.count !== "number") return;
     wantedCards = { key: queryKey.value, count: kept.count };
     if (ready.value && !loading.value) loadWantedCards();
@@ -1259,12 +1350,15 @@ useKeptScroll("discover", () => scroller.value);
                 <option v-for="sort in DISCOVER_SORTS" :key="sort.key" :value="sort.key">{{ sort.label }}</option>
               </select>
             </label>
+            <!-- "For you" always hides them; the choice stays for the other sorts.
+                 aria-disabled, not disabled, so the title shows. -->
             <button
               type="button"
               class="discover-toolbar-btn ui-action-btn ui-hover-surface"
-              :aria-pressed="view.hideLibrary"
-              title="Hide all games already in your library"
-              @click="view.hideLibrary = !view.hideLibrary"
+              :aria-pressed="forYou || view.hideLibrary"
+              :aria-disabled="forYou || undefined"
+              :title="forYou ? '“For you” never shows games from your library' : 'Hide all games already in your library'"
+              @click="forYou || (view.hideLibrary = !view.hideLibrary)"
             >
               {{ HIDE_LIBRARY_LABEL }}
             </button>
@@ -1304,10 +1398,22 @@ useKeptScroll("discover", () => scroller.value);
           <p class="discover-count text-sm" role="status" aria-live="polite">
             <template v-if="results.body === 'error'"></template>
             <template v-else-if="results.searching">Searching…</template>
-            <template v-else>{{ discoverCountLabel(total) }}<template v-if="hiddenLabel"> · {{ hiddenLabel }}</template></template>
+            <template v-else>{{ countText }}</template>
           </p>
           <IconLoader2 v-if="refreshCue" class="discover-count-spinner" aria-hidden="true" />
           <div class="discover-count-actions">
+            <button
+              v-if="forYou"
+              ref="tasteButton"
+              type="button"
+              class="discover-count-btn ui-action-btn ui-hover-surface"
+              aria-haspopup="dialog"
+              title="See and change what “For you” looks for"
+              @click="tasteOpen = true"
+            >
+              <IconSparkles class="ui-action-icon" aria-hidden="true" />
+              Your taste
+            </button>
             <button
               v-if="hiddenTotal > 0 || showHidden"
               ref="showHiddenButton"
@@ -1356,6 +1462,20 @@ useKeptScroll("discover", () => scroller.value);
             title="Save the current search, filters and sort under a name"
             @click="saveSearchOpen = true"
           >Save search</button>
+        </div>
+
+        <!-- "For you" with too few games to know the user's taste. -->
+        <div v-if="tasteUnknown" class="discover-state rounded-xl p-6 max-w-xl mb-4 shrink-0" data-testid="taste-unknown">
+          <div role="status">
+            <p class="font-semibold discover-state-title">wLib does not know your taste yet</p>
+            <p class="text-sm mt-2 discover-state-detail">“For you” needs at least 5 games with tags in your library. You can also pick the tags you like yourself. Until then, the highest rated games are first.</p>
+          </div>
+          <div class="discover-state-actions mt-4">
+            <button type="button" class="ui-setup-btn px-4 py-2 rounded-lg text-sm font-semibold" aria-haspopup="dialog" @click="tasteOpen = true">
+              <IconSparkles class="ui-action-icon" aria-hidden="true" />
+              Your taste
+            </button>
+          </div>
         </div>
 
         <div v-if="results.body === 'error'" class="discover-state rounded-xl p-6 max-w-xl">
@@ -1457,8 +1577,9 @@ useKeptScroll("discover", () => scroller.value);
         </div>
       </template>
     </div>
-    <DiscoverGameModal :game-key="previewKey" @close="closePreview" @changed="refreshLoaded" @filter="followFilterLink" />
+    <DiscoverGameModal :game-key="previewKey" @close="closePreview" @changed="refreshLoaded()" @filter="followFilterLink" />
     <HiddenListDialog :open="hiddenListOpen" :tab="hiddenListTab" :tags="filterOptions?.tags ?? []" @close="hiddenListOpen = false" />
+    <TasteDialog :open="tasteOpen" :tags="filterOptions?.tags ?? []" @close="closeTaste" />
     <ContextMenu
       v-if="cardMenu"
       :key="cardMenu.card.key"
@@ -1931,6 +2052,11 @@ useKeptScroll("discover", () => scroller.value);
   background: var(--brand-glow);
   border-color: var(--brand-mark);
   color: var(--text-primary);
+}
+.discover-toolbar-btn[aria-disabled="true"] {
+  border-style: dashed;
+  color: var(--text-secondary);
+  cursor: default;
 }
 .discover-filter-count {
   background: var(--brand);

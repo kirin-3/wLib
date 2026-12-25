@@ -5,8 +5,8 @@
 //
 // The mock catalog is generated: 240 games over the five sites, so paging,
 // filters and sorts can be tried. Set localStorage "wlib-mock-discover" to
-// "building" to see the loading state. The Hidden list has its own mock
-// (discoverHidden.ts).
+// "building" to see the loading state. The Hidden list (discoverHidden.ts) and
+// the taste of "For you" (discoverTaste.ts) have their own mocks.
 import { isInstalled, isWishlisted } from "../../utils/ownership";
 import type {
   AppliedGameMatch,
@@ -37,6 +37,7 @@ import { classifyMockManualLink } from "./siteLinks.ts";
 import { readMockSettings } from "./settings.ts";
 import { mockDlsiteAccount } from "./dlsiteAccount.ts";
 import { MockDiscoverHidden } from "./discoverHidden.ts";
+import { MockDiscoverTaste } from "./discoverTaste.ts";
 
 const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"];
 const SITE_NAMES: Record<DiscoverSite, string> = {
@@ -729,6 +730,7 @@ const mockLookupAddGameInput = (raw: unknown, games: GameRecord[], catalogEnable
 export class MockDiscover {
   private readonly created = new Set<number>();
   private readonly hiddenList = new MockDiscoverHidden(CATALOG);
+  private readonly taste = new MockDiscoverTaste(CATALOG);
   private undoSeq = 1;
   private readonly reviewUndo = new Map<string, { gameId: number; token: string }[]>();
   private readonly undoSnapshots = new Map<
@@ -864,6 +866,8 @@ export class MockDiscover {
     }
     const hiddenResponse = this.hiddenList.respond(method, args, library.catalogEnabled && !building);
     if (hiddenResponse !== undefined) return hiddenResponse;
+    const tasteResponse = this.taste.respond(method, args, library.catalogEnabled && !building, this.hiddenList.hiddenTags());
+    if (tasteResponse !== undefined) return tasteResponse;
     if (!library.catalogEnabled) {
       if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
       return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
@@ -903,19 +907,23 @@ export class MockDiscover {
             && (!query.engines?.length || query.engines.includes(entry.engine))
             && (!developers.size || developers.has(developerKey(entry.developer)))
             && (!query.min_rating || (entry.score ?? 0) >= query.min_rating)
-            && (!query.hide_library || !shownMark(entry, games));
+            && (!(query.hide_library || query.sort === "for_you") || !shownMark(entry, games));
         });
         const reasonsOf = this.hiddenList.matcher();
         const all = found.map((entry) => ({ ...card(entry, games), hidden: reasonsOf(entry) }));
         const hiddenTotal = all.filter((entry) => entry.hidden.length).length;
         const matches: DiscoverCard[] = (query.show_hidden ? all : all.filter((entry) => !entry.hidden.length))
           .map(({ hidden, ...rest }) => (hidden.length ? { ...rest, hidden } : rest));
-        const sort = SORTS[query.sort || "updated"] ?? SORTS.updated!;
+        const forYou = query.sort === "for_you" ? this.taste.ranking(query.ranking) : null;
+        const sort = forYou?.compare ?? SORTS[query.sort || "updated"] ?? SORTS.updated!;
         matches.sort((a, b) => sort(a, b) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
         const offset = Math.max(0, query.offset || 0);
-        const page = matches.slice(offset, offset + Math.min(query.limit || PAGE, PAGE));
+        const page = matches.slice(offset, offset + Math.min(query.limit || PAGE, PAGE)).map((entry) => forYou?.explain(entry) ?? entry);
         const end = offset + page.length;
-        return { success: true, mock: true, games: page, total: matches.length, hidden_total: hiddenTotal, next_offset: end < matches.length ? end : null };
+        return {
+          success: true, mock: true, games: page, total: matches.length, hidden_total: hiddenTotal, next_offset: end < matches.length ? end : null,
+          ...(forYou ? { ranking: forYou.token, enough: forYou.enough } : {}),
+        };
       }
       case "get_discover_game": {
         const entry = find(args[0]);
