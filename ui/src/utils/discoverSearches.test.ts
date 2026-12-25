@@ -30,6 +30,7 @@ const full: DiscoverViewState = {
   includeEngines: ["Ren'Py"],
   includeDevelopers: ["Studio X"],
   minRating: "4.5",
+  newOnly: true,
   hideLibrary: true,
   sort: "rating",
 };
@@ -46,7 +47,7 @@ test("an entry holds only the filters that are set, and the sort", () => {
   assert.deepEqual(savedFiltersOf(defaultDiscoverView()), { sort: "updated" });
   assert.deepEqual(savedFiltersOf(includeSite(defaultDiscoverView(), "vndb")), { includeSites: ["vndb"], sort: "updated" });
   assert.deepEqual(Object.keys(savedFiltersOf(full)).sort(), [
-    "excludeSites", "excludeTags", "hideLibrary", "includeDevelopers", "includeEngines", "includeSites", "includeTags", "minRating", "sort", "statuses", "tagMatch",
+    "excludeSites", "excludeTags", "hideLibrary", "includeDevelopers", "includeEngines", "includeSites", "includeTags", "minRating", "newOnly", "sort", "statuses", "tagMatch",
   ]);
   // The parts of the entry are its own.
   assert.notEqual(savedFiltersOf(full).includeTags, full.includeTags);
@@ -125,4 +126,16 @@ test("menu items", () => {
   const items = savedSearchMenuItems(true, true);
   assert.equal(items[0]?.disabled, false);
   assert.equal(items[2]?.label, "Remove as default");
+});
+
+test("a saved search keeps New games; an entry of an older version has it off", () => {
+  const view = { ...defaultDiscoverView(), newOnly: true };
+  const saved = entry("New", savedFiltersOf(view));
+  assert.deepEqual(saved.filters, { newOnly: true, sort: "updated" });
+  assert.ok(matchesSavedSearch(saved, view, "", none));
+  assert.ok(!matchesSavedSearch(saved, { ...view, newOnly: false }, "", none));
+  assert.deepEqual(activeSavedSearch([saved], "New", { ...view, hideLibrary: true }, "", none), { name: "New", changed: true });
+  assert.equal(applySavedSearch(view, entry("Old", { hideLibrary: true }), none).newOnly, false);
+  assert.equal(applySavedSearch(defaultDiscoverView(), entry("Bad", { newOnly: "yes" }), none).newOnly, false);
+  assert.ok(!discoverIsNeutral(view, ""));
 });

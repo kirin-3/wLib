@@ -25,9 +25,12 @@ export const reasonText = (reason: DiscoverReason | undefined): string => {
   }
 };
 
-/** "31,204 games · without your games · 12 hidden". Only "For you" always leaves out the user's games. */
-export const discoverCountText = (total: number, hiddenTotal: number, forYou: boolean): string =>
-  [discoverCountLabel(total), forYou ? "without your games" : "", discoverHiddenLabel(hiddenTotal)].filter(Boolean).join(" · ");
+/**
+ * "31,204 games · added since 19 Dec 2026 · without your games · 12 hidden".
+ * `since` is the text for "New games". Only "For you" always leaves out the user's games.
+ */
+export const discoverCountText = (total: number, hiddenTotal: number, forYou: boolean, since = ""): string =>
+  [discoverCountLabel(total), since, forYou ? "without your games" : "", discoverHiddenLabel(hiddenTotal)].filter(Boolean).join(" · ");
 
 export const tasteIsEmpty = (taste: DiscoverTasteChoices): boolean => !taste.boost.length && !taste.ignore.length;
 

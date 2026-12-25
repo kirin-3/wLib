@@ -220,7 +220,7 @@ def _write_index(path: Path) -> None:
         ]
         conn.executemany(
             f"INSERT INTO games VALUES ({', '.join('?' * catalog_discover._GAME_COLUMNS)})",
-            [(*row, row[2]) for row in rows],
+            [(*row, row[2], "") for row in rows],
         )
         conn.executemany(
             "INSERT INTO entry_ids (kind, value, key) VALUES (?, ?, ?)",

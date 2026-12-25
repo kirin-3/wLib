@@ -1974,6 +1974,7 @@ RICH_SETTINGS = (
     "discover_hidden",
     "discover_saved_searches",
     "discover_taste",
+    "discover_seen_until",
     "stats_enabled",
 )
 KEPT_TITLE = str(_PROBE["KEPT_TITLE"])
@@ -2110,6 +2111,8 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
             problems.append(f"source rich: {path.name} lacks the saved searches")
         if "compat boosted tag" not in str(general.get("discover_taste")):
             problems.append(f"source rich: {path.name} lacks the taste choices")
+        if general.get("discover_seen_until") != "2026-12-20T06:00:22Z":
+            problems.append(f"source rich: {path.name} lacks the seen date")
         history = json.loads(path.read_text(encoding="utf-8")).get("play_history") or {}
         for section, uid in (
             ("removed_games", KEPT_UID),

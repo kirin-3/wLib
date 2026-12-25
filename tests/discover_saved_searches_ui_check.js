@@ -271,7 +271,7 @@ async page => {
       await dispatch({ type: 'move', direction });
       await isFocus(`after ${direction}`, name);
     };
-    await move('down', 'Sort by');
+    await move('down', 'New games');
     await move('down', 'B');
     await move('left', 'A');
     await dispatch({ type: 'move', direction: 'down' });

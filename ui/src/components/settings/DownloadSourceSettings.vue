@@ -141,7 +141,7 @@ usePageHold(() => (open.value && draftChanged.value ? "a download order is not s
     <template #actions>
       <button v-if="custom" type="button" class="ui-card-btn" data-testid="download-sources-reset" aria-label="Reset to automatic: Download sources"
         :disabled="busy" @click="resetAll">Reset to automatic</button>
-      <SettingsHelpLink page="Updates-and-Downloads" anchor="choose-where-downloads-come-from" />
+      <SettingsHelpLink page="Downloads" anchor="choose-where-downloads-come-from" />
     </template>
     <template #description>
       Choose which site the download list and Download selected use first. A game's own choice comes first. wLib still

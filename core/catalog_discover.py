@@ -24,7 +24,14 @@ from pathlib import Path
 from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
 
-from core import discover_hidden, discover_taste, f95zone, lewdcorner, recommendations
+from core import (
+    discover_hidden,
+    discover_seen,
+    discover_taste,
+    f95zone,
+    lewdcorner,
+    recommendations,
+)
 from core.catalog import remove_retrying, replace_retrying
 from core.catalog_format import (
     LISTING_RELATION_COLUMNS,
@@ -44,7 +51,7 @@ from core.tag_keys import developer_key, normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 9
+INDEX_FORMAT = 10
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
@@ -54,6 +61,10 @@ META_SITES_OFF = "sites_off"
 # The global field orders of the card fields when the index was built
 # (`metadata_preferences.orders_key`). Missing in older indexes: no orders.
 META_FIELD_ORDERS = "field_orders"
+# The newest `first_seen` of all listings read, also those of turned-off sites:
+# the seen date with which no game of this index is new. "" when the catalog
+# has no dates.
+META_ADDED_UNTIL = "added_until"
 
 SITE_ORDER: tuple[str, ...] = (
     "f95",
@@ -105,12 +116,15 @@ CREATE TABLE games (
     released_at TEXT NOT NULL,
     updated_ts INTEGER NOT NULL,
     search_text TEXT NOT NULL,
-    match_titles TEXT NOT NULL
+    match_titles TEXT NOT NULL,
+    -- When the catalog first saw the oldest enabled listing, or "".
+    added_at TEXT NOT NULL
 );
 CREATE INDEX games_title ON games (sort_title, key);
 CREATE INDEX games_updated ON games (updated_ts DESC, sort_title, key);
 CREATE INDEX games_score ON games (score DESC, sort_title, key);
 CREATE INDEX games_released ON games (released_at DESC, sort_title, key);
+CREATE INDEX games_added ON games (added_at DESC, sort_title, key);
 CREATE TABLE tags (key TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL);
 -- Every identity of every entry of a group (its own entry IDs and the store
 -- IDs its first posts state), for the library markers.
@@ -163,7 +177,7 @@ CREATE INDEX hidden_ids_key ON hidden_ids (key);
 CREATE INDEX alt_ids_key ON alt_ids (key);
 """
 
-_GAME_COLUMNS = 28
+_GAME_COLUMNS = 29
 _LEWDCORNER_HOSTS = ("lewdcorner.com",)
 _DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?")
 _PRODUCT_CODE_RE = re.compile(r"(?:RJ|VJ|BJ)\d+", re.I)
@@ -344,6 +358,8 @@ class Entry:
     rating_count: int | None = None
     tier: str = ""
     stated: dict[str, list[str]] = field(default_factory=dict)
+    # When the catalog first saw the listing, or "".
+    first_seen: str = ""
 
 
 @dataclass
@@ -397,6 +413,11 @@ def _optional(columns: set[str], alias: str, name: str) -> str:
     return f"{alias}.{name}" if name in columns else f"NULL AS {name}"
 
 
+def _first_seen(conn: sqlite3.Connection, table: str, alias: str = "") -> str:
+    """The select term of a listing's date; NULL from a table without it."""
+    return _optional(_columns(conn, table), alias or table, "first_seen")
+
+
 def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     prefix_names = _names(conn, tables, "f95_prefix_names")
     tag_names = _names(conn, tables, "f95_tag_names")
@@ -414,7 +435,8 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     for row in _rows(
         conn,
         "SELECT t.thread_id, t.title, t.creator, t.version, t.ts, t.rating, t.prefixes, "
-        + f"t.tags, t.cover_url, {fields} FROM f95_threads t {join} WHERE t.removed_at IS NULL",
+        + f"t.tags, t.cover_url, {_first_seen(conn, 'f95_threads', 't')}, "
+        + f"{fields} FROM f95_threads t {join} WHERE t.removed_at IS NULL",
     ):
         prefixes = _named(row["prefixes"], prefix_names)
         labels = [f95zone.normalize_prefix_label(prefix) for prefix in prefixes]
@@ -456,6 +478,7 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 if isinstance(count, int) and not isinstance(count, bool)
                 else None,
                 stated=_stated_ids(row["external_ids"]),
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -473,7 +496,8 @@ def _read_lc(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     for row in _rows(
         conn,
         "SELECT t.thread_id, t.title, t.creator, t.version, t.ts, t.tier, t.prefixes, "
-        + f"t.tags, t.cover_url, {fields} FROM lc_threads t {join} WHERE t.removed_at IS NULL",
+        + f"t.tags, t.cover_url, {_first_seen(conn, 'lc_threads', 't')}, "
+        + f"{fields} FROM lc_threads t {join} WHERE t.removed_at IS NULL",
     ):
         prefixes = _lc_prefixes(row["prefixes"], prefix_names)
         engine, flags = lewdcorner.prefix_details(prefixes)
@@ -496,6 +520,7 @@ def _read_lc(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 engine=engine,
                 tier=str(row["tier"] or ""),
                 stated=_stated_ids(row["external_ids"]),
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -509,7 +534,8 @@ def _read_dlsite(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     for row in _rows(
         conn,
         "SELECT w.product_id, w.title, w.circle, w.released_at, w.cover_url, "
-        + f"{_optional(columns, 'w', 'title_en')}, {_optional(columns, 'w', 'circle_en')} "
+        + f"{_optional(columns, 'w', 'title_en')}, {_optional(columns, 'w', 'circle_en')}, "
+        + f"{_optional(columns, 'w', 'first_seen')} "
         + "FROM dlsite_works w WHERE w.removed_at IS NULL AND COALESCE(w.site, '') != 'appx'",
     ):
         title_en = str(row["title_en"] or "").strip()
@@ -528,6 +554,7 @@ def _read_dlsite(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 cover=card_cover_url("dlsite", row["cover_url"]),
                 updated_ts=_epoch(released),
                 released_at=released,
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -541,10 +568,11 @@ def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     if "vndb_vns" not in tables:
         return []
     entries: list[Entry] = []
-    devstatus = _optional(_columns(conn, "vndb_vns"), "v", "devstatus")
+    columns = _columns(conn, "vndb_vns")
     for row in _rows(
         conn,
-        f"SELECT v.vn_id, v.title, v.alttitle, v.developers, v.released, v.cover_url, {devstatus} "
+        "SELECT v.vn_id, v.title, v.alttitle, v.developers, v.released, v.cover_url, "
+        + f"{_optional(columns, 'v', 'devstatus')}, {_optional(columns, 'v', 'first_seen')} "
         + "FROM vndb_vns v WHERE v.removed_at IS NULL",
     ):
         developers = _strings(row["developers"])
@@ -564,6 +592,7 @@ def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 status=_VNDB_STATUSES.get(_int(row["devstatus"]), "")
                 if row["devstatus"] is not None
                 else "",
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -575,8 +604,8 @@ def _read_ryuu(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     entries: list[Entry] = []
     for row in _rows(
         conn,
-        "SELECT post_id, title, developer, version, published_at, cover_url "
-        + "FROM ryuu_posts WHERE removed_at IS NULL",
+        "SELECT post_id, title, developer, version, published_at, cover_url, "
+        + f"{_first_seen(conn, 'ryuu_posts')} FROM ryuu_posts WHERE removed_at IS NULL",
     ):
         published = _iso_date(row["published_at"])
         title = str(row["title"] or "").strip()
@@ -594,6 +623,7 @@ def _read_ryuu(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 # the post date stands for the update time.
                 updated_ts=_epoch(published),
                 released_at=published,
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -605,8 +635,8 @@ def _read_steam(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     entries: list[Entry] = []
     for row in _rows(
         conn,
-        "SELECT app_id, title, developers, released_at, cover_url, header_url "
-        + "FROM steam_apps WHERE removed_at IS NULL",
+        "SELECT app_id, title, developers, released_at, cover_url, header_url, "
+        + f"{_first_seen(conn, 'steam_apps')} FROM steam_apps WHERE removed_at IS NULL",
     ):
         developers = _strings(row["developers"])
         released = _iso_date(row["released_at"])
@@ -623,6 +653,7 @@ def _read_steam(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 or card_cover_url("steam", row["header_url"]),
                 updated_ts=_epoch(released),
                 released_at=released,
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -634,8 +665,8 @@ def _read_itch(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     entries: list[Entry] = []
     for row in _rows(
         conn,
-        "SELECT id, title, developers, cover_url, updated_at "
-        + "FROM itch_games WHERE removed_at IS NULL",
+        "SELECT id, title, developers, cover_url, updated_at, "
+        + f"{_first_seen(conn, 'itch_games')} FROM itch_games WHERE removed_at IS NULL",
     ):
         developers = _strings(row["developers"])
         title = str(row["title"] or "").strip()
@@ -649,6 +680,7 @@ def _read_itch(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 developers=developers,
                 cover=card_cover_url("itch", row["cover_url"]),
                 updated_ts=_epoch(row["updated_at"]),
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -668,7 +700,8 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
     for row in _rows(
         conn,
         "SELECT thread_id, title, maker, posted_on, last_post_at, dlsite_codes, "
-        + f"fanza_codes FROM animesharing_threads WHERE removed_at IS NULL{placed}",
+        + f"fanza_codes, {_first_seen(conn, 'animesharing_threads')} "
+        + f"FROM animesharing_threads WHERE removed_at IS NULL{placed}",
     ):
         title = str(row["title"] or "").strip()
         maker = str(row["maker"] or "").strip()
@@ -691,6 +724,7 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
                 updated_ts=_epoch(row["last_post_at"]),
                 released_at=_iso_date(row["posted_on"]),
                 stated=stated,
+                first_seen=discover_seen.parse(row["first_seen"]),
             )
         )
     return entries
@@ -910,6 +944,7 @@ def _card(
         max((entry.updated_ts for entry in ordered), default=0),
         "\n".join(search),
         "\n".join(match_titles),
+        min((entry.first_seen for entry in ordered if entry.first_seen), default=""),
     )
     return row, tags, identities
 
@@ -1101,6 +1136,10 @@ def build_index(
                         (META_SITES_OFF, sites_off_key(off)),
                         (META_FIELD_ORDERS, orders_key(orders, CARD_FIELDS)),
                         (
+                            META_ADDED_UNTIL,
+                            max((entry.first_seen for entry in entries), default=""),
+                        ),
+                        (
                             META_BUILT_AT,
                             datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                         ),
@@ -1142,6 +1181,11 @@ def index_meta(path: str | os.PathLike[str]) -> dict[str, str]:
             }
     except (sqlite3.Error, OSError, ValueError):
         return {}
+
+
+def added_until(path: str | os.PathLike[str]) -> str:
+    """The newest date of the index's listings, or "" without dates."""
+    return discover_seen.parse(index_meta(path).get(META_ADDED_UNTIL))
 
 
 def index_is_current(
@@ -1284,12 +1328,14 @@ def _notify(callback: Callable[[], None] | None) -> None:
 # --- Queries ---------------------------------------------------------------
 
 PAGE_SIZE = 120
+ADDED = "added"
 SORTS: dict[str, str] = {
     # SQLite puts NULL and "" last in a descending order.
     "updated": "updated_ts DESC, sort_title, key",
     "rating": "score DESC, sort_title, key",
     "released": "released_at DESC, sort_title, key",
     "title": "sort_title, key",
+    ADDED: "added_at DESC, sort_title, key",
     # The games that nothing matches; the ranked ones come before them.
     "for_you": "score DESC, sort_title, key",
 }
@@ -1299,7 +1345,7 @@ _CARD_COLUMNS = (
     "key, title, developer, version, version_site, cover_url, sites, f95_id, lc_id, "
     + "lc_tier, dlsite_id, vndb_id, ryuu_id, steam_id, itch_id, animesharing_id, "
     + "status, engine, rating, rating_count, "
-    + "wrating, score, released_at, updated_ts"
+    + "wrating, score, released_at, updated_ts, added_at"
 )
 
 
@@ -1319,6 +1365,9 @@ class DiscoverQuery:
     hide_library: bool = False
     # Include the games of the Hidden list, marked with their reasons.
     show_hidden: bool = False
+    # Only games added after this time (`discover_seen`); "" for all games.
+    # Never from the page: `parse_query()` does not read it.
+    added_after: str = ""
     sort: str = "updated"
     offset: int = 0
     limit: int = PAGE_SIZE
@@ -1433,6 +1482,9 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
         args.append(query.min_rating)
     if query.hide_library:
         terms.append("key NOT IN (SELECT key FROM temp.library_keys)")
+    if query.added_after:
+        terms.append("added_at > ?")
+        args.append(query.added_after)
     return (" WHERE " + " AND ".join(terms)) if terms else "", args
 
 
@@ -2224,6 +2276,31 @@ def hidden_match_count(path: str | os.PathLike[str], hidden: HiddenList) -> int:
         _fill_hidden_keys(conn, hidden)
         return cast(
             tuple[int], conn.execute("SELECT COUNT(*) FROM temp.hidden_keys").fetchone()
+        )[0]
+
+
+def has_new_games(path: str | os.PathLike[str], after: str) -> bool:
+    """Whether the catalog added a game after a time. A new listing of an older
+    game makes the index's date newer, but no game new."""
+    with closing(_open(path)) as conn:
+        found = conn.execute("SELECT 1 FROM games WHERE added_at > ? LIMIT 1", (after,))
+        return bool(found.fetchall())
+
+
+def new_game_count(
+    path: str | os.PathLike[str], after: str, until: str, hidden: HiddenList
+) -> int:
+    """How many games were added after one time and up to another, without
+    those of the Hidden list."""
+    with closing(_open(path)) as conn:
+        _fill_hidden_keys(conn, hidden)
+        return cast(
+            tuple[int],
+            conn.execute(
+                "SELECT COUNT(*) FROM games WHERE added_at > ? AND added_at <= ? "
+                + f"AND {_NOT_HIDDEN}",
+                (after, until),
+            ).fetchone(),
         )[0]
 
 

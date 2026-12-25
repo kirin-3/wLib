@@ -5,8 +5,9 @@
 //
 // The mock catalog is generated: 240 games over the five sites, so paging,
 // filters and sorts can be tried. Set localStorage "wlib-mock-discover" to
-// "building" to see the loading state. The Hidden list (discoverHidden.ts) and
-// the taste of "For you" (discoverTaste.ts) have their own mocks.
+// "building" to see the loading state. The Hidden list (discoverHidden.ts), the
+// taste of "For you" (discoverTaste.ts) and the new games (discoverSeen.ts) have
+// their own mocks.
 import { isInstalled, isWishlisted } from "../../utils/ownership";
 import type {
   AppliedGameMatch,
@@ -38,6 +39,7 @@ import { readMockSettings } from "./settings.ts";
 import { mockDlsiteAccount } from "./dlsiteAccount.ts";
 import { MockDiscoverHidden } from "./discoverHidden.ts";
 import { MockDiscoverTaste } from "./discoverTaste.ts";
+import { mockAdded, mockAddedAt, respondMockSeen } from "./discoverSeen.ts";
 
 const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"];
 const SITE_NAMES: Record<DiscoverSite, string> = {
@@ -100,6 +102,7 @@ const buildCatalog = (): MockEntry[] => {
       score: rating !== null && ratingCount > 0 ? (ratingCount * rating + 25 * 3.2) / (ratingCount + 25) : rating,
       released_at: `20${String(10 + (i % 16)).padStart(2, "0")}-${String((i % 12) + 1).padStart(2, "0")}-15`,
       updated_ts: 1_790_000_000 - i * 86_400,
+      added_at: mockAddedAt(i),
       library: null,
       tags: thread ? TAGS.filter((_tag, index) => (i + index) % (3 + (index % 7)) === 0) : [],
     });
@@ -598,6 +601,7 @@ const SORTS: Record<string, (a: DiscoverCard, b: DiscoverCard) => number> = {
   updated: (a, b) => b.updated_ts - a.updated_ts,
   rating: (a, b) => (b.score ?? -1) - (a.score ?? -1),
   released: (a, b) => b.released_at.localeCompare(a.released_at),
+  added: (a, b) => b.added_at.localeCompare(a.added_at),
   title: () => 0,
 };
 
@@ -868,12 +872,16 @@ export class MockDiscover {
     if (hiddenResponse !== undefined) return hiddenResponse;
     const tasteResponse = this.taste.respond(method, args, library.catalogEnabled && !building, this.hiddenList.hiddenTags());
     if (tasteResponse !== undefined) return tasteResponse;
+    const seenResponse = respondMockSeen(
+      method, args, () => CATALOG.filter((entry) => !this.hiddenList.matcher()(entry).length), library.catalogEnabled && !building,
+    );
+    if (seenResponse !== undefined) return seenResponse;
     if (!library.catalogEnabled) {
-      if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
+      if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", dates: false, built_at: null };
       return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
     }
     if (method === "get_discover_status") {
-      return { success: true, mock: true, enabled: true, installed: true, ready: !building, building, error: "", built_at: "2026-10-27T05:58:40Z" };
+      return { success: true, mock: true, enabled: true, installed: true, ready: !building, building, error: "", dates: !building && !!mockAdded().until, built_at: "2026-10-27T05:58:40Z" };
     }
     if (building) return { success: false, error: "The game catalog is still loading", error_code: "not_ready" };
     const games = readMockGames();
@@ -891,6 +899,9 @@ export class MockDiscover {
       }
       case "search_discover": {
         const query = (args[0] ?? {}) as DiscoverQuery;
+        const added = mockAdded();
+        // A newer catalog can come while the page is open.
+        CATALOG.forEach((entry, index) => { entry.added_at = mockAddedAt(index); });
         const words = normalize(query.search || "").split(" ").filter(Boolean);
         const include = new Set(query.include_tags?.map(keyTag));
         const exclude = new Set(query.exclude_tags?.map(keyTag));
@@ -907,6 +918,7 @@ export class MockDiscover {
             && (!query.engines?.length || query.engines.includes(entry.engine))
             && (!developers.size || developers.has(developerKey(entry.developer)))
             && (!query.min_rating || (entry.score ?? 0) >= query.min_rating)
+            && (!query.new_only || !added.until || entry.added_at > added.since)
             && (!(query.hide_library || query.sort === "for_you") || !shownMark(entry, games));
         });
         const reasonsOf = this.hiddenList.matcher();
@@ -915,13 +927,13 @@ export class MockDiscover {
         const matches: DiscoverCard[] = (query.show_hidden ? all : all.filter((entry) => !entry.hidden.length))
           .map(({ hidden, ...rest }) => (hidden.length ? { ...rest, hidden } : rest));
         const forYou = query.sort === "for_you" ? this.taste.ranking(query.ranking) : null;
-        const sort = forYou?.compare ?? SORTS[query.sort || "updated"] ?? SORTS.updated!;
+        const sort = forYou?.compare ?? SORTS[query.sort === "added" && !added.until ? "updated" : query.sort || "updated"] ?? SORTS.updated!;
         matches.sort((a, b) => sort(a, b) || a.title.localeCompare(b.title) || a.key.localeCompare(b.key));
         const offset = Math.max(0, query.offset || 0);
         const page = matches.slice(offset, offset + Math.min(query.limit || PAGE, PAGE)).map((entry) => forYou?.explain(entry) ?? entry);
         const end = offset + page.length;
         return {
-          success: true, mock: true, games: page, total: matches.length, hidden_total: hiddenTotal, next_offset: end < matches.length ? end : null,
+          success: true, mock: true, games: page, total: matches.length, hidden_total: hiddenTotal, next_offset: end < matches.length ? end : null, added,
           ...(forYou ? { ranking: forYou.token, enough: forYou.enough } : {}),
         };
       }

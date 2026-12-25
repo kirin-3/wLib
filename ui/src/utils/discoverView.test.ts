@@ -65,6 +65,7 @@ test("the default view sorts by last update with no filters", () => {
     engines: [],
     developers: [],
     min_rating: null,
+    new_only: false,
     hide_library: false,
     show_hidden: false,
     sort: "updated",

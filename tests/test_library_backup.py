@@ -6876,3 +6876,68 @@ def test_sync_files_hold_no_parts(tmp_path):
     assert "S3 v0.19" in text
     assert "launch_targets" not in text
     assert "default_part" not in text
+
+
+SEEN_EARLIER, SEEN, SEEN_LATER = (
+    f"2026-12-{day}T06:00:22Z" for day in ("10", "15", "20")
+)
+
+
+def _import_seen(incoming: object, **options: object) -> str | None:
+    payload = base_backup([])
+    payload["settings"] = {"general": {"discover_seen_until": incoming}, "paths": {}}
+    mirror = options.pop("mirror", False) is True
+    _ = apply_library_backup(
+        payload,
+        {"sections": ["settings_general"], **options},
+        mirror=mirror,
+        sync=mirror,
+    )
+    return get_setting("discover_seen_until")
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"merge_mode": "overwrite"}, {"merge_mode": "fill_missing"}, {"mirror": True}],
+)
+def test_the_later_seen_date_wins(options):
+    assert _import_seen(SEEN, **options) == SEEN
+    assert _import_seen(SEEN_EARLIER, **options) == SEEN
+    assert _import_seen(SEEN_LATER, **options) == SEEN_LATER
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+@pytest.mark.parametrize(
+    "incoming",
+    ["", None, "soon", "2026-12-20", 7, True, [], {}, "2999-01-01T00:00:00Z"],
+)
+def test_an_unusable_seen_date_keeps_the_local_one(mirror, incoming):
+    assert _import_seen(incoming, mirror=mirror) in (None, "")
+    update_setting("discover_seen_until", SEEN)
+    assert _import_seen(incoming, mirror=mirror) == SEEN
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_file_without_a_seen_date_keeps_the_local_one(mirror):
+    update_setting("discover_seen_until", SEEN)
+    payload = base_backup([])
+    payload["settings"] = {"general": {"enable_logging": "true"}, "paths": {}}
+    _ = apply_library_backup(
+        payload, {"sections": ["settings_general"]}, mirror=mirror, sync=mirror
+    )
+    assert get_setting("discover_seen_until") == SEEN
+
+
+def test_seen_date_round_trip_without_the_start_date(tmp_path):
+    update_setting("discover_seen_until", SEEN)
+    update_setting("discover_seen_start", SEEN_EARLIER)
+    path = str(tmp_path / "seen.json")
+    sections = {"sections": ["settings_general", "settings_paths"]}
+    assert Api().export_library_backup(sections, path)["success"]
+    text = Path(path).read_text(encoding="utf-8")
+    assert SEEN in text
+    assert "discover_seen_start" not in text and SEEN_EARLIER not in text
+    update_setting("discover_seen_until", "")
+    assert Api().import_library_backup(path, sections)["success"]
+    assert get_setting("discover_seen_until") == SEEN
+    assert get_setting("discover_seen_start") == SEEN_EARLIER

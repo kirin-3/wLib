@@ -3455,7 +3455,7 @@ export interface OnboardingReleaseHoldResponse extends ApiBasicResponse {
 }
 
 export type DiscoverSite = "f95" | "lc" | "dlsite" | "vndb" | "ryuugames" | "steam" | "itch" | "animesharing";
-export type DiscoverSort = "updated" | "rating" | "released" | "title" | "for_you";
+export type DiscoverSort = "updated" | "rating" | "released" | "added" | "title" | "for_you";
 export type DiscoverStatus = "ongoing" | "completed" | "onhold" | "abandoned";
 
 export interface DiscoverLibraryMark {
@@ -4170,6 +4170,26 @@ export interface DiscoverTasteResetResponse extends DiscoverTasteResponse {
   removed?: DiscoverTasteChoices;
 }
 
+/**
+ * The dates of the new games (UTC times): games added after `since` are new,
+ * and `until` is the newest date of the catalog. Both "" without dates.
+ */
+export interface DiscoverAdded {
+  since: string;
+  until: string;
+  /** Whether the whole catalog has a new game, also a hidden one. */
+  any: boolean;
+}
+
+export interface DiscoverSeenResponse extends ApiBasicResponse {
+  /** The seen date now. */
+  since?: string;
+  /** After a mark: the date before, for the Undo; "" for none. */
+  previous?: string;
+  /** After a mark: how many games, without those of the Hidden list. */
+  count?: number;
+}
+
 /** Why "For you" shows a game. */
 export interface DiscoverReason {
   kind: "liked" | "played" | "developer" | "tags";
@@ -4209,6 +4229,8 @@ export interface DiscoverCard {
   released_at: string;
   /** Unix seconds; 0 when unknown. */
   updated_ts: number;
+  /** When the catalog first saw the game (UTC time), or "". */
+  added_at: string;
   library: DiscoverLibraryMark | null;
   /** Why the Hidden list leaves this game out; only on a game it matches. */
   hidden?: DiscoverHiddenReason[];
@@ -4230,6 +4252,8 @@ export interface DiscoverQuery {
   /** One of the rating steps 3.5, 4.0 or 4.5. */
   min_rating?: number | null;
   hide_library?: boolean;
+  /** Only games added since the user last marked all as seen. */
+  new_only?: boolean;
   /** Include the games of the Hidden list, with their reasons. */
   show_hidden?: boolean;
   sort?: DiscoverSort;
@@ -4244,6 +4268,8 @@ export interface DiscoverStatusResponse extends ApiBasicResponse {
   installed?: boolean;
   ready?: boolean;
   building?: boolean;
+  /** Whether the catalog says when it added its games. */
+  dates?: boolean;
   built_at?: string | null;
 }
 
@@ -4266,6 +4292,7 @@ export interface DiscoverSearchResponse extends ApiBasicResponse {
   /** How many matching games are on the Hidden list. */
   hidden_total?: number;
   next_offset?: number | null;
+  added?: DiscoverAdded;
   /** "For you" only: the token of the order. */
   ranking?: string;
   /** "For you" only: false while wLib does not know the user's taste. */
@@ -5928,6 +5955,16 @@ class ApiService {
   /** Undo of a reset; choices made since then win. */
   async restoreDiscoverTaste(taste: DiscoverTasteChoices): Promise<DiscoverTasteResponse> {
     return this.invoke<DiscoverTasteResponse>("restore_discover_taste", taste);
+  }
+
+  /** Mark all games added up to `until` (`added.until` of a search) as seen. */
+  async markDiscoverSeen(until: string): Promise<DiscoverSeenResponse> {
+    return this.invoke<DiscoverSeenResponse>("mark_discover_seen", until);
+  }
+
+  /** Undo of a mark, with its `since` and `previous`. */
+  async restoreDiscoverSeen(until: string, previous: string): Promise<DiscoverSeenResponse> {
+    return this.invoke<DiscoverSeenResponse>("restore_discover_seen", until, previous);
   }
 
   async searchDiscoverDevelopers(text: string): Promise<DiscoverDevelopersResponse> {

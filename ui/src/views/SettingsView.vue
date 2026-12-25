@@ -3266,7 +3266,7 @@ onScopeDispose(keepValue({
             Downloads
           </h3>
           <SettingsScopeMark :scope="sectionScope('downloads')" />
-          <SettingsHelpLink page="Updates-and-Downloads" />
+          <SettingsHelpLink page="Downloads" anchor="download-settings" />
         </div>
 
         <SettingRow data-settings-row="library-downloads-static-3" data-settings-bound v-show="settingsRowVisible('library-downloads-static-3')"

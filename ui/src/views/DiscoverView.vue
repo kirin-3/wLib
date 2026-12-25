@@ -11,6 +11,7 @@ import { onScopeDispose, computed, nextTick, onMounted, onUnmounted, ref, shallo
 import { useRouter } from "vue-router";
 import {
   IconBan,
+  IconChecks,
   IconChevronDown,
   IconCircleCheck,
   IconCompass,
@@ -33,12 +34,14 @@ import TasteDialog from "../components/discover/TasteDialog.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
 import ContextMenu from "../components/ContextMenu.vue";
 import { useDiscoverHidden } from "../composables/useDiscoverHidden";
+import { useDiscoverSeen } from "../composables/useDiscoverSeen";
 import { useDiscoverTaste } from "../composables/useDiscoverTaste";
 import { useDiscoverWishlist } from "../composables/useDiscoverWishlist";
 import { useSavedSearchActions } from "../composables/useSavedSearchActions";
 import { copyLink } from "../utils/copyLink";
 import { discoverCardMenuItems, type DiscoverMenuAction } from "../utils/discoverCardMenu";
 import { focusIndexAfterHide, hiddenReasonOf, hiddenTagKeys, withoutHiddenTags } from "../utils/discoverHidden";
+import { discoverSinceText, NO_ADDED, usableDiscoverSorts, usableDiscoverView } from "../utils/discoverSeen";
 import { discoverCountText } from "../utils/discoverTaste";
 import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
@@ -51,6 +54,7 @@ import { onRadioGroupKeydown } from "../utils/radioGroup";
 import { isSearchShortcut } from "../utils/searchShortcut";
 import {
   api,
+  type DiscoverAdded,
   type DiscoverCard,
   type DiscoverFiltersResponse,
   type DiscoverHiddenKind,
@@ -78,9 +82,9 @@ import {
 import {
   DISCOVER_RATING_STEPS,
   DISCOVER_SITES,
-  DISCOVER_SORTS,
   DISCOVER_STATUSES,
   HIDE_LIBRARY_LABEL,
+  NEW_GAMES_LABEL,
   activeDiscoverFilterCount,
   clearDiscoverFilters,
   describeDiscoverNoResults,
@@ -116,6 +120,10 @@ const router = useRouter();
 
 const view = ref<DiscoverViewState>(readDiscoverView());
 watch(view, (state) => writeDiscoverView(state), { deep: true });
+// Whether the catalog says when it added its games. Without dates, "New games"
+// and "Recently added" are gone and do nothing; `view` keeps the choices.
+const dates = ref(!discoverSession.queryKey || !!discoverSession.added.until);
+const usableView = computed(() => usableDiscoverView(view.value, dates.value));
 const search = ref(discoverSession.search);
 watch(search, (text) => { discoverSession.search = text; });
 // Not a filter: off after each start, and Clear filters leaves it alone.
@@ -129,6 +137,7 @@ watch(hidden, (list) => { view.value = withoutHiddenTags(view.value, list); }, {
 // Saved searches: the pill row, and "Save search" in the chip row.
 const savedSearches = useSavedSearchActions({
   view,
+  usable: usableView,
   search,
   hidden,
   root: () => scope.value,
@@ -167,9 +176,17 @@ const nextOffset = ref<number | null>(null);
 const { revision: tasteRevision, refresh: refreshTaste } = useDiscoverTaste();
 let ranking = "";
 const enough = ref(true);
-const forYou = computed(() => view.value.sort === "for_you");
+const sortChoice = computed({
+  get: () => usableView.value.sort,
+  set: (sort: DiscoverSort) => { view.value.sort = sort; },
+});
+const forYou = computed(() => sortChoice.value === "for_you");
 /** The taste choices the shown order follows. */
 let shownTaste = tasteRevision.value;
+// The new games: the dates that came with the shown cards, and whether these
+// cards are only the new games.
+const added = shallowRef<DiscoverAdded>(NO_ADDED);
+const cardsNew = ref(false);
 const loading = ref(false);
 /** The running request loads the first page of a new query. */
 const loadingFirstPage = ref(false);
@@ -183,11 +200,13 @@ const ready = computed(() => status.value?.ready === true);
 const catalogOff = computed(() => status.value !== null && status.value.enabled === false);
 const notInstalled = computed(() => status.value !== null && status.value.enabled !== false && !status.value.installed);
 const building = computed(() => status.value !== null && !!status.value.installed && !status.value.ready);
-const filterCount = computed(() => activeDiscoverFilterCount(view.value));
-const filterChips = computed(() => discoverFilterChips(view.value));
+const filterCount = computed(() => activeDiscoverFilterCount(usableView.value));
+const filterChips = computed(() => discoverFilterChips(usableView.value));
 const noResults = computed(() => describeDiscoverNoResults(search.value, filterChips.value, undefined, hiddenTotal.value, cardsSort.value === "for_you"));
 // "without your games" is about the shown cards, so it follows their sort.
-const countText = computed(() => discoverCountText(total.value, hiddenTotal.value, cardsSort.value === "for_you"));
+const countText = computed(() => discoverCountText(
+  total.value, hiddenTotal.value, cardsSort.value === "for_you", cardsNew.value ? discoverSinceText(added.value.since) : "",
+));
 const tasteUnknown = computed(() => forYou.value && cardsSort.value === "for_you" && !enough.value && results.value.body !== "error");
 // The sites the catalog covers, and the date of the installed catalog.
 const subtitle = computed(() => {
@@ -204,7 +223,7 @@ const searchPlaceholder = computed(() =>
   windowWidth.value < 480 || tvModeActive.value ? "Search title or developer…" : "Search by title, original title or developer…",
 );
 const filtersButtonLabel = computed(() => (filterCount.value > 0 ? `Filters, ${filterCount.value} active` : "Filters"));
-const query = computed(() => discoverQuery(view.value, search.value, 0, showHidden.value));
+const query = computed(() => discoverQuery(usableView.value, search.value, 0, showHidden.value));
 const queryKey = computed(() => discoverQueryKey(query.value));
 
 // The top tags, every chosen tag, and the rest after "Show all". The full
@@ -250,7 +269,7 @@ const { asDrawer: filtersAsDrawer, drawerOpen: filtersDrawerOpen, shown: filters
 // --- Loading results ---------------------------------------------------------
 let request = 0;
 const pageQuery = (offset: number, token: string): DiscoverQuery => ({
-  ...discoverQuery(view.value, search.value, offset, showHidden.value),
+  ...discoverQuery(usableView.value, search.value, offset, showHidden.value),
   ...(token && forYou.value ? { ranking: token } : {}),
 });
 /** The library changed while a page loaded: its cards can be out of date. */
@@ -265,7 +284,7 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   loadingFirstPage.value = offset === 0;
   if (!keepError) loadError.value = "";
   const key = queryKey.value;
-  const sort = view.value.sort;
+  const { sort, newOnly } = usableView.value;
   const revision = hiddenRevision.value;
   const taste = tasteRevision.value;
   const token = offset === 0 ? resumedRanking : ranking;
@@ -299,6 +318,8 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   const before = games.value;
   games.value = offset === 0 ? page : [...games.value.slice(0, offset), ...page];
   cardsSort.value = sort;
+  // The first page: games of a catalog that installs later stay new.
+  if (offset === 0) showAdded(result.added, newOnly);
   total.value = result.total ?? games.value.length;
   hiddenTotal.value = result.hidden_total ?? 0;
   nextOffset.value = result.next_offset ?? null;
@@ -313,10 +334,17 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   return true;
 }
 
+function showAdded(dated: DiscoverAdded = NO_ADDED, newOnly: boolean): void {
+  added.value = dated;
+  cardsNew.value = newOnly;
+  // A newer catalog can have dates now, or none any more.
+  dates.value = !!dated.until;
+}
+
 function keepResults(key: string): void {
   Object.assign(discoverSession, {
     queryKey: key, games: games.value, total: total.value, hiddenTotal: hiddenTotal.value, nextOffset: nextOffset.value,
-    ranking, enough: enough.value, tasteRevision: shownTaste,
+    ranking, enough: enough.value, tasteRevision: shownTaste, added: added.value,
   });
 }
 
@@ -398,12 +426,13 @@ async function refreshLoaded(wanted = games.value.length): Promise<void> {
   changedWhileLoading = false;
   const count = Math.max(wanted, 1);
   const ticket = ++request;
-  const sort = view.value.sort;
+  const { sort, newOnly } = usableView.value;
   const revision = hiddenRevision.value;
   const taste = tasteRevision.value;
   let token = ranking;
   let restarts = 0;
   let known = true;
+  let dated: DiscoverAdded | undefined;
   let fresh: DiscoverCard[] = [];
   let totalCount = total.value;
   let hiddenCount = hiddenTotal.value;
@@ -430,6 +459,7 @@ async function refreshLoaded(wanted = games.value.length): Promise<void> {
       }
     }
     known = result.enough !== false;
+    if (offset === 0) dated = result.added;
     fresh.push(...(result.games ?? []));
     totalCount = result.total ?? fresh.length;
     hiddenCount = result.hidden_total ?? 0;
@@ -439,6 +469,7 @@ async function refreshLoaded(wanted = games.value.length): Promise<void> {
   const before = games.value;
   games.value = fresh;
   cardsSort.value = sort;
+  showAdded(dated, newOnly);
   total.value = totalCount;
   hiddenTotal.value = hiddenCount;
   nextOffset.value = next;
@@ -456,6 +487,22 @@ function followTaste(): void {
   if (forYou.value && ready.value && !tasteOpen.value && shownTaste !== tasteRevision.value) loadFirstPage();
 }
 watch(tasteRevision, followTaste);
+
+// "Mark all as seen" covers the whole catalog, not only the shown games. The
+// button keeps its place and its focus when the list gets empty.
+const { revision: seenRevision, marking: markingSeen, markSeen } = useDiscoverSeen();
+const markSeenButton = useTemplateRef<HTMLButtonElement>("markSeenButton");
+const canMarkSeen = computed(() => added.value.any && !markingSeen.value);
+async function markAllSeen(): Promise<void> {
+  if (!canMarkSeen.value) return;
+  if (await markSeen(added.value.until)) added.value = { ...added.value, any: false };
+}
+watch(seenRevision, () => {
+  if (!ready.value) return;
+  if (usableView.value.newOnly) loadFirstPage();
+  // The pressed Undo button goes away with its message.
+  void nextTick(() => { if (!modalStack.length && focusIsFree(null)) (markSeenButton.value ?? filtersButton.value)?.focus(); });
+});
 
 // The place of the focused card that a hide took out of the results; null when
 // no focus has to move.
@@ -511,6 +558,7 @@ async function refreshStatus(): Promise<void> {
   const wasReady = ready.value;
   status.value = result;
   if (result.ready) {
+    if (!wasReady) dates.value = result.dates === true;
     if (!wasReady) await onReady();
   } else if (result.installed) {
     // The index builds on the catalog thread; look again soon.
@@ -531,7 +579,9 @@ async function showKeptResults(): Promise<void> {
     total.value = discoverSession.total;
     hiddenTotal.value = discoverSession.hiddenTotal;
     nextOffset.value = discoverSession.nextOffset;
-    cardsSort.value = view.value.sort;
+    cardsSort.value = usableView.value.sort;
+    added.value = discoverSession.added;
+    cardsNew.value = usableView.value.newOnly;
     ranking = discoverSession.ranking;
     enough.value = discoverSession.enough;
     shownTaste = discoverSession.tasteRevision;
@@ -1346,10 +1396,20 @@ useKeptScroll("discover", () => scroller.value);
           <div class="discover-toolbar-controls">
             <label class="flex items-center gap-2 text-sm">
               <span style="color: var(--text-secondary)">Sort</span>
-              <select v-model="view.sort" data-page-kept aria-label="Sort by" class="discover-input rounded-lg px-3 py-2 text-sm">
-                <option v-for="sort in DISCOVER_SORTS" :key="sort.key" :value="sort.key">{{ sort.label }}</option>
+              <select v-model="sortChoice" data-page-kept aria-label="Sort by" class="discover-input rounded-lg px-3 py-2 text-sm">
+                <option v-for="sort in usableDiscoverSorts(dates)" :key="sort.key" :value="sort.key">{{ sort.label }}</option>
               </select>
             </label>
+            <button
+              v-if="dates"
+              type="button"
+              class="discover-toolbar-btn ui-action-btn ui-hover-surface"
+              :aria-pressed="view.newOnly"
+              title="Show only games added to the catalog since you last marked all as seen"
+              @click="view.newOnly = !view.newOnly"
+            >
+              {{ NEW_GAMES_LABEL }}
+            </button>
             <!-- "For you" always hides them; the choice stays for the other sorts.
                  aria-disabled, not disabled, so the title shows. -->
             <button
@@ -1402,6 +1462,19 @@ useKeptScroll("discover", () => scroller.value);
           </p>
           <IconLoader2 v-if="refreshCue" class="discover-count-spinner" aria-hidden="true" />
           <div class="discover-count-actions">
+            <!-- aria-disabled, not disabled: the button keeps focus after a click. -->
+            <button
+              v-if="usableView.newOnly"
+              ref="markSeenButton"
+              type="button"
+              class="discover-count-btn ui-action-btn ui-hover-surface"
+              :aria-disabled="!canMarkSeen"
+              :title="added.any || !added.until ? 'Marks every new game of the catalog, not only the shown ones' : 'The catalog has no new games'"
+              @click="markAllSeen"
+            >
+              <IconChecks class="ui-action-icon" aria-hidden="true" />
+              Mark all as seen
+            </button>
             <button
               v-if="forYou"
               ref="tasteButton"
@@ -2133,7 +2206,12 @@ useKeptScroll("discover", () => scroller.value);
   font-size: 0.8125rem;
   font-weight: 500;
 }
-.discover-count-btn:hover {
+.discover-count-btn[aria-disabled="true"] {
+  border-style: dashed;
+  color: var(--text-muted);
+  cursor: default;
+}
+.discover-count-btn:not([aria-disabled="true"]):hover {
   color: var(--text-primary);
 }
 .discover-count-btn[aria-pressed="true"] {

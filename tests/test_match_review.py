@@ -99,7 +99,7 @@ def _write_index(
         for key, title, f95, dlsite, extra in groups:
             _ = conn.execute(
                 f"INSERT INTO games VALUES ({', '.join('?' * catalog_discover._GAME_COLUMNS)})",  # pyright: ignore[reportPrivateUsage]
-                _row(key, title, f95, dlsite),
+                (*_row(key, title, f95, dlsite), ""),
             )
             if f95 is not None:
                 ids.append(("f95", str(f95), key))

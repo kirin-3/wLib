@@ -129,6 +129,11 @@ name its card shows (a Steam or itch.io card joins several names in one text);
 `dev` is `tag_keys.developer_key()`: the normalized name, or the casefolded name
 when it has only symbols. `developer_names` holds the most frequent spelling and
 the number of games of each `dev`.
+Index format 10 adds the dates for "New games": `games.added_at` is the oldest
+`first_seen` of the group's enabled listings, or `""`, and `meta.added_until` is
+the newest `first_seen` of all listings read, also of turned-off sites, or `""`
+when the catalog has no dates. A date that is not in the builder's format counts
+as none.
 `Api.discover_index` (`DiscoverIndex`) builds it first in
 `_on_catalog_installed`, on the catalog thread, when the file is missing, has an
 older layout (`meta.format`), was built from another snapshot
@@ -148,7 +153,8 @@ returns `{success: False, error_code: "catalog_off" | "not_ready"}` while the
 catalog is off or the index is not built.
 
 - `get_discover_status()` returns `{enabled, installed, ready, building, error,
-  built_at}`.
+  dates, built_at}`. `dates` is false while the index is not ready and when the
+  catalog has no first-seen dates.
 - `get_discover_filters()` returns the tag list (`key`, `name`, `count`), the
   engines and the statuses with game counts.
 - `search_discover(params)` validates the query with `parse_query` (unknown
@@ -172,7 +178,9 @@ catalog is off or the index is not built.
   `total`, each with `hidden: [{kind, value, label}]`, one item per entry that
   hides it (`kind` and `value` are what `unhide_in_discover` takes). An empty
   list skips all of this. The sort `for_you` is described in
-  [For you](#for-you).
+  [For you](#for-you). The sort `added` puts the newest `added_at` first, and
+  every card has its `added_at`. `new_only: true` keeps only
+  [new games](#new-games).
 - `get_discover_game(key)` adds the preview details from the catalog: the
   entries with their page URLs and LC tier, the overview (F95, else LC), the
   original title, aliases, languages, DLsite genres, and `download:
@@ -325,6 +333,41 @@ has no code and no `taste`.
 
 `scripts/bench_discover.py` measures the first page with a made-up library of
 2,000 games; the target is 500 ms.
+
+### New games
+
+A game is new when its `added_at` is later than the seen date.
+`core/discover_seen.py` holds the rules. It is pure: `parse()` accepts only the
+builder's time format (`2026-12-25T06:00:22Z`), so text order is time order,
+`effective()` picks the date that counts, and `later()` is the import rule.
+
+- `discover_seen_until` (synced) is the date of "Mark all as seen", and always
+  wins when it is set. Else `discover_seen_start` (this device only) counts. Else
+  nothing is new. Both are described in [database.md](database.md).
+- `_on_discover_index_ready()` stores `meta.added_until` as the start date once,
+  for the first index with dates, so no game is new after an update of wLib.
+- `search_discover` reads the date itself and sets `DiscoverQuery.added_after`;
+  it ignores a date from the page. Every reply has `added: {since, until, any}`:
+  `since` is the seen date, `until` the `added_until` of the index, and `any`
+  whether the whole catalog has a new game (a new listing of an older game makes
+  `until` newer but no game new). Without dates `since` and `until` are `""`,
+  `any` is false, `new_only` has no effect and the sort `added` becomes `updated`.
+
+`core/api_mixins/discover_seen.py` (`DiscoverSeenMixin`) changes the date, with
+one `database.modify_setting()` call each:
+
+- `mark_discover_seen(until)` marks all games added up to `until`, the
+  `added.until` of the page's results, and returns `{since, previous, count}`.
+  `until` is lowered to the date of the present index, so the games of a catalog
+  that installed after the page loaded stay new. The stored date never moves
+  back. `previous` is the stored date before (`""` for none) and `count` the
+  number of games marked, without those of the Hidden list.
+- `restore_discover_seen(until, previous)` is the Undo, with the `since` and
+  `previous` of the mark. It changes the date only while it is still `until`, so
+  a later date from a sync stays. It returns `since` and needs no index.
+
+Error codes: `invalid_date`, `no_dates` (the catalog has none), and `catalog_off`
+and `not_ready` for `mark_discover_seen`. A database error has no code.
 
 ### Offline game-thread matching
 

@@ -9,7 +9,8 @@ from pathlib import Path
 
 from catalog_server.store import CatalogStore
 
-SEEN = "'2026-01-01', '2026-01-01'"
+FIRST_SEEN = "2026-01-01T00:00:00Z"
+SEEN = f"'{FIRST_SEEN}', '{FIRST_SEEN}'"
 SHARED_ITCH_LINK_SQL = """
     UPDATE f95_thread_details
     SET external_ids = json_set(external_ids, '$.itch', json('[{"id": "dev/game-a"}]'))

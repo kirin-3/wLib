@@ -34,6 +34,7 @@ RICH_SETTINGS = (
     "discover_hidden",
     "discover_saved_searches",
     "discover_taste",
+    "discover_seen_until",
     "stats_enabled",
 )
 # `latest_site` values the oldest supported release (v1.1.0) knows.

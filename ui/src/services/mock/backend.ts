@@ -721,6 +721,8 @@ export class MockBackend {
       case "set_discover_taste":
       case "reset_discover_taste":
       case "restore_discover_taste":
+      case "mark_discover_seen":
+      case "restore_discover_seen":
       case "add_discover_game":
       case "discard_discover_game":
       case "match_game_names":

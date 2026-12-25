@@ -3183,3 +3183,68 @@ def test_taste_choices_sync_between_data_directories(tmp_path, monkeypatch):
     a.run()
     assert database.get_setting("sync_last_device") == "older-device"
     assert read() == (["strategy"], [])
+
+
+def test_the_seen_date_syncs_between_data_directories(tmp_path, monkeypatch):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    db_a, db_b = tmp_path / "a" / "wlib.db", tmp_path / "b" / "wlib.db"
+    db_a.parent.mkdir()
+    db_b.parent.mkdir()
+    key = "discover_seen_until"
+    day_1, day_2, day_3, start = (f"2026-12-{day}T06:00:22Z" for day in range(10, 14))
+
+    def on(db):
+        monkeypatch.setattr(database, "DB_PATH", str(db))
+
+    def read():
+        return database.get_setting(key)
+
+    on(db_a)
+    database.init_db()
+    database.add_game("Alpha", "/a/alpha.exe")
+    database.update_setting(key, day_1)
+    a = SyncManager()
+    a.set_folder(str(folder))
+    a.run()
+
+    # A fresh device has only a start date, which is later: it takes the date
+    # of the other device and sends nothing of its own.
+    on(db_b)
+    database.init_db()
+    database.update_setting("discover_seen_start", start)
+    b = SyncManager()
+    b.set_folder(str(folder))
+    assert b.run()["state"] == "idle"
+    assert read() == day_1
+    database.add_game("Beta", "/b/beta.exe")
+    assert b.run()["state"] == "idle"
+    for file in folder.rglob("*.json"):
+        text = file.read_text(encoding="utf-8")
+        assert "discover_seen_start" not in text and start not in text
+    on(db_a)
+    assert a.run()["state"] == "idle"
+    assert read() == day_1
+
+    # Marked on A: B follows.
+    database.update_setting(key, day_3)
+    a.run()
+    on(db_b)
+    assert b.run()["state"] == "idle"
+    assert read() == day_3
+    assert database.get_setting("discover_seen_start") == start
+
+    # A newer file with an earlier date, or without one, changes nothing.
+    on(db_a)
+    for year, name, general in (
+        (2098, "early", {key: day_2}),
+        (2099, "older-wlib", {}),
+    ):
+        payload = build_sync_backup(f"{year}-01-01T00:00:00Z", name)
+        del payload["settings"]["general"][key]
+        payload["settings"]["general"].update(general)
+        (sync_file,) = folder.glob("*.json")
+        sync_file.write_text(json.dumps(payload), encoding="utf-8")
+        a.run()
+        assert database.get_setting("sync_last_device") == name
+        assert read() == day_3

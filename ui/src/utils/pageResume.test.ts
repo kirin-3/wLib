@@ -61,7 +61,7 @@ test("only searches, selections and choices may be marked as kept", () => {
   const marked = kept.flatMap((name) => read(name).split("<").filter((tag) => tag.includes("data-page-kept"))
     .map((tag) => tag.match(/v-model="([\w.]+)"/)?.[1] ?? tag.match(/class="([\w-]+)/)?.[1] ?? "?"));
   assert.deepEqual(marked.sort(), ["bulk-bar", "draft", "draft", "flex", "search", "searchQuery", "searchQuery", "searchQuery",
-    "settings-input", "table-target-select", "tagSearch", "tagSearchQuery", "view.sort"]);
+    "settings-input", "sortChoice", "table-target-select", "tagSearch", "tagSearchQuery"]);
 });
 
 test("fields that need a button are drafts, also in a row that saves by itself", () => {

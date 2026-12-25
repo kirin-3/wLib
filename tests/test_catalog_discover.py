@@ -12,6 +12,7 @@ from typing import cast
 import pytest
 
 from discover_catalog import (
+    FIRST_SEEN,
     FOR_YOU_TAGS,
     SHARED_ITCH_LINK_SQL,
     add_tagged_games,
@@ -1380,7 +1381,7 @@ def test_an_index_of_the_layout_before_is_not_current(tmp_path: Path) -> None:
     catalog = make_catalog(tmp_path)
     _ = build_index(catalog, index, catalog_sha256="abc")
     with closing(sqlite3.connect(index)) as conn, conn:
-        _ = conn.execute("UPDATE meta SET value = '8' WHERE key = 'format'")
+        _ = conn.execute("UPDATE meta SET value = '9' WHERE key = 'format'")
     assert not index_is_current(index, "abc")
     # Until the rebuild, Discover is loading instead of failing on the file.
     assert not lifecycle.ready()
@@ -1852,3 +1853,200 @@ def test_kept_rankings() -> None:
     assert [kept.find(token, now) for token in tokens] == [(t, c) for t in tokens]
     assert kept.find(tokens[0], inputs(index=2)) is None
     assert kept.find(tokens[0], inputs()) is None
+
+
+# --- Added dates -----------------------------------------------------------
+
+DAY_2, DAY_3, DAY_4 = (f"2026-01-0{day}T06:00:22Z" for day in (2, 3, 4))
+# Two entries of f95:100 and of dlsite:RJ01234567, and one of f95:200, lc:400,
+# vndb:v88 and ryuugames:5.
+ADDED_SQL = f"""
+    UPDATE lc_threads SET first_seen = '{DAY_4}' WHERE thread_id = 300;
+    UPDATE f95_threads SET first_seen = '{DAY_3}' WHERE thread_id = 200;
+    UPDATE lc_threads SET first_seen = '{DAY_2}' WHERE thread_id = 400;
+    UPDATE vndb_vns SET first_seen = '{DAY_4}' WHERE vn_id = 'v88';
+"""
+
+
+def _added_index(
+    tmp_path: Path, sql: str = ADDED_SQL, sites_off: tuple[str, ...] = ()
+) -> Path:
+    return _hidden_index(tmp_path, sql, sites_off)
+
+
+def _new(
+    index: Path,
+    after: str = FIRST_SEEN,
+    hidden: HiddenList | None = None,
+    identities: list[catalog_discover.LibraryIdentity] | None = None,
+    **params: object,
+) -> dict[str, object]:
+    query = replace(catalog_discover.parse_query(params), added_after=after)
+    return catalog_discover.search(index, query, identities or [], hidden=hidden)
+
+
+def _added(index: Path) -> dict[str, object]:
+    return {key: game["added_at"] for key, game in _games(index).items()}
+
+
+def test_a_game_is_as_old_as_its_oldest_listing(tmp_path: Path) -> None:
+    index = _added_index(tmp_path)
+    assert _added(index) == {
+        # The LC thread came later.
+        "f95:100": FIRST_SEEN,
+        "f95:200": DAY_3,
+        "lc:400": DAY_2,
+        "vndb:v88": DAY_4,
+        "dlsite:RJ01234567": FIRST_SEEN,
+        "ryuugames:5": FIRST_SEEN,
+    }
+    assert catalog_discover.added_until(index) == DAY_4
+
+
+def test_only_enabled_listings_give_the_added_date(tmp_path: Path) -> None:
+    index = _added_index(tmp_path, sites_off=("f95", "vndb"))
+    assert _added(index)["f95:100"] == DAY_4
+    # "Everything is seen" also covers the sites that are turned off.
+    sql = ADDED_SQL.replace(DAY_4, DAY_2)
+    (tmp_path / "off").mkdir()
+    index = _added_index(tmp_path / "off", sql, ("f95", "vndb"))
+    assert max(cast(list[str], list(_added(index).values()))) == DAY_2
+    assert catalog_discover.added_until(index) == DAY_3
+
+
+def test_a_removed_listing_gives_no_added_date(tmp_path: Path) -> None:
+    index = _added_index(
+        tmp_path,
+        ADDED_SQL + "UPDATE f95_threads SET removed_at = 'x' WHERE thread_id = 100;",
+    )
+    assert _added(index)["f95:100"] == DAY_4
+
+
+def test_a_table_without_dates(tmp_path: Path) -> None:
+    index = _added_index(
+        tmp_path, ADDED_SQL + "ALTER TABLE vndb_vns DROP COLUMN first_seen;"
+    )
+    added = _added(index)
+    assert added["vndb:v88"] == ""
+    assert added["dlsite:RJ01234567"] == FIRST_SEEN
+    # A game without a date is never new.
+    assert set(_keys(_new(index))) == {"f95:200", "lc:400"}
+
+
+@pytest.mark.parametrize("value", ["''", "'2026-01-01'", "'soon'"])
+def test_a_catalog_without_any_date(tmp_path: Path, value: str) -> None:
+    tables = ("f95_threads", "lc_threads", "dlsite_works", "vndb_vns", "ryuu_posts")
+    index = _added_index(
+        tmp_path,
+        "".join(f"UPDATE {table} SET first_seen = {value};" for table in tables),
+    )
+    assert set(_added(index).values()) == {""}
+    assert catalog_discover.added_until(index) == ""
+    assert catalog_discover.added_until(tmp_path / "missing.db") == ""
+
+
+def test_the_added_sort(tmp_path: Path) -> None:
+    index = _added_index(tmp_path)
+    result = _search(index, sort="added")
+    assert _keys(result) == [
+        "vndb:v88",
+        "f95:200",
+        "lc:400",
+        # The same time: by title.
+        "f95:100",
+        "dlsite:RJ01234567",
+        "ryuugames:5",
+    ]
+    assert [card["added_at"] for card in _cards(result)][:2] == [DAY_4, DAY_3]
+
+
+def test_new_games_and_the_seen_date(tmp_path: Path) -> None:
+    index = _added_index(tmp_path)
+    result = _new(index)
+    assert set(_keys(result)) == {"vndb:v88", "f95:200", "lc:400"}
+    assert (result["total"], result["next_offset"]) == (3, None)
+    # A game added exactly at the seen date is seen.
+    assert _keys(_new(index, DAY_2, sort="added")) == ["vndb:v88", "f95:200"]
+    assert _keys(_new(index, DAY_4)) == []
+    assert _new(index, DAY_4)["total"] == 0
+    # The page cannot send a date.
+    assert catalog_discover.parse_query({"added_after": DAY_2}).added_after == ""
+
+
+def test_new_games_with_search_filters_and_sorts(tmp_path: Path) -> None:
+    index = _added_index(tmp_path)
+    assert _keys(_new(index, search="solo")) == ["f95:200"]
+    assert _keys(_new(index, search="echo")) == []
+    assert _keys(_new(index, include_sites=["lc"])) == ["lc:400"]
+    assert _keys(_new(index, statuses=["ongoing"])) == ["f95:200"]
+    orders = {
+        "updated": ["lc:400", "f95:200", "vndb:v88"],
+        "rating": ["lc:400", "vndb:v88", "f95:200"],
+        "released": ["lc:400", "vndb:v88", "f95:200"],
+        "title": ["lc:400", "vndb:v88", "f95:200"],
+        "added": ["vndb:v88", "f95:200", "lc:400"],
+        "for_you": ["lc:400", "vndb:v88", "f95:200"],
+    }
+    assert set(orders) == set(catalog_discover.SORTS)
+    for sort, keys in orders.items():
+        assert _keys(_new(index, sort=sort)) == keys, sort
+    first = _new(index, sort="added", limit=2)
+    assert (first["total"], first["next_offset"]) == (3, 2)
+    second = _new(index, sort="added", limit=2, offset=2)
+    assert _keys(first) + _keys(second) == orders["added"]
+    assert second["next_offset"] is None
+
+
+def test_new_games_with_the_hidden_list_and_the_library(tmp_path: Path) -> None:
+    index = _added_index(tmp_path)
+    hidden = _hidden("f95:200", "f95:100")
+    result = _new(index, hidden=hidden, sort="title")
+    # The hidden game that is not new does not count.
+    assert (result["total"], result["hidden_total"]) == (2, 1)
+    assert _keys(result) == ["lc:400", "vndb:v88"]
+    shown = _new(index, hidden=hidden, sort="title", show_hidden=True)
+    assert shown["total"] == 3 and _keys(shown)[-1] == "f95:200"
+    mine: list[catalog_discover.LibraryIdentity] = [("lc", "400", 1, 2)]
+    result = _new(index, identities=mine, hide_library=True, sort="title")
+    assert _keys(result) == ["vndb:v88", "f95:200"]
+    assert result["total"] == 2
+
+    empty = discover_hidden.empty()
+    count = catalog_discover.new_game_count
+    assert count(index, FIRST_SEEN, DAY_4, empty) == 3
+    assert count(index, FIRST_SEEN, DAY_4, hidden) == 2
+    assert count(index, FIRST_SEEN, DAY_3, empty) == 2
+    assert count(index, DAY_3, DAY_3, empty) == 0
+
+
+def test_new_games_for_you(tmp_path: Path) -> None:
+    catalog = make_catalog(tmp_path)
+    add_tagged_games(catalog)
+    with closing(sqlite3.connect(catalog)) as conn, conn:
+        # New: 20 role-playing games, 10 dating sims and a game without tags.
+        _ = conn.execute(
+            "UPDATE f95_threads SET first_seen = ? WHERE thread_id BETWEEN 1020 "
+            + "AND 1039 OR thread_id BETWEEN 2000 AND 2009 OR thread_id = 200",
+            (DAY_2,),
+        )
+    index = tmp_path / "discover-index.db"
+    _ = build_index(catalog, index)
+    ranking = rank_for_you(index, MINE, discover_taste.empty(), NOW)
+
+    def page(offset: int, limit: int) -> dict[str, object]:
+        params = {"sort": "for_you", "offset": offset, "limit": limit}
+        return catalog_discover.search(
+            index,
+            replace(catalog_discover.parse_query(params), added_after=FIRST_SEEN),
+            catalog_discover.signal_identities(MINE),
+            ranking=ranking,
+        )
+
+    everything = page(0, 120)
+    keys = _keys(everything)
+    assert everything["total"] == len(keys) == 31
+    order = [key for key in _keys(_for_you(index)) if key in set(keys)]
+    assert keys[: len(order)] == order
+    assert all(key.startswith("f95:10") for key in keys[:20])
+    assert keys[-1] == "f95:200"
+    assert _keys(page(0, 25)) + _keys(page(25, 25)) == keys

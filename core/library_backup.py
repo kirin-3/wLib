@@ -31,6 +31,7 @@ from core import (
     database,
     discover_hidden,
     discover_searches,
+    discover_seen,
     discover_taste,
     display_server,
     gamescope,
@@ -42,6 +43,7 @@ from core.database import (
     DEFAULT_PLAY_STATUS,
     DISCOVER_HIDDEN_SETTING,
     DISCOVER_SEARCHES_SETTING,
+    DISCOVER_SEEN_UNTIL_SETTING,
     DISCOVER_TASTE_SETTING,
     GENERAL_SETTINGS_KEYS,
     ONBOARDING_FINISHED_STATES,
@@ -2820,6 +2822,25 @@ def _import_setting_groups(
                 _ = cursor.execute(
                     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (key, discover_taste.encode(incoming_taste)),
+                )
+                updated += 1
+                continue
+            if key == DISCOVER_SEEN_UNTIL_SETTING:
+                # The later date wins, also in a mirror: an earlier one would
+                # bring back games that the user has marked as seen.
+                row = cast(
+                    tuple[object] | None,
+                    cursor.execute(
+                        "SELECT value FROM settings WHERE key = ?", (key,)
+                    ).fetchone(),
+                )
+                local_seen = discover_seen.parse(row[0] if row else None)
+                seen = discover_seen.later(local_seen, value, datetime.now(UTC))
+                if seen == local_seen:
+                    continue
+                _ = cursor.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, seen),
                 )
                 updated += 1
                 continue

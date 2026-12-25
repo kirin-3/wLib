@@ -67,6 +67,8 @@ QUERIES: list[tuple[str, dict[str, object]]] = [
         {"statuses": ["completed"], "engines": ["Ren'Py"], "min_rating": 4.0},
     ),
     ("hide my games", {"hide_library": True}),
+    ("new games", {}),
+    ("new games, added", {"sort": catalog_discover.ADDED}),
     ("page 200", {"offset": 120 * 200}),
 ]
 
@@ -146,6 +148,15 @@ def made_up_library(index: Path, count: int = 2000) -> list[LibraryGame]:
     ]
 
 
+def seen_date(index: Path) -> str:
+    """A seen date that leaves about the 10,000 latest games new."""
+    with closing(sqlite3.connect(index.as_uri() + "?mode=ro", uri=True)) as conn:
+        row = conn.execute(
+            "SELECT added_at FROM games ORDER BY added_at DESC LIMIT 1 OFFSET 10000"
+        ).fetchone()
+    return str(row[0]) if row and row[0] else "0001"
+
+
 def measure(
     catalog: Path, library: str, folder: Path, with_hidden: bool = False
 ) -> tuple[dict[str, float], int]:
@@ -175,9 +186,12 @@ def measure(
             + f"developers, {len(hidden['tags'])} tags match "
             + f"{catalog_discover.hidden_match_count(index, hidden)} games"
         )
+    seen = seen_date(index)
     slow = 0
     for name, params in QUERIES:
         query = catalog_discover.parse_query(params)
+        if name.startswith("new games"):
+            query.added_after = seen
         started = time.perf_counter()
         # The app reads the stored list for each query.
         hidden = discover_hidden.stored(stored) if stored else None

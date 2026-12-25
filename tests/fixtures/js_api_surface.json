@@ -726,6 +726,9 @@
     "previous_kind",
     "previous_default_label"
   ],
+  "mark_discover_seen": [
+    "until"
+  ],
   "mark_game_mods_seen": [
     "game_id",
     "target_id"
@@ -919,6 +922,10 @@
     "entry",
     "index",
     "was_default"
+  ],
+  "restore_discover_seen": [
+    "until",
+    "previous"
   ],
   "restore_discover_taste": [
     "taste"

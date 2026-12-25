@@ -6,7 +6,12 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from discover_catalog import SHARED_ITCH_LINK_SQL, add_tagged_games, make_catalog
+from discover_catalog import (
+    FIRST_SEEN,
+    SHARED_ITCH_LINK_SQL,
+    add_tagged_games,
+    make_catalog,
+)
 
 from core import catalog_discover, database
 from core.api import Api
@@ -813,3 +818,80 @@ def test_a_failed_read_is_an_answer(
     monkeypatch.setattr(database, "get_library_signals", fail)
     result = tagged.search_discover({"sort": "for_you"})
     assert result["success"] is False and "disk I/O" in str(result["error"])
+
+
+# --- The start date of "New games" ------------------------------------------
+
+DAY_2, DAY_3 = "2026-01-02T06:00:22Z", "2026-01-03T06:00:22Z"
+
+
+def _start() -> str | None:
+    return database.get_setting("discover_seen_start")
+
+
+def _install(api: Api, sha: str, sql: str) -> None:
+    with closing(sqlite3.connect(api.catalog.catalog_path)) as conn, conn:
+        _ = conn.executescript(sql)
+    assert api.discover_index.ensure(api.catalog.catalog_path, sha) is True
+
+
+def test_the_first_index_sets_the_start_date_once(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    assert _start() == FIRST_SEEN
+    assert api.search_discover({"new_only": True})["total"] == 0
+    # The next catalog and the next start do not move it.
+    _install(
+        api, "2", f"UPDATE f95_threads SET first_seen = '{DAY_2}' WHERE thread_id = 200"
+    )
+    assert _start() == FIRST_SEEN
+    assert api.discover_index.ensure(api.catalog.catalog_path, "2") is False
+    assert _start() == FIRST_SEEN
+    assert api.search_discover({"new_only": True})["total"] == 1
+
+
+def test_a_catalog_without_dates_sets_no_start_date(tmp_path, monkeypatch) -> None:
+    tables = ("f95_threads", "lc_threads", "dlsite_works", "vndb_vns", "ryuu_posts")
+    api = _api(
+        tmp_path,
+        monkeypatch,
+        sql="".join(f"UPDATE {table} SET first_seen = '';" for table in tables),
+    )
+    assert _start() is None
+    assert api.get_discover_status()["dates"] is False
+    # The first catalog with dates does.
+    _install(api, "2", f"UPDATE f95_threads SET first_seen = '{DAY_2}'")
+    assert _start() == DAY_2
+    assert api.get_discover_status()["dates"] is True
+
+
+def test_a_synced_date_wins_over_a_later_start_date(tmp_path, monkeypatch) -> None:
+    api = _api(
+        tmp_path,
+        monkeypatch,
+        sql=f"UPDATE f95_threads SET first_seen = '{DAY_3}' WHERE thread_id = 200;"
+        + f"UPDATE lc_threads SET first_seen = '{DAY_2}' WHERE thread_id = 400;",
+    )
+    assert _start() == DAY_3
+    assert api.search_discover({"new_only": True})["total"] == 0
+    update_setting("discover_seen_until", FIRST_SEEN)
+    result = api.search_discover({"new_only": True, "sort": "added"})
+    assert [game["key"] for game in result["games"]] == ["f95:200", "lc:400"]
+    assert result["added"] == {"since": FIRST_SEEN, "until": DAY_3, "any": True}
+
+
+def test_a_start_date_that_cannot_be_stored_stops_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path, monkeypatch)
+    update_setting("discover_seen_start", "")
+    requested: list[str] = []
+    monkeypatch.setattr(api.match_review, "request", requested.append)
+
+    def fail(*_args: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(database, "update_setting", fail)
+    api._on_discover_index_ready()
+    assert len(requested) == 1
+    # Without a date, no game is new.
+    assert api.search_discover({"new_only": True})["total"] == 0

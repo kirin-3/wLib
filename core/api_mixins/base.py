@@ -1468,7 +1468,23 @@ class ApiBase:
 
     def _on_discover_index_ready(self) -> None:
         """Runs on the index thread: start a review pass for a new generation."""
+        self._set_discover_start()
         _ = self.match_review.request(self._match_review_generation())
+
+    def _set_discover_start(self) -> None:
+        """Store the start date of Discover's new games once: everything that
+        the first catalog with dates holds counts as seen."""
+        from core import catalog_discover, discover_seen
+
+        key = database.DISCOVER_SEEN_START_SETTING
+        try:
+            if discover_seen.parse(database.get_setting(key)):
+                return
+            if newest := catalog_discover.added_until(self.discover_index.path):
+                database.update_setting(key, newest)
+        except sqlite3.Error as exc:
+            # Until the next start, no game is new.
+            print(f"[wLib] Could not store the start date of Discover: {exc}")
 
     def _scan_match_review(
         self, _generation: str, cancel: threading.Event, checked: Mapping[int, str]

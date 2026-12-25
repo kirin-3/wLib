@@ -2,12 +2,13 @@
 <script setup lang="ts">
 // One Discover card: the cover (loaded only near the screen), title, developer,
 // engine and version, the game's status and age ("3d ago": the last update, or
-// the release under "Latest release"), one source cluster ("F95Zone +3"; the
+// the release under "Latest release", or the time the catalog added it under
+// "Recently added"), one source cluster ("F95Zone +3"; the
 // preview lists every site) and the library marker. Emits the card on
 // activation, and on a menu request, so the parent can bind one handler for
 // every card.
 import { computed, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
-import { IconBookmarkFilled, IconCalendar, IconEyeOff, IconRefresh, IconStarFilled } from "@tabler/icons-vue";
+import { IconBookmarkFilled, IconCalendar, IconCalendarPlus, IconEyeOff, IconRefresh, IconStarFilled } from "@tabler/icons-vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { DiscoverCard, DiscoverSort } from "../../services/api";
 import { discoverCoverUrl, discoverSiteNames, discoverSourceSummary, discoverStatusLabel } from "../../utils/discoverView";
@@ -163,6 +164,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
         <span v-if="status" class="discover-status" :data-status="card.status">{{ status }}</span>
         <span v-if="date" class="discover-age" :title="date.full">
           <IconCalendar v-if="date.kind === 'released'" class="discover-age-icon" aria-hidden="true" />
+          <IconCalendarPlus v-else-if="date.kind === 'added'" class="discover-age-icon" aria-hidden="true" />
           <IconRefresh v-else class="discover-age-icon" aria-hidden="true" />
           {{ date.value }}<span class="discover-age-suffix">{{ date.suffix }}</span>
         </span>

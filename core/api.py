@@ -15,6 +15,7 @@ from core.api_mixins.download_policy import DownloadPolicyMixin
 from core.api_mixins.discover import DiscoverMixin
 from core.api_mixins.discover_hidden import DiscoverHiddenMixin
 from core.api_mixins.discover_searches import DiscoverSearchesMixin
+from core.api_mixins.discover_seen import DiscoverSeenMixin
 from core.api_mixins.discover_taste import DiscoverTasteMixin
 from core.api_mixins.dlsite import DlsiteMixin
 from core.api_mixins.downloads import DownloadsMixin
@@ -52,6 +53,7 @@ class Api(
     MatchReviewMixin,
     DiscoverHiddenMixin,
     DiscoverTasteMixin,
+    DiscoverSeenMixin,
     DiscoverMixin,
     DiscoverSearchesMixin,
     # Before LibraryMixin, which they extend.

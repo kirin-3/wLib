@@ -15,6 +15,7 @@ from core import (
     catalog_discover,
     database,
     discover_hidden,
+    discover_seen,
     discover_taste,
     f95zone,
     game_lookup,
@@ -77,17 +78,29 @@ class DiscoverMixin(LibraryMixin):
             database.get_setting(database.DISCOVER_TASTE_SETTING)
         )
 
+    @staticmethod
+    def _discover_seen_date(newest: str) -> str:
+        """Games added after this date are new; `newest` is the index's date."""
+        return discover_seen.effective(
+            database.get_setting(database.DISCOVER_SEEN_UNTIL_SETTING),
+            database.get_setting(database.DISCOVER_SEEN_START_SETTING),
+            newest,
+        )
+
     def get_discover_status(self) -> dict[str, object]:
         enabled = self._catalog_enabled()
         installed = bool(enabled and self.catalog.installed_sha256())
         index = self.discover_index
+        ready = installed and index.ready()
         return {
             "success": True,
             "enabled": enabled,
             "installed": installed,
-            "ready": installed and index.ready(),
+            "ready": ready,
             "building": installed and (index.building or not index.ready()),
             "error": index.error,
+            # Whether the catalog says since when it has its games.
+            "dates": ready and bool(catalog_discover.added_until(index.path)),
             "built_at": self.catalog.status().get("built_at") if installed else None,
         }
 
@@ -112,16 +125,30 @@ class DiscoverMixin(LibraryMixin):
         if off:
             query.include_sites = [s for s in query.include_sites if s not in off]
             query.exclude_sites = sorted({*query.exclude_sites, *off})
+        raw = cast(dict[str, object], params) if isinstance(params, dict) else {}
         try:
+            # Read before the search: when a newer index replaces this one in
+            # between, its games stay new after "Mark all as seen".
+            until = catalog_discover.added_until(self.discover_index.path)
+            since = self._discover_seen_date(until)
+            if raw.get("new_only") is True and until:
+                query.added_after = since
+            if query.sort == catalog_discover.ADDED and not until:
+                query.sort = "updated"
+            added: dict[str, object] = {
+                "since": since if until else "",
+                "until": until,
+                "any": bool(until)
+                and catalog_discover.has_new_games(self.discover_index.path, since),
+            }
             if query.sort == catalog_discover.FOR_YOU:
-                token = (
-                    cast(dict[str, object], params).get("ranking")
-                    if isinstance(params, dict)
-                    else None
-                )
-                return self._search_for_you(query, token)
+                return {
+                    **self._search_for_you(query, raw.get("ranking")),
+                    "added": added,
+                }
             return {
                 "success": True,
+                "added": added,
                 **catalog_discover.search(
                     self.discover_index.path,
                     query,

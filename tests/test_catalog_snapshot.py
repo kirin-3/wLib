@@ -2,11 +2,12 @@
 import hashlib
 import lzma
 import sqlite3
+from contextlib import closing
 
 from catalog_server.groups import rebuild_groups
 from catalog_server.snapshot import build_snapshot, snapshot_name
-from catalog_server.store import open_stores
-from core.catalog_format import SCHEMA_VERSION
+from catalog_server.store import SOURCE_TABLES, open_stores
+from core.catalog_format import SCHEMA_VERSION, SOURCES
 
 
 def test_snapshot_decompresses_to_a_readable_catalog(tmp_path):
@@ -86,6 +87,60 @@ def test_snapshot_names_sort_by_time():
         )
     ]
     assert sorted(names) == [names[0], names[2], names[1]]
+
+
+def test_every_listing_keeps_the_time_it_was_first_seen(tmp_path):
+    first, again, later = (
+        "2026-12-01T05:00:00Z",
+        "2026-12-08T05:00:00Z",
+        "2026-12-15T05:00:00Z",
+    )
+    catalog, state = open_stores(str(tmp_path / "data"))
+    rows = {
+        "f95": {"thread_id": 1, "title": "A", "url": "u"},
+        "lc": {"thread_id": 1, "title": "A", "url": "u", "tier": "Free"},
+        "dlsite": {"product_id": "RJ01000001", "title": "A", "url": "u"},
+        "ryuugames": {"post_id": 1, "title": "A", "raw_title": "A", "url": "u"},
+        "vndb": {"vn_id": "v1", "title": "A", "url": "u"},
+        "steam": {"app_id": 1, "title": "A", "url": "u"},
+        "itch": {"id": "dev/a", "title": "A", "url": "u"},
+        "animesharing": {"thread_id": 1, "raw_title": "A", "title": "A", "url": "u"},
+    }
+    assert set(rows) == set(SOURCES)
+
+    def read(now):
+        for source, row in rows.items():
+            table, key = SOURCE_TABLES[source][0]
+            catalog.upsert(table, key, [row], now)
+
+    def dates(built_at):
+        rebuild_groups(catalog)
+        snapshot = build_snapshot(catalog, str(tmp_path / "out"), built_at)
+        db = tmp_path / "check.db"
+        with open(snapshot.path, "rb") as packed:
+            db.write_bytes(lzma.decompress(packed.read()))
+        with closing(sqlite3.connect(db)) as conn:
+            return {
+                source: conn.execute(
+                    f"SELECT first_seen, removed_at FROM {SOURCE_TABLES[source][0][0]}"
+                ).fetchall()
+                for source in rows
+            }
+
+    read(first)
+    assert dates(first) == {source: [(first, None)] for source in rows}
+    read(again)
+    assert dates(again) == {source: [(first, None)] for source in rows}
+    # Gone from every source, then back.
+    for source in rows:
+        assert catalog.mark_removed(source, later, later) == 1
+    assert dates(later) == {source: [(first, later)] for source in rows}
+    read(STAMP)
+    back = dates(STAMP)
+    assert back == {source: [(first, None)] for source in rows}
+    assert all(seen <= STAMP for ((seen, _),) in back.values())
+    catalog.close()
+    state.close()
 
 
 STAMP = "2026-12-18T05:00:00Z"

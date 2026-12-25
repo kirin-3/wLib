@@ -196,6 +196,12 @@ NEW_GAME_COLLECTION_SETTING = "new_game_collection"
 DISCOVER_HIDDEN_SETTING = "discover_hidden"
 DISCOVER_SEARCHES_SETTING = "discover_saved_searches"
 DISCOVER_TASTE_SETTING = "discover_taste"
+DISCOVER_SEEN_UNTIL_SETTING = "discover_seen_until"
+# Device-local: the seen date of Discover until the first "Mark all as seen"
+# (core/discover_seen.py). Never exported or synced (not in
+# GENERAL_SETTINGS_KEYS): the date of a fresh install would clear the new games
+# of the other devices.
+DISCOVER_SEEN_START_SETTING = "discover_seen_start"
 GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
@@ -276,6 +282,10 @@ GENERAL_SETTINGS_KEYS = (
     # JSON object; blank: never set. wLib 2.0.0 and older ignore it and leave it
     # in the database.
     DISCOVER_TASTE_SETTING,
+    # Until when the user has seen the games of the catalog
+    # (core/discover_seen.py), a UTC time; blank: never set. wLib 2.0.0 and
+    # older ignore it and leave it in the database.
+    DISCOVER_SEEN_UNTIL_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library

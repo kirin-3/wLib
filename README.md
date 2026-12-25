@@ -51,7 +51,7 @@
       Browse more than 111,000 games from eight sites. A game listed on several sites gets one card.
     </td>
     <td width="50%" valign="top">
-      <a href="https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads"><img src="docs/readme/tile-updates.webp" width="100%" alt="Three games with a new version on the Updates page"></a><br>
+      <a href="https://github.com/kirin-3/wLib/wiki/Updates"><img src="docs/readme/tile-updates.webp" width="100%" alt="Three games with a new version on the Updates page"></a><br>
       <strong>Check every game at once</strong><br>
       Run a check when you want or on a schedule, then download the new versions inside wLib.
     </td>
@@ -210,7 +210,7 @@ On both platforms, the built-in player keeps separate saves for each HTML or Fla
 <details>
 <summary><strong>Updates and downloads: file hosts, torrents, archives and game versions</strong></summary>
 
-For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on demand or on a schedule. Click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads). Skip a release if you’d rather wait for the next one.
+For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on demand or on a schedule. Click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Downloads#download-an-update). Skip a release if you’d rather wait for the next one.
 
 - **Downloads** puts file hosts, RPDL torrents and files you’re getting through your browser in one queue. Reorder downloads, cap their speed or pause them while you play or run on battery.
 - **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
@@ -225,7 +225,7 @@ The [browser extension](#browser-extension) reads thread links and separates ful
 
 Sign in to **DLsite** on its own page to import your purchases and download them in wLib, including works split into several parts.
 
-[Update guide](https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads) · Screenshots: [updates](docs/screenshots/updates.png), [downloads](docs/screenshots/downloads.png)
+[Update guide](https://github.com/kirin-3/wLib/wiki/Updates) · Screenshots: [updates](docs/screenshots/updates.png), [downloads](docs/screenshots/downloads.png)
 
 </details>
 

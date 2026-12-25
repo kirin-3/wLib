@@ -980,6 +980,8 @@ SOURCE_RICH_SETTINGS: dict[str, str] = {
     "discover_taste": json.dumps(
         {"boost": ["compat boosted tag"], "ignore": ["compat ignored tag"]}
     ),
+    # v2.0.0 and older ignore the seen date of Discover's new games.
+    "discover_seen_until": "2026-12-20T06:00:22Z",
 }
 # The play history of removed games; v2.0.0 and older ignore all of it.
 SOURCE_RICH_SETTINGS["stats_enabled"] = "false"

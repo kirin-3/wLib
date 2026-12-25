@@ -40,7 +40,7 @@ export const discoverAge = (days: number): DiscoverAge => {
 
 /** The date a card shows and the words for it. */
 export interface DiscoverCardDate {
-  kind: "updated" | "released";
+  kind: "updated" | "released" | "added";
   /** "3d" and " ago"; a future release date shows as the date itself. */
   value: string;
   suffix: string;
@@ -59,12 +59,13 @@ const isoDateMs = (value: string): number | null => {
 };
 
 /**
- * The date on a Discover card. Under "Latest release" it is the release date;
+ * The date on a Discover card. Under "Latest release" it is the release date,
+ * and under "Recently added" the time the catalog first saw the game;
  * under every other sort it is the last update, the fact that tells if an
  * unfinished game is still worked on. Null when that date is unknown.
  */
 export const discoverCardDate = (
-  card: Pick<DiscoverCard, "updated_ts" | "released_at">,
+  card: Pick<DiscoverCard, "updated_ts" | "released_at" | "added_at">,
   sort: DiscoverSort,
   nowMs = Date.now(),
 ): DiscoverCardDate | null => {
@@ -76,6 +77,12 @@ export const discoverCardDate = (
     if (released - nowMs >= DAY_MS) return { kind: "released", value: date, suffix: "", spoken: `Release date ${date}`, full: `Release date ${date}` };
     const age = discoverAge((nowMs - released) / DAY_MS);
     return { kind: "released", value: age.value, suffix: age.suffix, spoken: `Released ${age.spoken}`, full: `Released ${date}` };
+  }
+  if (sort === "added") {
+    const added = Date.parse(card.added_at);
+    if (Number.isNaN(added)) return null;
+    const age = discoverAge((nowMs - added) / DAY_MS);
+    return { kind: "added", value: age.value, suffix: age.suffix, spoken: `Added ${age.spoken}`, full: `Added to the catalog ${discoverDate(added / 1000)}` };
   }
   if (!(card.updated_ts > 0)) return null;
   const age = discoverAge((nowMs - card.updated_ts * 1000) / DAY_MS);

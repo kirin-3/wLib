@@ -70,3 +70,21 @@ test("the preview's fact line: status, version, last update and engine", () => {
   assert.deepEqual(discoverFactLine({ status: "", version: "", updated_ts: 0, engine: "" }, false), []);
   assert.deepEqual(discoverFactLine({ status: "onhold", version: "", updated_ts: 0, engine: "" }, false), [{ kind: "status", text: "On hold" }]);
 });
+
+test("under Recently added the card shows when the catalog added the game", () => {
+  const at = (added_at: string) => discoverCardDate({ updated_ts: nowSeconds, released_at: "2015-01-01", added_at }, "added", NOW);
+  assert.deepEqual(at("2026-12-11T06:00:22Z"), {
+    kind: "added",
+    value: "1d",
+    suffix: " ago",
+    spoken: "Added 1 day ago",
+    full: "Added to the catalog 2026-12-11",
+  });
+  assert.deepEqual([at("2026-12-12T06:00:22Z")?.value, at("2026-12-12T06:00:22Z")?.spoken], ["today", "Added today"]);
+  assert.equal(at(""), null);
+  assert.equal(at("soon"), null);
+  // Every other sort keeps its own date.
+  const card = { updated_ts: nowSeconds, released_at: "2015-01-01", added_at: "2026-12-11T06:00:22Z" };
+  assert.deepEqual((["updated", "rating", "title", "for_you", "released"] as const).map((sort) => discoverCardDate(card, sort, NOW)?.kind),
+    ["updated", "updated", "updated", "updated", "released"]);
+});

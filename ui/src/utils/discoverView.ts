@@ -3,7 +3,7 @@
 // device across restarts), and the search text and scroll position (kept only
 // while the app runs). None of this is exported or synced; saved searches are
 // (discoverSearches.ts).
-import type { DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverTagOption } from "../services/api";
+import type { DiscoverAdded, DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverTagOption } from "../services/api";
 import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 import {
   filterValueState,
@@ -37,11 +37,14 @@ export const DISCOVER_SORTS: { key: DiscoverSort; label: string }[] = [
   { key: "updated", label: "Latest update" },
   { key: "rating", label: "Highest rated" },
   { key: "released", label: "Latest release" },
+  { key: "added", label: "Recently added" },
   { key: "title", label: "Title A–Z" },
   { key: "for_you", label: "For you" },
 ];
 /** The toolbar button and its chip. It hides installed and wishlisted library games. */
 export const HIDE_LIBRARY_LABEL = "Hide library games";
+/** The toolbar button and its chip: games added since the user last marked all as seen. */
+export const NEW_GAMES_LABEL = "New games";
 export const DISCOVER_RATING_STEPS = ["", "3.5", "4.0", "4.5"] as const;
 export type DiscoverRatingStep = (typeof DISCOVER_RATING_STEPS)[number];
 
@@ -66,6 +69,7 @@ export interface DiscoverViewState {
   /** Whole developer names. Set by a link of a game; the pane has no section for them. */
   includeDevelopers: string[];
   minRating: DiscoverRatingStep;
+  newOnly: boolean;
   hideLibrary: boolean;
   sort: DiscoverSort;
   filtersOpen: boolean;
@@ -84,6 +88,7 @@ export const defaultDiscoverView = (): DiscoverViewState => ({
   includeEngines: [],
   includeDevelopers: [],
   minRating: "",
+  newOnly: false,
   hideLibrary: false,
   sort: "updated",
   filtersOpen: true,
@@ -126,6 +131,8 @@ export const normalizeDiscoverFilters = (raw: Record<string, unknown>): Discover
     minRating: (DISCOVER_RATING_STEPS as readonly string[]).includes(String(raw.minRating))
       ? (String(raw.minRating) as DiscoverRatingStep)
       : "",
+    // Missing in views and saved searches of older versions: off.
+    newOnly: raw.newOnly === true,
     hideLibrary: raw.hideLibrary === true,
     sort: typeof raw.sort === "string" && SORT_KEYS.has(raw.sort) ? (raw.sort as DiscoverSort) : "updated",
   };
@@ -158,7 +165,8 @@ export const toggleDiscoverSection = (state: DiscoverViewState, section: Discove
 
 /**
  * How many filters each pane section has on, so a folded section still shows
- * that it filters. "Hide library games" is a toolbar button, not a section.
+ * that it filters. "New games" and "Hide library games" are toolbar buttons,
+ * not sections.
  */
 export const discoverSectionCounts = (state: DiscoverViewState): Record<DiscoverFilterSection, number> => ({
   sources: state.includeSites.length + state.excludeSites.length,
@@ -230,6 +238,7 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
   engines: [...state.includeEngines],
   developers: [...state.includeDevelopers],
   min_rating: state.minRating ? Number(state.minRating) : null,
+  new_only: state.newOnly,
   hide_library: state.hideLibrary,
   show_hidden: showHidden,
   sort: state.sort,
@@ -240,7 +249,8 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
 /** The number of set filters (the sort is not a filter). */
 export const activeDiscoverFilterCount = (state: DiscoverViewState): number =>
   state.includeSites.length + state.excludeSites.length + state.includeTags.length + state.excludeTags.length +
-  state.statuses.length + state.includeEngines.length + state.includeDevelopers.length + (state.minRating ? 1 : 0) + (state.hideLibrary ? 1 : 0);
+  state.statuses.length + state.includeEngines.length + state.includeDevelopers.length + (state.minRating ? 1 : 0) +
+  (state.newOnly ? 1 : 0) + (state.hideLibrary ? 1 : 0);
 
 /** The view with every filter cleared; the sort, the pane and its sections stay. */
 export const clearDiscoverFilters = (state: DiscoverViewState): DiscoverViewState => ({
@@ -309,7 +319,7 @@ export const toggleEngine = (state: DiscoverViewState, engine: string): Discover
   includeEngines: toggle(state.includeEngines, engine),
 });
 
-export type DiscoverFilterKind = "site" | "status" | "rating" | "engine" | "developer" | "tag" | "hideLibrary";
+export type DiscoverFilterKind = "site" | "status" | "rating" | "engine" | "developer" | "tag" | "newOnly" | "hideLibrary";
 
 /** One active filter as the chip row and the no-results text show it. */
 export interface DiscoverFilterChip {
@@ -349,6 +359,7 @@ export const discoverFilterChips = (state: DiscoverViewState): DiscoverFilterChi
   for (const developer of state.includeDevelopers) add("developer", developer, developer, "developer");
   for (const tag of state.includeTags) add("tag", tag, tag, "tag");
   for (const tag of state.excludeTags) add("tag", tag, tag, "tag", true);
+  if (state.newOnly) add("newOnly", "", NEW_GAMES_LABEL, "");
   if (state.hideLibrary) add("hideLibrary", "", HIDE_LIBRARY_LABEL, "");
   return chips;
 };
@@ -374,6 +385,8 @@ export const removeDiscoverFilter = (state: DiscoverViewState, chip: DiscoverFil
       return { ...state, includeDevelopers: state.includeDevelopers.filter((name) => developerKey(name) !== developerKey(chip.value)) };
     case "rating":
       return { ...state, minRating: "" };
+    case "newOnly":
+      return { ...state, newOnly: false };
     case "hideLibrary":
       return { ...state, hideLibrary: false };
   }
@@ -383,7 +396,7 @@ export const removeDiscoverFilter = (state: DiscoverViewState, chip: DiscoverFil
  * The no-results text: what is active, so the user sees what to remove. A long
  * search text is cut; more than `limit` filters end with "and N more". It
  * also says how many hidden games match (`hiddenTotal`), and under "For you"
- * that games of the library are left out.
+ * that games of the library are left out. "New games" alone has its own text.
  */
 export const describeDiscoverNoResults = (
   search: string,
@@ -410,6 +423,10 @@ export const describeDiscoverNoResults = (
       title: `No games match “${shown}”`,
       detail: withOwned(detail || "Check the spelling, or search by original title or developer."),
     };
+  }
+  if (chips.length === 1 && chips[0]?.kind === "newOnly") {
+    const later = "New ones appear here after a catalog update.";
+    return { title: "No new games", detail: withOwned([hidden, later].filter(Boolean).join(" ")) };
   }
   return { title: chips.length ? "No games match your filters" : "No games to show", detail: withOwned(detail) };
 };
@@ -439,11 +456,13 @@ export interface DiscoverSession {
   enough: boolean;
   /** The revision of the taste choices (useDiscoverTaste) the order follows. */
   tasteRevision: number;
+  /** The dates of the new games that came with the results. */
+  added: DiscoverAdded;
 }
 
 export const discoverSession: DiscoverSession = {
   opened: false, search: "", activeSearch: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
-  ranking: "", enough: true, tasteRevision: 0,
+  ranking: "", enough: true, tasteRevision: 0, added: { since: "", until: "", any: false },
 };
 
 /** A stable key for the parts of a query that decide the result list. */

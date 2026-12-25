@@ -19,6 +19,8 @@ import { useDiscoverSearches } from "./useDiscoverSearches";
 
 export function useSavedSearchActions(page: {
   view: Ref<DiscoverViewState>;
+  /** The view without the filters that this catalog cannot use. */
+  usable: Readonly<Ref<DiscoverViewState>>;
   search: Ref<string>;
   hidden: Readonly<Ref<DiscoverHiddenList>>;
   /** The element that holds the pills. */
@@ -39,7 +41,7 @@ export function useSavedSearchActions(page: {
   watch([active, store.loaded], ([now, known]) => { if (known) loadedName.value = now?.name ?? ""; });
 
   const saveOpen = ref(false);
-  const canSave = computed(() => !discoverIsNeutral(view.value, search.value) && (active.value === null || active.value.changed));
+  const canSave = computed(() => !discoverIsNeutral(page.usable.value, search.value) && (active.value === null || active.value.changed));
   watch(canSave, (can) => { if (!can) saveOpen.value = false; });
 
   // --- Focus -------------------------------------------------------------------

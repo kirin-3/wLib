@@ -79,6 +79,7 @@ export const matchesSavedSearch = (
     && sameSet(saved.includeDevelopers.map(developerKey), view.includeDevelopers.map(developerKey))
     && saved.tagMatch === view.tagMatch
     && saved.minRating === view.minRating
+    && saved.newOnly === view.newOnly
     && saved.hideLibrary === view.hideLibrary
     && saved.sort === view.sort;
 };

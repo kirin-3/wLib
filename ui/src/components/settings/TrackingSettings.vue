@@ -139,7 +139,7 @@ const resetAll = async () => {
     <template #actions>
       <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="tracking-reset-all" aria-label="Reset to automatic: Update tracking"
         :disabled="busy" @click="resetAll">Reset to automatic</button>
-      <SettingsHelpLink page="Updates-and-Downloads" anchor="choose-where-updates-and-status-come-from" />
+      <SettingsHelpLink page="Updates" anchor="choose-where-updates-and-status-come-from" />
     </template>
     <template #description>
       Choose which site gives each game's version and development status, apart from the field sources. A game's own choice
