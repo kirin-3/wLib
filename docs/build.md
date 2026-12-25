@@ -58,6 +58,14 @@ Backend changes are validated through `.github/workflows/python-checks.yml`, whi
 - Each Windows job creates `.venv` with `uv sync --locked` and runs those tools directly in PowerShell; the Bash wrappers assume Linux virtual-environment paths.
 - Each Windows job also builds the frontend with Node 22, because some tests skip themselves without `ui/dist` or `ui/node_modules`. The last one also runs the frontend unit tests, typecheck, `ruff`, `basedpyright` and the smoke check. For local development, use Node 22.12+ to meet both Vite and unit-test requirements.
 
+### Security scan
+
+`.github/workflows/codeql.yml` runs GitHub's CodeQL on the Python code, the TypeScript/JavaScript code and the workflows. It starts by hand only: `gh workflow run codeql.yml`, or **Run workflow** on the Actions tab. Run it before a release and after merging a larger outside pull request. Results are under Security and quality > Code scanning.
+
+- It skips `tests/`, `*.test.ts` and `ui/src/services/mock/`, which hold made-up data and never run in the app.
+- Keep CodeQL's default setup off in the repository settings. GitHub refuses results from a workflow while it is on.
+- Dismiss a false alarm with a reason; it stays dismissed in later scans.
+
 ### Compatibility suite
 
 `tests/compat` (in the normal `pytest` run) and `scripts/compat_check.py` (the `compat` CI job) keep this tree compatible with older wLib releases. Every run uses temporary data folders and a dead HTTP proxy, so it never reads a real library or sends a request.
