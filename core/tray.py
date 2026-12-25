@@ -230,7 +230,7 @@ def _new_action(menu: QMenu) -> QAction:
     from PyQt6.QtGui import QAction
 
     action = QAction(menu)
-    menu.addAction(action)  # pyright: ignore[reportUnknownMemberType]
+    menu.addAction(action)
     return action
 
 

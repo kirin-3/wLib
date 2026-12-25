@@ -188,8 +188,8 @@ def run() -> int:
 
     store = profile.cookieStore()
     if store is not None:
-        _ = store.cookieAdded.connect(added)  # pyright: ignore[reportUnknownMemberType]
-        _ = store.cookieRemoved.connect(removed)  # pyright: ignore[reportUnknownMemberType]
+        _ = store.cookieAdded.connect(added)
+        _ = store.cookieRemoved.connect(removed)
 
     page = QWebEnginePage(profile, app)
     view = QWebEngineView()
@@ -209,15 +209,15 @@ def run() -> int:
         if outcome.finishing or not is_login_complete(url.toString()):
             return
         outcome.finishing = True
-        QTimer.singleShot(SETTLE_MS, finish)  # pyright: ignore[reportUnknownMemberType]
+        QTimer.singleShot(SETTLE_MS, finish)
 
     def timed_out() -> None:
         if not outcome.finishing:
             outcome.code = EXIT_TIMED_OUT
             app.quit()
 
-    _ = page.urlChanged.connect(url_changed)  # pyright: ignore[reportUnknownMemberType]
-    QTimer.singleShot(TIME_LIMIT_SECONDS * 1000, timed_out)  # pyright: ignore[reportUnknownMemberType]
+    _ = page.urlChanged.connect(url_changed)
+    QTimer.singleShot(TIME_LIMIT_SECONDS * 1000, timed_out)
     view.load(QUrl(LOGIN_URL))
     view.show()
     # Closing the window ends the loop with the "cancelled" code unless done.

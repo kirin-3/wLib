@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -87,3 +88,44 @@ def test_lock_file_keeps_the_exact_pins():
     for package in lock["package"]:
         for wheel in package.get("wheels", []):
             assert wheel.get("hash", "").startswith("sha256:"), package["name"]
+
+
+def _dependencies() -> dict[str, str]:
+    """Package name to version specifier, from [project].dependencies."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    found: dict[str, str] = {}
+    for requirement in project["project"]["dependencies"]:
+        match = re.match(
+            r"([\w.-]+)(?:\[[^\]]*\])?\s*([^;]*)", requirement, flags=re.ASCII
+        )
+        assert match is not None, requirement
+        found[_name(match[1])] = match[2].strip()
+    return found
+
+
+@pytest.mark.parametrize(
+    ("bindings", "libraries"),
+    [("pyqt6", "pyqt6-qt6"), ("pyqt6-webengine", "pyqt6-webengine-qt6")],
+)
+def test_qt_bindings_and_libraries_have_the_same_minor_version(bindings, libraries):
+    # Bindings with libraries of another minor version can fail to load.
+    dependencies = _dependencies()
+    versions: list[str] = []
+    for name in (bindings, libraries):
+        exact = re.fullmatch(r"==(\d+\.\d+)\.\d+", dependencies[name])
+        assert exact is not None, f"{name} needs an exact pin: {dependencies[name]}"
+        versions.append(exact[1])
+    assert versions[0] == versions[1], (
+        f"{bindings} {versions[0]} and {libraries} {versions[1]} do not belong together"
+    )
+
+
+def test_pywebview_stays_below_the_next_major_version():
+    # wlib.sh installs from pyproject.toml, so the limit must be there.
+    limits = [
+        int(part.strip().removeprefix("<").split(".")[0])
+        for part in _dependencies()["pywebview"].split(",")
+        if re.fullmatch(r"<\d+(\.0)*", part.strip())
+    ]
+    assert limits, "pywebview has no upper limit"
+    assert min(limits) <= 7

@@ -413,7 +413,7 @@ def gui_thread_relay(callback: Callable[[str], None]) -> Callable[[str], None]:
             super().__init__()
             # The receiver is this object, which lives on the GUI thread, so an
             # emit from another thread is queued to the GUI thread.
-            _ = self.called.connect(self.deliver)  # pyright: ignore[reportUnknownMemberType]
+            _ = self.called.connect(self.deliver)
 
         def deliver(self, text: str) -> None:
             callback(text)
@@ -500,7 +500,8 @@ def run(args: PlayerArgs) -> int:
         | QWebEngineUrlScheme.Flag.CorsEnabled
         | QWebEngineUrlScheme.Flag.FetchApiAllowed
     )
-    QWebEngineUrlScheme.registerScheme(scheme)
+    # The PyQt6 stub types this static method's argument as `Self`.
+    QWebEngineUrlScheme.registerScheme(scheme)  # pyright: ignore[reportUnknownMemberType]
 
     os.makedirs(args.profile, exist_ok=True)
     app = QApplication([sys.argv[0]])
@@ -650,7 +651,8 @@ def run(args: PlayerArgs) -> int:
             return False
 
         @override
-        def createWindow(
+        # The PyQt6 stubs want the same class back; Qt accepts any page.
+        def createWindow(  # pyright: ignore[reportIncompatibleMethodOverride]
             self, type: QWebEnginePage.WebWindowType
         ) -> QWebEnginePage | None:  # noqa: A002, N802
             # New windows are routed through a throwaway page so the target URL
@@ -680,7 +682,8 @@ def run(args: PlayerArgs) -> int:
             return False
 
         @override
-        def createWindow(
+        # The PyQt6 stubs want the same class back; Qt accepts any page.
+        def createWindow(  # pyright: ignore[reportIncompatibleMethodOverride]
             self, type: QWebEnginePage.WebWindowType
         ) -> QWebEnginePage | None:  # noqa: A002, N802
             return _LinkProbe(self.profile(), self)
@@ -705,18 +708,18 @@ def run(args: PlayerArgs) -> int:
                 replacement = QAction(
                     inspect.text() if inspect is not None else "Inspect", menu
                 )
-                _ = replacement.triggered.connect(inspect_element)  # pyright: ignore[reportUnknownMemberType]
+                _ = replacement.triggered.connect(inspect_element)
                 if listed:
                     menu.insertAction(inspect, replacement)
                 else:
                     _ = menu.addSeparator()
-                    menu.addAction(replacement)  # pyright: ignore[reportUnknownMemberType]
+                    menu.addAction(replacement)
             if listed:
                 menu.removeAction(inspect)
             if edit_key.isEnabled():
                 edit = QAction("Edit variables", menu)
-                _ = edit.triggered.connect(toggle_variables)  # pyright: ignore[reportUnknownMemberType]
-                menu.addAction(edit)  # pyright: ignore[reportUnknownMemberType]
+                _ = edit.triggered.connect(toggle_variables)
+                menu.addAction(edit)
             # Keep the Python wrapper alive until Qt closes the popup.
             self._context_menu = menu
             menu.popup(a0.globalPos())
@@ -805,7 +808,7 @@ def run(args: PlayerArgs) -> int:
                 QMessageBox.ButtonRole.ActionRole,
             )
             if action is not None:
-                _ = action.clicked.connect(use_saved_path)  # pyright: ignore[reportUnknownMemberType]
+                _ = action.clicked.connect(use_saved_path)
         message.setWindowModality(Qt.WindowModality.NonModal)
         message.show()
 
@@ -859,10 +862,10 @@ def run(args: PlayerArgs) -> int:
                     request.interruptReasonString() or "The download did not finish.",
                 )
 
-        _ = request.isFinishedChanged.connect(on_finished)  # pyright: ignore[reportUnknownMemberType]
+        _ = request.isFinishedChanged.connect(on_finished)
         request.accept()
 
-    _ = profile.downloadRequested.connect(on_download)  # pyright: ignore[reportUnknownMemberType]
+    _ = profile.downloadRequested.connect(on_download)
 
     if not args.flash:
         # On the game page only, so the bootstrap never runs in DevTools.
@@ -874,7 +877,7 @@ def run(args: PlayerArgs) -> int:
         script.setRunsOnSubFrames(True)
         scripts = page.scripts()
         assert scripts is not None
-        scripts.insert(script)  # pyright: ignore[reportUnknownMemberType]
+        scripts.insert(script)
 
     # Made on the first F12 only, so a game nobody inspects starts no second renderer.
     devtools: list[tuple[QWebEngineView, DevToolsPage]] = []
@@ -891,10 +894,10 @@ def run(args: PlayerArgs) -> int:
             None if variables is None else not variables.isHidden(),
             None if not devtools else not devtools[0][0].isHidden(),
         )
-        window.setSizes(sizes)  # pyright: ignore[reportUnknownMemberType]
+        window.setSizes(sizes)
 
     def evaluate(script: str, callback: Callable[[object], None]) -> None:
-        page.runJavaScript(script, callback)  # pyright: ignore[reportUnknownMemberType]
+        page.runJavaScript(script, callback)
 
     def hide_variables() -> None:
         if variables is not None:
@@ -917,7 +920,7 @@ def run(args: PlayerArgs) -> int:
             size_panes()
         variables.show()
 
-    _ = edit_key.activated.connect(toggle_variables)  # pyright: ignore[reportUnknownMemberType]
+    _ = edit_key.activated.connect(toggle_variables)
     if not args.flash:
         from core.web_variables import DETECT
 
@@ -953,19 +956,20 @@ def run(args: PlayerArgs) -> int:
 
             evaluate(DETECT, checked)
 
-        _ = page.loadStarted.connect(reset_detection)  # pyright: ignore[reportUnknownMemberType]
-        _ = page.loadFinished.connect(detect)  # pyright: ignore[reportUnknownMemberType]
-        _ = retry.timeout.connect(detect)  # pyright: ignore[reportUnknownMemberType]
-        _ = app.aboutToQuit.connect(reset_detection)  # pyright: ignore[reportUnknownMemberType]
+        _ = page.loadStarted.connect(reset_detection)
+        _ = page.loadFinished.connect(detect)
+        _ = retry.timeout.connect(detect)
+        _ = app.aboutToQuit.connect(reset_detection)
 
     def show_devtools() -> None:
         if not devtools:
             dev_view = QWebEngineView()
             dev_page = DevToolsPage(profile, dev_view)
             dev_view.setPage(dev_page)
-            page.setDevToolsPage(dev_page)
+            # The PyQt6 stubs want the class of `page`; Qt accepts any page.
+            page.setDevToolsPage(dev_page)  # pyright: ignore[reportArgumentType]
             # The DevTools close button hides the pane; the player stays open.
-            _ = dev_page.windowCloseRequested.connect(dev_view.hide)  # pyright: ignore[reportUnknownMemberType]
+            _ = dev_page.windowCloseRequested.connect(dev_view.hide)
             window.addWidget(dev_view)
             devtools.append((dev_view, dev_page))
             dev_view.show()
@@ -987,7 +991,7 @@ def run(args: PlayerArgs) -> int:
             origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser
         )
 
-    _ = page.featurePermissionRequested.connect(on_permission)  # pyright: ignore[reportUnknownMemberType]
+    _ = page.featurePermissionRequested.connect(on_permission)
 
     def on_fullscreen(request: QWebEngineFullScreenRequest) -> None:
         request.accept()
@@ -996,7 +1000,7 @@ def run(args: PlayerArgs) -> int:
         else:
             window.showNormal()
 
-    _ = page.fullScreenRequested.connect(on_fullscreen)  # pyright: ignore[reportUnknownMemberType]
+    _ = page.fullScreenRequested.connect(on_fullscreen)
 
     def toggle_fullscreen() -> None:
         if window.isFullScreen():
@@ -1017,7 +1021,7 @@ def run(args: PlayerArgs) -> int:
     for sequence, action in bindings:
         shortcut = QShortcut(QKeySequence(sequence), window)
         shortcut.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        _ = shortcut.activated.connect(action)  # pyright: ignore[reportUnknownMemberType]
+        _ = shortcut.activated.connect(action)
 
     entry = FLASH_PAGE if args.flash else quote(args.entry, safe="/")
     view.setUrl(QUrl(f"{SCHEME}://{GAME_HOST}/{entry}"))

@@ -146,7 +146,11 @@ class _Window(QDialog):
         button = QPushButton(text)
         button.setMinimumHeight(32)
         button.setAutoDefault(True)
-        _ = button.clicked.connect(lambda _checked=False: action())  # pyright: ignore[reportUnknownMemberType]
+
+        def run(_checked: bool = False) -> None:
+            action()
+
+        _ = button.clicked.connect(run)
         self.buttons.addWidget(button)
         return button
 
@@ -321,9 +325,9 @@ def run_with_progress(
     window = ProgressWindow(target, moved.cancel)
     # The copy threads only store numbers; the window reads them.
     timer = QTimer(window)
-    _ = timer.timeout.connect(lambda: window.show_step(*last[0]))  # pyright: ignore[reportUnknownMemberType]
+    _ = timer.timeout.connect(lambda: window.show_step(*last[0]))
     timer.start(100)
-    _ = bridge.ended.connect(window.finish)  # pyright: ignore[reportUnknownMemberType]
+    _ = bridge.ended.connect(window.finish)
 
     def run() -> None:
         try:

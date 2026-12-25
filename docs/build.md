@@ -18,7 +18,15 @@ uv lock --upgrade-package ruff   # move one package forward
 uv lock --upgrade                # move every package forward
 ```
 
-The pinned Qt wheels need glibc 2.34 or newer, so Linux builds run on Ubuntu 22.04 (the CI runner) or newer. `tests/test_release_version.py` fails when `uv.lock` no longer has an exact pin from `pyproject.toml`.
+Some versions are limited on purpose. `pyproject.toml` has the reason next to each one:
+
+- **Qt:** the four Qt packages have exact pins and move together. Bindings and libraries of one pair have the same major and minor version: `PyQt6` with `PyQt6-Qt6` (6.12), and `PyQt6-WebEngine` with `PyQt6-WebEngine-Qt6` (6.140). Qt WebEngine has its own version numbers, so the two pairs differ. Before a release ships a new Qt set, check the features that use Qt in the packaged app on Linux and Windows. A window that opens is not enough. For a check without a visible window (`QT_QPA_PLATFORM=offscreen`), unset `DISPLAY` first: with a GPU-backed X display, WebEngine 6.140.1 crashes on its GPU thread (SIGTRAP) after a few frames. Windows on X11 and Wayland are not affected.
+- **pywebview:** stays below 7, which changes the JavaScript bridge. wLib replaces parts of the 6.x Qt backend.
+- **libtorrent:** stays at 2.1.1. With 2.1.3 a running client does not reconnect to a restarted peer within 20 seconds. Update it only when `pytest tests/test_torrent_engine.py -k test_resume_does_not_redownload_finished_pieces` passes with the newer version.
+
+The lock covers Python 3.12 to 3.14: libtorrent has no wheels for 3.15.
+
+The pinned Qt wheels need glibc 2.34 or newer, so Linux builds run on Ubuntu 22.04 (the CI runner) or newer. `tests/test_release_version.py` fails when `uv.lock` no longer has an exact pin from `pyproject.toml`, when a Qt pair does not match, or when the pywebview limit is missing.
 
 ## Bundled Ruffle
 

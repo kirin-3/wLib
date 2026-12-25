@@ -210,7 +210,7 @@ def _dispatcher_class() -> type:
         def _timer(self, run: Callable[[], None]) -> QTimer:
             timer = QTimer(self)
             timer.setSingleShot(True)
-            _ = cast("_Signal", timer.timeout).connect(run)
+            _ = timer.timeout.connect(run)
             return timer
 
         def _watch_handle(self, window: _StatefulWindow) -> None:

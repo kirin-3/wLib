@@ -246,12 +246,12 @@ def _catalog_page(
                             "version": _version(data.get("version")),
                         }
                     if source == "ryuugames":
-                        for field, target in (
+                        for id_field, target in (
                             ("rj_codes", "dlsite"),
                             ("steam_ids", "steam"),
                             ("vndb_ids", "vndb"),
                         ):
-                            for value in _strings(data.get(field)):
+                            for value in _strings(data.get(id_field)):
                                 # A live post can still name a removed row.
                                 if (link := link_from_id(target, value)) and _current(
                                     conn, target, value

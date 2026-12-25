@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -126,7 +127,10 @@ def test_wlib_sh_installs_the_pyproject_dependencies(tmp_path):
     assert result.returncode != 0, result.stdout + result.stderr
     assert "Failed to install Python dependencies" in result.stdout
     seen = (project / "seen-requirements.txt").read_text(encoding="utf-8").splitlines()
-    assert "PyQt6==6.11.0" in seen
+    wanted = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
+    pins = [r for r in wanted["project"]["dependencies"] if r.startswith("PyQt6==")]
+    assert len(pins) == 1
+    assert pins[0] in seen
     assert "Pillow>=10.0.0; sys_platform == 'win32'" in seen
     assert not any(line.startswith(("basedpyright", "pytest", "ruff")) for line in seen)
 

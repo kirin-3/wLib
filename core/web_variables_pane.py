@@ -57,13 +57,13 @@ class ValueDelegate(QStyledItemDelegate):
     def make_editor(self, parent: QWidget | None, node: Node) -> QWidget:
         if node.kind == "boolean":
             combo = QComboBox(parent)
-            combo.addItems(["False", "True"])  # pyright: ignore[reportUnknownMemberType]
+            combo.addItems(["False", "True"])
 
             def commit() -> None:
                 self.commitData.emit(combo)
                 self.closeEditor.emit(combo)
 
-            _ = combo.activated.connect(commit)  # pyright: ignore[reportUnknownMemberType]
+            _ = combo.activated.connect(commit)
             return combo
         return QLineEdit(parent)
 
@@ -101,13 +101,13 @@ class VariablesPane(QWidget):
         self.tree = QTreeView(self)
         self.tree.setUniformRowHeights(True)
         self.model = QStandardItemModel(self)
-        self.model.setHorizontalHeaderLabels(["Name", "Value", "Type"])  # pyright: ignore[reportUnknownMemberType]
+        self.model.setHorizontalHeaderLabels(["Name", "Value", "Type"])
         self.tree.setModel(self.model)
         self.editor: QWidget | None = None
         self.error = ""
         self.delegate = ValueDelegate(self)
         self.tree.setItemDelegate(self.delegate)
-        _ = self.delegate.closeEditor.connect(self.finish_edit)  # pyright: ignore[reportUnknownMemberType]
+        _ = self.delegate.closeEditor.connect(self.finish_edit)
         self.pending = False
         self.tree.setColumnWidth(0, 145)
         self.tree.setColumnWidth(1, 130)
@@ -118,7 +118,7 @@ class VariablesPane(QWidget):
         header = QHBoxLayout()
         header.addWidget(QLabel("Variables"), 1)
         self.close_button = QPushButton("Close")
-        _ = self.close_button.clicked.connect(close or self.hide)  # pyright: ignore[reportUnknownMemberType]
+        _ = self.close_button.clicked.connect(close or self.hide)
         header.addWidget(self.close_button)
         layout.addLayout(header)
         self.search = QLineEdit()
@@ -127,7 +127,7 @@ class VariablesPane(QWidget):
         self.before_search: set[Path] | None = None
         self.kept_expanded: set[Path] = set()
         self.query = ""
-        _ = self.search.textChanged.connect(self.search_changed)  # pyright: ignore[reportUnknownMemberType]
+        _ = self.search.textChanged.connect(self.search_changed)
         layout.addWidget(self.search)
         layout.addWidget(self.tree)
         layout.addWidget(self.status)
@@ -141,7 +141,7 @@ class VariablesPane(QWidget):
         self.epoch = 0
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        _ = self.timer.timeout.connect(self.refresh)  # pyright: ignore[reportUnknownMemberType]
+        _ = self.timer.timeout.connect(self.refresh)
         self.snapshot = Snapshot("", False, [])
         self.items: dict[Path, QStandardItem] = {}
 
@@ -155,7 +155,7 @@ class VariablesPane(QWidget):
             return
         self.editor = None
         if self.pending:
-            QTimer.singleShot(0, self.apply_snapshot)  # pyright: ignore[reportUnknownMemberType]
+            QTimer.singleShot(0, self.apply_snapshot)
 
     def write(self, node: Node, text: str) -> None:
         try:
@@ -330,7 +330,7 @@ class VariablesPane(QWidget):
                 value.setEditable(not node.locked)
                 value.setData(node, Qt.ItemDataRole.UserRole)
                 kind.setEditable(False)
-                parent.appendRow([name, value, kind])  # pyright: ignore[reportUnknownMemberType]
+                parent.appendRow([name, value, kind])
                 self.items[node.path] = name
                 append(name, node.children)
 

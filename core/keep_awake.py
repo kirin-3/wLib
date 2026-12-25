@@ -66,7 +66,7 @@ class _DBusService:
             return None
         service, path, interface = self._address
         message = QDBusMessage.createMethodCall(service, path, interface, method)
-        message.setArguments(list(arguments))  # pyright: ignore[reportUnknownMemberType]
+        message.setArguments(list(arguments))
         reply = bus.call(message, timeout=5000)
         if reply.type() != QDBusMessage.MessageType.ReplyMessage:
             return None
