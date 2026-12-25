@@ -211,7 +211,7 @@ The smoke test (`scripts/smoke_backend.py`) is a lightweight verification tool t
 - Tests Qt platform configuration and backend initialization
 - Exercises extension file synchronization
 
-Use it for quick CI checks or to verify backend changes before running the full app. See the [PowerShell smoke example](../CONTRIBUTING.md#smoke-backend-test) for Windows isolation. Linux contributors can run the same checks with `bash scripts/check-python.sh` inside an activated `.venv`, or use `bash scripts/check-python-clean.sh` to verify a fresh environment end-to-end.
+Use it for quick CI checks or to verify backend changes before running the full app. It runs the same way on Linux and Windows: `uv run python scripts/smoke_backend.py`. Linux contributors can run the same checks with `bash scripts/check-python.sh` inside an activated `.venv`, or use `bash scripts/check-python-clean.sh` to verify a fresh environment end-to-end.
 
 ### Library scale benchmarks
 
