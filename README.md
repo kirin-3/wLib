@@ -182,7 +182,7 @@ Already tracking games elsewhere? [Import your library](https://github.com/kirin
 - Group games by series and put them in play order. Add custom statuses, colored tags, Markdown notes and PDF or text attachments.
 - Choose a light or dark theme, set an accent color, scale the interface from 80% to 150% and adjust text size separately.
 
-[Library guide](https://github.com/kirin-3/wLib/wiki/Getting-Started#use-the-library) · Screenshots: [grid](docs/screenshots/library.png), [list](docs/screenshots/library-list.png), [compact](docs/screenshots/library-compact.png), [banner](docs/screenshots/library-banner.png), [play journal](docs/screenshots/game-journal.png), [appearance settings](docs/screenshots/settings-appearance.png)
+[Library guide](https://github.com/kirin-3/wLib/wiki/Using-the-Library) · Screenshots: [grid](docs/screenshots/library.png), [list](docs/screenshots/library-list.png), [compact](docs/screenshots/library-compact.png), [banner](docs/screenshots/library-banner.png), [play journal](docs/screenshots/game-journal.png), [appearance settings](docs/screenshots/settings-appearance.png)
 
 </details>
 

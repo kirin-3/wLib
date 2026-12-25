@@ -5426,7 +5426,7 @@ const removeAttachment = async (name: string) => {
                   "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
                   Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
                 </p>
-                <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
+                <SettingsHelpLink page="Sources-and-Metadata" anchor="sources-of-a-game" topic="Sources" />
               </div>
               <p v-if="summaryCatalogMissing && sourceRows.length" class="detail-help-text" role="note" data-testid="sources-catalog-missing">
                 The game catalog is not available. Only this game's own links show.

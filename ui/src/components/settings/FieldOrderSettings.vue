@@ -236,7 +236,7 @@ usePageHold(() => (open.value && draftChanged.value ? "a site order is not saved
     <template #actions>
       <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="field-orders-reset-all" aria-label="Reset all to automatic: Field sources"
         :disabled="busy" @click="resetAll">Reset all to automatic</button>
-      <SettingsHelpLink page="Getting-Started" anchor="field-sources" />
+      <SettingsHelpLink page="Sources-and-Metadata" anchor="field-sources" />
     </template>
     <template #description>
       Pick which site each field comes from first. A game's own choice and its primary source still come first. Values you typed, copied or locked never change.

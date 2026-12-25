@@ -138,7 +138,7 @@ const rtpRows = computed(() => [
       <template v-if="windows">Runs RPG Maker 2000 and 2003 games in place of RPG_RT.exe. Turn on "Play with EasyRPG" on a game's Launch tab.</template>
       <template v-else>Runs RPG Maker 2000 and 2003 games without Wine. Auto detect uses it when it is available.</template>
     </template>
-    <template #actions><SettingsHelpLink page="Launching-Games" anchor="easyrpg-player" /></template>
+    <template #actions><SettingsHelpLink page="Launching-Games" anchor="easyrpg-player-rpg-maker-2000-and-2003" /></template>
     <SettingRow data-settings-row="easyrpg-status" data-settings-bound data-keywords="install download official build"
       v-show="settingsRowVisible('easyrpg-status')" layout="stacked" label="Player">
       <template #actions>

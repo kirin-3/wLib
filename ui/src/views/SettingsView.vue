@@ -4114,7 +4114,7 @@ onScopeDispose(keepValue({
         </SettingsGroup>
 
         <SettingsGroup id="source-sites" title="Sites" :summary="sitesSummary.text" :attention="sitesSummary.attention">
-          <template #actions><SettingsHelpLink page="Getting-Started" anchor="sources" /></template>
+          <template #actions><SettingsHelpLink page="Sources-and-Metadata" anchor="choose-your-sites" /></template>
           <p class="text-xs" style="color: var(--text-muted)">
             A site that is off gives no values, versions or downloads to any game. Its links stay on your games, so turning it on again uses them at once.
           </p>
@@ -4146,7 +4146,7 @@ onScopeDispose(keepValue({
         </SettingsGroup>
 
         <SettingsGroup v-if="lcSiteOn" id="lewdcorner" title="LewdCorner">
-          <template #actions><SettingsHelpLink page="Getting-Started" anchor="lewdcorner" /></template>
+          <template #actions><SettingsHelpLink page="Sources-and-Metadata" anchor="lewdcorner" /></template>
           <SettingRow v-for="{ key, label, description } in lcSettings" :key="key"
             :data-settings-row="key" data-settings-bound data-keywords="lewdcorner thread lc plus premium"
             v-show="settingsRowVisible(key)"
@@ -4212,7 +4212,7 @@ onScopeDispose(keepValue({
         <TrackingSettings />
 
         <SettingsGroup id="source-tags" title="Tags">
-          <template #actions><SettingsHelpLink page="Getting-Started" anchor="tags" /></template>
+          <template #actions><SettingsHelpLink page="Tags-and-Covers" anchor="tags" /></template>
           <SettingRow data-settings-row="source_tags_enabled" data-settings-bound data-keywords="tags genres dlsite vndb steam itch lewdcorner lc merge sources"
             v-show="settingsRowVisible('source_tags_enabled')" data-testid="settings-source-tags"
             label="Add tags from LC, DLsite, VNDB, Steam and itch.io" label-id="settings-source_tags_enabled-label" control-id="settings-source_tags_enabled"
@@ -4235,7 +4235,7 @@ onScopeDispose(keepValue({
         </SettingsGroup>
 
         <SettingsGroup id="artwork-content" title="Store artwork">
-          <template #actions><SettingsHelpLink page="Getting-Started" anchor="screenshots-and-covers" /></template>
+          <template #actions><SettingsHelpLink page="Tags-and-Covers" anchor="hide-mature-store-images" /></template>
           <SettingRow data-settings-row="artwork_show_mature" data-settings-bound
             data-keywords="artwork screenshots covers gallery mature adult nsfw steam vndb content images hide"
             v-show="settingsRowVisible('artwork_show_mature')" data-testid="settings-artwork-mature"
