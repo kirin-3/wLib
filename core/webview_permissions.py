@@ -11,17 +11,27 @@ The main window shows only wLib's own UI, from a loopback address. That page
 may use the clipboard. Every other feature (camera, microphone, location,
 notifications, screen capture, mouse lock, local fonts) is refused, as is any
 request from a page that is not on a loopback address.
+
+pywebview also starts Chromium with a test switch that accepts camera,
+microphone and screen capture requests before any handler sees them. Programs
+that wLib starts, such as the web player, inherit it through the environment.
+wLib leaves that switch out.
 """
 
 from __future__ import annotations
 
 import importlib
-from typing import Protocol
+from collections.abc import Callable
+from typing import Protocol, cast
 
 # QWebEnginePage.Feature names that the UI may use. Names, not enum values,
 # so the rule can be tested without Qt.
 ALLOWED_FEATURES = frozenset({"ClipboardReadWrite"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+# Chromium accepts every media capture request with this switch.
+AUTO_ACCEPT_MEDIA_FLAG = "--use-fake-ui-for-media-stream"
+_FILTER_MARK = "_wlib_media_filter"
 
 
 def feature_allowed(host: str, feature_name: str) -> bool:
@@ -79,4 +89,32 @@ def install_qt_feature_permission_handler() -> bool:
         self.setFeaturePermission(url, feature, granted if allowed else denied)
 
     setattr(web_page, "onFeaturePermissionRequested", on_feature_permission_requested)
+    return True
+
+
+def stop_automatic_media_access() -> bool:
+    """Keep pywebview's auto-accept switch out of Chromium's flags. False when
+    it cannot.
+
+    pywebview adds the switch when it creates a window, so call this before the
+    first window opens; calling it again changes nothing.
+    """
+    try:
+        qt_backend = importlib.import_module("webview.platforms.qt")
+    except Exception:
+        return False
+    original: object = getattr(qt_backend, "environ_append", None)
+    if not callable(original):
+        return False
+    if getattr(original, _FILTER_MARK, False):
+        return True
+    append = cast(Callable[..., None], original)
+
+    def environ_append(key: str, *values: str, sep: str = " ") -> None:
+        kept = [value for value in values if value != AUTO_ACCEPT_MEDIA_FLAG]
+        if kept:
+            append(key, *kept, sep=sep)
+
+    setattr(environ_append, _FILTER_MARK, True)
+    setattr(qt_backend, "environ_append", environ_append)
     return True

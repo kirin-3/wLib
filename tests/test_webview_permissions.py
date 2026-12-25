@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import importlib
+import inspect
+import os
+import re
 from types import SimpleNamespace
 
 import pytest
 
 from core.webview_permissions import (
+    AUTO_ACCEPT_MEDIA_FLAG,
     feature_allowed,
     install_qt_feature_permission_handler,
+    stop_automatic_media_access,
 )
 
 
@@ -111,3 +116,43 @@ def test_install_reports_a_missing_backend(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(importlib, "import_module", fake_import)
     assert install_qt_feature_permission_handler() is False
+    assert stop_automatic_media_access() is False
+
+
+def test_chromium_does_not_accept_media_requests_by_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ = _qt_web_page()
+    qt_backend = importlib.import_module("webview.platforms.qt")
+    # Keep pywebview's function as it was for the other tests.
+    monkeypatch.setattr(qt_backend, "environ_append", qt_backend.environ_append)
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+
+    assert stop_automatic_media_access() is True
+    installed = qt_backend.environ_append
+    assert stop_automatic_media_access() is True
+    assert qt_backend.environ_append is installed
+
+    # The call pywebview makes when it creates a window.
+    qt_backend.environ_append(
+        "QTWEBENGINE_CHROMIUM_FLAGS",
+        AUTO_ACCEPT_MEDIA_FLAG,
+        "--enable-features=AutoplayIgnoreWebAudio",
+    )
+    assert os.environ["QTWEBENGINE_CHROMIUM_FLAGS"].split() == [
+        "--no-sandbox",
+        "--enable-features=AutoplayIgnoreWebAudio",
+    ]
+
+
+def test_pywebview_adds_the_media_flag_where_wlib_filters_it() -> None:
+    # A pywebview release that adds the flag in another way would open camera
+    # and microphone again, so this must fail then.
+    _ = _qt_web_page()
+    qt_backend = importlib.import_module("webview.platforms.qt")
+    source = inspect.getsource(qt_backend)
+    call = re.search(
+        r"environ_append\([^)]*" + re.escape(AUTO_ACCEPT_MEDIA_FLAG), source
+    )
+    assert (AUTO_ACCEPT_MEDIA_FLAG in source) == (call is not None)
+    assert source.count(AUTO_ACCEPT_MEDIA_FLAG) <= 1
