@@ -84,3 +84,44 @@ def test_installed_tools_unpack_a_compressed_rar_or_say_what_to_install(tmp_path
         assert "Install unrar" in str(exc)
     else:
         assert (staging / "Game" / "data.txt").stat().st_size == 17620
+
+
+# `7z i` of Fedora's 7zip, cut down: no RAR format and no RAR codec.
+INFO_WITHOUT_RAR_FORMAT = """
+Formats:
+ 0  ...F..................  7z       7z            7 z BC AF 27 1C
+
+Codecs:
+ 0  ED     30101 LZMA
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "password", "info", "expected"),
+    [
+        ("game.rar", "", INFO_WITHOUT_RAR_FORMAT, "RPM Fusion) or bsdtar."),
+        # bsdtar reads no password-protected or multi-part RAR archives.
+        ("game.rar", "pw", INFO_WITHOUT_RAR_FORMAT, "RPM Fusion)."),
+        ("game.part1.rar", "", INFO_WITHOUT_RAR_FORMAT, "RPM Fusion)."),
+        # This 7-Zip knows the format, so the archive is damaged.
+        ("game.rar", "", INFO_WITHOUT_RAR, "Cannot open the file as archive)"),
+        ("game.7z", "", INFO_WITHOUT_RAR_FORMAT, "Cannot open the file as archive)"),
+    ],
+)
+def test_listing_error_names_a_missing_rar_format(
+    monkeypatch, tmp_path, name, password, info, expected
+):
+    archive = tmp_path / name
+    archive.touch()
+    (tmp_path / "game.part2.rar").touch()
+
+    def run_tool(tool, args, _env):
+        if args == ["i"]:
+            return subprocess.CompletedProcess([tool], 0, info, "")
+        error = f"ERROR: {name} : Cannot open the file as archive"
+        return subprocess.CompletedProcess([tool], 2, "", error)
+
+    monkeypatch.setattr(ai, "_run_tool", run_tool)
+    with pytest.raises(ai.ArchiveInstallError) as caught:
+        ai.list_tool_entries("/usr/bin/7z", str(archive), password=password)
+    assert str(caught.value).endswith(expected)

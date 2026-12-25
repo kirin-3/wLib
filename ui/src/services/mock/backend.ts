@@ -3008,7 +3008,7 @@ export class MockBackend {
         const toolError = archiveFormat === "7z"
           ? "Install 7-Zip (7z) or bsdtar to extract .7z archives."
           : archiveFormat === "rar"
-            ? "Install 7-Zip (7z), bsdtar, or unrar to extract .rar archives."
+            ? "Install unrar, 7-Zip with RAR support, or bsdtar to extract .rar archives."
             : "";
         const canKeepOldVersion =
           targetId === null &&

@@ -518,14 +518,40 @@ def detect_archive_tool(
 # 7zip without 7zip-rar) still lists RAR as a format, but fails every
 # compressed file with "Unsupported Method".
 _SEVEN_ZIP_RAR_CODEC_RE = re.compile(r"\b40305\s+Rar5\s*$", re.M)
+# RAR in the "Formats:" list. Fedora's 7zip leaves it out too, so it cannot
+# even list a RAR archive.
+_SEVEN_ZIP_RAR_FORMAT_RE = re.compile(r"\bRar5?\s+rar\b")
 
 
-def _seven_zip_unpacks_rar(tool: str) -> bool:
+def _seven_zip_info(tool: str) -> str:
     try:
         completed = _run_tool(tool, ["i"], build_host_open_env())
     except OSError:
-        return False
-    return bool(_SEVEN_ZIP_RAR_CODEC_RE.search(completed.stdout or ""))
+        return ""
+    return completed.stdout or ""
+
+
+def _seven_zip_unpacks_rar(tool: str) -> bool:
+    return bool(_SEVEN_ZIP_RAR_CODEC_RE.search(_seven_zip_info(tool)))
+
+
+def _no_rar_format_failure(
+    tool: str, archive_path: str, what: str, password: str
+) -> ArchiveInstallError | None:
+    """A better error than 7-Zip's "Cannot open the file as archive" when the
+    cause is a 7-Zip without the RAR format, not a damaged archive."""
+    if archive_format(archive_path) != "rar":
+        return None
+    info = _seven_zip_info(tool)
+    if not info or _SEVEN_ZIP_RAR_FORMAT_RE.search(info):
+        return None
+    # bsdtar reads neither (see detect_archive_tool).
+    needs_unrar = bool(password) or volume_set(archive_path) is not None
+    return ArchiveInstallError(
+        f"{what}: this 7-Zip has no RAR support. Install unrar "
+        + "(on Fedora, the one from RPM Fusion)"
+        + ("." if needs_unrar else " or bsdtar.")
+    )
 
 
 def _unrar() -> str | None:
@@ -2001,9 +2027,10 @@ def list_tool_entries(
     # 7z/7zz/7za (also a raw 7z.exe path on Windows).
     completed = _run_tool(tool, ["l", "-slt", f"-p{password}", archive_path], env)
     if completed.returncode != 0:
-        raise _tool_failure(
-            completed, "Could not list archive contents", password=password
-        )
+        what = "Could not list archive contents"
+        raise _no_rar_format_failure(
+            tool, archive_path, what, password
+        ) or _tool_failure(completed, what, password=password)
     if listing is not None:
         listing.append(completed.stdout or "")
     entries = []
