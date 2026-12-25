@@ -19,7 +19,10 @@ TRACKER = f"http://127.0.0.1:9/announce/{PASSKEY}?k=SECRETQUERY"
 
 
 def make_torrent(
-    folder: Path, payload: bytes = b"x" * 200_000, with_data: bool = False
+    folder: Path,
+    payload: bytes = b"x" * 200_000,
+    with_data: bool = False,
+    piece_size: int = 16384,
 ) -> bytes:
     """A private single-file torrent in `folder`; returns the .torrent bytes."""
     source = folder / "src"
@@ -27,7 +30,7 @@ def make_torrent(
     (source / "game.bin").write_bytes(payload)
     storage = lt.file_storage()
     lt.add_files(storage, str(source / "game.bin"))
-    creator = lt.create_torrent(storage, piece_size=16384)
+    creator = lt.create_torrent(storage, piece_size=piece_size)
     creator.set_priv(True)
     creator.add_tracker(TRACKER)
     lt.set_piece_hashes(creator, str(source))
@@ -447,3 +450,43 @@ def test_torrent_seeding_survives_folder_change_and_restart_and_cleanup_stays_in
         assert job_b.paused is False and job_b.auto_paused is False
     finally:
         sup3.shutdown()
+
+
+@pytest.mark.slow
+def test_quitting_in_the_middle_of_a_piece_keeps_its_blocks(tmp_path):
+    size = 4 * 1024 * 1024
+    folder = tmp_path / "dl"
+    # Two pieces, so nearly all progress is inside unfinished ones.
+    meta = make_torrent(folder, payload=os.urandom(size), piece_size=2 * 1024 * 1024)
+    _session, seed_handle = _seeder(folder, meta, folder / "src", upload_kib=600)
+
+    first = Helper(tmp_path)
+    try:
+        first.send(cmd="hello")
+        port = first.read_until(lambda e: e["event"] == "ready")["port"]
+        first.send(cmd="add", id="j", dir=str(folder), paused=False)
+
+        def far_enough(t: dict) -> bool:
+            if not (t["peers"] or t["seeds"]):
+                seed_handle.connect_peer(("127.0.0.1", port))
+            return 0.2 <= t["progress"] < 0.9
+
+        before = _status_of(first, "j", far_enough)
+        first.send(cmd="shutdown")
+        first.read_until(lambda e: e["event"] == "bye")
+        first.proc.wait(timeout=20)
+    finally:
+        if first.proc.poll() is None:
+            first.proc.kill()
+            first.proc.wait()
+
+    second = Helper(tmp_path)
+    try:
+        second.send(cmd="hello")
+        second.read_until(lambda e: e["event"] == "ready")
+        second.send(cmd="add", id="j", dir=str(folder), paused=True)
+        after = _status_of(second, "j", lambda t: t["state"] == "paused")
+        assert after["downloaded"] >= before["downloaded"]
+    finally:
+        second.proc.kill()
+        second.proc.wait()

@@ -39,27 +39,41 @@ class FailedAlert:
 
 
 class FlushAlert:
-    pass
+    def __init__(self, handle: object) -> None:
+        self.handle = handle
 
 
 class FakeHandle:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
     def is_valid(self) -> bool:
         return True
 
+    def pause(self) -> None:
+        self.calls.append("pause")
+
+    def flush_cache(self) -> None:
+        self.calls.append("flush")
+
     def save_resume_data(self) -> None:
-        pass
+        self.calls.append("save")
 
 
 class FakeSession:
     def __init__(self, handles: list[FakeHandle]) -> None:
         self.handles = handles
-        self.popped = False
+        self.answered = 0
 
     def pop_alerts(self) -> list[object]:
-        if self.popped:
+        """Answers each flush and each save once, as libtorrent does."""
+        calls = [(h, call) for h in self.handles for call in h.calls]
+        asked = [c for c in calls if c[1] != "pause"]
+        if len(asked) == self.answered:
             return []
-        self.popped = True
-        return [ResumeAlert(h) for h in self.handles]
+        self.answered = len(asked)
+        kind = ResumeAlert if any(call == "save" for _, call in asked) else FlushAlert
+        return [kind(h) for h in self.handles]
 
 
 def test_emit_drops_events_after_the_pipe_breaks() -> None:
@@ -97,3 +111,5 @@ def test_shutdown_saves_every_torrent_when_the_parent_is_gone(tmp_path: Any) -> 
     engine.shutdown(wait=2)
     for folder in folders:
         assert (folder / "resume.dat").read_bytes() == b"params"
+    # Blocks that are only in memory are not in the resume data.
+    assert all(handle.calls == ["pause", "flush", "save"] for handle in handles)

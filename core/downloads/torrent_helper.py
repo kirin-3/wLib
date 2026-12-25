@@ -27,6 +27,8 @@ from urllib.parse import urlsplit
 STATUS_INTERVAL = 1.0
 AUTOSAVE_INTERVAL = 300.0
 SHUTDOWN_WAIT = 8.0
+# The part of it that may go to writing received blocks to disk.
+SHUTDOWN_FLUSH_WAIT = 3.0
 # libtorrent can drop an alert when its queue is full, so a flush with no
 # cache_flushed_alert is asked for again after FLUSH_WAIT. "finished" is never
 # sent without that alert; after FLUSH_GIVE_UP the helper drops the torrent
@@ -416,9 +418,24 @@ class Engine:
 
     def shutdown(self, wait: float = SHUTDOWN_WAIT) -> None:
         """Save resume data for every torrent, then stop the session."""
+        deadline = time.monotonic() + wait
+        # Resume data holds the blocks of an unfinished piece only when they are
+        # on disk; the others would download again. So flush before the save.
+        waiting = [e for e in self._entries.values() if e.handle.is_valid()]
+        for entry in waiting:
+            entry.handle.pause()
+            entry.flushed = False
+            entry.flush_requested_at = time.monotonic()
+            entry.handle.flush_cache()
+        flush_deadline = min(deadline, time.monotonic() + SHUTDOWN_FLUSH_WAIT)
+        while (
+            not all(entry.flushed for entry in waiting)
+            and time.monotonic() < flush_deadline
+        ):
+            self._handle_alerts()
+            time.sleep(0.05)
         for entry in self._entries.values():
             self._request_save(entry)
-        deadline = time.monotonic() + wait
         while self._pending_saves > 0 and time.monotonic() < deadline:
             self._handle_alerts()
             time.sleep(0.05)
