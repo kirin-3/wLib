@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location(
@@ -129,3 +130,36 @@ def test_pywebview_stays_below_the_next_major_version():
     ]
     assert limits, "pywebview has no upper limit"
     assert min(limits) <= 7
+
+
+@pytest.mark.parametrize("minor", [12, 13, 14])
+def test_every_dependency_installs_on_each_python_that_wlib_sh_takes(minor):
+    # wlib.sh accepts a newer system Python than the builds use. A dependency
+    # without a wheel for it stops the whole install.
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    wheels = {
+        _name(package["name"]): [w["url"].rsplit("/", 1)[1] for w in package["wheels"]]
+        for package in lock["package"]
+        if package.get("wheels")
+    }
+
+    def fits(filename: str) -> bool:
+        python, abi = filename.removesuffix(".whl").split("-")[-3:-1]
+        if "py3" in python.split("."):
+            return True
+        if python == f"cp3{minor}" and abi in (python, "abi3"):
+            return True
+        return abi == "abi3" and int(python.removeprefix("cp3")) <= minor
+
+    for text in project["project"]["dependencies"]:
+        requirement = Requirement(text)
+        environment = {
+            "python_version": f"3.{minor}",
+            "python_full_version": f"3.{minor}.0",
+            "sys_platform": "linux",
+        }
+        if requirement.marker and not requirement.marker.evaluate(environment):
+            continue
+        names = wheels[_name(requirement.name)]
+        assert any(fits(name) for name in names), f"{text} on Python 3.{minor}"

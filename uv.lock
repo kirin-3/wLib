@@ -459,7 +459,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "certifi" },
     { name = "cryptography" },
-    { name = "libtorrent" },
+    { name = "libtorrent", marker = "python_full_version != '3.14.*'" },
     { name = "lz4" },
     { name = "pillow", marker = "sys_platform == 'win32'" },
     { name = "pyinstaller" },
@@ -481,7 +481,7 @@ dev = [
 requires-dist = [
     { name = "certifi", specifier = ">=2024.0.0" },
     { name = "cryptography", specifier = ">=44.0.0" },
-    { name = "libtorrent", specifier = "==2.1.1" },
+    { name = "libtorrent", marker = "python_full_version < '3.14'", specifier = "==2.1.1" },
     { name = "lz4", specifier = ">=4.0.0" },
     { name = "pillow", marker = "sys_platform == 'win32'", specifier = ">=10.0.0" },
     { name = "pyinstaller", specifier = ">=6.0.0" },

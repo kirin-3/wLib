@@ -24,7 +24,7 @@ Some versions are limited on purpose. `pyproject.toml` has the reason next to ea
 - **pywebview:** stays below 7, which changes the JavaScript bridge. wLib replaces parts of the 6.x Qt backend.
 - **libtorrent:** stays at 2.1.1. With 2.1.3 a running client does not reconnect to a restarted peer within 20 seconds. Update it only when `pytest tests/test_torrent_engine.py -k test_resume_does_not_redownload_finished_pieces` passes with the newer version.
 
-The lock covers Python 3.12 to 3.14: libtorrent has no wheels for 3.15.
+The lock covers Python 3.12 to 3.14. libtorrent has no wheels for 3.14, so its requirement stops at 3.13: on 3.14 `wlib.sh` uses the distribution's libtorrent package when there is one, else it starts wLib without torrent downloads and says so. Builds use 3.12.
 
 The pinned Qt wheels need glibc 2.34 or newer, so Linux builds run on Ubuntu 22.04 (the CI runner) or newer. `tests/test_release_version.py` fails when `uv.lock` no longer has an exact pin from `pyproject.toml`, when a Qt pair does not match, or when the pywebview limit is missing.
 
