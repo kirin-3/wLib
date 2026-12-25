@@ -49,7 +49,8 @@ async (page) => {
           range.selectNodeContents(node);
           for (const box of range.getClientRects()) if (box.width > 2) found.push({ kind: "text", name: node.textContent.trim().slice(0, 40), color: getComputedStyle(node.parentElement).color, box: [box.x, box.y, box.width, box.height] });
         }
-        for (const node of root.querySelectorAll("button:not(.game-cover-button, .check-now)")) {
+        // The engine is a badge that filters: its text names it, so its soft border does not count as an edge.
+        for (const node of root.querySelectorAll("button:not(.game-cover-button, .check-now, [data-filter-link=engine])")) {
           if (!seen(node)) continue;
           const box = node.getBoundingClientRect();
           found.push({ kind: "edge", name: node.getAttribute("aria-label") || node.textContent.trim().slice(0, 40), color: getComputedStyle(node).borderTopColor, box: [box.x, box.y, box.width, box.height] });

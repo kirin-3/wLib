@@ -175,7 +175,7 @@ async (page) => {
     await isOpen("The More menu");
     await footer.getByRole("button", { name: "More update actions", exact: true }).click();
     const names = (await page.getByRole("menu", { name: "More update actions" }).getByRole("menuitem").allInnerTexts()).map((text) => text.trim());
-    check(names.join("|") === "Download again|Install update from archive…|Skip version 0.7", `Update menu: ${names.join("|")}`);
+    check(names.join("|") === "Changelog|Download again|Install update from archive…|Skip version 0.7", `Update menu: ${names.join("|")}`);
     await page.keyboard.press("Escape");
     await close();
     // An older download is not the update.
