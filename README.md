@@ -20,7 +20,7 @@
 <p align="center">
   <a href="https://github.com/kirin-3/wLib/releases/latest"><img src="https://img.shields.io/github/v/release/kirin-3/wLib?style=flat-square&label=version&labelColor=17101c&color=ff4f93" alt="Latest version"></a>
   <a href="https://github.com/kirin-3/wLib/releases"><img src="https://img.shields.io/github/downloads/kirin-3/wLib/total?style=flat-square&label=downloads&labelColor=17101c&color=ff4f93" alt="Total downloads"></a>
-  <a href="https://f95zone.to/threads/288927/reviews/"><img src="https://img.shields.io/badge/F95Zone-5.0%20%E2%98%85%20from%206%20reviews-ff4f93?style=flat-square&labelColor=17101c" alt="F95Zone: 5.0 stars from 6 reviews"></a>
+  <a href="https://f95zone.to/threads/288927/reviews/"><img src="https://img.shields.io/badge/F95Zone-5%20%E2%98%85-ff4f93?style=flat-square&labelColor=17101c" alt="Rated 5 stars on F95Zone"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3%2B-ff4f93?style=flat-square&labelColor=17101c" alt="License: GPLv3 or later"></a>
 </p>
 
