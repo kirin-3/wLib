@@ -2,6 +2,9 @@
 Description=Build and publish the wLib game catalog (runs continuously)
 Wants=network-online.target
 After=network-online.target
+# Stop order is the reverse of start order: at a reboot the DLsite proxy and its
+# VPN stay up until the builder has finished its page. Ignored where not installed.
+After=tinyproxy.service wg-quick@wg-dlsite.service
 
 [Service]
 Type=simple
