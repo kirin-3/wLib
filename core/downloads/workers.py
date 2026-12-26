@@ -30,6 +30,7 @@ from core.downloads.queue import (
     RUNNING,
     QueueJob,
     WorkerState,
+    is_mod_job,
 )
 from core.downloads.manager import RESUMABLE_HOSTS, DownloadManager, Resolve
 from core.downloads.torrents import MSG_LOW_DISK, TorrentSupervisor
@@ -453,7 +454,11 @@ class HostWorker:
 
     def _ensure(self, job: QueueJob) -> None:
         self._manager.add(
-            job.id, job.game_id, self._host(job), directory=self._root(job)
+            job.id,
+            job.game_id,
+            self._host(job),
+            directory=self._root(job),
+            mod=is_mod_job(job),
         )
 
     def _lazy_relink(self, job: QueueJob, user_action: bool) -> Resolve | None:

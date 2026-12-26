@@ -9,9 +9,11 @@ import {
   type GameRecord,
   type LibraryFolder,
   type InstallDestinationOptions,
+  type InstallSourceKind,
   type OldVersionChoice,
   type PartInstallPlan,
   type PruneVersionPreview,
+  type SourceHint,
   type UpdateOldVersionSetting,
   type UpdateModMismatch,
 } from "../../services/api";
@@ -22,7 +24,7 @@ import { updateModLines } from "../../utils/gameMods";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
-import { choicesAfterInspect, createInstallPreview, formatInstallError, installVersionDefault, knownInstallVersion, mergeArchiveFields, openInstallArchive, planReasonText, plannedChoice, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, type InstallArchiveSeed, type InstallChoice } from "../../utils/installArchive";
+import { SINGLE_FILE_NOTE, choicesAfterInspect, createInstallPreview, deleteSourceLabel, formatInstallError, installVersionDefault, knownInstallVersion, mergeArchiveFields, openInstallArchive, planReasonText, plannedChoice, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, singleFileWarnings, type InstallArchiveSeed, type InstallChoice } from "../../utils/installArchive";
 import { samePart } from "../../utils/gameParts";
 import { defaultTargetLabel, formatVersionTargetLabel, getUpdatableLaunchTargets, isInstalled } from "../../utils/libraryGames";
 import AddedFilesSection from "../AddedFilesSection.vue";
@@ -129,7 +131,9 @@ const effectiveOldVersion = computed<OldVersionChoice>(() =>
 );
 const deleteArchive = ref(false);
 // Set by the preview: a folder from a finished torrent, and whether its torrent still shares the files.
-const sourceKind = ref<'archive' | 'folder'>('archive');
+const sourceKind = ref<InstallSourceKind>("archive");
+const sourceHints = ref<SourceHint[]>([]);
+const fileWarnings = computed(() => singleFileWarnings(sourceHints.value, !target.value));
 const torrentSource = ref(false);
 const browserFile = ref(false);
 const torrentSeeding = ref(false);
@@ -163,9 +167,9 @@ const installDone = ref(0);
 const installTotal = ref(0);
 const installCancellable = ref(false);
 const cancelRequested = ref(false);
-// Whole percent of the archive extracted, or null while the size is unknown.
+// Whole percent of the archive extracted or the file copied, or null while the size is unknown.
 const installPercent = computed(() =>
-  installStage.value === "extracting" && installTotal.value > 0
+  (installStage.value === "extracting" || (sourceKind.value === "file" && installStage.value === "copying")) && installTotal.value > 0
     ? Math.min(99, Math.floor((installDone.value / installTotal.value) * 100))
     : null,
 );
@@ -359,7 +363,8 @@ const reset = () => {
   oldVersionChoice.value = "remove";
   removeOld.value = true;
   deleteArchive.value = false;
-  sourceKind.value = 'archive';
+  sourceKind.value = "archive";
+  sourceHints.value = [];
   torrentSource.value = false;
   browserFile.value = false;
   torrentSeeding.value = false;
@@ -562,12 +567,13 @@ const inspect = async () => {
       return;
     }
     if (!info?.success) {
-      inspectError.value = info?.error || "Could not read the archive.";
+      inspectError.value = info?.error || "Could not read the file.";
       phase.value = "pick";
       return;
     }
     if (staged) heldArchive = path;
-    sourceKind.value = info.source_kind === 'folder' ? 'folder' : 'archive';
+    sourceKind.value = info.source_kind ?? "archive";
+    sourceHints.value = info.source_hints ?? [];
     torrentSource.value = !!info.torrent_source;
     browserFile.value = !!info.browser_file;
     torrentSeeding.value = !!info.torrent_seeding;
@@ -586,6 +592,7 @@ const inspect = async () => {
       info.downloaded_by_wlib,
       torrentSource.value,
       info.old_version_default,
+      fileWarnings.value.length > 0,
     );
     inspectedArchive = path;
     removeOld.value = choices.removeOld;
@@ -658,7 +665,7 @@ const installIntoDuplicate = () => {
 
 const browseArchive = async () => {
   try {
-    const path = await api.browseArchiveFile(archive.value);
+    const path = await api.browseArchiveFile(archive.value, true);
     if (path && isOpen.value) {
       archive.value = path;
       await inspect();
@@ -986,12 +993,12 @@ watch(phase, (next, prev) => {
                 : addingVersion
                 ? "Installs in a separate folder. Your default version stays selected, and saves and mods stay where they are."
                 : undecided
-                ? "Extracts the archive into your library folder. Choose first whether it replaces the installed files."
+                ? "Installs the files into your library folder. Choose first whether they replace the installed files."
                 : isUninstalledTarget
-                ? "Extracts the game into your library folder and sets it up on this computer."
+                ? "Installs the game into your library folder and sets it up on this computer."
                 : isUpdate
-                ? "Extracts the archive into your library folder, carries saves over, and points the game at the new version."
-                : "Extracts a downloaded .zip, .7z, .rar or tar archive (.tar.gz, .tar.bz2, .tar.xz) into your library folder and adds it as a game."
+                ? "Installs the new version into your library folder, carries saves over, and points the game at it."
+                : "Installs a downloaded archive (.zip, .7z, .rar or tar) or a single game file, such as an .exe, into your library folder and adds it as a game."
             }}
           </p>
         </div>
@@ -1086,13 +1093,13 @@ watch(phase, (next, prev) => {
         <p v-if="installChoice === 'update' && ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>
 
         <div>
-        <label for="install-archive-file" class="field-label">Archive file</label>
+        <label for="install-archive-file" class="field-label">Archive or game file</label>
         <div class="flex gap-2">
           <input
             id="install-archive-file"
             v-model="archive"
             type="text"
-            placeholder="/path/to/Game-1.0-pc.zip"
+            placeholder="/path/to/Game-1.0-pc.zip or Game.exe"
             class="modal-input flex-1 text-sm font-mono"
             :disabled="phase === 'installing'"
             @change="inspect"
@@ -1106,6 +1113,13 @@ watch(phase, (next, prev) => {
         </div>
 
         <p v-if="inspectError" class="text-sm" style="color: var(--error-text)">{{ inspectError }}</p>
+        <template v-if="sourceKind === 'file' && phase !== 'pick' && phase !== 'done'">
+          <p class="text-xs" style="color: var(--text-muted)" data-testid="single-file-note">{{ SINGLE_FILE_NOTE }}</p>
+          <div v-for="warning in fileWarnings" :key="warning" class="install-warning" role="status" data-testid="single-file-warning">
+            <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <p class="min-w-0">{{ warning }}</p>
+          </div>
+        </template>
         <p v-if="toolError" class="text-sm" style="color: var(--error-text)">{{ toolError }}</p>
 
         <div v-if="phase !== 'pick'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1342,9 +1356,9 @@ watch(phase, (next, prev) => {
         </p>
         <label v-else class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
           <input v-model="deleteArchive" type="checkbox" :disabled="phase === 'installing' || browserFile" />
-          Delete archive after install
+          {{ deleteSourceLabel(sourceKind) }}
         </label>
-        <p v-if="browserFile" class="text-xs" style="color: var(--text-muted)">The browser archive stays in place.</p>
+        <p v-if="browserFile" class="text-xs" style="color: var(--text-muted)">The file from your browser stays in place.</p>
 
         <div v-if="phase === 'installing'" class="space-y-2 text-sm" style="color: var(--text-secondary)" role="status" aria-live="polite">
           <div class="flex items-center gap-2">
@@ -1366,7 +1380,7 @@ watch(phase, (next, prev) => {
             v-if="installPercent !== null"
             class="install-progress"
             role="progressbar"
-            aria-label="Extraction progress"
+            aria-label="Install progress"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="installPercent"

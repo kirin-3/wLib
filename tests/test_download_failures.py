@@ -23,6 +23,7 @@ from core.downloads.transfer import disk_error
         ("network error: incomplete download", failures.NETWORK),
         ("file invalid", failures.INVALID),
         ("file invalid: MEGA checksum mismatch", failures.INVALID),
+        ("File type not supported: wLib cannot install .apk files", failures.FILE_TYPE),
         ("Not enough disk space for the download", failures.DISK),
         ("Not enough disk space: 100 bytes needed", failures.DISK),
         ("Could not save the download: Permission denied", failures.WRITE),

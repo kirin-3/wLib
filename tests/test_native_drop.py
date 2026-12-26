@@ -522,6 +522,26 @@ def test_each_target_takes_only_its_kind(api: Api, tmp_path: Path) -> None:
     assert api.use_native_drop(_token(exe), 5)["error_code"] == "drop_bad_target"
 
 
+def test_the_install_dialog_takes_a_single_game_file(
+    api: Api, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("Game.exe", "Game.swf", "Game.jar", "Story.html"):
+        path = _write(tmp_path / name)
+        assert api.use_native_drop(_token(path), "install_archive")["path"] == path
+        assert api.use_native_drop(_token(path), "library")["kind"] == "game"
+    script = _write(tmp_path / "Game.sh")
+    refused = api.use_native_drop(_token(script), "install_archive")
+    assert refused["error_code"] == "drop_wrong_target"
+    assert ".zip" in str(refused["error"]) and ".exe" in str(refused["error"])
+    assert api.use_native_drop(_token(script), "library")["kind"] == "game"
+    monkeypatch.setattr(
+        "core.archive_formats._runs_appimages", lambda _platform=None: False
+    )
+    image = _write(tmp_path / "Game.AppImage")
+    refused = api.use_native_drop(_token(image), "install_archive")
+    assert refused["success"] is False and "only on Linux" in str(refused["error"])
+
+
 def test_an_image_on_the_library_points_to_the_cover_picker(
     api: Api, tmp_path: Path
 ) -> None:

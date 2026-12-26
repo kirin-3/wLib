@@ -59,13 +59,14 @@ TARGET_KINDS: dict[str, frozenset[str]] = {
     "library": frozenset({KIND_GAME, KIND_FOLDER, KIND_ARCHIVE}),
     "add_game": frozenset({KIND_GAME, KIND_IMAGE}),
     "import_folder": frozenset({KIND_FOLDER}),
-    "install_archive": frozenset({KIND_ARCHIVE}),
+    # A game file only when it can be installed alone; see check_target().
+    "install_archive": frozenset({KIND_ARCHIVE, KIND_GAME}),
     "cover": frozenset({KIND_IMAGE}),
 }
 _TARGET_WANTS = {
     "add_game": "a game file or a cover image",
     "import_folder": "a folder",
-    "install_archive": "an archive",
+    "install_archive": "an archive or a single game file",
     "cover": "an image",
 }
 
@@ -273,6 +274,12 @@ def check_target(plan: DropPlan, target: str) -> DropPlan:
         return DropPlan(
             error_code="drop_bad_target", error="This drop cannot be used here."
         )
+    if target == "install_archive" and plan.kind == KIND_GAME:
+        from core.archive_install import single_file_problem
+
+        problem = single_file_problem(plan.path)
+        if problem:
+            return DropPlan(error_code="drop_wrong_target", error=problem)
     if plan.kind in allowed:
         return plan
     if plan.kind == KIND_IMAGE:

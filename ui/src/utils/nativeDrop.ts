@@ -53,10 +53,13 @@ export const DROP_MESSAGES = {
   addGameWrong: "Add game takes a game file or a cover image. Close Add game first to use this item.",
   importWrong: "Import folder takes a folder. Close it first to use this item.",
   importBusy: "Import folder already shows a folder. Close it first, then drop the folder again.",
-  archiveWrong: "Install from archive takes an archive. Close it first to use this item.",
-  archiveBusy: "Install from archive already has an archive. Close it first, then drop the archive again.",
+  archiveWrong: "Install from archive takes an archive or one game file (.exe, .swf, .jar, .AppImage or .html). Close it first to use this item.",
+  archiveBusy: "Install from archive already has a file. Close it first, then drop the file again.",
   editorWrong: "The game editor takes a cover image. Close it first to add this item.",
 } as const;
+
+/** A game that is one file, by name; the bridge also checks the system (.AppImage). */
+export const isSingleGameFile = (name: string) => /.\.(?:exe|swf|jar|appimage|html?)$/i.test(name) && !/\.part\d+\.exe$/i.test(name);
 
 const unreadable = (name: string) =>
   `wLib cannot read “${name}”. Check that it still exists and that wLib has access to its folder.`;
@@ -113,7 +116,9 @@ export function routeDrop(detail: NativeDropDetail, surface: DropSurface): DropR
       if (kind !== "folder") return { reject: DROP_MESSAGES.importWrong };
       return surface.idle ? { use: "import_folder" } : { reject: DROP_MESSAGES.importBusy };
     case "install_archive":
-      if (kind !== "archive") return { reject: DROP_MESSAGES.archiveWrong };
+      if (kind !== "archive" && !(kind === "game" && isSingleGameFile(detail.items[0]?.name ?? ""))) {
+        return { reject: DROP_MESSAGES.archiveWrong };
+      }
       return surface.idle ? { use: "install_archive" } : { reject: DROP_MESSAGES.archiveBusy };
     case "game_editor":
       if (kind !== "image") return { reject: DROP_MESSAGES.editorWrong };

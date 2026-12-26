@@ -8,10 +8,14 @@ import tarfile
 import pytest
 
 from core.archive_formats import (
+    accepted_single_files,
     archive_family,
     archive_suffix,
     looks_like_archive,
+    looks_like_single_file,
+    single_file_suffix,
     split_archive_name,
+    split_download_name,
 )
 
 
@@ -91,3 +95,86 @@ def test_looks_like_archive_rejects_wrong_family() -> None:
     assert not looks_like_archive(b"PK\x03\x04", ".tar.gz")
     assert not looks_like_archive(gzip.compress(b"x"), ".zip")
     assert not looks_like_archive(b"PK\x03\x04", ".bz2")
+
+
+@pytest.mark.parametrize(
+    ("name", "suffix"),
+    [
+        ("Game.exe", ".exe"),
+        ("GAME.EXE", ".exe"),
+        ("Game-1.2.swf", ".swf"),
+        ("Game.Jar", ".jar"),
+        ("Game-1.0.AppImage", ".appimage"),
+        ("Game.html", ""),
+        ("Game.htm", ""),
+        ("Game.part1.exe", ""),
+        ("Game.apk", ""),
+        ("Game.sh", ""),
+        ("Game.zip", ""),
+        (".exe", ""),
+        ("exe", ""),
+        ("", ""),
+    ],
+)
+def test_single_file_suffix_on_linux(name: str, suffix: str) -> None:
+    assert single_file_suffix(name, platform="linux") == suffix
+    # Mods, recipes and multi-part detection must not start to accept programs.
+    if suffix:
+        assert archive_suffix(name) == "" and archive_family(name) == ""
+
+
+def test_part_program_stays_an_archive() -> None:
+    assert archive_suffix("RJ01.part1.exe") == ".exe"
+    assert archive_family("RJ01.part1.exe") == "rar"
+    assert single_file_suffix("RJ01.PART1.EXE", by_hand=True) == ""
+
+
+def test_web_pages_only_by_hand() -> None:
+    assert single_file_suffix("Story.HTML", by_hand=True) == ".html"
+    assert single_file_suffix("Story.htm", by_hand=True) == ".htm"
+    assert ".html" not in accepted_single_files(by_hand=False, platform="linux")
+
+
+def test_appimage_only_on_linux() -> None:
+    for by_hand in (True, False):
+        assert single_file_suffix("G.AppImage", by_hand=by_hand, platform="win32") == ""
+        assert single_file_suffix("G.exe", by_hand=by_hand, platform="win32") == ".exe"
+    assert accepted_single_files(platform="win32") == [
+        ".exe",
+        ".swf",
+        ".jar",
+        ".html",
+        ".htm",
+    ]
+    assert ".AppImage" in accepted_single_files(platform="linux")
+
+
+@pytest.mark.parametrize(
+    ("suffix", "head"),
+    [
+        (".exe", b"MZ\x90\0"),
+        (".swf", b"FWS\x09"),
+        (".swf", b"CWS\x09"),
+        (".swf", b"ZWS\x09"),
+        (".jar", b"PK\x03\x04"),
+        (".appimage", b"\x7fELF\x02\x01\x01\0AI\x02"),
+    ],
+)
+def test_single_file_signatures(suffix: str, head: bytes) -> None:
+    assert looks_like_single_file(head, suffix)
+    assert looks_like_single_file(head, suffix.upper())
+    for wrong in (b"", b"<!DOCTYPE html>", b"\x7fELF\x02\x01\x01\0\0\0\0"):
+        assert not looks_like_single_file(wrong, suffix)
+
+
+def test_web_page_and_other_suffixes_have_no_signature() -> None:
+    assert not looks_like_single_file(b"<!DOCTYPE html>", ".html")
+    assert not looks_like_single_file(b"MZ", ".zip")
+
+
+def test_split_download_name() -> None:
+    assert split_download_name("Game-1.0.EXE") == ("Game-1.0", ".EXE")
+    assert split_download_name("G.AppImage") == ("G", ".AppImage")
+    assert split_download_name("G.tar.gz") == ("G", ".tar.gz")
+    assert split_download_name("G.part1.exe") == ("G.part1", ".exe")
+    assert split_download_name("G.apk") == ("G.apk", "")

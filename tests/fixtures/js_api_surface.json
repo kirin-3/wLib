@@ -115,7 +115,8 @@
     "game_id"
   ],
   "browse_archive_file": [
-    "start_path"
+    "start_path",
+    "game_files"
   ],
   "browse_attachment_file": [
     "start_path"

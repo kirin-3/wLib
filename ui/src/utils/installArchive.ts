@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
-import type { GameOwnership, OldVersionChoice, PartInstallPlan, PersonalBookmark, StoreLink, UpdateOldVersionSetting } from "../services/api";
+import type { GameOwnership, InstallSourceKind, OldVersionChoice, PartInstallPlan, PersonalBookmark, SourceHint, StoreLink, UpdateOldVersionSetting } from "../services/api";
 
 export interface InstallArchiveSeed {
   droppedCoverStage?: string;
@@ -121,6 +121,24 @@ export const openInstallArchive = (request: InstallArchiveRequest = {}): void =>
 /** Select deletion only for archives staged by wLib. */
 export const defaultDeleteArchive = (downloadedByWlib: boolean | undefined): boolean => downloadedByWlib === true;
 
+/** wLib copies nothing beside a single game file. */
+export const SINGLE_FILE_NOTE = "wLib copies only this one file into your library.";
+
+const SINGLE_FILE_HINTS: Record<SourceHint, (newGame: boolean) => string> = {
+  installer: () => "This file looks like an installer, not the game itself. Run it once, then choose the game's real file.",
+  self_extractor: () => "This file looks like a self-extracting archive. Run it once to unpack the game, then choose the game's real file.",
+  needs_files: (newGame) =>
+    "This file needs the other files in its folder, so the game will probably not start on its own. " +
+    (newGame ? "To add the whole folder, use Import folder." : "Use the archive of the new version, if there is one."),
+};
+
+/** The warnings for a single game file; a code from a newer backend shows nothing. */
+export const singleFileWarnings = (hints: readonly SourceHint[] | undefined, newGame: boolean): string[] =>
+  (hints ?? []).flatMap((hint) => (Object.hasOwn(SINGLE_FILE_HINTS, hint) ? [SINGLE_FILE_HINTS[hint](newGame)] : []));
+
+export const deleteSourceLabel = (kind: InstallSourceKind): string =>
+  kind === "file" ? "Delete the file after install" : "Delete archive after install";
+
 /** The "Remove old version", "Keep until I've tried the new version", "Keep as previous version" and "Delete archive after install" choices. */
 export interface ArchiveInstallChoices {
   removeOld: boolean;
@@ -133,21 +151,25 @@ export interface ArchiveInstallChoices {
  * inspected before; inspecting the same source again (a new library folder or
  * launch target) keeps what the user chose. `removeOld` is the user's choice,
  * not the checkbox: the old folder is removed only while it is also removable.
+ *
+ * `doubtful` is a file with a warning, which may not be the game: the update then
+ * starts with a choice that keeps the old version, whatever Settings says.
  */
 export const choicesAfterInspect = (
   previous: ArchiveInstallChoices | null,
   downloadedByWlib: boolean | undefined,
   torrentSource: boolean,
   oldVersionDefault?: UpdateOldVersionSetting,
+  doubtful = false,
 ): ArchiveInstallChoices =>
   previous
     ? { ...previous }
     : {
-        removeOld: true,
+        removeOld: !doubtful,
         oldVersionChoice:
           oldVersionDefault === "try" || oldVersionDefault === "keep"
             ? oldVersionDefault
-            : "remove",
+            : doubtful ? "try" : "remove",
         deleteArchive: torrentSource ? false : defaultDeleteArchive(downloadedByWlib),
       };
 

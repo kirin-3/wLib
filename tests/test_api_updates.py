@@ -2076,6 +2076,7 @@ def test_qt_browse_filters_pass_pywebview_validation(monkeypatch):
     api.browse_runner_file()
     api.browse_backup_file()
     api.browse_archive_file()
+    api.browse_archive_file("", True)
 
     assert recorded
     for file_types in recorded:

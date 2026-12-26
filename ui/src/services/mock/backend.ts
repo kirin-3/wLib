@@ -2979,7 +2979,11 @@ export class MockBackend {
         return this._mockDownloads.browserCommand(method, args[0], args[1]);
       case "inspect_archive": {
         const fileName = String(args[0]).split(/[/\\]/).pop() || "";
-        const stem = fileName.replace(/\.(zip|7z|rar|tar|tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz)$/i, "");
+        if (/\.(apk|sh|txt)$/i.test(fileName)) {
+          return { success: false, error: "wLib cannot install this file type. Choose an archive (.zip, .7z, .rar or tar) or a single game file (.exe, .swf, .jar, .AppImage, .html or .htm).", error_code: "file_type" };
+        }
+        const singleFile = /\.(exe|swf|jar|appimage|html?)$/i.test(fileName) && !/\.part\d+\.exe$/i.test(fileName);
+        const stem = fileName.replace(/\.(exe|swf|jar|appimage|html?|zip|7z|rar|tar|tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz)$/i, "");
         const versionMatch = stem.match(/[-_ ]v?(\d[\d._]*[a-z]?)$/i);
         const guessedVersion = versionMatch?.[1] ? versionMatch[1].replace(/_/g, ".") : "";
         const guessedTitle = (versionMatch ? stem.slice(0, versionMatch.index) : stem).replace(/[_-]+/g, " ").trim() || stem;
@@ -3059,6 +3063,9 @@ export class MockBackend {
           version,
           creator,
           engine,
+          source_kind: singleFile ? "file" : "archive",
+          // Preview helper: "wlib-mock-source-hints" lists hint codes (installer, self_extractor, needs_files).
+          source_hints: singleFile ? (localStorage.getItem("wlib-mock-source-hints") || "").split(" ").filter(Boolean) : [],
           downloaded_by_wlib: false,
           browser_file: this._mockDownloads.jobs.some(job => job.kind === "browser" && job.details.archive_path === args[0]),
           engine_pending: pattern.includes("{engine}") && !engine.trim(),
@@ -3108,7 +3115,7 @@ export class MockBackend {
             launch_candidates: ["PC/Game/Game.exe", "Mac/Game/Game.sh"],
           };
         }
-        this._mockArchiveStatus = { running: true, stage: "extracting", done: 0, total, cancellable: true };
+        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" ? "copying" : "extracting", done: 0, total, cancellable: true };
         const installMods = localStorage.getItem("wlib-mock-install-mods") ?? "";
         return new Promise((resolve) => {
           let step = 0;

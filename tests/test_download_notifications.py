@@ -102,6 +102,8 @@ def test_a_job_that_changed_again_is_left_out(away):
 
 def test_every_failure_has_plain_words():
     assert set(REASONS) == set(failures.CODES) - {failures.UNKNOWN}
+    file_type = change_from_job({"error_code": failures.FILE_TYPE}, "Alpha")
+    assert file_type.reason == "wLib cannot install this file type"
     change = change_from_job({"error_code": failures.UNKNOWN}, "")
     assert (change.title, change.reason) == ("A game", "the download failed")
     check = change_from_job({"error_code": "", "reason": "browser_check"}, "Alpha")

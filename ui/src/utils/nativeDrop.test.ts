@@ -55,7 +55,20 @@ test("open dialogs take only their own kind while idle", () => {
   assert.deepEqual(routeDrop(detail(archive), { kind: "import_folder", idle: true }), { reject: DROP_MESSAGES.importWrong });
   assert.deepEqual(routeDrop(detail(archive), { kind: "install_archive", idle: true }), { use: "install_archive" });
   assert.deepEqual(routeDrop(detail(archive), { kind: "install_archive", idle: false }), { reject: DROP_MESSAGES.archiveBusy });
-  assert.deepEqual(routeDrop(detail(game), { kind: "install_archive", idle: true }), { reject: DROP_MESSAGES.archiveWrong });
+  assert.deepEqual(routeDrop(detail(folder), { kind: "install_archive", idle: true }), { reject: DROP_MESSAGES.archiveWrong });
+});
+
+test("the waiting install dialog takes a single game file", () => {
+  const waiting: DropSurface = { kind: "install_archive", idle: true };
+  for (const name of ["Game.exe", "GAME.SWF", "Game.jar", "Game-1.0.AppImage", "Story.html", "a.htm"]) {
+    assert.deepEqual(routeDrop(detail({ name, kind: "game" }), waiting), { use: "install_archive" }, name);
+  }
+  for (const name of ["Game.sh", "Game.bat", "Game.x86_64", "Game", "Game.part1.exe"]) {
+    assert.deepEqual(routeDrop(detail({ name, kind: "game" }), waiting), { reject: DROP_MESSAGES.archiveWrong }, name);
+  }
+  assert.match(DROP_MESSAGES.archiveWrong, /\.exe.*\.AppImage.*\.html/);
+  assert.deepEqual(routeDrop(detail(game), { kind: "install_archive", idle: false }), { reject: DROP_MESSAGES.archiveBusy });
+  assert.deepEqual(routeDrop(detail(game), { kind: "library" }), { use: "library" });
 });
 
 test("another dialog or view refuses every drop", () => {

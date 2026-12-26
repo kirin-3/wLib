@@ -17,6 +17,7 @@ from core.downloads.queue import (
     READY,
     QueueError,
     QueueJob,
+    is_mod_job,
     is_mod_source,
     job_part,
 )
@@ -71,10 +72,21 @@ def _network_gate(
 
 
 class DownloadsMixin(ApiBase):
-    def browse_archive_file(self, start_path: str = "") -> str:
-        """Opens a native file dialog to select a game archive (.zip/.7z/.rar/tar)."""
+    def browse_archive_file(
+        self, start_path: str = "", game_files: object = False
+    ) -> str:
+        """Opens a native file dialog to select a game archive (.zip/.7z/.rar/tar).
+
+        `game_files` also lists single game files (installs, never mods).
+        """
+        from core.archive_formats import accepted_single_files
+
+        archives = "*.zip;*.7z;*.rar;*.001;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.tbz2;*.tbz;*.tar.xz;*.txz"
+        singles = ";".join(f"*{suffix}" for suffix in accepted_single_files())
         file_types = (
-            "Game Archives (*.zip;*.7z;*.rar;*.001;*.tar;*.tar.gz;*.tgz;*.tar.bz2;*.tbz2;*.tbz;*.tar.xz;*.txz)",
+            f"Archives and game files ({archives};{singles})"
+            if game_files is True
+            else f"Game Archives ({archives})",
             "All files (*.*)",
         )
 
@@ -1070,6 +1082,7 @@ class DownloadsMixin(ApiBase):
             archive_format,
             browser_archive_source,
             read_download_archive,
+            single_file_problem,
         )
         from core.downloads.roots import root_identity
 
@@ -1081,14 +1094,21 @@ class DownloadsMixin(ApiBase):
                 "success": False,
                 "error": "This download is no longer waiting for a file",
             }
+        mod = is_mod_job(job)
         path = self.browse_archive_file(
-            str(database.get_setting("downloads_folder") or "")
+            str(database.get_setting("downloads_folder") or ""), not mod
         )
         if not path:
             return {"success": True, "cancelled": True}
         archive = read_download_archive(path)
-        if archive is None or not archive_format(path):
+        if archive is None:
             return {"success": False, "error": "Choose a game archive"}
+        if not archive_format(path):
+            problem = (
+                "Choose an archive for a mod" if mod else single_file_problem(path)
+            )
+            if problem:
+                return {"success": False, "error": problem}
 
         def choose(job: QueueJob, rows: list[QueueJob]) -> dict[str, object]:
             identity = root_identity(path)
@@ -1158,7 +1178,6 @@ class DownloadsMixin(ApiBase):
         wLib did not download, the part is read from the file name.
         """
         from core.archive_install import (
-            UNSUPPORTED_FORMAT_MESSAGE,
             archive_format,
             archive_stem,
             can_keep_old_version,
@@ -1168,6 +1187,8 @@ class DownloadsMixin(ApiBase):
             pattern_destination,
             preview_update_mismatched_mods,
             replaced_install_root,
+            single_file_name,
+            single_file_problem,
         )
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
         from core.game_scan import guess_title_and_version
@@ -1198,6 +1219,8 @@ class DownloadsMixin(ApiBase):
                     ],
                 )
         folder_source = bool(archive_path) and os.path.isdir(archive_path)
+        file_source = False
+        hints: list[str] = []
         entry_path = archive_path
         if folder_source:
             if not in_torrent_area(archive_path):
@@ -1231,10 +1254,22 @@ class DownloadsMixin(ApiBase):
                     }
                 entry_path = volumes.first
             if archive_format(entry_path) not in ("zip", "7z", "rar", "tar"):
-                return {"success": False, "error": UNSUPPORTED_FORMAT_MESSAGE}
+                problem = single_file_problem(entry_path)
+                if problem:
+                    return {
+                        "success": False,
+                        "error": problem,
+                        "error_code": "file_type",
+                    }
+                from core.single_file import source_hints
+
+                file_source = True
+                hints = source_hints(entry_path)
 
             guessed_title, guessed_version = guess_title_and_version(
-                archive_stem(archive_path)
+                archive_stem(
+                    single_file_name(archive_path) if file_source else archive_path
+                )
             )
 
         from core.database import (
@@ -1416,7 +1451,7 @@ class DownloadsMixin(ApiBase):
             and is_within(os.path.expanduser(str(t["exe_path"])), old_folder)
         ]
         tool_error: str | None = None
-        if not folder_source:
+        if not folder_source and not file_source:
             _tool, tool_error = detect_archive_tool(
                 entry_path, library_folder=os.path.expanduser(library_folder)
             )
@@ -1498,7 +1533,12 @@ class DownloadsMixin(ApiBase):
         )
         return {
             "success": True,
-            "source_kind": "folder" if folder_source else "archive",
+            "source_kind": "folder"
+            if folder_source
+            else "file"
+            if file_source
+            else "archive",
+            "source_hints": hints,
             "outside_library_folders": outside_library_folders,
             "suggested_library_folder": suggested_library_folder,
             "torrent_source": in_torrents,
@@ -1662,8 +1702,9 @@ class DownloadsMixin(ApiBase):
         archive_path = os.path.expanduser(
             str(payload.get("archive_path") or payload.get("archive") or "").strip()
         )
+        requested_kind = payload.get("source_kind")
         source_kind = (
-            "folder" if str(payload.get("source_kind") or "") == "folder" else "archive"
+            requested_kind if requested_kind in ("folder", "file") else "archive"
         )
         mode = payload.get("mode")
         # Another version or part leaves the game's own details alone.

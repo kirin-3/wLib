@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Install games from downloaded archives (.zip/.7z/.rar and tar archives)."""
+"""Install games from downloaded archives (.zip/.7z/.rar and tar archives) or one game file."""
 
 from __future__ import annotations
 
@@ -30,7 +30,15 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, Self, cast, override
 
 from core import filesystems, unpack_memory
-from core.archive_formats import ARCHIVE_SUFFIXES, TAR_COMPRESSION_MODULES
+from core.archive_formats import (
+    APPIMAGE_SUFFIX,
+    ARCHIVE_SUFFIXES,
+    TAR_COMPRESSION_MODULES,
+    accepted_single_files,
+    any_single_file_suffix,
+    single_file_suffix,
+    split_download_name,
+)
 from core.archive_formats import archive_family as _archive_family
 from core.archive_formats import JUNK_NAMES as _JUNK_NAMES
 from core.archive_formats import archive_suffix as archive_suffix
@@ -77,10 +85,13 @@ if TYPE_CHECKING:
 _INVALID_SEGMENT_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 ARCHIVE_EXTENSIONS = ARCHIVE_SUFFIXES
-UNSUPPORTED_FORMAT_MESSAGE = (
-    "Unsupported archive format. Choose a .zip, .7z, .rar, .tar, .tar.gz, "
-    ".tgz, .tar.bz2, .tbz2, .tbz, .tar.xz or .txz file."
+_ARCHIVE_TYPES = (
+    ".zip, .7z, .rar, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tbz, .tar.xz or .txz"
 )
+UNSUPPORTED_FORMAT_MESSAGE = (
+    f"Unsupported archive format. Choose a {_ARCHIVE_TYPES} file."
+)
+APPIMAGE_LINUX_MESSAGE = "An .AppImage file runs only on Linux."
 STAGING_PREFIX = ".wlib-staging-"
 TRASH_PREFIX = ".wlib-trash-"
 # Every wLib version names trash `TRASH_PREFIX + str(time.time_ns())`, which
@@ -403,6 +414,45 @@ def archive_format(archive_path: str) -> str:
         if volumes is not None and volumes.kind == "rar_old":
             return "rar"
     return family
+
+
+def single_file_problem(path: str) -> str:
+    """Why the install dialog cannot install `path`, or "" for a single game file.
+
+    Only for a file that is not an archive. The user chose it, so its name
+    decides and its content is not checked.
+    """
+    if single_file_suffix(path, by_hand=True):
+        return ""
+    if any_single_file_suffix(path) == APPIMAGE_SUFFIX:
+        return APPIMAGE_LINUX_MESSAGE
+    *types, last = accepted_single_files()
+    return (
+        f"wLib cannot install this file type. Choose an archive ({_ARCHIVE_TYPES}) "
+        + f"or a single game file ({', '.join(types)} or {last})."
+    )
+
+
+# What wLib adds to a finished download's name: `-<job id>` when the name was
+# taken (a DLsite file adds its number), and `<job id>-` before a DLsite file.
+_JOB_ID_PREFIX_RE = re.compile(r"^[0-9a-f]{32}-(?=.)")
+_JOB_ID_SUFFIX_RE = re.compile(r"(?<=.)-[0-9a-f]{32}(?:-\d+)?$")
+
+
+def single_file_name(path: str) -> str:
+    """The name a single game file is installed under.
+
+    Only names of files in wLib's own download folders lose the job id that
+    wLib added; a user's file keeps its name.
+    """
+    from core.downloads import roots
+
+    name = os.path.basename(path)
+    if not roots.is_inside_known_area(path, "staging"):
+        return name
+    stem, suffix = split_download_name(name)
+    stem = _JOB_ID_SUFFIX_RE.sub("", _JOB_ID_PREFIX_RE.sub("", stem, count=1))
+    return f"{stem}{suffix}"
 
 
 def _is_windows(platform: str | None = None) -> bool:
@@ -4217,6 +4267,91 @@ def _place_folder(
     return ""
 
 
+def _checked_source_file(path: str) -> tuple[str, VolumeSet | None, str]:
+    """The file to install from, its multi-part set and its format.
+
+    The format is "zip", "7z", "rar", "tar", or "file" for a single game file.
+    """
+    if not path or not os.path.isfile(path):
+        raise ArchiveInstallError("Archive file was not found.")
+    volumes = volume_set(path)
+    if volumes is not None:
+        check_volume_set(volumes)
+        # Any part may be chosen; extraction always starts from the first.
+        path = volumes.first
+    fmt = archive_format(path)
+    if fmt not in ("zip", "7z", "rar", "tar"):
+        problem = single_file_problem(path)
+        if problem:
+            raise ArchiveInstallError(problem)
+        fmt = "file"
+    codec_error = _tar_codec_error(path) if fmt == "tar" else ""
+    if codec_error:
+        raise ArchiveInstallError(codec_error)
+    return path, volumes, fmt
+
+
+def _file_bytes(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError as exc:
+        raise ArchiveInstallError(
+            f"Could not read the file: {exc.strerror or exc}"
+        ) from exc
+
+
+def _place_file(
+    source: str,
+    staging: str,
+    *,
+    limit_names: bool,
+    cancel: threading.Event | None,
+    bytes_cb: Callable[[int, int], None] | None = None,
+) -> str:
+    """Copy one game file into `staging` in blocks; returns its name there.
+
+    That file is the launch file, whatever its name is: `Updater.exe` is the
+    game here, so the automatic pick must not see it.
+    """
+    name = single_file_name(source)
+    if limit_names:
+        name = NameMapper().map(name)
+    target = os.path.join(staging, name)
+    try:
+        with open(source, "rb") as reader:
+            info = os.fstat(reader.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                raise ArchiveInstallError("The chosen file is not a regular file.")
+            done = 0
+            reported = time.monotonic()
+            with open(target, "xb") as writer:
+                while chunk := reader.read(_COPY_CHUNK):
+                    _check_cancel(cancel)
+                    _ = writer.write(chunk)
+                    done += len(chunk)
+                    now = time.monotonic()
+                    if bytes_cb is not None and now - reported >= 1:
+                        reported = now
+                        bytes_cb(min(done, info.st_size), info.st_size)
+        if done != info.st_size:
+            raise ArchiveInstallError(
+                "The file changed while wLib copied it. Nothing was changed. Try again."
+            )
+        with contextlib.suppress(OSError):
+            os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+    except OSError as exc:
+        if _disk_full(exc):
+            raise ArchiveInstallError(
+                "Not enough free space: the library drive filled up while the file was copied."
+            ) from exc
+        raise ArchiveInstallError(
+            f"Could not copy the file: {exc.strerror or exc}"
+        ) from exc
+    with contextlib.suppress(OSError):
+        _ = apply_execute_bits(staging)
+    return name
+
+
 _SAVE_UNDO_PREFIX = ".wlib-undo-"
 
 
@@ -4685,6 +4820,8 @@ def install_archive(
 
     `source_kind="folder"` installs a folder downloaded by wLib's torrent
     downloads (refused anywhere else) instead of extracting an archive.
+    A single game file (core/archive_formats.py) is copied and becomes the
+    launch file. The path decides between these two, not `source_kind`.
 
     `bytes_cb(done, total)` reports extracted bytes about once a second
     (total 0 when the archive does not say). Setting `cancel` stops the
@@ -4773,20 +4910,8 @@ def install_archive(
         archive_path = _checked_torrent_folder(archive_path)
         fmt = "folder"
     else:
-        if not archive_path or not os.path.isfile(archive_path):
-            raise ArchiveInstallError("Archive file was not found.")
-        volumes = volume_set(archive_path)
-        if volumes is not None:
-            check_volume_set(volumes)
-            # Any part may be chosen; extraction always starts from the first.
-            archive_path = volumes.first
-        fmt = archive_format(archive_path)
-        if fmt not in ("zip", "7z", "rar", "tar"):
-            raise ArchiveInstallError(UNSUPPORTED_FORMAT_MESSAGE)
-        if fmt == "tar":
-            codec_error = _tar_codec_error(archive_path)
-            if codec_error:
-                raise ArchiveInstallError(codec_error)
+        archive_path, volumes, fmt = _checked_source_file(archive_path)
+    file_source = fmt == "file"
     if not title.strip():
         raise ArchiveInstallError("A title is required.")
     if not library_folder.strip():
@@ -4954,6 +5079,8 @@ def install_archive(
     if folder_source:
         required_bytes: int | None = _tree_bytes(archive_path)
         seeding = _torrent_seeding(archive_path)
+    elif file_source:
+        required_bytes = _file_bytes(archive_path)
     else:
         tool, tool_error = detect_archive_tool(
             archive_path, library_folder=library_folder, password=password
@@ -5000,11 +5127,22 @@ def install_archive(
     install_files = InstallFiles(lambda: _check_cancel(cancel), keep_added_files)
     try:
         if not folder_source:
-            _progress("extracting")
+            _progress("copying" if file_source else "extracting")
         limit_names = False if folder_source else drive_limits_names(staging)
-        # tar reports progress itself, as the part of the archive read so far.
-        with _ExtractMeter(staging, required_bytes, None if fmt == "tar" else bytes_cb):
-            if folder_source:
+        # tar reports progress itself, as the part of the archive read so far,
+        # and so does the copy of a single file.
+        with _ExtractMeter(
+            staging, required_bytes, None if fmt in ("tar", "file") else bytes_cb
+        ):
+            if file_source:
+                chosen_relpath = _place_file(
+                    archive_path,
+                    staging,
+                    limit_names=limit_names,
+                    cancel=cancel,
+                    bytes_cb=bytes_cb,
+                )
+            elif folder_source:
                 moved_from = _place_folder(
                     archive_path,
                     staging,
@@ -5168,7 +5306,9 @@ def install_archive(
                 or not os.path.isfile(chosen_path)
             ):
                 raise ArchiveInstallError(
-                    "The chosen launch file is not in the archive."
+                    "The copied file is gone. A virus scanner may have removed it."
+                    if file_source
+                    else "The chosen launch file is not in the archive."
                 )
             picked_exe = chosen_path
         elif (
@@ -6004,6 +6144,8 @@ class DownloadFolderReading:
     now: float
     archives: tuple[DownloadArchive, ...] = ()
     in_progress: frozenset[str] = frozenset()
+    # Single game files, apart from the archives: only a name match uses them.
+    programs: tuple[DownloadArchive, ...] = ()
 
 
 def read_download_archive(path: str) -> DownloadArchive | None:
@@ -6017,8 +6159,29 @@ def read_download_archive(path: str) -> DownloadArchive | None:
     return DownloadArchive(os.path.basename(path), path, info.st_size, info.st_mtime)
 
 
+def _without_launch_files(
+    programs: Sequence[DownloadArchive],
+) -> tuple[DownloadArchive, ...]:
+    """Leave out files that a library game starts, so wLib never offers them."""
+    if not programs:
+        return ()
+    # Resolve only paths with the same file name: a library can hold thousands
+    # of games, some on slow drives, and this runs at every folder check.
+    names = {program.name.casefold() for program in programs}
+    started = {
+        os.path.normcase(real_path(path))
+        for path in other_game_paths()
+        if os.path.basename(path).casefold() in names
+    }
+    return tuple(
+        program
+        for program in programs
+        if os.path.normcase(real_path(program.path)) not in started
+    )
+
+
 def read_download_folder(*, now: float | None = None) -> DownloadFolderReading:
-    """Read the browser download folder once for both archive matchers."""
+    """Read the browser download folder once for both matchers."""
     from core.database import get_setting
 
     current = time.time() if now is None else now
@@ -6041,11 +6204,17 @@ def read_download_folder(*, now: float | None = None) -> DownloadFolderReading:
         if temporary_suffix.search(name.lower())
     }
     archives: list[DownloadArchive] = []
+    programs: list[DownloadArchive] = []
     for name in names:
         lower = name.lower()
+        path = os.path.join(folder, name)
+        if single_file_suffix(lower):
+            program = read_download_archive(path)
+            if program is not None and current - program.mtime >= 15:
+                programs.append(program)
+            continue
         if not (archive_suffix(lower) or _SPLIT_RE.match(lower)):
             continue
-        path = os.path.join(folder, name)
         volumes = volume_set(path, siblings=names)
         if volumes is not None and (
             os.path.normcase(volumes.first) != os.path.normcase(os.path.abspath(path))
@@ -6068,17 +6237,26 @@ def read_download_folder(*, now: float | None = None) -> DownloadFolderReading:
                     and bool(_SPLIT_RE.match(lower) or _RAR_PART_RE.match(lower)),
                 )
             )
-    return DownloadFolderReading(True, current, tuple(archives), frozenset(in_progress))
+    return DownloadFolderReading(
+        True,
+        current,
+        tuple(archives),
+        frozenset(in_progress),
+        _without_launch_files(programs),
+    )
 
 
 def match_download_offers(
     reading: DownloadFolderReading, owned_paths: set[str] | None = None
 ) -> list[dict[str, object]]:
-    """Match the scan to installed games with pending updates."""
+    """Match the scan to installed games with pending updates.
+
+    A single game file is offered only for a game that no archive matches.
+    """
     from core.database import get_all_games, updates_muted
     from core.game_scan import guess_title_and_version
 
-    if not reading.archives:
+    if not reading.archives and not reading.programs:
         return []
     dismissals = set(_load_dismissals())
     owned = {os.path.normcase(os.path.abspath(path)) for path in (owned_paths or ())}
@@ -6129,16 +6307,19 @@ def match_download_offers(
         by_key.setdefault(str(game["key"]), []).append(game)
 
     offers: list[dict[str, object]] = []
-    for archive in reading.archives:
+    # Games with a new archive in the folder, also a dismissed or claimed one.
+    with_archive: set[object] = set()
+    archive_count = len(reading.archives)
+    for index, archive in enumerate((*reading.archives, *reading.programs)):
+        is_program = index >= archive_count
         # Firefox keeps an empty file under the final name while the
         # `.part` file next to it still downloads.
         placeholder = archive.size == 0 and archive.name.lower() in reading.in_progress
-        if (
+        hidden = (
             archive.key in dismissals
             or placeholder
             or os.path.normcase(os.path.abspath(archive.path)) in owned
-        ):
-            continue
+        )
         stem = archive_stem(archive.name)
         guessed_title, guessed_version = guess_title_and_version(stem)
         squashed = _squash_key(guessed_title)
@@ -6153,6 +6334,12 @@ def match_download_offers(
             if guessed_version and compare_versions(
                 guessed_version, game["version"]
             ) in (0, -1):
+                continue
+            if not is_program:
+                with_archive.add(game["id"])
+            elif game["id"] in with_archive:
+                continue
+            if hidden:
                 continue
             offers.append(
                 {
@@ -6170,7 +6357,7 @@ def match_download_offers(
 
 
 def find_download_offers(*, now: float | None = None) -> list[dict[str, object]]:
-    """Scan the Downloads folder for archives matching pending updates."""
+    """Scan the Downloads folder for files matching pending updates."""
     return match_download_offers(read_download_folder(now=now))
 
 
@@ -6250,7 +6437,10 @@ def _row_matches(row: QueueJob, name: str) -> bool:
 def match_browser_downloads(
     reading: DownloadFolderReading, rows: Sequence[QueueJob]
 ) -> dict[str, dict[str, object]]:
-    """Choose archives from one scan, keeping each path with at most one row.
+    """Choose files from one scan, keeping each path with at most one row.
+
+    A game row without a part and without a matching archive can take a single
+    game file that is named like the game. No row asks about another one.
 
     A row for a part (season, episode) never takes a file that names another
     part. When several parts of one game wait, a file must name its part to be
@@ -6264,6 +6454,11 @@ def match_browser_downloads(
         for archive in reading.archives
         if archive.name.lower() not in reading.in_progress
         and not archive.incomplete_parts
+    ]
+    programs = [
+        program
+        for program in reading.programs
+        if program.name.lower() not in reading.in_progress
     ]
 
     def path_key(path: str) -> str:
@@ -6290,6 +6485,7 @@ def match_browser_downloads(
     results: dict[str, dict[str, object]] = {}
     # Rows that still look for a file: (row, updated source, opened_at, eligible).
     looking: list[tuple[QueueJob, dict[str, object], float, list[DownloadArchive]]] = []
+    named_programs: dict[str, list[DownloadArchive]] = {}
     for row in rows:
         source = row.source
         if source.get("expired"):
@@ -6320,13 +6516,27 @@ def match_browser_downloads(
             if isinstance(raw_rejected, list)
             else set()
         )
+
+        new_files, new_programs = (
+            [
+                found
+                for found in files
+                if found.mtime >= opened_at - 60
+                and found.key not in rejected
+                and owned.get(path_key(found.path), row.id) == row.id
+            ]
+            for files in (candidates, programs)
+        )
+        if not is_mod_job(row) and not job_part(row.source):
+            named_programs[row.id] = [
+                program
+                for program in new_programs
+                if _names_game(row.title, program.name)
+            ]
         eligible = [
             archive
-            for archive in candidates
-            if archive.mtime >= opened_at - 60
-            and archive.key not in rejected
-            and owned.get(path_key(archive.path), row.id) == row.id
-            and (
+            for archive in new_files
+            if (
                 not (named := file_part(row, archive.name))
                 or same_part(named, job_part(row.source))
             )
@@ -6381,6 +6591,20 @@ def match_browser_downloads(
         if unnamed:
             selected = max(unnamed, key=lambda archive: archive.mtime)
             results[row.id] = browser_archive_source(updated, selected, ask=True)
+            owned[path_key(selected.path)] = row.id
+            chosen.add(row.id)
+    # A single game file counts only for a row that no archive matches.
+    for row, updated, _opened_at, _eligible in looking:
+        if row.id in chosen:
+            continue
+        named = [
+            program for program in named_programs.get(row.id, ()) if free(program, row)
+        ]
+        if named:
+            selected = max(named, key=lambda program: program.mtime)
+            results[row.id] = browser_archive_source(
+                updated, selected, ask=len(named) != 1
+            )
             owned[path_key(selected.path)] = row.id
             chosen.add(row.id)
     # Pass 2: a row with no clear match asks about its only free new archive.

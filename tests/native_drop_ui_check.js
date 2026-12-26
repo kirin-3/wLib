@@ -124,6 +124,21 @@ async page => {
       noWrites('Install from archive');
       await dismissToasts();
 
+      // 6b. The waiting installer takes a single game file; a script is refused.
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('wlib-install-archive', { detail: {} })));
+      await inst.waitFor();
+      await drop([{ path: '/drop/Game.sh', kind: 'game' }]);
+      await toast('cannot install this file type').waitFor();
+      check(await page.locator('#install-archive-file').inputValue() === '', 'a script filled the installer');
+      await dismissToasts();
+      await drop([{ path: '/drop/My_Game-1.2.exe', kind: 'game' }]);
+      await page.waitForFunction(() => document.querySelector('#install-archive-file')?.value === '/drop/My_Game-1.2.exe');
+      await inst.getByTestId('single-file-note').waitFor();
+      await page.keyboard.press('Escape');
+      await inst.waitFor({ state: 'hidden' });
+      noWrites('Single game file');
+      await dismissToasts();
+
       // 7. Refused on Library: an image without a game, a mixed drop, a remote link.
       await drop([{ path: '/drop/cover.png', kind: 'image' }]);
       await toast('Choose image file').waitFor();

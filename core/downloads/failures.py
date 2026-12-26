@@ -13,6 +13,7 @@ REMOVED = "removed"
 QUOTA = "quota"
 CHALLENGE = "challenge"
 INVALID = "invalid"
+FILE_TYPE = "file_type"
 DISK = "disk"
 WRITE = "write"
 DOWNLOAD_ROOT_MISSING = "download_root_missing"
@@ -34,6 +35,7 @@ CODES = (
     QUOTA,
     CHALLENGE,
     INVALID,
+    FILE_TYPE,
     DISK,
     WRITE,
     DOWNLOAD_ROOT_MISSING,
@@ -89,6 +91,7 @@ _PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "this buzzheavier link cannot be downloaded in-app",
         ),
     ),
+    (FILE_TYPE, ("file type not supported",)),
     (DISK, ("not enough disk space", "free disk space")),
     (WRITE, ("could not save the download", "files could not be written")),
     (DOWNLOAD_ROOT_MISSING, ("download folder not available",)),

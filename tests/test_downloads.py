@@ -103,7 +103,7 @@ def test_transfer_rejects_a_page_under_a_tarball_name(tmp_path):
             directory=tmp_path,
         )
     assert list(tmp_path.iterdir()) == []
-    with pytest.raises(DownloadError, match="file invalid"):
+    with pytest.raises(DownloadError, match="File type not supported.*bz2"):
         transfer(
             FileInfo(
                 "Game-1.0-linux.bz2", 3, lambda: pytest.fail("must not open stream")
@@ -1505,3 +1505,196 @@ def test_manager_clears_and_replaces_user_agent_after_drop_address(
     assert queue.retry(job_id)
     assert _until(queue, lambda: queue.get(job_id).state == "ready")
     assert seen_ua == ["FirstBrowser/1.0", "SecondBrowser/2.0"]
+
+
+# --- Single game files -------------------------------------------------------
+
+_PAGE = b"<!DOCTYPE html><html><body>Quota</body></html>"
+_PROGRAM = b"MZ\x90\0" + b"p" * 996
+
+
+def _single(name, data, tmp_path, *, allow=True, job="job", stream=None):
+    return transfer(
+        FileInfo(name, len(data), stream or (lambda: io.BytesIO(data))),
+        job,
+        Event(),
+        lambda *_: None,
+        directory=tmp_path,
+        allow_single_file=allow,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("Game.exe", _PROGRAM),
+        ("GAME.EXE", _PROGRAM),
+        ("Game.swf", b"CWS\x09" + b"s" * 50),
+        ("Game.jar", b"PK\x03\x04" + b"j" * 50),
+    ],
+)
+def test_transfer_accepts_a_single_game_file(tmp_path, name, data):
+    path = _single(name, data, tmp_path)
+    assert path == tmp_path / name and path.read_bytes() == data
+    # The clash name keeps the suffix.
+    clash = _single(name, data, tmp_path, job="other")
+    stem, dot, suffix = name.rpartition(".")
+    assert clash.name == f"{stem}-other{dot}{suffix}"
+    with pytest.raises(DownloadError, match="file invalid"):
+        _single(name, _PAGE, tmp_path, job="page")
+    assert {p.name for p in tmp_path.iterdir()} == {path.name, clash.name}
+
+
+@pytest.mark.parametrize("linux", [True, False])
+def test_transfer_appimage_by_platform(tmp_path, monkeypatch, linux):
+    monkeypatch.setattr("core.archive_formats._runs_appimages", lambda _p=None: linux)
+    data = b"\x7fELF\x02\x01\x01\0AI\x02" + b"a" * 50
+    if linux:
+        assert _single("Game.AppImage", data, tmp_path).name == "Game.AppImage"
+        return
+    with pytest.raises(DownloadError, match="File type not supported.*only on Linux"):
+        _single(
+            "Game.AppImage", data, tmp_path, stream=lambda: pytest.fail("no transfer")
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "allow", "message"),
+    [
+        ("Story.html", True, "download it in the browser.*install dialog"),
+        ("Story.HTM", True, "download it in the browser"),
+        ("Game-1.0.apk", True, r"cannot install \.apk files"),
+        ("Game", True, "no file extension"),
+        ("Game v1.0", True, "no file extension"),
+        ("Game 0.8 (Final. Update)", True, "no file extension"),
+        ("Game.7z.001", True, "one part of a split archive"),
+        ("Game.R00", True, "one part of a split archive"),
+        ("Mod.z01", False, "one part of a split archive"),
+        ("Mod.exe", False, r"must be an archive, not \.exe"),
+        ("Mod.html", False, r"must be an archive, not \.html"),
+        ("Mod", False, "no file extension"),
+    ],
+)
+def test_refused_type_fails_before_the_transfer(tmp_path, name, allow, message):
+    from core.downloads import failures
+
+    closed = []
+    info = FileInfo(
+        name,
+        10,
+        lambda: pytest.fail("must not open stream"),
+        close=lambda: closed.append(True),
+    )
+    with pytest.raises(DownloadError, match=message) as error:
+        transfer(
+            info,
+            "job",
+            Event(),
+            lambda *_: None,
+            directory=tmp_path,
+            allow_single_file=allow,
+        )
+    assert closed == [True] and list(tmp_path.iterdir()) == []
+    code = failures.classify(str(error.value))
+    assert code == failures.FILE_TYPE and not failures.retryable(code)
+    for wrong in ("damaged", "invalid", "mirror"):
+        assert wrong not in str(error.value).lower()
+
+
+def test_long_program_name_keeps_its_suffix(tmp_path):
+    name = "あ" * 120 + ".AppImage.exe"
+    path = _single(name, _PROGRAM, tmp_path)
+    clash = _single(name, _PROGRAM, tmp_path, job="f" * 32)
+    for result in (path, clash):
+        assert result.name.endswith(".exe") and len(result.name.encode()) <= 255
+    assert clash.name.endswith(f"-{'f' * 32}.exe")
+
+
+def test_program_download_resumes(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.downloads.transfer.RESUME_RETRIES", 0)
+    offsets = []
+
+    class Drops(io.BytesIO):
+        def read(self, size=-1):
+            data = super().read(400)
+            if self.tell() > 400:
+                raise OSError("connection lost")
+            return data
+
+    def resume(offset):
+        offsets.append(offset)
+        return io.BytesIO(_PROGRAM[offset:])
+
+    info = FileInfo(
+        "Game.exe",
+        len(_PROGRAM),
+        lambda: Drops(_PROGRAM),
+        resume_factory=resume,
+        resume_key="host:1",
+    )
+
+    def run(job):
+        return transfer(
+            info,
+            job,
+            Event(),
+            lambda *_: None,
+            directory=tmp_path,
+            allow_single_file=True,
+        )
+
+    with pytest.raises(DownloadError, match="network error"):
+        run("first")
+    assert run("second").read_bytes() == _PROGRAM
+    assert offsets == [400]
+
+
+@pytest.mark.parametrize("mod", [False, True])
+def test_only_game_jobs_take_a_program(tmp_path, monkeypatch, mod):
+    from core.downloads.queue import MOD_PURPOSE
+    from core.downloads.workers import HostContext
+
+    info = FileInfo("Game.exe", len(_PROGRAM), lambda: io.BytesIO(_PROGRAM))
+    _manager, queue = _host_queue(tmp_path, monkeypatch, lambda url, **_: info)
+    source = {"label": "Win", "platform": "windows", "host": "pixeldrain", "part": ""}
+    if mod:
+        source["purpose"] = MOD_PURPOSE
+    job_id = queue.add("host", 1, "Game", "1.0", source, HostContext(_resolve_to())).id
+    assert _until(queue, lambda: queue.get(job_id).state in ("ready", "attention"))
+    row = queue.get(job_id)
+    if mod:
+        assert (row.state, row.error_code) == ("attention", "file_type")
+        assert not (tmp_path / "Game.exe").exists()
+    else:
+        assert row.state == "ready"
+        assert row.details["archive_path"] == str(tmp_path / "Game.exe")
+
+
+def test_cleanup_of_finished_single_files(tmp_path, monkeypatch):
+    import os
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    own = tmp_path / "own"
+    own.mkdir()
+    manager, _ = _host_queue(staging, monkeypatch, lambda url: pytest.fail("no probe"))
+    now = 100 * 86400.0
+    ages = {
+        staging / "old.exe": 8,
+        staging / "old.swf": 8,
+        staging / "recent.exe": 6,
+        staging / "open.exe": 8,
+        staging / "page.html": 8,
+        own / "Game.exe": 8,
+    }
+    for path, days in ages.items():
+        path.write_bytes(b"MZ")
+        os.utime(path, (now - days * 86400,) * 2)
+    manager.mark_open(str(staging / "open.exe"))
+    manager.cleanup(now=now)
+    assert {p.name for p in staging.iterdir()} == {
+        "recent.exe",
+        "open.exe",
+        "page.html",
+    }
+    assert (own / "Game.exe").exists()

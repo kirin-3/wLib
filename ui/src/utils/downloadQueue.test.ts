@@ -51,7 +51,7 @@ const job = (over: Partial<DownloadQueueJob> = {}): DownloadQueueJob => ({
 
 const STATES: DownloadQueueState[] = ["preparing", "queued", "retry_wait", "held", "running", "paused", "attention", "ready"];
 const CODES: DownloadFailureCode[] = [
-  "network", "removed", "quota", "challenge", "invalid", "disk", "write", "download_root_missing", "sign_in",
+  "network", "removed", "quota", "challenge", "invalid", "file_type", "disk", "write", "download_root_missing", "sign_in",
   "extension", "needs_browser", "check_timeout", "permission", "mirror_gone", "no_file", "engine", "unknown",
 ];
 
@@ -162,6 +162,17 @@ test("every failure code has a sentence and fitting actions", () => {
   assert.ok(failureInfo(job({ state: "attention", error_code: "mirror_gone" })).actions.includes("another"));
   assert.ok(failureInfo(job({ state: "attention", kind: "torrent", error_code: "sign_in" })).actions.includes("settings"));
   assert.match(failureInfo(job({ state: "attention", error_code: "sign_in", error_text: "Sign in to F95Zone in your browser" })).sentence, /F95Zone/);
+});
+
+test("a refused file type names the type and does not blame the mirror", () => {
+  const refused = (error_text: string) => failureInfo(job({ state: "attention", error_code: "file_type", error_text }));
+  const apk = refused("File type not supported: wLib cannot install .apk files");
+  assert.equal(apk.sentence, "wLib cannot install .apk files.");
+  assert.deepEqual(apk.actions, ["another", "remove"]);
+  assert.equal(refused("File type not supported: an .AppImage file runs only on Linux").sentence, "An .AppImage file runs only on Linux.");
+  assert.equal(refused("").sentence, "wLib cannot install this type of file.");
+  for (const info of [apk, refused("")]) assert.doesNotMatch(info.sentence, /mirror|damaged|valid/i);
+  assert.doesNotMatch(failureInfo(job({ state: "attention", error_code: "invalid" })).sentence, /valid archive/);
 });
 
 test("download switch failures offer the extension guide first", () => {

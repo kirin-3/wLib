@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The archive formats wLib accepts: suffixes, signatures, and junk file names.
+"""The file formats wLib installs: suffixes, signatures, and junk file names.
+
+Archives and single game files (one launch file) have separate checks, because
+mods, recipes and multi-part detection accept archives only.
 
 This module has no heavy imports, so the download code can use it too.
 """
@@ -8,6 +11,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import sys
 from collections.abc import Sequence
 
 # Longest first, so `.tar.bz2` matches before a shorter suffix could.
@@ -164,3 +168,94 @@ def junk_paths(paths: Sequence[str]) -> set[str]:
         ):
             junk.add(path)
     return junk
+
+
+# Games that ship as one launch file instead of an archive.
+SINGLE_FILE_SUFFIXES: tuple[str, ...] = (
+    ".exe",
+    ".swf",
+    ".jar",
+    ".appimage",
+    ".html",
+    ".htm",
+)
+APPIMAGE_SUFFIX = ".appimage"
+# Accepted only when the user picks the file: a host's error page looks the same.
+HAND_PICKED_SUFFIXES: tuple[str, ...] = (".html", ".htm")
+
+_SWF = (b"FWS", b"CWS", b"ZWS")
+_ELF = b"\x7fELF"
+_APPIMAGE_MAGIC_OFFSET = 8
+
+
+def _runs_appimages(platform: str | None = None) -> bool:
+    return (platform or sys.platform).startswith("linux")
+
+
+def any_single_file_suffix(name: str) -> str:
+    """The single-file suffix of `name` in lower case on any OS, or "".
+
+    `Game.part1.exe` is part of an archive, so it has none.
+    """
+    lower = (name or "").lower()
+    if is_sfx_part(lower):
+        return ""
+    for suffix in SINGLE_FILE_SUFFIXES:
+        if lower.endswith(suffix) and len(lower) > len(suffix):
+            return suffix
+    return ""
+
+
+def single_file_suffix(
+    name: str, *, by_hand: bool = False, platform: str | None = None
+) -> str:
+    """The suffix of a single game file that this OS can install, or "".
+
+    `by_hand` is for a file the user picked, which can also be a web page.
+    """
+    suffix = any_single_file_suffix(name)
+    if suffix in HAND_PICKED_SUFFIXES and not by_hand:
+        return ""
+    if suffix == APPIMAGE_SUFFIX and not _runs_appimages(platform):
+        return ""
+    return suffix
+
+
+def accepted_single_files(
+    *, by_hand: bool = True, platform: str | None = None
+) -> list[str]:
+    """The single-file types this OS accepts, as they are written for users."""
+    return [
+        ".AppImage" if suffix == APPIMAGE_SUFFIX else suffix
+        for suffix in SINGLE_FILE_SUFFIXES
+        if single_file_suffix(f"game{suffix}", by_hand=by_hand, platform=platform)
+    ]
+
+
+def split_download_name(name: str) -> tuple[str, str]:
+    """`split_archive_name()` that also knows the suffix of a single game file."""
+    stem, suffix = split_archive_name(name)
+    if suffix:
+        return stem, suffix
+    single = any_single_file_suffix(name)
+    return (name[: -len(single)], name[-len(single) :]) if single else (name, "")
+
+
+def looks_like_single_file(head: bytes, suffix: str) -> bool:
+    """True when the first bytes of a file match its single-file suffix.
+
+    A web page has no signature to check, so it never matches.
+    """
+    suffix = (suffix or "").lower()
+    if suffix == ".exe":
+        return head.startswith(b"MZ")
+    if suffix == ".swf":
+        return head.startswith(_SWF)
+    if suffix == ".jar":
+        return head.startswith(_ZIP)
+    if suffix == APPIMAGE_SUFFIX:
+        return (
+            head.startswith(_ELF)
+            and head[_APPIMAGE_MAGIC_OFFSET : _APPIMAGE_MAGIC_OFFSET + 2] == b"AI"
+        )
+    return False

@@ -141,7 +141,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Queue | `downloads/`: `queue.py` (one ordered queue, slots, holds and retries), `workers.py`, `queue_settings.py`, `pacing.py` (the shared speed limit), `failures.py`, `roots.py` (download folders). Beside it: `power.py` (battery state) |
 | File hosts | `downloads/`: `manager.py`, `transfer.py`, `network.py`, `accounts.py`, `credentials.py`, `hosts/` (one module per host) |
 | Torrents | `downloads/`: `torrents.py` (supervises the helper), `torrent_helper.py`, `torrent_settings.py`, `seeding.py`, `torrent_export.py`, `bencode.py`, `rpdl_match.py` |
-| Archives | `archive_install.py`, `archive_formats.py`, `archive_volumes.py` (multi-part archives), `unpack_memory.py`, `drive_names.py` (file names a drive allows), `added_files.py` (files the user added by hand) |
+| Archives and single game files | `archive_install.py`, `archive_formats.py` (the accepted types), `single_file.py` (hints that one file may not be the whole game), `archive_volumes.py` (multi-part archives), `unpack_memory.py`, `drive_names.py` (file names a drive allows), `added_files.py` (files the user added by hand) |
 
 ### Game files, saves, mods and storage
 

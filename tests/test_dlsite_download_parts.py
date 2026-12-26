@@ -219,3 +219,51 @@ def test_parts_disk_check_counts_only_remaining_resumable_bytes(
         cast(list[str], snapshot["archive_parts"]), parts.files, strict=True
     ):
         assert Path(path).read_bytes() == data
+
+
+def _run_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, files: list[tuple[str, bytes]]
+) -> tuple[_Parts, dict[str, object]]:
+    parts = _Parts()
+    parts.files = files
+    monkeypatch.setattr(dlsite, "probe", parts.probe)
+
+    def resolve(
+        progress: Callable[[str], None], cancel: threading.Event
+    ) -> dict[str, object]:
+        _ = progress, cancel
+        urls = [f"https://www.dlsite.com/parts/{n}" for n in range(len(files))]
+        return {"ok": True, "url": urls[0], "parts": urls, "workno": WORKNO}
+
+    manager = DownloadManager(SpeedLimiter())
+    manager.add("job", 1, "dlsite", directory=tmp_path)
+    manager.run("job", resolve)
+    return parts, _wait(manager, "job")
+
+
+def test_a_work_that_is_one_program(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _parts, done = _run_files(monkeypatch, tmp_path, [("RJ01.exe", b"MZ" + b"a" * 90)])
+    assert done["outcome"] == DONE, done
+    assert done["archive_path"] == str(tmp_path / "job-RJ01.exe")
+
+
+def test_a_work_of_one_file_of_another_type(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    parts, failed = _run_files(monkeypatch, tmp_path, [("RJ01.pdf", b"%PDF")])
+    assert failed["error"] == "File type not supported: wLib cannot install .pdf files"
+    assert not parts.opened
+
+
+@pytest.mark.parametrize("other", ["Manual.pdf", "Bonus.zip"])
+def test_a_work_with_a_program_among_separate_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, other: str
+) -> None:
+    parts, failed = _run_files(
+        monkeypatch, tmp_path, [("RJ01.exe", b"MZ" + b"a" * 90), (other, b"x" * 50)]
+    )
+    assert failed["outcome"] == FAILED
+    assert "cannot install this work from separate files" in str(failed["error"])
+    assert not parts.opened and list(tmp_path.iterdir()) == []

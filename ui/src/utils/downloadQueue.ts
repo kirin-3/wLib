@@ -235,6 +235,13 @@ function stoppedAt(job: DownloadQueueJob): string {
   return "";
 }
 
+/** The backend names the type: "File type not supported: wLib cannot install .apk files". */
+function fileTypeSentence(errorText: string): string {
+  const detail = errorText.replace(/^file type not supported:?\s*/i, "").replace(/\.$/, "");
+  if (!detail) return "wLib cannot install this type of file.";
+  return `${detail.startsWith("wLib") ? detail : detail.charAt(0).toUpperCase() + detail.slice(1)}.`;
+}
+
 /** The cause in plain words and the actions that fit it. */
 export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = null): FailureInfo {
   if (job.error_code === "no_file") {
@@ -285,9 +292,11 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
       return { sentence: "The host asked for a check in the browser. Choose another mirror, or download this one in the browser.", actions: [another, "retry", "remove"] };
     case "invalid":
       return {
-        sentence: torrent ? "RPDL sent a torrent that is not valid." : "The file is not a valid archive, or wLib cannot download this mirror. Choose another mirror.",
+        sentence: torrent ? "RPDL sent a torrent that is not valid." : "The file is damaged or is not a game download, or wLib cannot download this mirror. Choose another mirror.",
         actions: [another, "remove"],
       };
+    case "file_type":
+      return { sentence: fileTypeSentence(job.error_text), actions: [another, "remove"] };
     case "disk": {
       const needed = job.bytes_total ? Math.max(0, job.bytes_total - job.bytes_done) : null;
       const amounts = needed !== null && freeBytes !== null ? ` It needs ${formatSize(needed)} and ${formatSize(freeBytes)} is free.` : "";

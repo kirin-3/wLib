@@ -1212,6 +1212,10 @@ export interface PartInstallPlan {
   make_default: boolean;
 }
 
+/** What the install dialog installs from. */
+export type InstallSourceKind = "archive" | "folder" | "file";
+/** Hint codes from `core/single_file.py`. */
+export type SourceHint = "installer" | "self_extractor" | "needs_files";
 export interface ArchiveInspectResponse extends ApiBasicResponse {
   success: boolean;
   title?: string;
@@ -1236,8 +1240,10 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   suggested_library_folder?: string;
   downloaded_by_wlib?: boolean;
   browser_file?: boolean;
-  /** "folder" when the source is a game folder downloaded by a torrent. */
-  source_kind?: "archive" | "folder";
+  /** "folder" is a game folder downloaded by a torrent, "file" one launch file. */
+  source_kind?: InstallSourceKind;
+  /** Why a single file may not be the whole game (`utils/installArchive.ts` has the sentences). */
+  source_hints?: SourceHint[];
   /** The source lies in wLib's torrent staging area. */
   torrent_source?: boolean;
   /** Its torrent is still sharing the files, so install copies them and keeps them. */
@@ -1363,7 +1369,7 @@ export interface UpdateDownloadJob {
 export type DownloadQueueState = "preparing" | "queued" | "retry_wait" | "held" | "running" | "paused" | "attention" | "ready";
 /** Failure codes from core/downloads/failures.py; the UI owns the words. */
 export type DownloadFailureCode =
-  | "network" | "removed" | "quota" | "challenge" | "invalid" | "disk" | "write" | "download_root_missing" | "sign_in"
+  | "network" | "removed" | "quota" | "challenge" | "invalid" | "file_type" | "disk" | "write" | "download_root_missing" | "sign_in"
   | "extension" | "needs_browser" | "check_timeout" | "permission" | "mirror_gone" | "no_file" | "engine" | "unknown";
 export interface DownloadJobDetails {
   /** Worker step: resolving, needs_user, downloading, verifying, fetching, paused, done, ... */
@@ -1505,7 +1511,7 @@ export interface ArchiveInstallOptions extends InstallModeOptions {
   old_version?: OldVersionChoice | undefined;
   delete_archive?: boolean | undefined;
   /** "folder" installs a game folder from a finished torrent; archive_path then names that folder. */
-  source_kind?: "archive" | "folder" | undefined;
+  source_kind?: InstallSourceKind | undefined;
   /** Launch file inside the archive, chosen by the user when an update found none. */
   exe_relpath?: string | undefined;
   /** Optional archive password for encrypted archives; never stored. */
@@ -6241,8 +6247,9 @@ class ApiService {
     return this.invoke<string>("browse_directory", startPath);
   }
 
-  async browseArchiveFile(startPath = ""): Promise<string> {
-    return this.invoke<string>("browse_archive_file", startPath);
+  /** `gameFiles` also lists single game files: for installs, never for mods. */
+  async browseArchiveFile(startPath = "", gameFiles = false): Promise<string> {
+    return this.invoke<string>("browse_archive_file", startPath, gameFiles);
   }
 
   async lookupLcPartner(url: string): Promise<LewdCornerPartner> {

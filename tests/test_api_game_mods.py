@@ -693,3 +693,15 @@ def test_mod_version(env, tmp_path):
     assert not os.path.exists(os.path.join(main, "game", "mod.rpy"))
     assert len(api.get_game_mods(gid, tid)["mods"]) == 1
     assert not api.get_game_mods(gid)["mods"]
+
+
+@pytest.mark.parametrize("name", ["Mod.exe", "Mod.swf", "Mod.jar", "Mod.html"])
+def test_a_program_is_not_a_mod(env, tmp_path, name):
+    api, library, _running = env
+    game_id, _root = _install(library)
+    program = tmp_path / name
+    program.write_bytes(b"MZ")
+    started = api.inspect_mod_source(game_id, {"kind": "file", "path": str(program)})
+    result = _wait(api, game_id) if started["success"] else started
+    assert result["success"] is False
+    assert "Unsupported archive format" in result["error"]

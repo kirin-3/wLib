@@ -19,8 +19,8 @@ class GameGuess(TypedDict):
 
 
 _PLATFORM_SUFFIX_RE = re.compile(
-    r"[-_ .]+(pc|win(dows)?(64|32)?|linux|mac|market|android|x64|x86|64bit|32bit"
-    + r"|compressed)$",
+    r"[-_ .]+(pc|win(dows)?(64|32)?|linux|mac|market|android|x64|x86([-_]64)?|amd64"
+    + r"|64bit|32bit|compressed)$",
     re.I,
 )
 # Upload part markers: "Game-0.9(part2)", "Game [Part 1 of 2]", "Game-0.9-part2".

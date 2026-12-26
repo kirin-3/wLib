@@ -159,7 +159,7 @@ async (page) => {
     const main = footer.getByRole("button", { name: "Install update", exact: true });
     const isOpen = async (how) => {
       await install.waitFor({ timeout: 5000 }).catch(() => { throw new Error(`${how} did not open the install dialog`); });
-      check((await install.getByLabel("Archive file").inputValue()).endsWith("Demo-0.7.zip"), `${how} must use the downloaded file`);
+      check((await install.getByLabel("Archive or game file").inputValue()).endsWith("Demo-0.7.zip"), `${how} must use the downloaded file`);
       await install.getByRole("button", { name: "Close", exact: true }).first().click();
       await install.waitFor({ state: "detached" });
     };

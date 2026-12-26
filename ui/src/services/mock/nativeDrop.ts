@@ -5,7 +5,7 @@
 // paths behind a single-use token and dispatches `wlib-native-drop` as the
 // desktop app does. Only this mock backend reads the token; the real bridge
 // does not know it.
-import { DROP_MESSAGES, NATIVE_DROP_EVENT, planDropItems, type NativeDropKind, type NativeDropTarget } from "../../utils/nativeDrop.ts";
+import { DROP_MESSAGES, NATIVE_DROP_EVENT, isSingleGameFile, planDropItems, type NativeDropKind, type NativeDropTarget } from "../../utils/nativeDrop.ts";
 import { readMockGames } from "./games";
 
 export interface MockDropItem {
@@ -28,13 +28,13 @@ const TARGET_KINDS: Record<NativeDropTarget, readonly NativeDropKind[]> = {
   library: ["game", "folder", "archive"],
   add_game: ["game", "image"],
   import_folder: ["folder"],
-  install_archive: ["archive"],
+  install_archive: ["archive", "game"],
   cover: ["image"],
 };
 const TARGET_WANTS: Partial<Record<NativeDropTarget, string>> = {
   add_game: "a game file or a cover image",
   import_folder: "a folder",
-  install_archive: "an archive",
+  install_archive: "an archive or a single game file",
   cover: "an image",
 };
 
@@ -100,6 +100,9 @@ export function respondMockNativeDrop(method: string, args: unknown[]): unknown 
       }
       const [first] = items;
       if (!first) return failure("drop_expired", "This drop is no longer valid. Drop the item again.");
+      if (target === "install_archive" && plan.kind === "game" && !isSingleGameFile(baseName(first.path))) {
+        return failure("drop_wrong_target", "wLib cannot install this file type. Choose an archive (.zip, .7z, .rar or tar) or a single game file (.exe, .swf, .jar, .AppImage, .html or .htm).");
+      }
       if (plan.kind !== "image") {
         return { success: true, mock: true, kind: plan.kind, path: first.path, name: baseName(first.path) };
       }

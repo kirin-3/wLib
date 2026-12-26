@@ -30,6 +30,8 @@ def test_guess_title_and_version_from_folder_names():
         ("Game_v0.5_compressed", ("Game", "0.5")),
         ("Game_v0.5_part1_compressed", ("Game", "0.5")),
         ("Game-0.3-win-linux", ("Game", "0.3")),
+        ("Box_Pusher-1.0-x86_64", ("Box Pusher", "1.0")),
+        ("Game-0.3-linux-amd64", ("Game", "0.3")),
         # A part word that belongs to the name stays.
         ("Lust Academy - Part 2", ("Lust Academy - Part 2", "")),
         ("Some_Part2", ("Some Part2", "")),

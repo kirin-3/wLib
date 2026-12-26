@@ -8,6 +8,8 @@ import {
   formatInstallError,
   defaultDeleteArchive,
   choicesAfterInspect,
+  deleteSourceLabel,
+  singleFileWarnings,
   resolveOldVersionChoice,
   mergeArchiveFields,
   preselectLibraryFolder,
@@ -166,6 +168,43 @@ test("re-inspecting the same source keeps the user's choices", () => {
     oldVersionChoice: "remove",
     deleteArchive: true,
   });
+});
+
+test("a doubtful file keeps the old version by default", () => {
+  // Settings removes old versions: "try" is offered, and a fixed checkbox starts unticked.
+  const first = choicesAfterInspect(null, false, false, "remove", true);
+  assert.deepEqual(first, { removeOld: false, oldVersionChoice: "try", deleteArchive: false });
+  const resolve = (canKeep: boolean, removable: boolean) =>
+    resolveOldVersionChoice({ canKeep, removable, choice: first.oldVersionChoice, removeOld: first.removeOld });
+  assert.equal(resolve(true, true), "try");
+  assert.equal(resolve(true, false), "keep"); // no "try" offered
+  assert.equal(resolve(false, true), "leave");
+  assert.equal(choicesAfterInspect(null, false, false, "keep", true).oldVersionChoice, "keep");
+  // The user's own choice for this file stays.
+  const chosen = { removeOld: true, oldVersionChoice: "remove" as const, deleteArchive: true };
+  assert.deepEqual(choicesAfterInspect(chosen, false, false, "try", true), chosen);
+  // Without a warning nothing changes.
+  assert.deepEqual(choicesAfterInspect(null, true, false, "remove", false), choicesAfterInspect(null, true, false, "remove"));
+});
+
+test("each hint has a sentence that says what to do", () => {
+  const [installer] = singleFileWarnings(["installer"], true);
+  assert.match(installer ?? "", /looks like an installer.*Run it once.*real file/);
+  const [extractor] = singleFileWarnings(["self_extractor"], false);
+  assert.match(extractor ?? "", /self-extracting archive.*Run it once.*real file/);
+  assert.match(singleFileWarnings(["needs_files"], true)[0] ?? "", /probably not start.*Import folder/);
+  const [update] = singleFileWarnings(["needs_files"], false);
+  assert.match(update ?? "", /probably not start/);
+  assert.doesNotMatch(update ?? "", /Import folder/);
+  assert.equal(singleFileWarnings(["installer", "needs_files"], true).length, 2);
+  assert.deepEqual(singleFileWarnings([], true), []);
+  assert.deepEqual(singleFileWarnings(undefined, true), []);
+  assert.deepEqual(singleFileWarnings(["toString", "future"] as never[], true), []);
+});
+
+test("the delete option names what it deletes", () => {
+  assert.equal(deleteSourceLabel("file"), "Delete the file after install");
+  assert.equal(deleteSourceLabel("archive"), "Delete archive after install");
 });
 
 test("formatInstallError maps password and cancellation codes to clear messages", () => {

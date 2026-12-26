@@ -511,7 +511,9 @@ def test_choose_browser_download_file(
     if selected:
         path.write_bytes(b"PK\x03\x04")
     monkeypatch.setattr(
-        api, "browse_archive_file", lambda _folder: str(path) if selected else ""
+        api,
+        "browse_archive_file",
+        lambda _folder, _game_files: str(path) if selected else "",
     )
     result = api.choose_browser_download_file(job_id)
     row = api._download_queue.get(job_id)
@@ -524,6 +526,42 @@ def test_choose_browser_download_file(
     else:
         assert result["success"]
         assert row.details["archive_path"] == str(path)
+
+
+@pytest.mark.parametrize("mod", [False, True])
+@pytest.mark.parametrize("name", ["TFoG.exe", "Story.html", "Game.apk"])
+def test_choose_a_single_game_file(
+    monkeypatch, browser_download_api, tmp_path, name, mod
+):
+    from core.downloads.queue import MOD_PURPOSE
+
+    api, game_id, link_id, _ = browser_download_api
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _, kind="page": {"success": True}
+    )
+    job_id = api.open_update_download_in_browser(game_id, link_id)["job_id"]
+    row = api._download_queue.get(job_id)
+    if mod:
+        row.source["purpose"] = MOD_PURPOSE
+    path = tmp_path / name
+    path.write_bytes(b"MZ")
+    asked = []
+    monkeypatch.setattr(
+        api,
+        "browse_archive_file",
+        lambda _folder, game_files: asked.append(game_files) or str(path),
+    )
+    result = api.choose_browser_download_file(job_id)
+    assert asked == [not mod]
+    if mod:
+        assert result == {"success": False, "error": "Choose an archive for a mod"}
+    elif name.endswith(".apk"):
+        assert not result["success"] and ".exe" in result["error"]
+    else:
+        assert result["success"], result
+        assert row.details["archive_path"] == str(path)
+        return
+    assert row.details["stage"] == "waiting_file"
 
 
 @pytest.mark.parametrize("available", [True, False])

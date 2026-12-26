@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Shared archive transfer and validation."""
+"""Shared transfer and validation of archives and single game files."""
 
 from __future__ import annotations
 
@@ -19,10 +19,15 @@ from urllib.error import HTTPError
 from collections.abc import Callable
 
 from core.archive_formats import (
+    APPIMAGE_SUFFIX,
+    HAND_PICKED_SUFFIXES,
     SIGNATURE_BYTES,
+    any_single_file_suffix,
     archive_suffix,
     looks_like_archive,
-    split_archive_name,
+    looks_like_single_file,
+    single_file_suffix,
+    split_download_name,
 )
 from core.downloads.network import cloudflare_refusal
 from core.downloads.pacing import SpeedLimiter
@@ -170,9 +175,9 @@ def _safe_name(name: str) -> str:
     # Backslashes are separators on Windows, even when running on Linux.
     name = name.replace("\\", "/").rsplit("/", 1)[-1]
     name = re.sub(r'[\x00-\x1f<>:"|?*]', "_", name).strip(" .")
-    # Keep the archive suffix and leave room in the 255-byte filename limit
+    # Keep the file's suffix and leave room in the 255-byte filename limit
     # for the `-<job id>` that a name clash adds.
-    stem, suffix = split_archive_name(name)
+    stem, suffix = split_download_name(name)
     limit = _NAME_BYTES - len(suffix.encode())
     stem = stem.encode()[:limit].decode(errors="ignore")
     return stem + suffix or "download"
@@ -181,6 +186,41 @@ def _safe_name(name: str) -> str:
 def safe_download_name(name: str) -> str:
     """The file name `transfer()` publishes a download under (before a clash)."""
     return _safe_name(name)
+
+
+MSG_FILE_TYPE = "File type not supported"
+# `Game.7z.001`, `Game.r00` or `Game.z01`: useless without the other parts.
+_ARCHIVE_PIECE_RE = re.compile(r"\.(?:(?:7z|zip|rar)\.\d{3}|[rz]\d{2,3})$", re.I)
+# A real extension has a letter: `Game v1.0` has none.
+_EXTENSION_RE = re.compile(r"\.(?=\d*[a-z])[a-z0-9]{1,10}$")
+
+
+def file_type_problem(name: str, *, allow_single_file: bool) -> str:
+    """Why wLib cannot install a download called `name`, or "" when it can.
+
+    A web page is never accepted from a host: an error page looks the same.
+    """
+    if archive_suffix(name) or (allow_single_file and single_file_suffix(name)):
+        return ""
+    single = any_single_file_suffix(name)
+    if _ARCHIVE_PIECE_RE.search(name):
+        return (
+            f"{MSG_FILE_TYPE}: this is one part of a split archive. Download all "
+            + "parts in the browser, then choose the first one in wLib"
+        )
+    suffix = os.path.splitext(name)[1].lower()
+    if not _EXTENSION_RE.search(suffix):
+        return f"{MSG_FILE_TYPE}: the file has no file extension"
+    if not allow_single_file:
+        return f"{MSG_FILE_TYPE}: this download must be an archive, not {suffix}"
+    if single == APPIMAGE_SUFFIX:
+        return f"{MSG_FILE_TYPE}: an .AppImage file runs only on Linux"
+    if single in HAND_PICKED_SUFFIXES:
+        return (
+            f"{MSG_FILE_TYPE}: the host gave a web page ({single}). If the game is "
+            + "a web page, download it in the browser and pick it in the install dialog"
+        )
+    return f"{MSG_FILE_TYPE}: wLib cannot install {suffix} files"
 
 
 def transfer(
@@ -194,8 +234,12 @@ def transfer(
     pause: Event | None = None,
     limiter: SpeedLimiter | None = None,
     interrupt: Event | None = None,
+    allow_single_file: bool = False,
 ) -> Path:
     """Transfer to a temporary file, then validate and atomically publish it.
+
+    `allow_single_file` also accepts a game that is one launch file. It is off
+    for mods, which are archives only.
 
     `pause` stops the transfer with `DownloadPaused` and keeps a resumable
     partial file. `limiter` paces the reads; its waits end at once when
@@ -223,11 +267,11 @@ def transfer(
             info.close()
         raise DownloadError("Invalid download job")
     name = _safe_name(info.name)
-    suffix = archive_suffix(name)
-    if not suffix:
+    problem = file_type_problem(name, allow_single_file=allow_single_file)
+    if problem:
         if info.close:
             info.close()
-        raise DownloadError("file invalid")
+        raise DownloadError(problem)
     resume_part = _resume_part(directory, info)
     if resume_part is not None:
         with _active_parts_lock:
@@ -238,7 +282,7 @@ def transfer(
     part = resume_part or directory / f"{job_id}.part"
     keep_part = False
     target = directory / name
-    stem, name_suffix = split_archive_name(name)
+    stem, name_suffix = split_download_name(name)
     # `Game.tar.bz2` becomes `Game-<job>.tar.bz2`, not `Game.tar-<job>.bz2`.
     unique = directory / f"{stem}-{job_id}{name_suffix}"
     if target.exists():
@@ -356,7 +400,12 @@ def transfer(
             info.decryptor.finish()
         with part.open("rb") as stream:
             header = stream.read(SIGNATURE_BYTES)
-        if not looks_like_archive(header, suffix):
+        suffix = archive_suffix(name)
+        if not (
+            looks_like_archive(header, suffix)
+            if suffix
+            else looks_like_single_file(header, single_file_suffix(name))
+        ):
             raise DownloadError("file invalid")
         if target.exists():
             target = unique

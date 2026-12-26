@@ -27,6 +27,7 @@ REASONS: dict[str, str] = {
     failures.QUOTA: "the host's transfer limit was reached",
     failures.CHALLENGE: "the host asks for a check in the browser",
     failures.INVALID: "the file cannot be used",
+    failures.FILE_TYPE: "wLib cannot install this file type",
     failures.DISK: "there is not enough disk space",
     failures.WRITE: "wLib could not write the file",
     failures.DOWNLOAD_ROOT_MISSING: "the download folder is not available",

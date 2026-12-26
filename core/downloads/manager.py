@@ -24,7 +24,7 @@ from typing import cast, final
 from urllib.parse import urlsplit
 
 from core import extension_bridge
-from core.archive_formats import archive_suffix
+from core.archive_formats import archive_suffix, single_file_suffix
 from core.downloads import roots
 from core.downloads.hosts import buzzheavier, mega, pixeldrain
 from core.downloads.pacing import SpeedLimiter, host_limiter
@@ -32,7 +32,9 @@ from core.downloads.transfer import (
     DownloadError,
     DownloadPaused,
     FileInfo,
+    MSG_FILE_TYPE,
     delete_part,
+    file_type_problem,
     resume_part_name,
     safe_download_name,
     transfer,
@@ -119,8 +121,11 @@ class _Job:
         game_id: int,
         host: str,
         directory: Path | None = None,
+        mod: bool = False,
     ) -> None:
         self.id = job_id
+        # A mod must be an archive; a game can also be one launch file.
+        self.mod = mod
         self.game_id = game_id
         self.host = host
         self.directory: Path | None = directory
@@ -184,12 +189,15 @@ class DownloadManager:
         host: str,
         *,
         directory: Path | None = None,
+        mod: bool = False,
     ) -> None:
         """Create the in-memory record for a queue job (idempotent)."""
         with self._lock:
             existing = self._jobs.get(job_id)
             if existing is None:
-                self._jobs[job_id] = _Job(job_id, game_id, host, directory=directory)
+                self._jobs[job_id] = _Job(
+                    job_id, game_id, host, directory=directory, mod=mod
+                )
             elif directory is not None:
                 existing.directory = directory
 
@@ -500,6 +508,7 @@ class DownloadManager:
                 pause=signals.pause,
                 limiter=self._limiter,
                 interrupt=signals.interrupt,
+                allow_single_file=not job.mod,
             )
         except Exception as exc:
             self._end(job, exc, signals)
@@ -549,6 +558,14 @@ class DownloadManager:
             info.name = f"{job.id}-{safe_download_name(info.name)}"
             info.resume_key = f"{job.id}:{info.resume_key}"
             infos.append(info)
+        # A work can be one program, but not a program among other files.
+        single = len(infos) == 1 and not job.mod
+        if len(infos) > 1 and any(
+            file_type_problem(info.name, allow_single_file=False) for info in infos
+        ):
+            raise DownloadError(
+                f"{MSG_FILE_TYPE}: wLib cannot install this work from separate files"
+            )
         sizes = [info.size for info in infos]
         total = sum(size for size in sizes if size is not None)
         known_total = total if all(size is not None for size in sizes) else None
@@ -606,6 +623,7 @@ class DownloadManager:
                 pause=signals.pause,
                 limiter=self._limiter,
                 interrupt=signals.interrupt,
+                allow_single_file=single,
             )
             paths.append(path)
             done = before + path.stat().st_size
@@ -670,8 +688,8 @@ class DownloadManager:
 
         Runs in every available known download root and skips missing roots.
         `keep_parts` names the partial files of waiting, paused or failed
-        downloads. Completed archives older than 7 days go unless an install
-        dialog holds them. The torrent area (`<root>/torrents/`) is a folder
+        downloads. Completed archives and single game files older than 7 days go
+        unless an install dialog holds them. The torrent area (`<root>/torrents/`) is a folder
         and is never visited.
         """
         now = now if now is not None else time.time()
@@ -698,9 +716,8 @@ class DownloadManager:
                         if path.name not in keep:
                             path.unlink()
                     elif (
-                        archive_suffix(path.name)
-                        and path.stat().st_mtime < now - 7 * 86400
-                    ):
+                        archive_suffix(path.name) or single_file_suffix(path.name)
+                    ) and path.stat().st_mtime < now - 7 * 86400:
                         path.unlink()
                 except OSError:
                     continue

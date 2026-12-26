@@ -131,9 +131,9 @@ async page => {
       await button(waiting, 'Choose file…').click();
       await row('ready', 'Waiting fixture').waitFor();
       await button(ready, 'Install game').click();
-      const install = page.getByRole('dialog').filter({ has: page.getByLabel('Archive file') });
+      const install = page.getByRole('dialog').filter({ has: page.getByLabel('Archive or game file') });
       await install.getByLabel('Delete archive after install').waitFor();
-      check((await install.getByLabel('Archive file').inputValue()).endsWith('/Ready-3.0.zip'), `${theme}: install opens the archive`);
+      check((await install.getByLabel('Archive or game file').inputValue()).endsWith('/Ready-3.0.zip'), `${theme}: install opens the archive`);
       check(await install.getByLabel('Version', { exact: true }).inputValue() === '3.0', `${theme}: install uses the row version`);
       check(await install.getByLabel('Archive password (optional)').inputValue() === 'fixture-password', `${theme}: install uses the row password`);
       check(!(await install.getByLabel('Delete archive after install').isChecked()), `${theme}: delete archive is off`);
