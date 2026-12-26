@@ -263,7 +263,7 @@ import { openInstallArchive } from "../utils/installArchive";
 import {
   LIBRARY_SOURCES,
   librarySourceOptions,
-  buildTagFilterOptions,
+  keptTagFilterOptions,
   compareLibraryGames,
   gameFolder,
   gameOwnership,
@@ -1166,7 +1166,7 @@ const removeSeries = async (name: string) => {
   });
 };
 
-const tagOptions = computed(() => buildTagFilterOptions(games.value));
+const tagOptions = computed(() => keptTagFilterOptions(games.value));
 const uniqueTags = computed(() => tagOptions.value.map((option) => option.label));
 
 // Active tags sit in a pinned group at the top of the tag list. The group comes

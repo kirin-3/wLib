@@ -344,6 +344,14 @@ export const buildTagFilterOptions = (
   );
 };
 
+const tagOptionsOfList = new WeakMap<readonly FilterTagFields[], TagFilterOption[]>();
+/** The same for a list that nobody changes in place; each visit of the Library asks again. */
+export const keptTagFilterOptions = (games: readonly FilterTagFields[]): readonly TagFilterOption[] => {
+  let options = tagOptionsOfList.get(games);
+  if (!options) tagOptionsOfList.set(games, (options = buildTagFilterOptions(games)));
+  return options;
+};
+
 const compareTagLabels = (a: string, b: string): number =>
   naturalCompare(a, b);
 

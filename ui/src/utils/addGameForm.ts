@@ -12,6 +12,10 @@ export const LC_URL_ERROR = "Enter a LewdCorner thread URL.";
 export const ADD_GAME_FAILED = "Could not add the game. Try again.";
 export const DUPLICATE_GAME = "This game is already in your library.";
 
+/** Thread IDs already read, by text; emptied when it gets this large. */
+const threadIds = new Map<string, string>();
+const THREAD_IDS_MAX = 5000;
+
 /**
  * The thread ID of an F95Zone thread URL, as the backend reads it
  * (`core/f95zone.py` `is_thread_url`); "" for any other text.
@@ -20,6 +24,17 @@ export function f95ThreadId(value: unknown): string {
   if (typeof value !== "string") return "";
   const text = value.trim();
   if (!text) return "";
+  // Lists ask for each game again and again, and parsing a URL is slow.
+  let id = threadIds.get(text);
+  if (id === undefined) {
+    id = parseF95ThreadId(text);
+    if (threadIds.size >= THREAD_IDS_MAX) threadIds.clear();
+    threadIds.set(text, id);
+  }
+  return id;
+}
+
+function parseF95ThreadId(text: string): string {
   const input = /^(www\.)?f95zone\.to\//i.test(text) ? `https://${text}` : text;
   try {
     const url = new URL(input);
