@@ -97,6 +97,26 @@ def test_local_edit_after_offset_pull_advances_sync_timestamp():
     assert timestamp(after_second) > timestamp(after_first)
 
 
+def test_local_edit_is_newer_than_every_stored_millisecond():
+    # SQLite 3.37 (in the Linux build) reads some fractions one millisecond low.
+    game_id = database.add_game("Offset Game", "/games/offset.exe")
+    with closing(database.get_connection()) as conn:
+        for ms in range(1000):
+            stored = f"2099-02-28T23:59:59.{ms:03}{'-08:00' if ms % 2 else 'Z'}"
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('sync_local_modified_at', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (stored,),
+            )
+            conn.execute(
+                "UPDATE games SET progress = ? WHERE id = ?", (str(ms), game_id)
+            )
+            (after,) = conn.execute(
+                "SELECT value FROM settings WHERE key = 'sync_local_modified_at'"
+            ).fetchone()
+            assert timestamp(after) > timestamp(stored), stored
+
+
 # ---------------------------------------------------------------------------
 # Bug 2: Concurrent settings saves can leave a removed custom status on games
 # ---------------------------------------------------------------------------

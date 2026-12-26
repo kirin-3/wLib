@@ -2969,7 +2969,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
 
     # Whole milliseconds since the Unix epoch. Adding '+0.001 seconds' to a
     # floating-point Julian day can format back to the same millisecond on
-    # older SQLite, so the stored time would not move forward.
+    # older SQLite, so the stored time would not move forward. Older SQLite also
+    # reads some times one millisecond too low (".123" as 122 ms), so the step
+    # is two: the new time is always later than the stored one.
     def _epoch_ms(expr: str) -> str:
         return f"CAST(ROUND((julianday({expr}) - 2440587.5) * 86400000.0) AS INTEGER)"
 
@@ -2980,8 +2982,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         VALUES ('sync_local_modified_at', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
         ON CONFLICT(key) DO UPDATE SET value = CASE
             WHEN {stored_ms} >= {now_ms}
-            THEN strftime('%Y-%m-%dT%H:%M:%S', ({stored_ms} + 1) / 1000, 'unixepoch')
-                || printf('.%03dZ', ({stored_ms} + 1) % 1000)
+            THEN strftime('%Y-%m-%dT%H:%M:%S', ({stored_ms} + 2) / 1000, 'unixepoch')
+                || printf('.%03dZ', ({stored_ms} + 2) % 1000)
             ELSE excluded.value END;
     """
     for action in ("INSERT", "DELETE"):
