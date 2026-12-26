@@ -208,6 +208,7 @@ def test_new_move_keeps_an_unread_failure():
     status = queue.status()
     assert status["summary"] == {
         "moved": 1,
+        "copied": 0,
         "skipped": 0,
         "cancelled": 0,
         "failed": 1,

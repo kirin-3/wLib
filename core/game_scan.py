@@ -18,6 +18,11 @@ class GameGuess(TypedDict):
     exe_path: str
 
 
+class ScannedGame(GameGuess):
+    # The direct subfolder of the scanned folder that holds the game.
+    folder: str
+
+
 _PLATFORM_SUFFIX_RE = re.compile(
     r"[-_ .]+(pc|win(dows)?(64|32)?|linux|mac|market|android|x64|x86([-_]64)?|amd64"
     + r"|64bit|32bit|compressed)$",
@@ -443,7 +448,7 @@ def _find_in_subfolders(
     return "", False
 
 
-def scan_games_folder(root: str) -> list[GameGuess]:
+def scan_games_folder(root: str) -> list[ScannedGame]:
     """One game per direct subfolder of root that holds a launch file."""
     if not (root or "").strip():
         return []
@@ -465,7 +470,7 @@ def scan_games_folder(root: str) -> list[GameGuess]:
         )
     except OSError:
         return []
-    found: list[tuple[str, bool, GameGuess]] = []
+    found: list[tuple[str, bool, ScannedGame]] = []
     for subdir, is_link in subdirs:
         exe_path = find_launcher(subdir)
         if not exe_path:
@@ -480,6 +485,7 @@ def scan_games_folder(root: str) -> list[GameGuess]:
                     "version": version,
                     "engine": detect_engine(os.path.dirname(exe_path), exe_path),
                     "exe_path": exe_path,
+                    "folder": subdir,
                 },
             )
         )

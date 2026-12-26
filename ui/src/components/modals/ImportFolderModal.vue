@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { IconLoader2, IconX } from "@tabler/icons-vue";
-import { api, type ScannedGame } from "../../services/api";
+import { api, type LibraryFolder, type ScannedGame } from "../../services/api";
 import {
   buildImportRowMatchState,
   chunkArray,
@@ -17,12 +17,27 @@ import {
   toggleImportRowIdentity,
   type ImportRowMatchState,
 } from "../../utils/gameMatch";
+import {
+  COPY_PLAN_BATCH,
+  copyItems,
+  copyRowNote,
+  copySpaceProblem,
+  copySpaceText,
+  copySummary,
+  importedText,
+  preselectCopyFolder,
+  selectedAfterScan,
+  type ImportCopyPlans,
+  type ImportFileChoice,
+} from "../../utils/importCopy";
+import { formatBytes } from "../../utils/gameFiles";
 import { notify, notifyError } from "../../utils/toast";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import PathStatus from "../PathStatus.vue";
 import MatchIdentityPicker from "../MatchIdentityPicker.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
+const emit = defineEmits<{ (event: "copies-started"): void }>();
 
 const folder = ref("");
 const games = ref<ScannedGame[]>([]);
@@ -34,14 +49,72 @@ const scanned = ref(false);
 const scanning = ref(false);
 const importing = ref(false);
 let scanToken = 0;
+// What happens to the files. A copy can take hundreds of GB, so each import starts at "keep".
+const fileChoice = ref<ImportFileChoice>("keep");
+const libraryFolders = ref<LibraryFolder[]>([]);
+const copyFolder = ref("");
+const copyPlans = ref<ImportCopyPlans>({});
+const copyFree = ref<number | null>(null);
+let planToken = 0;
 
 const newGames = computed(() => games.value.filter((game) => !game.in_library));
 const selectedGames = computed(() =>
   games.value.filter((game) => selected.value.has(game.exe_path)),
 );
 
+const copying = computed(() => fileChoice.value === "copy");
+const copyFolderReady = computed(() => libraryFolders.value.some((entry) => entry.available));
+const copyCounts = computed(() => copySummary(selectedGames.value, copyPlans.value));
+const copyProblem = computed(() => (copying.value ? copySpaceProblem(copyCounts.value, copyFree.value) : ""));
+
+const clearCopyPlans = () => {
+  planToken++;
+  copyPlans.value = {};
+  copyFree.value = null;
+};
+
+/** Asks for the sizes and the reasons batch by batch; a newer choice or scan drops the answers. */
+const planCopies = async () => {
+  clearCopyPlans();
+  if (!copying.value || !copyFolder.value || !newGames.value.length) return;
+  const token = planToken;
+  for (const batch of chunkArray(newGames.value, COPY_PLAN_BATCH)) {
+    try {
+      const answer = await api.planImportCopy(batch.map((game) => game.folder), copyFolder.value);
+      if (token !== planToken) return;
+      if (!answer?.success || !answer.folders) {
+        notifyError(`Could not check the copies: ${answer?.error || "Unknown error"}`);
+        return;
+      }
+      const plans = { ...copyPlans.value };
+      answer.folders.forEach((plan, index) => {
+        const game = batch[index];
+        if (game) plans[game.folder] = plan;
+      });
+      copyPlans.value = plans;
+      copyFree.value = answer.free_bytes ?? null;
+    } catch (e) {
+      if (token === planToken) notifyError(`Could not check the copies: ${String(e)}`);
+      return;
+    }
+  }
+};
+watch([fileChoice, copyFolder], () => void planCopies());
+
+const loadLibraryFolders = async () => {
+  try {
+    const folders = await api.listLibraryFolders();
+    if (!isOpen.value) return;
+    libraryFolders.value = folders ?? [];
+    copyFolder.value = preselectCopyFolder(libraryFolders.value);
+  } catch (e) {
+    console.error("Failed to list library folders", e);
+  }
+};
+
 const resetScan = () => {
   scanToken++;
+  clearCopyPlans();
   scanning.value = false;
   games.value = [];
   matchStates.value = {};
@@ -54,16 +127,19 @@ watch(() => folder.value.trim(), resetScan, { flush: "sync" });
 
 const resetState = () => {
   folder.value = "";
+  fileChoice.value = "keep";
+  copyFolder.value = "";
+  libraryFolders.value = [];
   resetScan();
 };
 
 watch(
   () => isOpen.value,
   (isOpen) => {
-    if (!isOpen) {
-      resetState();
-    }
+    if (isOpen) void loadLibraryFolders();
+    else resetState();
   },
+  { immediate: true },
 );
 
 const close = () => {
@@ -101,8 +177,9 @@ const scan = async () => {
       return;
     }
     games.value = result.games || [];
-    selected.value = new Set(newGames.value.map((game) => game.exe_path));
+    selected.value = new Set(selectedAfterScan(games.value));
     scanned.value = true;
+    void planCopies();
     const toMatch = newGames.value;
     if (toMatch.length) {
       const nextStates: Record<string, ImportRowMatchState> = {};
@@ -184,13 +261,24 @@ const toggleIdentity = (exePath: string, key: string) => {
 };
 
 const importSelected = async () => {
-  if (!selectedGames.value.length || importing.value) return;
+  if (!selectedGames.value.length || importing.value || copyProblem.value) return;
   importing.value = true;
   try {
     const payload = toImportGameInputs(selectedGames.value, matchStates.value);
-    const { added, errors } = await api.importGames(payload);
+    const { added, errors, games: addedGames } = await api.importGames(payload);
     if (errors.length) notifyError(`Some games could not be added:\n\n${errors.join("\n")}`);
-    if (added) notify(`Added ${added} game${added === 1 ? "" : "s"} to your library.`, "success");
+    const copies = copying.value ? copyItems(addedGames ?? [], selectedGames.value, copyPlans.value) : [];
+    let queued = 0;
+    if (copies.length) {
+      // The games are in the library now, so a refused copy only leaves them where they are.
+      const started = await api.startGameCopy(copies, copyFolder.value).catch((e: unknown) => ({
+        success: false, error: String(e), queued: [] as number[],
+      }));
+      queued = started.queued?.length ?? 0;
+      if (!started.success) notifyError(`The games stay in place. Could not start the copies: ${started.error || "Unknown error"}`);
+      if (queued) emit("copies-started");
+    }
+    if (added) notify(importedText(added, queued), "success");
   } catch (e) {
     console.error("Failed to import games", e);
     notifyError(`Failed to import games: ${String(e)}`);
@@ -259,6 +347,38 @@ const importSelected = async () => {
           No games found in this folder's subfolders.
         </p>
 
+        <fieldset v-if="newGames.length" class="file-choice space-y-2 rounded-lg p-3" :disabled="importing">
+          <legend class="text-sm font-medium px-1" style="color: var(--text-secondary)">Game files</legend>
+          <label class="flex items-start gap-3 text-sm cursor-pointer">
+            <input v-model="fileChoice" type="radio" name="import-files" value="keep" class="mt-0.5" />
+            <span>
+              <span class="block" style="color: var(--text-primary)">Keep in place</span>
+              <span class="block text-xs" style="color: var(--text-muted)">The games start from this folder.</span>
+            </span>
+          </label>
+          <label class="flex items-start gap-3 text-sm" :class="copyFolderReady ? 'cursor-pointer' : 'ui-choice-disabled'">
+            <input v-model="fileChoice" type="radio" name="import-files" value="copy" class="mt-0.5" :disabled="!copyFolderReady" aria-describedby="import-copy-help" />
+            <span>
+              <span class="block" style="color: var(--text-primary)">Copy to library folder</span>
+              <span id="import-copy-help" class="block text-xs" style="color: var(--text-muted)">The original files are not changed. You can play a game when its copy is done.</span>
+            </span>
+          </label>
+          <p v-if="!copyFolderReady" class="pl-7 text-xs" style="color: var(--text-muted)" data-copy-no-folder>
+            {{ libraryFolders.length ? "No library folder is available. Mount its drive first." : "Add a library folder first." }}
+            <router-link to="/settings#library" class="link-btn font-semibold">Open library settings</router-link>
+          </p>
+          <div v-if="copying" class="pl-7 space-y-2">
+            <label for="import-copy-folder" class="sr-only">Library folder</label>
+            <select id="import-copy-folder" v-model="copyFolder" class="modal-input w-full text-sm">
+              <option v-for="entry in libraryFolders" :key="entry.path" :value="entry.path" :disabled="!entry.available">
+                {{ entry.path }}{{ entry.available ? (entry.free_bytes !== null ? ` (${formatBytes(entry.free_bytes)} free)` : "") : " (unavailable)" }}
+              </option>
+            </select>
+            <p v-if="copyProblem" class="text-xs" style="color: var(--danger-text)" role="alert" data-copy-space>{{ copyProblem }}</p>
+            <p v-else class="text-xs" style="color: var(--text-muted)" role="status" data-copy-space>{{ copySpaceText(copyCounts, copyFree) }}</p>
+          </div>
+        </fieldset>
+
         <div v-if="games.length" class="space-y-2">
           <div class="flex items-center justify-between text-xs" style="color: var(--text-muted)">
             <span>
@@ -293,6 +413,7 @@ const importSelected = async () => {
                     </span>
                   </span>
                   <span v-if="game.in_library" class="text-xs shrink-0" style="color: var(--text-muted)">In library</span>
+                  <span v-else-if="game.copy_in_library" class="text-xs shrink-0" style="color: var(--text-muted)" data-copy-in-library>A copy is in your library</span>
                   <span v-else-if="game.engine" class="engine-tag text-xs shrink-0">{{ game.engine }}</span>
                 </label>
 
@@ -370,6 +491,13 @@ const importSelected = async () => {
                 >
                   Another folder in this list has the same game. This one is added without links.
                 </div>
+                <div
+                  v-if="copying && !game.in_library && copyRowNote(copyPlans[game.folder])"
+                  class="match-bar mt-1 pl-7 text-xs match-conflict"
+                  data-copy-problem
+                >
+                  {{ copyRowNote(copyPlans[game.folder]) }}
+                </div>
               </div>
             </li>
           </ul>
@@ -390,7 +518,8 @@ const importSelected = async () => {
         </button>
         <button
           @click="importSelected"
-          :disabled="!selectedGames.length || importing"
+          :disabled="!selectedGames.length || importing || !!copyProblem"
+          :title="copyProblem || undefined"
           class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
@@ -465,7 +594,8 @@ const importSelected = async () => {
   text-decoration: underline;
 }
 
-.scan-list {
+.scan-list,
+.file-choice {
   border: 1px solid var(--border);
 }
 .scan-list li + li {

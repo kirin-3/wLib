@@ -147,7 +147,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 
 | Area | Modules |
 |---|---|
-| Uninstall, move, parts | `game_files.py`, `game_parts.py` (seasons and episodes) |
+| Uninstall, move, import copies, parts | `game_files.py`, `game_parts.py` (seasons and episodes) |
 | Storage page | `storage_usage.py` (the scan), `storage_cleanup.py`, `filesystems.py` |
 | Saves | `game_saves.py`, `save_backup_folder.py`, `save_backup_move.py`, `rpgm_saves.py`, `rgss_saves.py`, `ruby_marshal.py`, `lzstring.py`, `_save_io.py` |
 | Mods and recipes | `game_mods.py`, `game_mods_staging.py`, `recipes.py`, `recipe_apply.py` ([Game Mods](game-mods.md)) |

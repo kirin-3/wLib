@@ -18,7 +18,7 @@ const { createRenderer, h, ref } = require("vue");
 
 const first = "/games/A";
 const second = "/games/B";
-const game = (path) => ({ title: path, exe_path: `${path}/Game.exe`, in_library: false });
+const game = (path) => ({ title: path, exe_path: `${path}/Game.exe`, folder: path, in_library: false });
 let finishFirstScan;
 const firstScan = new Promise((resolve) => { finishFirstScan = resolve; });
 const imported = [];
@@ -27,8 +27,12 @@ const api = {
   matchGameNames: async () => ({ success: true, results: [] }),
   importGames: async (games) => {
     imported.push(...games.map(({ exe_path }) => exe_path));
-    return { added: games.length, errors: [] };
+    return { added: games.length, errors: [], games: [] };
   },
+  listLibraryFolders: async () => [{ path: "/library", is_default: true, available: true, free_bytes: null }],
+  // "Keep in place" is the default: no copy is planned or started.
+  planImportCopy: assert.fail,
+  startGameCopy: assert.fail,
 };
 
 const filename = process.argv[1];
@@ -51,6 +55,18 @@ const imports = {
     sharedMatchRows: () => new Set(),
     toImportGameInputs: (games) => games,
   },
+  "../../utils/importCopy": {
+    COPY_PLAN_BATCH: 20,
+    copyItems: assert.fail,
+    copyRowNote: () => "",
+    copySpaceProblem: assert.fail,
+    copySpaceText: () => "",
+    copySummary: () => ({ count: 0, blocked: 0, needed: 0, counting: false }),
+    importedText: () => "",
+    preselectCopyFolder: () => "/library",
+    selectedAfterScan: (games) => games.map(({ exe_path }) => exe_path),
+  },
+  "../../utils/gameFiles": { formatBytes: () => "" },
   "../../utils/toast": { notify() {}, notifyError: assert.fail },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../PathStatus.vue": {},

@@ -427,6 +427,40 @@ export interface InspectGamePathResponse extends ApiBasicResponse, Partial<GameG
 
 export interface ScannedGame extends GameGuess {
   in_library: boolean;
+  /** The subfolder of the scanned folder that holds the game. */
+  folder: string;
+  /** A library game is a copy of this folder in a library folder. */
+  copy_in_library?: boolean;
+}
+
+/** A game that Import folder added, with the path it was found at. */
+export interface AddedImportGame {
+  id: number;
+  exe_path: string;
+}
+
+export interface ImportGamesResult {
+  added: number;
+  errors: string[];
+  games: AddedImportGame[];
+}
+
+export interface ImportCopyItem {
+  game_id: number;
+  folder: string;
+}
+
+export interface ImportCopyFolder {
+  folder: string;
+  /** Why the folder cannot be copied, or "". */
+  problem: string;
+  size_bytes: number | null;
+}
+
+/** `folders` has the order of the request. */
+export interface ImportCopyPlanResponse extends ApiBasicResponse {
+  folders?: ImportCopyFolder[];
+  free_bytes?: number | null;
 }
 
 export interface ScanGamesFolderResponse extends ApiBasicResponse {
@@ -1124,6 +1158,7 @@ export interface UninstallGamesResponse extends ApiBasicResponse {
 }
 export interface MoveSummary {
   moved: number;
+  copied: number;
   skipped: number;
   cancelled: number;
   failed: number;
@@ -1141,6 +1176,8 @@ export interface MoveStatus extends ApiBasicResponse {
   running: boolean;
   current: MoveCurrent | null;
   waiting: number[];
+  /** Of the current and waiting games, those that a folder import copies. */
+  copies: number[];
   /** "Moving position of total". */
   position: number;
   total: number;
@@ -5076,12 +5113,13 @@ class ApiService {
   }
 
   // Adds each game without a library refresh per game, then refreshes once.
-  importGames(games: ImportGameInput[]): Promise<{ added: number; errors: string[] }> {
+  importGames(games: ImportGameInput[]): Promise<ImportGamesResult> {
     return trackUiWork(() => this.importGamesNow(games));
   }
 
-  private async importGamesNow(games: ImportGameInput[]): Promise<{ added: number; errors: string[] }> {
+  private async importGamesNow(games: ImportGameInput[]): Promise<ImportGamesResult> {
     let added = 0;
+    const addedGames: AddedImportGame[] = [];
     const errors: string[] = [];
     for (const game of games) {
       try {
@@ -5108,14 +5146,25 @@ class ApiService {
           // Keep the optional match after the existing add_game arguments.
           ...(game.catalog_match ? ["", "", null, [], null, null, "", "", "", null, game.catalog_match] : []),
         );
-        if (result?.success) added++;
-        else errors.push(`${game.title}: ${result?.error || "Unknown error"}`);
+        if (result?.success) {
+          added++;
+          if (result.id) addedGames.push({ id: result.id, exe_path: game.exe_path });
+        } else errors.push(`${game.title}: ${result?.error || "Unknown error"}`);
       } catch (error) {
         errors.push(`${game.title}: ${String(error)}`);
       }
     }
     if (added) window.dispatchEvent(new Event("wlib-refresh-library"));
-    return { added, errors };
+    return { added, errors, games: addedGames };
+  }
+
+  async planImportCopy(folders: string[], dest: string): Promise<ImportCopyPlanResponse> {
+    return this.invoke<ImportCopyPlanResponse>("plan_import_copy", folders, dest);
+  }
+
+  /** Copies games that Import folder added into a library folder, in the move queue. */
+  async startGameCopy(items: ImportCopyItem[], dest: string): Promise<StartMoveResponse> {
+    return this.invoke<StartMoveResponse>("start_game_copy", items, dest);
   }
 
   async markGameUpdated(game: GameRecord): Promise<ApiBasicResponse> {

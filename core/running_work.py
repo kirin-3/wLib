@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 WorkKind = Literal["download", "files", "import", "game", "ui"]
 # What a `files` item does to the games it names.
-FileJob = Literal["install", "move", "uninstall", "tool", "saves"]
+FileJob = Literal["install", "move", "copy", "uninstall", "tool", "saves"]
 MAX_TITLES = 20
 
 
@@ -102,7 +102,8 @@ def file_jobs(api: WorkSource) -> FileJobs:
     with api._move_queue_lock:
         moves = api._move_queue
     if moves is not None:
-        add("move", moves.active_ids())
+        add("move", moves.active_ids("move"))
+        add("copy", moves.active_ids("copy"))
     if api._save_backup_mover.moving():
         add("saves", (), running=True)
     return result

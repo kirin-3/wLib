@@ -3198,19 +3198,19 @@ class ApiBase:
     def _game_files_busy_reason(
         self, game_id: int, *, ignore_move: bool = False
     ) -> str | None:
-        """The uninstall or move that changes the game's folder, or None.
+        """The uninstall, move or copy that uses the game's folder, or None.
 
         Caller holds _status_lock. Takes no other Api lock, so the mod tool and
         save checks can call it while they hold their own locks.
         """
-        from core.game_files import MOVING_BUSY, UNINSTALLING_BUSY
+        from core.game_files import UNINSTALLING_BUSY
 
         if game_id in self._uninstalling:
             return UNINSTALLING_BUSY
         if game_id in self._removing:
             return "This game is being removed from the library."
-        if not ignore_move and self._game_moves.state(game_id):
-            return MOVING_BUSY
+        if not ignore_move and (queued := self._game_moves.busy_reason(game_id)):
+            return queued
         if game_id in self._web_media_jobs:
             from core.web_video import WEB_MEDIA_BUSY
 

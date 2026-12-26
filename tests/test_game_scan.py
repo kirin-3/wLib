@@ -679,3 +679,55 @@ def test_dynrpg_folders(tmp_path):
     (other / "DynLoader.DLL").write_bytes(b"x")
     assert uses_dynrpg(str(other))
     assert not uses_dynrpg(str(tmp_path / "missing"))
+
+
+def test_scan_returns_the_games_own_folder(tmp_path):
+    folder = tmp_path / "Quest" / "build"
+    folder.mkdir(parents=True)
+    (folder / "Quest.exe").touch()
+    (game,) = scan_games_folder(str(tmp_path))
+    assert game["exe_path"] == str(folder / "Quest.exe")
+    assert game["folder"] == str(tmp_path / "Quest")
+
+
+def test_scan_knows_a_copy_only_by_folder_name_and_launch_file(tmp_path):
+    import json
+
+    from core.database import update_setting
+
+    library, source = tmp_path / "Library", tmp_path / "old"
+    for folder in (
+        library / "Same" / "build",
+        source / "Same" / "build",
+        library / "Other",
+        source / "Other",
+        source / "New",
+    ):
+        folder.mkdir(parents=True)
+    for path in (
+        library / "Same" / "build" / "Game.exe",
+        source / "Same" / "build" / "Game.exe",
+        library / "Other" / "A.exe",
+        source / "Other" / "B.exe",
+        source / "New" / "Game.exe",
+    ):
+        path.touch()
+    api = Api()
+    update_setting("library_folders", json.dumps([str(library)]))
+    update_setting("library_folder", str(library))
+    add_game("Same", str(library / "Same" / "build" / "Game.exe"))
+    add_game("Other", str(library / "Other" / "A.exe"))
+
+    def copies(folder):
+        games = api.scan_games_folder(str(folder))["games"]
+        return {
+            game["title"]: (game["in_library"], game["copy_in_library"])
+            for game in games
+        }
+
+    assert copies(source) == {
+        "New": (False, False),
+        "Other": (False, False),
+        "Same": (False, True),
+    }
+    assert copies(library) == {"Other": (True, False), "Same": (True, False)}
