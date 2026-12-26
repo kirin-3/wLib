@@ -48,12 +48,21 @@ def test_tree(pane):
     assert not w.model.item(2, 1).isEditable()
 
 
+def settle(w):
+    # Qt closes the field later, and the pane shows new values only after that.
+    for _ in range(1000):
+        QTest.qWait(5)
+        if w.editor is None and not w.pending:
+            return
+    raise AssertionError("the edited field stays open")
+
+
 def edit(w, row, text, escape=False):
     w.tree.edit(w.model.index(row, 1))
     field = w.tree.findChild(QLineEdit)
     field.setText(text)
     QTest.keyClick(field, Qt.Key.Key_Escape if escape else Qt.Key.Key_Return)
-    QTest.qWait(5)
+    settle(w)
 
 
 def test_edit(pane):
@@ -72,7 +81,7 @@ def test_edit(pane):
     combo = w.tree.findChild(QComboBox)
     combo.setCurrentIndex(1)
     combo.activated.emit(1)
-    QTest.qWait(5)
+    settle(w)
     assert js("root.b").toBool()
     js("delete root.n")
     edit(w, 0, "10")
@@ -160,12 +169,12 @@ def test_unchanged_edit_keeps_game_value(pane):
     w.tree.edit(w.model.index(0, 1))
     js("root.a=5")
     QTest.keyClick(w.tree.findChild(QLineEdit), Qt.Key.Key_Return)
-    QTest.qWait(5)
+    settle(w)
     assert js("root.a").toNumber() == 5
     w.tree.edit(w.model.index(1, 1))
     js("root.b=true")
     w.tree.findChild(QComboBox).activated.emit(0)
-    QTest.qWait(5)
+    settle(w)
     assert js("root.b").toBool()
 
 
