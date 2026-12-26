@@ -10,8 +10,11 @@ export const normalizeVersion = (version: Version): string =>
     .toLowerCase()
     .replace(/^v(?=\d)/, "");
 
+// Keep in sync with _version_spelling() in core/versions.py. Whatever stands
+// between two numbers keeps them apart: "1-12" is not "11-2".
 const versionSpelling = (version: Version): string => {
-  const value = normalizeVersion(version).replace(/[/()[\]\-_,:]/g, "");
+  const spaced = String(version || "").replace(/(?<=[0-9])[\s/()[\]\-_,:]+(?=[0-9])/g, "|");
+  const value = normalizeVersion(spaced).replace(/[/()[\]\-_,:]/g, "");
   return value !== "final" ? value.replace(/final$/, "") : value;
 };
 
