@@ -3,11 +3,18 @@
 """Check release notes and print them for each channel.
 
 Usage:
-  release_notes.py check <tag>        fail when the tag needs notes and they are
-                                      missing or invalid
-  release_notes.py github <tag>       print the GitHub release body part
-  release_notes.py forum <version>    print the F95Zone / LewdCorner post (BBCode)
-  release_notes.py discord <version>  print the Discord post
+  release_notes.py check <tag>             fail when the tag needs notes and they
+                                           are missing or invalid
+  release_notes.py github <tag>            print the GitHub release body part
+  release_notes.py forum [version]         print the F95Zone post (BBCode)
+  release_notes.py lewdcorner [version]    the same post without the review line
+  release_notes.py discord [version]       print the short Discord post
+
+Without a version, the posts use the newest stable notes file.
+
+The Discord post has one line per ### group: its heading and one sentence. The
+sentence is the first one of the group. To choose it yourself, write a short
+paragraph between the ### heading and its bullets.
 
 Notes live in release-notes/<version>.md (no leading "v"). A stable tag with
 patch number 0 (v1.1.0, v2.0.0) needs a notes file. Patch and pre-release tags
@@ -34,7 +41,7 @@ REVIEW_LINE = (
 )
 MARKER_START = "<!-- wlib-release-notes:start -->"
 MARKER_END = "<!-- wlib-release-notes:end -->"
-DISCORD_LIMIT = 2000
+DISCORD_LIMIT = 4000
 
 SECTION_ORDER = ("New", "Performance", "Fixes", "Updating")
 CONTENT_SECTIONS = ("New", "Performance", "Fixes")
@@ -48,7 +55,6 @@ DISCORD_TITLES = {
     "New": "✨ New",
     "Performance": "⚡ Performance",
     "Fixes": "🛠 Fixes",
-    "Updating": "⚠️ Updating",
 }
 
 _TAG_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$")
@@ -59,6 +65,8 @@ _CONTINUATION_RE = re.compile(r"^ {2,}(\S.*)$")
 _URL_RE = re.compile(r"^https?://\S+$")
 # Characters a backslash may escape, as in CommonMark.
 _ESCAPABLE = set("\\`*_{}[]()<>#+-.!|")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)\s+(?=[^a-z\s]|wLib\b)")
+_DISCORD_SPECIAL_RE = re.compile(r"([\\*_~`|<])")
 
 
 class NotesError(ValueError):
@@ -460,6 +468,18 @@ def load_notes(version: str, notes_dir: Path = NOTES_DIR) -> Notes | None:
         raise NotesError(f"{_shown(path)}: {error}") from None
 
 
+def newest_version(notes_dir: Path = NOTES_DIR) -> str:
+    """The newest stable version that has a notes file."""
+    found: list[tuple[tuple[int, ...], str]] = []
+    for path in notes_dir.glob("*.md"):
+        match = _TAG_RE.match(path.stem)
+        if match is not None and match.group(4) is None:
+            found.append((tuple(int(n) for n in match.groups()[:3]), path.stem))
+    if not found:
+        raise NotesError(f"no notes files in {_shown(notes_dir)}")
+    return max(found)[1]
+
+
 def _shown(path: Path) -> str:
     try:
         return str(path.relative_to(ROOT))
@@ -505,18 +525,6 @@ def _bb(text: str) -> str:
     return _bbcode_inline(parse_inline(text))
 
 
-def _plain_inline(parts: tuple[Inline, ...]) -> str:
-    out: list[str] = []
-    for part in parts:
-        if isinstance(part, Text | Code):
-            out.append(part.value)
-        elif isinstance(part, Bold):
-            out.append(_plain_inline(part.children))
-        else:
-            out.append(_plain_inline(part.text))
-    return "".join(out)
-
-
 def _bbcode_blocks(blocks: list[Block]) -> list[str]:
     lines: list[str] = []
     for block in blocks:
@@ -538,7 +546,7 @@ def _bbcode_blocks(blocks: list[Block]) -> list[str]:
     return lines
 
 
-def forum_post(version: str, notes: Notes) -> str:
+def forum_post(version: str, notes: Notes, *, review: bool = True) -> str:
     lines = [
         f"[B][SIZE=5]wLib {version}[/SIZE][/B]",
         "",
@@ -554,38 +562,117 @@ def forum_post(version: str, notes: Notes) -> str:
         elif section.blocks and isinstance(section.blocks[0], Heading):
             lines.append("")
         lines += body
-    lines += ["", REVIEW_LINE]
+    if review:
+        lines += ["", REVIEW_LINE]
     return "\n".join(lines) + "\n"
 
 
-def _discord_summary(section: Section) -> list[str]:
-    headings = [b.text for b in section.blocks if isinstance(b, Heading)]
-    if headings:
-        return [f"- **{_plain_inline(parse_inline(h))}**" for h in headings]
-    lines: list[str] = []
+def _discord_inline(parts: tuple[Inline, ...], *, mark: str = "") -> str:
+    """Discord text with `mark` around bold parts.
+
+    Links become plain text, so the post shows no link previews.
+    """
+    out: list[str] = []
+    for part in parts:
+        if isinstance(part, Text):
+            out.append(_DISCORD_SPECIAL_RE.sub(r"\\\1", part.value))
+        elif isinstance(part, Code):
+            out.append(f"`{part.value}`")
+        elif isinstance(part, Bold):
+            out.append(f"{mark}{_discord_inline(part.children)}{mark}")
+        elif part.autolink:
+            out.append(f"<{part.url}>")
+        else:
+            out.append(_discord_inline(part.text, mark=mark))
+    return "".join(out)
+
+
+def _first_sentence(text: str) -> tuple[Inline, ...]:
+    for end in _SENTENCE_END_RE.finditer(text):
+        try:
+            return parse_inline(text[: end.start()])
+        except NotesError:
+            continue  # this end is inside bold text, code or a link
+    return parse_inline(text)
+
+
+@dataclass
+class _DiscordLine:
+    title: str
+    summary: str
+
+    def __str__(self) -> str:
+        if self.title and self.summary:
+            return f"- **{self.title}**: {self.summary}"
+        return f"- **{self.title}**" if self.title else f"- {self.summary}"
+
+
+def _discord_lines(section: Section) -> list[_DiscordLine]:
+    """One line per ### group, and one per bullet outside of a group."""
+    lines: list[_DiscordLine] = []
+    group: _DiscordLine | None = None
     for block in section.blocks:
-        if isinstance(block, BulletList):
-            lines += [f"- {item.text}" for item in block.items]
-        elif isinstance(block, Paragraph):
-            lines.append(block.text)
+        if isinstance(block, Heading):
+            title = _discord_inline(parse_inline(block.text))
+            group = _DiscordLine(title, "")
+            lines.append(group)
+            continue
+        texts = (
+            [block.text]
+            if isinstance(block, Paragraph)
+            else [item.text for item in block.items]
+        )
+        if group is None:
+            lines += [
+                _DiscordLine("", _discord_inline(_first_sentence(text), mark="**"))
+                for text in texts
+            ]
+        elif not group.summary:
+            group.summary = _discord_inline(_first_sentence(texts[0]), mark="*")
     return lines
 
 
+def _discord_fixes(section: Section) -> str:
+    """All fixes in one line: how many, and in which parts of the app."""
+    count = sum(len(b.items) for b in section.blocks if isinstance(b, BulletList))
+    if not count:
+        return ""
+    areas = [
+        _discord_inline(parse_inline(b.text))
+        for b in section.blocks
+        if isinstance(b, Heading)
+    ]
+    line = f"{count} fix" if count == 1 else f"{count} fixes"
+    return f"{line}: {', '.join(areas)}." if areas else f"{line}."
+
+
 def discord_post(version: str, notes: Notes) -> str:
-    url = RELEASE_URL.format(version=version)
-    lines = [f"# wLib {version}", f"<{url}>"]
+    parts: list[tuple[str, list[_DiscordLine]]] = []
     for name in ("New", "Performance"):
         section = notes.section(name)
         if section is not None and section.blocks:
-            lines += ["", f"## {DISCORD_TITLES[name]}", *_discord_summary(section)]
+            parts.append((DISCORD_TITLES[name], _discord_lines(section)))
     fixes = notes.section("Fixes")
-    if fixes is not None:
-        count = sum(len(b.items) for b in fixes.blocks if isinstance(b, BulletList))
-        if count:
-            noun = "fix" if count == 1 else "fixes"
-            lines += ["", f"## {DISCORD_TITLES['Fixes']}", f"- {count} {noun}."]
-    lines += ["", f"Full notes: <{url}>"]
-    return "\n".join(lines) + "\n"
+    fixes_line = _discord_fixes(fixes) if fixes is not None else ""
+
+    def render() -> str:
+        out = [f"# wLib {version}"]
+        for title, lines in parts:
+            out += ["", f"## {title}", *map(str, lines)]
+        if fixes_line:
+            out += ["", f"## {DISCORD_TITLES['Fixes']}", f"- {fixes_line}"]
+        url = RELEASE_URL.format(version=version)
+        out += ["", f"Download and full notes: <{url}>"]
+        return "\n".join(out) + "\n"
+
+    # Too long: the longest sentences go first. Every heading stays.
+    removable = [line for _, lines in parts for line in lines if line.title]
+    removable.sort(key=lambda line: len(line.summary))
+    post = render()
+    while len(post) > DISCORD_LIMIT and removable:
+        removable.pop().summary = ""
+        post = render()
+    return post
 
 
 def github_body(notes: Notes) -> str:
@@ -595,18 +682,23 @@ def github_body(notes: Notes) -> str:
 # ---------------------------------------------------------------- CLI
 
 
+COMMANDS = ("check", "github", "forum", "lewdcorner", "discord")
+POST_COMMANDS = ("forum", "lewdcorner", "discord")
+
+
 def main(argv: list[str], notes_dir: Path = NOTES_DIR) -> int:
-    if len(argv) != 3 or argv[1] not in ("check", "github", "forum", "discord"):
+    command = argv[1] if len(argv) > 1 else ""
+    newest = len(argv) == 2 and command in POST_COMMANDS
+    if command not in COMMANDS or (len(argv) != 3 and not newest):
         print(__doc__, file=sys.stderr)
         return 2
-    command, tag = argv[1], argv[2]
     if command == "check":
-        found = check(tag, notes_dir)
+        found = check(argv[2], notes_dir)
         for problem in found:
             print(f"::error::{problem}", file=sys.stderr)
         return 1 if found else 0
     try:
-        parsed = parse_tag(tag)
+        parsed = parse_tag(newest_version(notes_dir) if newest else argv[2])
         notes = load_notes(parsed.version, notes_dir)
     except NotesError as error:
         print(f"::error::{error}", file=sys.stderr)
@@ -619,13 +711,8 @@ def main(argv: list[str], notes_dir: Path = NOTES_DIR) -> int:
         path = _shown(notes_path(parsed.version, notes_dir))
         print(f"No notes file: {path}", file=sys.stderr)
         return 1
-    if command == "forum":
-        sys.stdout.write(forum_post(parsed.version, notes))
-        print(
-            "note: the last line asks for a review on F95Zone; "
-            + "delete it on LewdCorner.",
-            file=sys.stderr,
-        )
+    if command != "discord":
+        sys.stdout.write(forum_post(parsed.version, notes, review=command == "forum"))
         return 0
     post = discord_post(parsed.version, notes)
     sys.stdout.write(post)

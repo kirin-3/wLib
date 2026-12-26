@@ -281,9 +281,16 @@ def test_forum_post_matches_golden(
 ) -> None:
     _write(tmp_path, "1.1.0", VALID)
     assert notes.main(["x", "forum", "1.1.0"], tmp_path) == 0
-    printed = capsys.readouterr()
-    assert printed.out == FORUM_GOLDEN
-    assert "delete it on LewdCorner" in printed.err
+    assert capsys.readouterr().out == FORUM_GOLDEN
+
+
+def test_lewdcorner_post_has_no_review_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path, "1.1.0", VALID)
+    assert notes.main(["x", "lewdcorner", "1.1.0"], tmp_path) == 0
+    out = capsys.readouterr().out
+    assert out == FORUM_GOLDEN.replace("\n" + notes.REVIEW_LINE + "\n", "")
 
 
 def test_forum_post_unescapes_and_autolinks() -> None:
@@ -303,18 +310,19 @@ def test_forum_needs_a_notes_file(tmp_path: Path) -> None:
 # ------------------------------------------------------------ discord
 
 
-def test_discord_post_lists_new_headings(
+def test_discord_post_has_one_line_per_feature(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write(tmp_path, "1.1.0", VALID)
     assert notes.main(["x", "discord", "v1.1.0"], tmp_path) == 0
     captured = capsys.readouterr()
     assert captured.out == (
-        "# wLib 1.1.0\n"
-        "<https://github.com/kirin-3/wLib/releases/tag/v1.1.0>\n\n"
-        "## ✨ New\n- **Discover tab**\n- **Storage tab**\n\n"
+        "# wLib 1.1.0\n\n"
+        "## ✨ New\n"
+        "- **Discover tab**: Browse the whole catalog.\n"
+        "- **Storage tab**: See how much space games use.\n\n"
         "## 🛠 Fixes\n- 2 fixes.\n\n"
-        "Full notes: <https://github.com/kirin-3/wLib/releases/tag/v1.1.0>\n"
+        "Download and full notes: <https://github.com/kirin-3/wLib/releases/tag/v1.1.0>\n"
     )
     assert captured.err == ""
 
@@ -326,15 +334,70 @@ def test_discord_post_falls_back_to_new_bullets() -> None:
     assert "Fixes" not in post
 
 
-def test_discord_post_warns_when_too_long(
+def _discord(body: str) -> str:
+    text = f"---\ndate: 2026-12-15\n---\n\n{body}"
+    return notes.discord_post("1.1.0", notes.parse_notes(text))
+
+
+def test_discord_post_uses_the_paragraph_under_a_heading() -> None:
+    post = _discord("## New\n### Mods\nTurn mods on and off. More.\n\n- Detail.\n")
+    assert "- **Mods**: Turn mods on and off.\n" in post
+    assert "Detail" not in post
+
+
+@pytest.mark.parametrize(
+    ("bullet", "line"),
+    [
+        ("Use **A. B** now. More.", "Use *A. B* now."),
+        ("Open `a. B` first. More.", "Open `a. B` first."),
+        ("Sites, e.g. Steam, work. More.", "Sites, e.g. Steam, work."),
+        ("It asks first. wLib saves.", "It asks first."),
+        ("Read [the guide](https://example.com/a). More.", "Read the guide."),
+        ("Names like Game_v0.5_x work.", "Names like Game\\_v0.5\\_x work."),
+    ],
+)
+def test_discord_line_is_the_first_sentence(bullet: str, line: str) -> None:
+    assert f"- **Group**: {line}\n" in _discord(f"## New\n### Group\n- {bullet}\n")
+
+
+def test_discord_fixes_are_one_line_with_their_groups() -> None:
+    post = _discord("## Fixes\n### Library\n- a\n- b\n\n### Downloads\n- c\n")
+    assert "## 🛠 Fixes\n- 3 fixes: Library, Downloads.\n" in post
+    assert "- 1 fix.\n" in _discord("## Fixes\n- a\n")
+
+
+def test_discord_post_drops_the_longest_sentences_to_fit() -> None:
+    groups = "".join(f"### Group {i}\n- {'x' * (100 + i)}.\n\n" for i in range(40))
+    post = _discord(f"## New\n{groups}")
+    assert 3800 < len(post) <= notes.DISCORD_LIMIT
+    assert "- **Group 0**: x" in post
+    assert "- **Group 39**\n" in post
+
+
+def test_discord_post_warns_when_it_cannot_fit(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    bullets = "".join(f"- Item {i} " + "x" * 60 + "\n" for i in range(40))
+    bullets = "".join(f"- Item {i} " + "x" * 60 + "\n" for i in range(80))
     _write(tmp_path, "1.1.0", f"---\ndate: 2026-12-15\n---\n\n## New\n{bullets}")
     assert notes.main(["x", "discord", "1.1.0"], tmp_path) == 0
     captured = capsys.readouterr()
-    assert len(captured.out) > 2000
-    assert "2000" in captured.err
+    assert len(captured.out) > 4000
+    assert "4000" in captured.err
+
+
+def test_posts_use_the_newest_stable_notes_without_a_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for version in ("1.9.0", "1.10.0", "2.0.0-rc1"):
+        _write(tmp_path, version, VALID)
+    assert notes.main(["x", "discord"], tmp_path) == 0
+    assert capsys.readouterr().out.startswith("# wLib 1.10.0\n")
+    assert notes.main(["x", "check"], tmp_path) == 2
+    assert notes.main(["x", "github"], tmp_path) == 2
+
+
+def test_posts_without_any_notes_file_fail(tmp_path: Path) -> None:
+    assert notes.main(["x", "discord"], tmp_path) == 1
 
 
 def test_discord_post_makes_no_network_request(

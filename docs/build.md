@@ -123,14 +123,17 @@ Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.
    python3 scripts/release_notes.py check v1.2.0
    ```
 
-3. After the release is published, print the forum and Discord posts and post them by hand:
+3. After the release is published, print the posts and post them by hand. Without a version, each command uses the newest stable notes file:
 
    ```bash
-   python3 scripts/release_notes.py forum 1.2.0
-   python3 scripts/release_notes.py discord 1.2.0
+   python3 scripts/release_notes.py forum
+   python3 scripts/release_notes.py lewdcorner
+   python3 scripts/release_notes.py discord
    ```
 
-   The forum post is BBCode for F95Zone and LewdCorner. Its last line asks for a review on F95Zone. Delete that line on LewdCorner, where threads have no reviews. The Discord command warns on stderr when the post is longer than 2000 characters.
+   `forum` and `lewdcorner` print the same BBCode post. Only the F95Zone one ends with a line that asks for a review, because LewdCorner threads have no reviews.
+
+   The Discord post has one line for each `###` group in **New** and **Performance** (its heading and first sentence), and one line for all fixes (how many, and their groups). When the first bullet does not sum up a group well, write one short sentence as a paragraph between the `###` heading and its bullets: Discord uses it, and the app and forum show it as an intro. The post stays within 4000 characters: when it is longer, the longest sentences are left out and their headings stay. The command warns on stderr when that is not enough.
 
 4. If the rating on F95Zone changed, update the F95Zone badge in `README.md` and `src/data/numbers.ts` in the website repository.
 
