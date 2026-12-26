@@ -87,6 +87,7 @@ coverage/
 __pycache__/
 .pytest_cache/
 .hypothesis/
+.mutmut/
 AGENTS.md
 .claude/
 .agents/

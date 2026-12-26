@@ -89,3 +89,22 @@ ignore = [
   "B009",
   "B010",
 ]
+
+[tool.mutmut]
+# By hand, for one module at a time (see docs/build.md). For another module,
+# change `only_mutate` and the tests; do not commit that.
+# A hidden folder, so that a plain `pytest` doesn't collect the copied tests.
+mutants_dir = ".mutmut"
+# Start every run with empty caches. With the default, a cached function still
+# gives its answers from before the change, and store_links.py looks untested.
+process_isolation = "forkserver"
+source_paths = ["core"]
+only_mutate = ["core/versions.py"]
+also_copy = ["catalog_server", "extension", "main.py"]
+pytest_add_cli_args_test_selection = [
+  "tests/test_version_order.py",
+  "tests/test_versions_properties.py",
+]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "--hypothesis-profile", "mutmut"]
+# Other words in a message or a log line: nearly always noise.
+disable_mutation_types = ["string"]
