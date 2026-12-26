@@ -48,14 +48,15 @@ SITE_LIMITS: dict[str, SiteLimits] = {
     "f95": SiteLimits(min_delay=3.0, budget=70, window=3600.0, background_budget=10),
     # Thread pages, outside the feed's limit. About 100 threads change per day,
     # and F95 redirects accounts it has not allowed to /quick-check/ after 300
-    # thread pages in a UTC day. Cap both lanes together at 500 per 24 hours;
-    # 16/h backfill (~384/day max) leaves room for changed threads.
+    # thread pages in a UTC day (still so for the builder on 2026-12-26). Cap
+    # both lanes together at 280 per 24 hours; 7/h backfill (~168/day max)
+    # leaves room for changed threads.
     "f95_threads": SiteLimits(
         min_delay=5.0,
         budget=70,
         window=3600.0,
-        background_budget=16,
-        daily_budget=500,
+        background_budget=7,
+        daily_budget=280,
     ),
     # LewdCorner's login-gated feed, and its guest thread pages on their own budget.
     "lc": SiteLimits(min_delay=3.0, budget=70, window=3600.0, background_budget=10),
