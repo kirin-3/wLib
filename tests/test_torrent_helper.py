@@ -1,8 +1,13 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
+
+from core.downloads import torrent_helper
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -32,3 +37,28 @@ def test_helper_answers_hello_and_exits_on_eof(tmp_path: Path) -> None:
     proc.stdout.close()
     assert proc.stderr is not None
     proc.stderr.close()
+
+
+def test_engine_tries_another_port_when_the_system_refuses_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refused = 1
+    with socket.socket() as probe:
+        try:
+            probe.bind(("", refused))
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this system lets a normal user listen on port 1")
+    real_free_port = torrent_helper._free_port  # pyright: ignore[reportPrivateUsage]
+    ports = [refused]
+    monkeypatch.setattr(
+        torrent_helper,
+        "_free_port",
+        lambda: ports.pop() if ports else real_free_port(),
+    )
+    engine = torrent_helper.Engine(lambda _event: None, {})
+    try:
+        assert engine.port > 1
+    finally:
+        engine.shutdown()

@@ -44,6 +44,9 @@ MSG_BAD_COMMAND = "Bad command"
 MSG_TORRENT_ERROR = "The torrent reported an error"
 MSG_FLUSH_TIMEOUT = "The downloaded files could not be written to disk"
 
+# How many ports to try before the helper runs without incoming connections.
+LISTEN_TRIES = 5
+
 if TYPE_CHECKING:
     import libtorrent as lt_types
 
@@ -139,6 +142,10 @@ def _free_port() -> int:
         return address[1]
 
 
+def _listen_interfaces(port: int) -> str:
+    return f"0.0.0.0:{port},[::]:{port}"
+
+
 def _write_atomic(path: str, data: bytes) -> None:
     """Replace `path` with an owner-only file: resume data holds the tracker passkey."""
     tmp = path + ".tmp"
@@ -184,13 +191,12 @@ class Engine:
         # With port 0 libtorrent opens a different port on each interface,
         # and listen_port() reports only the first one, which may not be the
         # one peers or the tracker reach. Use one free port everywhere.
-        port = _free_port()
         settings: dict[str, object] = {
             "enable_dht": False,
             "enable_lsd": False,
             "enable_upnp": bool(options.get("port_mapping")),
             "enable_natpmp": bool(options.get("port_mapping")),
-            "listen_interfaces": f"0.0.0.0:{port},[::]:{port}",
+            "listen_interfaces": _listen_interfaces(_free_port()),
             "download_rate_limit": _limit(options.get("download_kib")),
             "upload_rate_limit": _limit(options.get("upload_kib")),
             "alert_mask": int(lt.alert.category_t.status_notification)
@@ -199,6 +205,15 @@ class Engine:
         }
         # flags=0 leaves out the default plugins, so peer exchange stays off.
         self._session = lt.session(settings, 0)  # pyright: ignore[reportCallIssue, reportArgumentType]
+        # The system can refuse a port that looked free (Windows reserves
+        # ranges, another program can take it first). Port 0 means that
+        # libtorrent listens nowhere, so peers could not connect to wLib.
+        for _ in range(LISTEN_TRIES - 1):
+            if self.port > 0:
+                break
+            self._session.apply_settings(
+                {"listen_interfaces": _listen_interfaces(_free_port())}
+            )
 
     # --- commands ---------------------------------------------------------
 
