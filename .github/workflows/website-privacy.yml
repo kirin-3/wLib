@@ -1,0 +1,30 @@
+name: Website privacy policy
+
+# wlib.app copies PRIVACY.md from master when it builds. Releases rebuild it in
+# release.yml; this rebuilds it when the policy changes between releases.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - PRIVACY.md
+      - .github/workflows/website-privacy.yml
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rebuild:
+    name: Rebuild wlib.app
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the build
+        env:
+          BUILD_HOOK: ${{ secrets.WLIB_SITE_BUILD_HOOK }}
+        run: |
+          if [ -z "$BUILD_HOOK" ]; then
+            echo "::warning::WLIB_SITE_BUILD_HOOK is not set; wlib.app was not rebuilt."
+            exit 0
+          fi
+          curl -fsS --retry 5 --retry-all-errors --max-time 30 -X POST -d '{}' "$BUILD_HOOK"
