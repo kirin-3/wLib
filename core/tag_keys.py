@@ -4,6 +4,11 @@
 A key compares two spellings of the same text: no case, Latin accents,
 apostrophes or punctuation. `tag_key` also removes spaces, so the F95 tag
 "big tits" and the LC slug "big-tits" have one key.
+
+`color_key` is for tag colors: the user's own tags can be in any script, and
+`tag_key` keeps Latin letters and digits only. `ui/src/utils/colorKey.ts` and
+`extension/page-marks.js` have the same function; all three are tested with
+`tests/tag_color_key_cases.json`.
 """
 
 import re
@@ -53,3 +58,13 @@ def tag_key(name: object) -> str:
 @lru_cache(maxsize=4096)
 def _short_tag_key(text: str) -> str:
     return f95zone.normalize_prefix_label(normalize_text(text))
+
+
+def color_key(name: object) -> str:
+    """One key for the spellings of a tag that share a color, in every script.
+
+    A name of symbols only has no normalized text, so its lowercase form is
+    the key. "" only for a blank name.
+    """
+    text = str(name or "")
+    return normalize_text(text).replace(" ", "") or text.strip().lower()

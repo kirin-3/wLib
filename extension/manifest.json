@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "wLib",
-    "version": "1.3.6",
+    "version": "1.4.0",
     "description": "Recognise, add and wishlist games in wLib from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames and Steam.",
     "permissions": [
         "storage",
@@ -41,14 +41,30 @@
     "content_scripts": [
         {
             "matches": [
-                "*://f95zone.to/threads/*",
-                "*://f95zone.to/sam/latest_alpha*"
+                "https://f95zone.to/*"
+            ],
+            "exclude_matches": [
+                "https://f95zone.to/dl/*",
+                "https://f95zone.to/masked/*"
+            ],
+            "css": [
+                "content.css"
+            ],
+            "js": [
+                "page-settings.js",
+                "page-marks.js"
+            ]
+        },
+        {
+            "matches": [
+                "*://f95zone.to/threads/*"
             ],
             "css": [
                 "content.css"
             ],
             "js": [
                 "store-links.js",
+                "page-settings.js",
                 "widget-placement.js",
                 "widget-recheck.js",
                 "content.js"

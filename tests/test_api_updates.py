@@ -2360,14 +2360,12 @@ def test_sync_extension_files_replaces_outdated_install(monkeypatch, tmp_path):
 
     assert chrome_manifest["version"] == _bundled_extension_version()
     assert "scripts" not in chrome_manifest["background"]
-    assert (
-        "*://f95zone.to/sam/latest_alpha*"
-        in chrome_manifest["content_scripts"][0]["matches"]
-    )
+    assert "https://f95zone.to/*" in chrome_manifest["content_scripts"][0]["matches"]
     assert "checkGameInWLib" in chrome_content
-    assert "resource-tile_link" in chrome_content
-    assert "wlib-library-badge" in chrome_content
-    assert "hashchange" in chrome_content
+    page_marks = (chrome_dir / "page-marks.js").read_text(encoding="utf-8")
+    assert "resource-tile_thumb" in page_marks
+    assert "wlib-library-badge" in page_marks
+    assert (chrome_dir / "page-settings.js").is_file()
     assert (firefox_dir / "wLib.xpi").is_file()
 
 

@@ -5,7 +5,10 @@
 `tag_colors` is a general setting containing a JSON object with trimmed, lowercase,
 case-insensitive tag names as keys and swatch names as values: `red`, `orange`,
 `yellow`, `green`, `teal`, `blue`, `purple`, `pink`. `get_tag_colors()` returns `{}`
-when absent and drops invalid entries on read. General-settings backup, import,
+when absent and drops invalid entries on read. A color counts for every spelling
+with the same `tag_keys.color_key()` (no case, spaces, punctuation or Latin accents;
+letters of every script count). Two stored spellings can still exist from an older
+version, a backup or sync: the exact name wins, then the first stored one. General-settings backup, import,
 sync, and local change tracking include this setting; omitting general settings
 from an import leaves local colors intact.
 

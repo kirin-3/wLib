@@ -45,6 +45,35 @@ lcDownloads.addEventListener('change', () => {
 chrome.permissions.onAdded.addListener(syncLcDownloads);
 chrome.permissions.onRemoved.addListener(syncLcDownloads);
 syncLcDownloads();
+// What shows on game pages. The main icon switch only disables the icon
+// choices, so they keep their states.
+const pageSettings = globalThis.WLibPageSettings;
+if (pageSettings) {
+    const inputs = [...document.querySelectorAll('input[data-page-setting]')];
+    const iconChoices = document.querySelectorAll('.icon-choices');
+    const pageStatus = document.getElementById('page-status');
+    let state = pageSettings.normalize();
+    const show = next => {
+        state = next;
+        for (const input of inputs) {
+            input.checked = state[input.dataset.pageSetting];
+            input.disabled = false;
+        }
+        for (const choices of iconChoices) choices.disabled = !state.icons;
+    };
+    // Until the stored switches are read, a click would save the defaults.
+    for (const input of inputs) {
+        input.disabled = true;
+        input.addEventListener('change', async () => {
+            const before = state;
+            show({...state, [input.dataset.pageSetting]:input.checked});
+            const saved = await pageSettings.save(state);
+            pageStatus.textContent = saved ? '' : 'Your browser could not save this choice. Try again.';
+            if (!saved) show(before);
+        });
+    }
+    pageSettings.follow(show);
+}
 chrome.runtime.sendMessage?.({action:'pairingCode'}, response => {
     document.getElementById('pairing-code').textContent = (!chrome.runtime.lastError && response?.code) || 'not available';
 });

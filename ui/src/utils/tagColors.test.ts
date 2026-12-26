@@ -6,7 +6,7 @@ import { createServer } from "vite";
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener() {} } });
 const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
-const { createTagColors, normalizeTagName, TAG_COLOR_SWATCHES } = await server.ssrLoadModule("/src/utils/tagColors.ts");
+const { colorKey, createTagColors, normalizeTagName, TAG_COLOR_SWATCHES } = await server.ssrLoadModule("/src/utils/tagColors.ts");
 after(async () => {
   await server.close();
   if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
@@ -147,4 +147,79 @@ test("a refresh during a pending save neither undoes the save nor resurrects a c
   saves.shift()!();
   await purple;
   assert.equal(state.colorForTag("sandbox"), "purple");
+});
+
+test("color keys match core/tag_keys.py", () => {
+  const { keys } = JSON.parse(readFileSync(new URL("../../../tests/tag_color_key_cases.json", import.meta.url), "utf8")) as { keys: [string, string][] };
+  for (const [name, key] of keys) assert.equal(colorKey(name), key, name);
+});
+
+// A backend with core's rule: a set or a clear replaces every stored spelling.
+function backend(stored: Record<string, string>, fail = false) {
+  const state = { stored };
+  const api = {
+    getSettings: async () => ({ tag_colors: { ...state.stored } }),
+    setTagColor: async (tag: string, swatch: string | null) => {
+      if (fail) return { success: false };
+      state.stored = Object.fromEntries(Object.entries(state.stored).filter(([name]) => colorKey(name) !== colorKey(tag)));
+      if (swatch) state.stored[tag] = swatch;
+      return { success: true, tag_colors: { ...state.stored } };
+    },
+  };
+  return { state, colors: createTagColors(async () => api) };
+}
+
+test("a color shows on every spelling, and the own spelling wins", async () => {
+  const { colors } = backend({ "big tits": "blue", "big-tits": "red", "любимое 2": "green" });
+  await colors.load();
+  assert.equal(colors.colorForTag("Big Tits"), "blue");
+  assert.equal(colors.colorForTag("big-tits"), "red");
+  assert.equal(colors.colorForTag("big_tits"), "blue", "the first stored spelling");
+  assert.equal(colors.colorForTag("Любимое-2"), "green");
+  assert.equal(colors.colorForTag("другое 2"), undefined);
+});
+
+test("a set and a clear by another spelling count for all spellings", async () => {
+  const { colors, state } = backend({ "big tits": "blue", rpg: "teal" });
+  await colors.load();
+  const pink = colors.set("Big-Tits", "pink");
+  assert.equal(colors.colorForTag("big tits"), "pink", "before the save answers");
+  await pink;
+  assert.equal(colors.colorForTag("big tits"), "pink");
+  assert.deepEqual(state.stored, { rpg: "teal", "big-tits": "pink" });
+  const clear = colors.set("big tits", null);
+  assert.equal(colors.colorForTag("big-tits"), undefined);
+  await clear;
+  assert.equal(colors.colorForTag("big-tits"), undefined);
+  assert.equal(colors.colorForTag("rpg"), "teal");
+});
+
+test("a failed save by another spelling restores the stored color", async () => {
+  const { colors } = backend({ "big tits": "blue" }, true);
+  await colors.load();
+  await assert.rejects(colors.set("big-tits", "pink"));
+  assert.equal(colors.colorForTag("big tits"), "blue");
+  assert.equal(colors.colorForTag("big-tits"), "blue");
+});
+
+test("a refresh during a save by another spelling keeps the new color", async () => {
+  let stored: Record<string, string> = { "big tits": "blue" };
+  let commit: () => void = () => {};
+  const colors = createTagColors(async () => ({
+    getSettings: async () => ({ tag_colors: { ...stored } }),
+    setTagColor: (tag: string, swatch: string | null) => new Promise(resolve => {
+      commit = () => {
+        stored = swatch ? { [tag]: swatch } : {};
+        resolve({ success: true, tag_colors: { ...stored } });
+      };
+    }),
+  }));
+  await colors.load();
+  const pink = colors.set("big-tits", "pink");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await colors.load(true);
+  assert.equal(colors.colorForTag("big tits"), "pink");
+  commit();
+  await pink;
+  assert.equal(colors.colorForTag("big tits"), "pink");
 });

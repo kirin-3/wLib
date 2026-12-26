@@ -1183,6 +1183,8 @@ class CatalogTagNames:
     sites: dict[str, TagMapSite] = field(default_factory=dict)
     # F95 tag names by `tag_key`, so an LC slug gets the F95 spelling.
     f95_names: dict[str, str] = field(default_factory=dict)
+    # F95Zone's tag numbers by `tag_key`: its tiles have only the numbers.
+    f95_ids: dict[str, list[int]] = field(default_factory=dict)
 
 
 _tag_names_lock = threading.Lock()
@@ -1193,13 +1195,14 @@ def _read_catalog_tag_names(conn: sqlite3.Connection) -> CatalogTagNames:
     tables = _catalog_tables(conn)
     names = CatalogTagNames()
     if "f95_tag_names" in tables:
-        for (raw,) in cast(
-            list[tuple[object]],
-            conn.execute("SELECT name FROM f95_tag_names ORDER BY id").fetchall(),
+        for number, raw in cast(
+            list[tuple[int, object]],
+            conn.execute("SELECT id, name FROM f95_tag_names ORDER BY id").fetchall(),
         ):
             name = _clean_text(raw)
-            if name and (key := tag_key(name)) and key not in names.f95_names:
-                names.f95_names[key] = name
+            if name and (key := tag_key(name)):
+                _ = names.f95_names.setdefault(key, name)
+                names.f95_ids.setdefault(key, []).append(number)
     if "tag_map" not in tables:
         return names
     rows = cast(

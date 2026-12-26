@@ -129,6 +129,7 @@ import {
 import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
 import { mockInstallsRun, respondMockRuntimeInstall } from "./runtimeInstalls";
 import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
+import { colorKey } from "../../utils/colorKey.ts";
 import { applyMockLaunchCommandFields, applyMockLaunchCommandSettings, mockAfterCommandFails, mockLaunchCommandRefusal, respondMockLaunchCommands } from "./launchCommands";
 import { CLOSE_BEHAVIORS, DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, mockOnboardingStep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
@@ -1683,6 +1684,7 @@ export class MockBackend {
           return { success: false, error: "Invalid tag color" };
         }
         const settings = readMockSettings();
+        for (const name of Object.keys(settings.tag_colors)) if (name !== tag && colorKey(name) === colorKey(tag)) delete settings.tag_colors[name];
         if (swatch == null || swatch === "") delete settings.tag_colors[tag];
         else settings.tag_colors[tag] = String(swatch);
         writeMockSettings(settings);

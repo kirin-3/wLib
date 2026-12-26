@@ -22,9 +22,11 @@ from core import (
     game_match,
     match_selection,
     lewdcorner,
+    page_marks,
 )
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.types import MigrateUndoSnapshot
+from core.bridge_exposure import python_only
 from core.catalog_discover import DiscoverQuery, LibraryIdentity, RankingInputs
 from core.discover_hidden import HiddenList
 from core.discover_taste import TasteChoices
@@ -85,6 +87,14 @@ class DiscoverMixin(LibraryMixin):
             database.get_setting(database.DISCOVER_SEEN_UNTIL_SETTING),
             database.get_setting(database.DISCOVER_SEEN_START_SETTING),
             newest,
+        )
+
+    @python_only
+    def get_page_marks(self, threads: list[page_marks.Thread]) -> dict[str, object]:
+        """The icons and tag colors of one site page, for the browser extension."""
+        ready = self._discover_unavailable() is None
+        return page_marks.page_marks(
+            threads, self.discover_index.path if ready else None
         )
 
     def get_discover_status(self) -> dict[str, object]:

@@ -23,6 +23,8 @@ import {
   IconX,
 } from "@tabler/icons-vue";
 import ContextMenu from "../ContextMenu.vue";
+import TagColorPicker from "../TagColorPicker.vue";
+import { colorForTag } from "../../utils/tagColors";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots } from "../../utils/screenshots";
@@ -249,7 +251,7 @@ const originalTitle = computed(() => {
 
 // --- Hide -------------------------------------------------------------------
 // The "Hide…" button opens a menu above this dialog, and the menu of a thread
-// tag ends with "Hide tag". A menu is mounted on the page, so its own Esc and
+// tag ends with "Set color…" and "Hide tag". A menu is mounted on the page, so its own Esc and
 // controller B close only it.
 const { hide, unhide } = useDiscoverHidden();
 const hiddenBy = computed(() => (game.value?.hidden?.length ? hiddenReasonText(game.value.hidden) : ""));
@@ -264,9 +266,11 @@ const openHideMenu = (event: MouseEvent) => {
   if (game.value) openMenuAt(event, game.value.title, discoverHideItems(game.value));
 };
 const tagTarget = (tag: string): FilterTarget => ({ kind: "tag", value: tag });
-const tagMenuItems = (tag: string) => [
-  hiddenTag(tag) ? { id: `unhide-tag:${tag}`, label: "Unhide tag" } : { id: `hide-tag:${tag}`, label: "Hide tag" },
-];
+const tagMenuItems = (tag: string) => hiddenTag(tag)
+  ? [{ id: `unhide-tag:${tag}`, label: "Unhide tag" }]
+  : [{ id: "set-color", label: "Set color…" }, { id: `hide-tag:${tag}`, label: "Hide tag" }];
+const tagColorPicker = shallowRef<{ tag: string; anchor: HTMLElement } | null>(null);
+watch(() => props.gameKey, () => { tagColorPicker.value = null; });
 const followTarget = (target: FilterTarget) => emit("filter", { page: "discover", target, values: [target.value] });
 /** A hidden tag is no filter: its click opens the menu with "Unhide tag". */
 const chooseTag = (event: MouseEvent, tag: string) => {
@@ -275,7 +279,9 @@ const chooseTag = (event: MouseEvent, tag: string) => {
 };
 function chooseLinkMenuItem(id: string): void {
   const link = linkOf(id);
+  const open = linkMenu.value;
   if (link) emit("filter", link);
+  else if (id === "set-color") tagColorPicker.value = open && { tag: open.target.value, anchor: open.trigger };
   else chooseHideItem(id);
 }
 let hiding = false;
@@ -664,6 +670,7 @@ const retryLoad = () => {
                       :class="{ 'discover-tag--hidden': hiddenTag(tag) }"
                       data-discover-tag
                       data-filter-link="tag"
+                      :data-tag-color="hiddenTag(tag) ? undefined : colorForTag(tag)"
                       :aria-haspopup="hiddenTag(tag) ? 'menu' : undefined"
                       :aria-label="hiddenTag(tag) ? `${tag}, hidden` : filterLinkName(tagTarget(tag))"
                       :title="hiddenTag(tag) ? undefined : filterLinkHint('tag')"
@@ -791,6 +798,7 @@ const retryLoad = () => {
       @select="chooseLinkMenuItem"
       @close="closeLinkMenu"
     />
+    <TagColorPicker v-if="tagColorPicker" :key="tagColorPicker.tag" :tag="tagColorPicker.tag" :anchor="tagColorPicker.anchor" @close="tagColorPicker = null" />
     <ScreenshotLightbox :images="shownShots.map((image) => image.full)" :start-index="lightboxIndex" @close="lightboxIndex = null" />
   </Teleport>
 </template>
@@ -1285,7 +1293,7 @@ const retryLoad = () => {
   font-size: 0.75rem;
   line-height: 1.2;
 }
-/* A thread tag shows the games with it; its menu has Hide tag. */
+/* A thread tag shows the games with it; its menu has Set color and Hide tag. */
 .discover-tag--button {
   position: relative;
   display: inline-flex;
@@ -1297,6 +1305,14 @@ const retryLoad = () => {
 .discover-tag--button:hover {
   border-color: var(--border-hover);
   color: var(--text-primary);
+}
+.discover-tag--button[data-tag-color] {
+  border-color: var(--tag-border);
+  background: var(--tag-bg);
+  color: var(--tag-text);
+}
+.discover-tag--button[data-tag-color]:hover {
+  border-color: var(--tag-text);
 }
 .discover-tag--button:focus-visible {
   outline: 2px solid var(--brand);

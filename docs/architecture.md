@@ -131,7 +131,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Game changelogs | `changelog.py` |
 | Catalog | `catalog.py` (download and read), `catalog_format.py` (contract with the builder), `catalog_packages.py` (optional data), `catalog_updates.py` (updates found in the catalog), `game_lookup.py`, `store_links.py` |
 | Discover | `catalog_discover.py` (the index), `recommendations.py` ("For you", pure), `discover_taste.py`, `discover_hidden.py`, `discover_searches.py`, `discover_seen.py` |
-| Browser extension | `extension_server.py`, `extension_bridge.py` (page loads through the browser), `extension_ws.py`, `extension_pairing.py` (which extensions may connect), `browsers.py` (installed browsers) |
+| Browser extension | `extension_server.py`, `extension_bridge.py` (page loads through the browser), `extension_ws.py`, `extension_pairing.py` (which extensions may connect), `page_marks.py` (icons and tag colors on forum pages), `browsers.py` (installed browsers) |
 
 ### Downloads and installs
 

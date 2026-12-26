@@ -2050,3 +2050,116 @@ def test_new_games_for_you(tmp_path: Path) -> None:
     assert all(key.startswith("f95:10") for key in keys[:20])
     assert keys[-1] == "f95:200"
     assert _keys(page(0, 25)) + _keys(page(25, 25)) == keys
+
+
+# --- Marks on forum pages ----------------------------------------------------
+
+THREADS = [
+    ("f95", "100"),
+    ("lc", "300"),
+    ("f95", "200"),
+    ("lc", "400"),
+    ("f95", "501"),
+    ("f95", "999999"),
+]
+
+
+def _marks(
+    index: Path,
+    hidden: HiddenList | None = None,
+    identities: list[catalog_discover.LibraryIdentity] | None = None,
+) -> dict[str, catalog_discover.ThreadMark]:
+    found = catalog_discover.thread_marks(
+        index, THREADS, identities or [], hidden or _hidden()
+    )
+    return {":".join(thread): mark for thread, mark in found.items()}
+
+
+def _reasons(index: Path, hidden: HiddenList) -> dict[str, list[str]]:
+    return {
+        thread: [f"{reason['kind']}:{reason['label']}" for reason in mark.hidden]
+        for thread, mark in _marks(index, hidden).items()
+    }
+
+
+def test_thread_marks_name_the_hidden_reasons(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    # Both threads of a group are one game.
+    assert _reasons(index, _hidden("lc:300")) == {
+        "f95:100": ["game:Hidden lc:300"],
+        "lc:300": ["game:Hidden lc:300"],
+    }
+    assert _reasons(index, _hidden(developers=("miel",))) == {
+        "f95:501": ["developer:miel"]
+    }
+    # "sandbox" is an F95 tag, "lc-only-tag" one of LC only.
+    for tag in ("sandbox", "lc-only-tag"):
+        assert _reasons(index, _hidden(tags=(tag,))) == {
+            "f95:100": [f"tag:{tag}"],
+            "lc:300": [f"tag:{tag}"],
+        }
+    assert _reasons(index, _hidden(tags=("big tits",))).keys() == {
+        "f95:100",
+        "lc:300",
+        "lc:400",
+    }
+
+
+def test_thread_marks_name_every_reason_once(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    hidden = _hidden(
+        "f95:100", "f95:200", developers=("EchoDev",), tags=("sandbox", "big-tits")
+    )
+    assert _reasons(index, hidden)["f95:100"] == [
+        "game:Hidden f95:100",
+        "developer:EchoDev",
+        "tag:sandbox",
+        "tag:big-tits",
+    ]
+    assert set(_marks(index, hidden)["f95:100"].hidden[0]) == {"kind", "label"}
+
+
+def test_thread_marks_need_the_cards_own_thread(tmp_path: Path) -> None:
+    # The LC post of thread 400 states F95 thread 200.
+    index = _hidden_index(
+        tmp_path,
+        HIDDEN_SQL
+        + """
+        UPDATE lc_thread_details SET external_ids = '{"f95": [{"id": "200"}]}'
+        WHERE thread_id = 400;
+        """,
+    )
+    with closing(sqlite3.connect(index)) as conn, conn:
+        _ = conn.execute(
+            "INSERT OR IGNORE INTO entry_ids VALUES ('f95', '200', 'lc:400')"
+        )
+    assert _reasons(index, _hidden("lc:400")) == {"lc:400": ["game:Hidden lc:400"]}
+
+
+def test_thread_marks_find_a_library_game_by_its_partner_thread(
+    tmp_path: Path,
+) -> None:
+    index = _hidden_index(tmp_path)
+    marks = _marks(index, identities=[("lc", "300", 7, 2), ("f95", "999999", 8, 2)])
+    assert {thread: mark.game_id for thread, mark in marks.items()} == {
+        "f95:100": 7,
+        "lc:300": 7,
+    }
+    # The same rank rule as Discover's cards.
+    marks = _marks(index, identities=[("lc", "300", 7, 0), ("f95", "100", 9, 1)])
+    assert marks["lc:300"].game_id == 9
+
+
+def test_thread_marks_with_a_turned_off_site(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path, sites_off=("lc",))
+    # The library has the LC thread only; the F95 card still finds it.
+    marks = _marks(index, _hidden(tags=("sandbox",)), [("lc", "300", 7, 2)])
+    assert marks == {
+        "f95:100": catalog_discover.ThreadMark(7, [{"kind": "tag", "label": "sandbox"}])
+    }
+
+
+def test_thread_marks_without_matches(tmp_path: Path) -> None:
+    index = _hidden_index(tmp_path)
+    assert _marks(index) == {}
+    assert catalog_discover.thread_marks(index, [], [], _hidden("f95:100")) == {}

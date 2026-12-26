@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-const WLIB_UPDATES_PAGE_PATH = '/sam/latest_alpha/';
 const WLIB_THREAD_ROOT_ID = 'wlib-extension-root';
-const WLIB_TILE_BADGE_SELECTOR = '.wlib-library-badge';
 const WLIB_DEFAULT_PLAY_STATUS = 'Not Started';
 const wlibPlacementPromise = globalThis.WLibWidgetPlacement?.load();
+// The "wLib widget" switch. While it is off, the thread check still runs, so a
+// library game's store links are saved; only the box is left out.
+let wlibWidgetOn = true;
+let wlibRemoveWidget = null;
 
 function getLogoUrl() {
     return getAssetUrl('icon.svg');
@@ -60,20 +62,6 @@ const WLIB_PLAY_STATUS_TONE_CLASS_MAP = {
     abandoned: 'wlib-play-status--archived',
 };
 
-const wlibTileCheckCache = new Map();
-const wlibPendingTileChecks = new Set();
-// A failed tile check (wLib closed or still starting) is retried on a timer
-// instead of being cached, backing off so a closed app is not polled hard.
-const WLIB_TILE_RETRY_MIN_MS = 5000;
-const WLIB_TILE_RETRY_MAX_MS = 60000;
-let wlibTileRetryDelay = 0;
-let wlibTileRetryAt = 0;
-let wlibTileRetryTimer = 0;
-
-let wlibLatestAlphaObserver = null;
-let wlibLatestAlphaScanTimer = 0;
-let wlibLatestAlphaHashListenerAttached = false;
-
 function getThreadIdentity(rawUrl = window.location.href) {
     try {
         const parsed = new URL(rawUrl, window.location.origin);
@@ -120,14 +108,6 @@ function getThreadIdentity(rawUrl = window.location.href) {
 
 function isThreadPage() {
     return window.location.pathname.startsWith('/threads/');
-}
-
-function isLatestAlphaPage() {
-    // Tolerate a missing trailing slash: the manifest match
-    // (sam/latest_alpha*) fires for both, and F95 links omit it at times.
-    // window.location.pathname never contains the query string.
-    const canonical = WLIB_UPDATES_PAGE_PATH.replace(/\/+$/, '');
-    return window.location.pathname.replace(/\/+$/, '') === canonical;
 }
 
 function normalizeCheckResult(data) {
@@ -212,13 +192,27 @@ function checkGameInWLib(url, links = []) {
     });
 }
 
+// The icons on this page's links to the game that the widget just changed.
+function refreshPageMarks() {
+    globalThis.WLibPageMarks?.refresh();
+}
+
 function initWLibExtension() {
     if (isThreadPage()) {
-        initThreadPageExtension();
-    }
-
-    if (isLatestAlphaPage()) {
-        initLatestAlphaPageExtension();
+        const pageSettings = globalThis.WLibPageSettings;
+        if (!pageSettings) {
+            initThreadPageExtension();
+        } else {
+            let started = false;
+            pageSettings.follow(({widget}) => {
+                if (started && widget === wlibWidgetOn) return;
+                const first = !started;
+                started = true;
+                wlibWidgetOn = widget;
+                if (widget || first) void initThreadPageExtension();
+                else wlibRemoveWidget?.();
+            });
+        }
     }
 }
 
@@ -246,169 +240,6 @@ async function initThreadPageExtension({statusText = '', checkResult} = {}) {
     gameInfo.pairingNote = checkResult.pairingNote || '';
     gameInfo.canAttachThread = checkResult.canAttachThread;
     await injectUI(gameInfo, statusText);
-}
-
-function initLatestAlphaPageExtension() {
-    if (!wlibLatestAlphaHashListenerAttached) {
-        window.addEventListener('hashchange', scheduleLatestAlphaTileScan);
-        wlibLatestAlphaHashListenerAttached = true;
-    }
-
-    if (!wlibLatestAlphaObserver) {
-        wlibLatestAlphaObserver = new MutationObserver((mutations) => {
-            if (!isLatestAlphaPage()) {
-                return;
-            }
-
-            const hasRelevantMutation = mutations.some((mutation) => {
-                if (mutation.type === 'childList') {
-                    return mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0;
-                }
-
-                return mutation.type === 'attributes';
-            });
-
-            if (hasRelevantMutation) {
-                scheduleLatestAlphaTileScan();
-            }
-        });
-
-        wlibLatestAlphaObserver.observe(document.body, {
-            childList: true,
-            subtree: true,
-        });
-    }
-
-    scheduleLatestAlphaTileScan();
-}
-
-function scheduleLatestAlphaTileScan() {
-    if (!isLatestAlphaPage()) {
-        return;
-    }
-
-    if (wlibLatestAlphaScanTimer) {
-        window.clearTimeout(wlibLatestAlphaScanTimer);
-    }
-
-    wlibLatestAlphaScanTimer = window.setTimeout(() => {
-        wlibLatestAlphaScanTimer = 0;
-        scanLatestAlphaTiles();
-    }, 60);
-}
-
-function scanLatestAlphaTiles() {
-    if (!isLatestAlphaPage()) {
-        return;
-    }
-
-    const tileLinks = document.querySelectorAll('a.resource-tile_link[href*="/threads/"]');
-    tileLinks.forEach((tileLink) => {
-        processLatestAlphaTile(tileLink);
-    });
-}
-
-function processLatestAlphaTile(tileLink) {
-    if (!(tileLink instanceof HTMLAnchorElement)) {
-        return;
-    }
-
-    const threadIdentity = getThreadIdentity(tileLink.href);
-    if (!threadIdentity.id || !threadIdentity.canonicalUrl) {
-        return;
-    }
-
-    const thumb = tileLink.querySelector('.resource-tile_thumb');
-    if (!(thumb instanceof HTMLElement)) {
-        return;
-    }
-
-    thumb.classList.add('wlib-badge-host');
-    thumb.dataset.wlibThreadUrl = threadIdentity.canonicalUrl;
-
-    const cachedResult = wlibTileCheckCache.get(threadIdentity.canonicalUrl);
-    if (typeof cachedResult === 'boolean') {
-        if (cachedResult) {
-            ensureLibraryBadge(thumb);
-        } else {
-            removeLibraryBadge(thumb);
-        }
-        return;
-    }
-
-    if (wlibPendingTileChecks.has(threadIdentity.canonicalUrl) || Date.now() < wlibTileRetryAt) {
-        return;
-    }
-
-    wlibPendingTileChecks.add(threadIdentity.canonicalUrl);
-    checkGameInWLib(threadIdentity.canonicalUrl)
-        .then((checkResult) => {
-            if (!checkResult.reachable) {
-                scheduleLatestAlphaTileRetry();
-                return;
-            }
-            if (checkResult.pairingNote) {
-                // Not paired yet: wLib tells nothing about the library, so
-                // "not in wLib" must not be cached. Ask again later.
-                scheduleLatestAlphaTileRetry();
-                return;
-            }
-            wlibTileRetryDelay = 0;
-            const existsInWLib = checkResult.exists;
-            wlibTileCheckCache.set(threadIdentity.canonicalUrl, existsInWLib);
-            if (!document.contains(thumb)) {
-                return;
-            }
-
-            if (thumb.dataset.wlibThreadUrl !== threadIdentity.canonicalUrl) {
-                return;
-            }
-
-            if (existsInWLib) {
-                ensureLibraryBadge(thumb);
-            } else {
-                removeLibraryBadge(thumb);
-            }
-        })
-        .finally(() => {
-            wlibPendingTileChecks.delete(threadIdentity.canonicalUrl);
-        });
-}
-
-function scheduleLatestAlphaTileRetry() {
-    // One timer covers every tile that failed in the same scan. After an
-    // extension reload nothing can answer, so stop retrying.
-    if (wlibTileRetryTimer || isExtensionContextInvalidated()) {
-        return;
-    }
-
-    wlibTileRetryDelay = wlibTileRetryDelay
-        ? Math.min(wlibTileRetryDelay * 2, WLIB_TILE_RETRY_MAX_MS)
-        : WLIB_TILE_RETRY_MIN_MS;
-    wlibTileRetryAt = Date.now() + wlibTileRetryDelay;
-    wlibTileRetryTimer = window.setTimeout(() => {
-        wlibTileRetryTimer = 0;
-        wlibTileRetryAt = 0;
-        scheduleLatestAlphaTileScan();
-    }, wlibTileRetryDelay);
-}
-
-function ensureLibraryBadge(thumb) {
-    if (thumb.querySelector(WLIB_TILE_BADGE_SELECTOR)) {
-        return;
-    }
-
-    const badge = document.createElement('div');
-    badge.className = 'wlib-library-badge';
-    badge.textContent = 'In wLib';
-    thumb.appendChild(badge);
-}
-
-function removeLibraryBadge(thumb) {
-    const badge = thumb.querySelector(WLIB_TILE_BADGE_SELECTOR);
-    if (badge) {
-        badge.remove();
-    }
 }
 
 function extractGameInfo() {
@@ -733,6 +564,7 @@ async function injectUI(gameInfo, statusText) {
         disarmReturnCheck?.();
         stopWatchingPlacement();
         container.remove();
+        if (wlibRemoveWidget === removeWidget) wlibRemoveWidget = null;
     };
 
     btn.addEventListener('click', () => {
@@ -795,6 +627,7 @@ async function injectUI(gameInfo, statusText) {
                         const checkResult = await checkGameInWLib(gameInfo.url, gameInfo.links);
                         if (!checkResult.exists || !container.isConnected || btn.disabled) return false;
                         removeWidget();
+                        refreshPageMarks();
                         await initThreadPageExtension({checkResult});
                         return true;
                     });
@@ -825,6 +658,7 @@ async function injectUI(gameInfo, statusText) {
                 }
                 if (response?.success || response?.error_code === 'duplicate_url') {
                     removeWidget();
+                    refreshPageMarks();
                     void initThreadPageExtension({
                         statusText: response.success ? 'Wishlisted' : 'Already in wLib',
                     });
@@ -850,6 +684,7 @@ async function injectUI(gameInfo, statusText) {
             sendRuntimeMessage({action:'wishlistGameInWLib', payload:gameInfo}, (error, response) => {
                 if (!error && response?.attached) {
                     attachBtn.textContent = 'Thread attached';
+                    refreshPageMarks();
                     statusEl.textContent = 'F95 thread attached to the existing game.';
                 } else {
                     attachBtn.disabled = false;
@@ -885,6 +720,12 @@ async function injectUI(gameInfo, statusText) {
 
     WLibWidgetPlacement.apply(container, placement, {animate: false});
 
+    // The switch can turn off, or another check can show the widget, while this one waited.
+    if (!wlibWidgetOn || document.getElementById(WLIB_THREAD_ROOT_ID)) {
+        stopWatchingPlacement();
+        return;
+    }
+    wlibRemoveWidget = removeWidget;
     document.body.appendChild(container);
 }
 

@@ -88,7 +88,7 @@ test('extension parses post versions exactly like the scraper', () => {
 });
 
 const pageHelpers = source.slice(
-  source.indexOf('const WLIB_UPDATES_PAGE_PATH'),
+  source.indexOf('function getThreadIdentity('),
   source.indexOf('function normalizeCheckResult'),
 );
 
@@ -236,113 +236,6 @@ test('the F95 widget shows the play status in the words of the app', async () =>
   }
 });
 
-const tileHelpers = source.slice(0, source.indexOf('function ensureLibraryBadge'));
-
-const createTilePage = (urls) => {
-  let clock = 1000;
-  let nextTimer = 1;
-  const timers = new Map();
-  const badges = new Set();
-  const requests = [];
-  let respond = () => ({ success: false, failure: 'offline', error: offlineText });
-  class FakeElement {
-    constructor() { this.dataset = {}; this.classList = { add() {} }; }
-  }
-  class FakeAnchor extends FakeElement {
-    constructor(href) {
-      super();
-      this.href = href;
-      this.thumb = new FakeElement();
-      this.thumb.url = href;
-    }
-    querySelector(selector) { return selector === '.resource-tile_thumb' ? this.thumb : null; }
-  }
-  const tiles = urls.map(url => new FakeAnchor(url));
-  const context = {
-    console: { debug() {}, warn() {}, error() {} },
-    URL,
-    Date: { now: () => clock },
-    HTMLAnchorElement: FakeAnchor,
-    HTMLElement: FakeElement,
-    window: {
-      location: { href: 'https://f95zone.to/sam/latest_alpha/', origin: 'https://f95zone.to', pathname: '/sam/latest_alpha/' },
-      setTimeout(fn, delay) { const id = nextTimer++; timers.set(id, { fn, at: clock + delay, delay }); return id; },
-      clearTimeout(id) { timers.delete(id); },
-    },
-    document: { contains: () => true, querySelectorAll: () => tiles },
-    chrome: {
-      runtime: {
-        id: 'test',
-        lastError: null,
-        sendMessage(message, callback) {
-          requests.push(message.url);
-          callback(respond(message));
-        },
-      },
-    },
-    ensureLibraryBadge: (thumb) => badges.add(thumb.url),
-    removeLibraryBadge: (thumb) => badges.delete(thumb.url),
-  };
-  vm.createContext(context);
-  vm.runInContext(tileHelpers, context);
-  const flush = () => new Promise(resolve => setImmediate(resolve));
-  const runNextTimer = async () => {
-    const [id, timer] = [...timers.entries()].sort((a, b) => a[1].at - b[1].at)[0];
-    timers.delete(id);
-    clock = Math.max(clock, timer.at);
-    timer.fn();
-    await flush();
-  };
-  return {
-    badges,
-    requests,
-    pendingDelays: () => [...timers.values()].map(timer => timer.delay),
-    setResponse(fn) { respond = fn; },
-    async scan() { vm.runInContext('scanLatestAlphaTiles()', context); await flush(); },
-    runNextTimer,
-    async runTimers() { while (timers.size) await runNextTimer(); },
-  };
-};
-
-test('latest-alpha badges appear once wLib starts after the page', async () => {
-  const urls = ['https://f95zone.to/threads/one.1/', 'https://f95zone.to/threads/two.2/'];
-  const page = createTilePage(urls);
-
-  await page.scan();
-  assert.equal(page.badges.size, 0);
-  assert.deepEqual(page.pendingDelays(), [5000]);
-
-  // Mutations while wLib is still down must not re-check every tile.
-  await page.scan();
-  assert.equal(page.requests.length, 2);
-
-  // The retry timer queues the normal 60 ms scan, which re-checks the tiles.
-  page.setResponse(() => ({ success: true, data: { exists: true } }));
-  await page.runTimers();
-  assert.deepEqual([...page.badges].sort(), urls);
-
-  // Successful answers are cached, so a later scan sends nothing new.
-  const sent = page.requests.length;
-  await page.scan();
-  assert.equal(page.requests.length, sent);
-});
-
-test('latest-alpha retries back off while wLib stays closed', async () => {
-  const page = createTilePage(['https://f95zone.to/threads/one.1/']);
-  await page.scan();
-  assert.deepEqual(page.pendingDelays(), [5000]);
-  // Each round is the retry timer followed by the scan timer it queues.
-  await page.runNextTimer();
-  await page.runNextTimer();
-  assert.deepEqual(page.pendingDelays(), [10000]);
-  for (let round = 0; round < 8; round += 1) {
-    await page.runNextTimer();
-    await page.runNextTimer();
-  }
-  assert.deepEqual(page.pendingDelays(), [60000]);
-  assert.equal(page.badges.size, 0);
-});
-
 const runPageHelper = (code, pathname = '/') => {
   const context = {
     window: { location: { href: `https://f95zone.to${pathname}`, origin: 'https://f95zone.to', pathname } },
@@ -355,14 +248,6 @@ const runPageHelper = (code, pathname = '/') => {
   vm.runInContext(pageHelpers, context);
   return vm.runInContext(code, context);
 };
-
-test('latest-alpha badges tolerate a missing trailing slash', () => {
-  // The manifest match (sam/latest_alpha*) fires with and without the slash.
-  assert.equal(runPageHelper('isLatestAlphaPage()', '/sam/latest_alpha/'), true);
-  assert.equal(runPageHelper('isLatestAlphaPage()', '/sam/latest_alpha'), true);
-  assert.equal(runPageHelper('isLatestAlphaPage()', '/threads/game.123/'), false);
-  assert.equal(runPageHelper('isThreadPage()', '/threads/game.123/'), true);
-});
 
 test('thread identity rejects non-F95 hosts like the backend does', () => {
   const f95 = runPageHelper(`getThreadIdentity('https://f95zone.to/threads/game.123/page-2')`);
@@ -532,15 +417,68 @@ test('timeout also covers a response body that never finishes', async () => {
   );
 });
 
-test('manifest 1.1.x grants f95 host and alarms without tabs or cookies', () => {
+test('the manifest asks for no new permission and marks links on all F95 pages but redirects', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '1.3.6');
-  assert.ok((manifest.permissions || []).includes('storage'));
-  assert.ok((manifest.permissions || []).includes('alarms'));
-  assert.ok(!(manifest.permissions || []).includes('tabs'));
-  assert.ok(!(manifest.permissions || []).includes('cookies'));
-  assert.ok((manifest.host_permissions || []).includes('http://localhost:8183/*'));
-  assert.ok((manifest.host_permissions || []).includes('https://f95zone.to/*'));
+  assert.equal(manifest.version, '1.4.0');
+  // The same as in 1.3.6: a new one would make every user confirm the update.
+  assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'scripting']);
+  assert.deepEqual(manifest.optional_permissions, ['webRequest']);
+  assert.deepEqual(manifest.host_permissions, ['http://localhost:8183/*', 'https://f95zone.to/*']);
+  const threadsOf136 = '*://f95zone.to/threads/*';
+  for (const { matches } of manifest.content_scripts) {
+    for (const match of matches) assert.ok(match === threadsOf136 || match.startsWith('https://f95zone.to/'), match);
+  }
+  const marks = manifest.content_scripts.filter(script => script.js.includes('page-marks.js'));
+  assert.equal(marks.length, 1);
+  assert.deepEqual(marks[0].matches, ['https://f95zone.to/*']);
+  assert.deepEqual(marks[0].exclude_matches, ['https://f95zone.to/dl/*', 'https://f95zone.to/masked/*']);
+  assert.deepEqual(marks[0].js, ['page-settings.js', 'page-marks.js']);
+  assert.deepEqual(marks[0].css, ['content.css']);
+  for (const { js = [], css = [] } of manifest.content_scripts) {
+    for (const file of [...js, ...css]) assert.ok(readFileSync(path.join(__dirname, '..', 'extension', file)).length, file);
+  }
+});
+
+const askPageMarks = async (reply) => {
+  let listener;
+  const requests = [];
+  vm.runInNewContext(backgroundSource, {
+    chrome: { runtime: { onMessage: { addListener(fn) { listener = fn; } }, getManifest: () => ({ version: '1.4.0' }) } },
+    AbortController, URLSearchParams, URL, setTimeout, clearTimeout,
+    console: { debug() {}, warn() {}, error() {}, log() {} },
+    fetch: async (url, options) => { requests.push({ url, ...options }); return reply(); },
+  });
+  const threads = { f95: ['48214'], lc: [] };
+  const response = await new Promise(resolve => { assert.equal(listener({ action: 'getPageMarks', threads }, {}, resolve), true); });
+  return { response: JSON.parse(JSON.stringify(response)), requests, threads };
+};
+
+test('page marks go to wLib in one POST and come back as they are', async () => {
+  const body = { marks: { 'f95:48214': { hidden: [{ kind: 'game' }] } }, tags: { colors: { NTR: 'red' }, hidden: [], hidden_f95_ids: {} }, app_version: '2.1.0' };
+  const { response, requests, threads } = await askPageMarks(jsonReply(200, body));
+  assert.deepEqual(response, { success: true, marks: body.marks, tags: body.tags });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'http://localhost:8183/api/page-marks');
+  assert.equal(requests[0].method, 'POST');
+  assert.deepEqual(JSON.parse(requests[0].body), { threads });
+});
+
+test('only an unknown path means an older wLib; every other failure is asked again', async () => {
+  const outdated = await askPageMarks(async () => new Response('', { status: 404 }));
+  assert.deepEqual(outdated.response, { success: false, outdated: true });
+  for (const reply of [
+    jsonReply(403, { error: 'Pair first', error_code: 'pairing_required' }),
+    jsonReply(500, { error: 'No', error_code: 'lookup_failed' }),
+    jsonReply(503, { error: 'Starting' }),
+    jsonReply(200, { app_version: '2.1.0' }),
+    async () => new Response('<html>', { status: 200 }),
+    rejectFetch(new TypeError('Failed to fetch')),
+  ]) {
+    const { response } = await askPageMarks(reply);
+    assert.equal(response.success, false);
+    assert.equal(response.outdated, undefined);
+    assert.ok(response.error);
+  }
 });
 
 test('bridge allowlist accepts thread and batch URLs', async () => {

@@ -414,19 +414,13 @@
     overflow: hidden;
 }
 
-/* LewdCorner latest-updates cards: above LC's media layers (up to z-index 12),
-   top left, where the prefix labels and the card menu are not. */
-.lcCardMedia > .wlib-library-badge {
-    z-index: 13;
-    left: 8px;
-    right: auto;
-}
-
+/* Covers on Latest Updates. F95Zone lays its hover gallery (z-index 10) and image
+   counter (12) over the thumb, LewdCorner its original layout's media layers (12). */
 .wlib-library-badge {
     position: absolute;
     top: 8px;
     right: 8px;
-    z-index: 2;
+    z-index: 13;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -443,4 +437,120 @@
     box-shadow: 0 4px 10px rgba(0, 0, 0, 0.24), 0 0 14px rgba(209, 82, 209, 0.18);
     backdrop-filter: blur(6px);
     pointer-events: none;
+}
+
+.wlib-tile-marks {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    z-index: 13;
+    display: flex;
+    gap: 4px;
+}
+
+/* Top left on LewdCorner: its buttons show at the top right during a hover, and
+   the current layout has the image counter in the top left corner. */
+.lcCardMedia > .wlib-library-badge,
+.lcCardMedia > .wlib-tile-marks {
+    left: 8px;
+    right: auto;
+}
+
+.lu6-tile__thumb > .wlib-library-badge,
+.lu6-tile__thumb > .wlib-tile-marks {
+    top: 24px;
+    left: 5px;
+    right: auto;
+}
+
+/* Icons on links. The dark ground keeps the pale status colors visible on a light
+   page. All sizes follow the text, so a line keeps its height. */
+.wlib-mark {
+    display: inline-block;
+    box-sizing: border-box;
+    width: 1.15em;
+    height: 1.15em;
+    margin: 0 0.25em 0 0;
+    padding: 0.08em;
+    vertical-align: -0.22em;
+    line-height: 0;
+    border-radius: 0.25em;
+    background: #1b2130;
+    color: #d5dbe6;
+}
+
+.wlib-mark svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* Both sites have "svg { fill: currentcolor }", and F95Zone's Latest Updates fills
+   every path white. The icons must stay outlines in their own color. */
+.wlib-mark svg,
+.wlib-mark path,
+.wlib-tag-icon,
+.wlib-tag-icon path {
+    fill: none !important;
+    stroke: currentColor !important;
+}
+
+.wlib-mark--wishlisted svg,
+.wlib-mark--wishlisted path {
+    fill: currentColor !important;
+    stroke: none !important;
+}
+
+.wlib-tile-marks .wlib-mark {
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    padding: 4px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+.wlib-mark--wishlisted { color: #f9a8d4; }
+.wlib-mark--library,
+.wlib-mark--custom { color: #d8b4fe; }
+.wlib-mark--plan-to-play { color: #93c5fd; }
+.wlib-mark--playing { color: #86efac; }
+.wlib-mark--waiting { color: #fbbf24; }
+.wlib-mark--on-hold { color: #fdba74; }
+.wlib-mark--completed { color: #67e8f9; }
+.wlib-mark--archived { color: #fda4af; }
+
+.wlib-mark--hidden,
+.wlib-tile-marks .wlib-mark--hidden {
+    background: #e5091a;
+    color: #fff;
+}
+
+/* The user's tag colors: the dark swatches of ui/src/style.css. They bring their
+   own fill, so they also fit a light page. A site can color a tag itself (F95Zone
+   does for "ai cg"), so these rules must win. */
+[data-wlib-tag] {
+    background: var(--wlib-tag-bg) !important;
+    color: var(--wlib-tag-text) !important;
+    border-color: var(--wlib-tag-border) !important;
+    box-shadow: inset 0 0 0 1px var(--wlib-tag-border) !important;
+    text-shadow: none !important;
+}
+
+[data-wlib-tag="red"] { --wlib-tag-bg: #451a1a; --wlib-tag-text: #fecaca; --wlib-tag-border: #f87171; }
+[data-wlib-tag="orange"] { --wlib-tag-bg: #431f0a; --wlib-tag-text: #fed7aa; --wlib-tag-border: #fb923c; }
+[data-wlib-tag="yellow"] { --wlib-tag-bg: #382b08; --wlib-tag-text: #fef08a; --wlib-tag-border: #facc15; }
+[data-wlib-tag="green"] { --wlib-tag-bg: #12311f; --wlib-tag-text: #bbf7d0; --wlib-tag-border: #4ade80; }
+[data-wlib-tag="teal"] { --wlib-tag-bg: #10332f; --wlib-tag-text: #99f6e4; --wlib-tag-border: #2dd4bf; }
+[data-wlib-tag="blue"] { --wlib-tag-bg: #172c4a; --wlib-tag-text: #bfdbfe; --wlib-tag-border: #60a5fa; }
+[data-wlib-tag="purple"] { --wlib-tag-bg: #302047; --wlib-tag-text: #e9d5ff; --wlib-tag-border: #c084fc; }
+[data-wlib-tag="pink"] { --wlib-tag-bg: #401b30; --wlib-tag-text: #fbcfe8; --wlib-tag-border: #f472b6; }
+[data-wlib-tag="hidden"] { --wlib-tag-bg: #e5091a; --wlib-tag-text: #fff; --wlib-tag-border: #fff; }
+
+.wlib-tag-icon {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin: 0 0.3em 0 0;
+    vertical-align: -0.14em;
 }

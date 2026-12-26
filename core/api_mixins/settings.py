@@ -521,14 +521,21 @@ class SettingsMixin(ApiBase):
 
     def set_tag_color(self, tag: object, swatch: object = None) -> dict[str, object]:
         from core.database import TAG_COLOR_SWATCHES, get_tag_colors, update_setting
+        from core.tag_keys import color_key
 
         if not isinstance(tag, str) or not tag.strip():
             return {"success": False, "error": "Tag must be a nonempty name"}
         if swatch is not None and swatch != "" and swatch not in TAG_COLOR_SWATCHES:
             return {"success": False, "error": "Unknown tag color"}
         with _tag_color_lock:
-            colors = get_tag_colors()
             name = tag.strip().lower()
+            key = color_key(name)
+            # One color for all spellings: the others go with a set or a clear.
+            colors = {
+                stored: color
+                for stored, color in get_tag_colors().items()
+                if stored == name or color_key(stored) != key
+            }
             if swatch is None or swatch == "":
                 _ = colors.pop(name, None)
             else:

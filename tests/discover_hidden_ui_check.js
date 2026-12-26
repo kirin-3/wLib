@@ -206,7 +206,7 @@ async page => {
     for (let i = 0; i < 40 && (await page.evaluate(() => document.activeElement.textContent.trim())) !== tag.name; i += 1) await page.keyboard.press('ArrowRight');
     await page.keyboard.press('Shift+F10');
     await menu.waitFor();
-    check(await above() && (await itemsOf()).join() === 'Not in your library,Search in Discover,Hide tag', `Tag menu: ${await itemsOf()}`);
+    check(await above() && (await itemsOf()).join() === 'Not in your library,Search in Discover,Set color…,Hide tag', `Tag menu: ${await itemsOf()}`);
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
     await preview.waitFor({ state: 'detached' });

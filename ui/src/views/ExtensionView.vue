@@ -1,15 +1,19 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { usePageResume } from "../composables/usePageResume";
-import { computed, nextTick, ref, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, onMounted, onUnmounted, useTemplateRef, watch, type Component } from "vue";
 import { useRoute } from "vue-router";
 import {
   IconActivityHeartbeat,
+  IconBookmarkFilled,
+  IconEyeOff,
   IconFolderOpen,
   IconHelpCircle,
   IconInfoCircle,
   IconPuzzle,
   IconRefresh,
+  IconTag,
+  IconTags,
 } from "@tabler/icons-vue";
 import {
   api,
@@ -20,12 +24,33 @@ import {
 } from "../services/api";
 import { confirmAction } from "../utils/confirm";
 import ExtensionInstallSteps from "../components/ExtensionInstallSteps.vue";
-import { EXTENSION_SITE_SWITCHES, SITE_SETTINGS_HASH, SITE_SETTINGS_ID } from "../utils/extensionSiteSettings";
+import {
+  EXTENSION_HIDDEN_GROUND,
+  EXTENSION_ICON_GUIDE,
+  EXTENSION_MARK_GROUND,
+  EXTENSION_SITE_SWITCHES,
+  SITE_SETTINGS_HASH,
+  SITE_SETTINGS_ID,
+} from "../utils/extensionSiteSettings";
+import { PLAY_STATUS_META } from "../utils/playStatus";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { notifyError } from "../utils/toast";
 import { startPoller, type Poller } from "../utils/polling";
 
 type ConnectionStatus = "checking" | "connected" | "disconnected";
+
+// The app's icons for the extension's marks. The wLib logo has no Tabler icon and is drawn in the template.
+const MARK_ICONS: Record<string, Component> = {
+  wishlisted: IconBookmarkFilled,
+  "plan-to-play": PLAY_STATUS_META["Plan to Play"]!.icon,
+  playing: PLAY_STATUS_META.Playing!.icon,
+  waiting: PLAY_STATUS_META["Waiting For Update"]!.icon,
+  "on-hold": PLAY_STATUS_META["On Hold"]!.icon,
+  completed: PLAY_STATUS_META.Completed!.icon,
+  archived: PLAY_STATUS_META.Archived!.icon,
+  custom: IconTag,
+  hidden: IconEyeOff,
+};
 
 const connectionStatus = ref<ConnectionStatus>("checking");
 const lastCheck = ref("");
@@ -367,6 +392,53 @@ usePageResume("extension");
         </div>
       </section>
 
+      <!-- Icons and tag colors -->
+      <section class="ext-card rounded-xl p-6" aria-labelledby="extension-icons-label">
+        <h3
+          id="extension-icons-label"
+          class="ui-section-heading text-lg font-semibold mb-4"
+          style="color: var(--text-primary)"
+        >
+          <IconTags class="ui-section-icon" />
+          Icons and tag colors
+        </h3>
+        <div class="space-y-4 text-sm" style="color: var(--text-secondary)">
+          <p>
+            On F95Zone and LewdCorner, the extension puts a small icon next to links to games you know:
+            in posts, signatures, forum lists and search, and on the Latest Updates covers. Point to an icon to read what it means.
+          </p>
+          <dl class="space-y-4">
+            <div v-for="entry in EXTENSION_ICON_GUIDE" :key="entry.setting" class="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-4">
+              <dt style="color: var(--text-primary)">{{ entry.name }}</dt>
+              <dd>
+                <ul class="flex flex-wrap gap-x-4 gap-y-2 mb-1.5">
+                  <li v-for="item in entry.marks" :key="item.mark" class="flex items-center gap-1.5">
+                    <span
+                      class="ext-mark"
+                      :style="{ background: item.mark === 'hidden' ? EXTENSION_HIDDEN_GROUND : EXTENSION_MARK_GROUND, color: item.color }"
+                      aria-hidden="true"
+                    >
+                      <component :is="MARK_ICONS[item.mark]" v-if="MARK_ICONS[item.mark]" />
+                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M2 5.5h3.5l3.5 13l3 -8l3 8l3.5 -13h3.5" />
+                      </svg>
+                    </span>
+                    {{ item.label }}
+                  </li>
+                </ul>
+                {{ entry.description }}
+              </dd>
+            </div>
+          </dl>
+          <p>
+            Tags on these pages show the colors that you gave them in wLib. Tags on your Hidden list in Discover are bright red with a crossed eye.
+          </p>
+          <p>
+            You can turn off each part in the extension settings. Click the wLib icon in your browser toolbar to open them.
+          </p>
+        </div>
+      </section>
+
       <!-- How it works -->
       <section class="ext-card rounded-xl p-6">
         <h3
@@ -428,6 +500,21 @@ usePageResume("extension");
 }
 .ext-btn:hover {
   background: var(--border-hover);
+}
+
+/* The same round corners and ground as the icons on the sites, in both themes. */
+.ext-mark {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0.1875rem;
+  border-radius: 0.375rem;
+}
+.ext-mark > svg {
+  width: 100%;
+  height: 100%;
 }
 
 .ext-code {

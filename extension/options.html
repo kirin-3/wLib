@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>wLib site settings</title><link rel="stylesheet" href="options.css"></head>
-<body><main><h1>wLib site settings</h1><p>Enable wLib on the game sites you use. Your browser will ask for permission for each site.</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>wLib extension settings</title><link rel="stylesheet" href="options.css"></head>
+<body><main><h1>wLib extension settings</h1>
+<h2>Sites</h2><p>Enable wLib on the game sites you use. Your browser will ask for permission for each site.</p>
 <label><input type="checkbox" data-site="dlsite"> DLsite</label>
 <label><input type="checkbox" data-site="vndb"> VNDB</label>
 <label><input type="checkbox" data-site="ryuugames"> Ryuugames</label>
@@ -9,4 +10,24 @@
 <label><input type="checkbox" id="lc-downloads" disabled> LewdCorner downloads</label>
 <label><input type="checkbox" data-site="buzzheavier"> Buzzheavier downloads</label>
 <p role="status" id="status"></p>
-<h2>Connection to wLib</h2><p>wLib asks you once to allow this extension. Allow it only when wLib shows this code: <strong id="pairing-code">…</strong></p></main><script src="options.js"></script></body></html>
+<h2>On game pages</h2><p>The box with Add to wLib, Wishlist and Open in wLib.</p>
+<label><input type="checkbox" data-page-setting="widget"> wLib widget</label>
+<h2>Icons on game links</h2><p>Small icons next to links to games on F95Zone and LewdCorner.</p>
+<label><input type="checkbox" data-page-setting="icons"> Show icons</label>
+<fieldset class="icon-choices"><legend>Show icons for</legend>
+<label><input type="checkbox" data-page-setting="iconWishlisted"> Wishlisted games</label>
+<label><input type="checkbox" data-page-setting="iconStatus"> Games with a play status</label>
+<label><input type="checkbox" data-page-setting="iconLibrary"> Other library games</label>
+<label><input type="checkbox" data-page-setting="iconHidden"> Hidden games</label>
+</fieldset>
+<fieldset class="icon-choices"><legend>Show icons in</legend>
+<label><input type="checkbox" data-page-setting="inPosts"> Posts</label>
+<label><input type="checkbox" data-page-setting="inSignatures"> Signatures</label>
+<label><input type="checkbox" data-page-setting="inLists"> Forum lists and search</label>
+<label><input type="checkbox" data-page-setting="inCovers"> Latest Updates covers</label>
+</fieldset>
+<h2>Tags</h2><p>Your tag colors and Discover's Hidden list, on F95Zone and LewdCorner tags.</p>
+<label><input type="checkbox" data-page-setting="tagColors"> My tag colors</label>
+<label><input type="checkbox" data-page-setting="tagHidden"> Hidden tags in red</label>
+<p role="status" id="page-status"></p>
+<h2>Connection to wLib</h2><p>wLib asks you once to allow this extension. Allow it only when wLib shows this code: <strong id="pairing-code">…</strong></p></main><script src="page-settings.js"></script><script src="options.js"></script></body></html>

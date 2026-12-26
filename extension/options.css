@@ -4,3 +4,6 @@ body {margin:0;background:light-dark(#f7f5fa,#17131d);color:light-dark(#24172b,#
 main {max-width:36rem;margin:4rem auto;padding:2rem;}
 h1 {font-size:1.6rem;} p {line-height:1.6;} label {display:flex;align-items:center;gap:1rem;padding:1rem 0;border-bottom:1px solid light-dark(#ded5e3,#493852);}
 input {width:1.25rem;height:1.25rem;accent-color:#a94aca;} #status {min-height:2rem;}
+h2 {font-size:1.2rem;margin:2.5rem 0 0;} h2 + p {margin:.5rem 0;} #page-status {min-height:1.6rem;}
+fieldset {margin:1rem 0 0;padding:0 0 0 2.25rem;border:0;} legend {padding:.5rem 0 0;font-weight:600;}
+fieldset:disabled {color:light-dark(#6f6077,#a698ad);}

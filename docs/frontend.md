@@ -2,13 +2,20 @@
 
 ## Tag colors and diagnostics
 
-`utils/tagColors.ts` owns the shared reactive color map, trimmed lowercase lookup,
-one-time loading, optimistic per-tag saves with rollback, and reloads on
-`wlib-refresh-library`. A reload keeps unsaved edits on screen and never undoes a
-save that finished after the reload started. `LibraryView.vue` and `components/modals/GameDetailModal.vue`
-use `components/TagColorPicker.vue`. In the library filter, right-click or
-Shift+F10 opens the picker; in the detail modal, **Set color…** in the tag's menu
-does (see "Game links"). Arrow keys move between
+`utils/tagColors.ts` owns the shared reactive color map, one-time loading, optimistic
+per-tag saves with rollback, and reloads on `wlib-refresh-library`. `colorForTag()`
+looks up the trimmed lowercase name first, then the first stored name with the same
+`colorKey()` (`utils/colorKey.ts`, the same rule as `color_key()` in
+`core/tag_keys.py`; `tests/tag_color_key_cases.json` tests both). A set or a clear
+counts for all spellings, also while its save is pending. A reload keeps unsaved edits on screen and never undoes a
+save that finished after the reload started. `LibraryView.vue`, `DiscoverView.vue`,
+`GameDetailModal.vue` and `DiscoverGameModal.vue` use `components/TagColorPicker.vue`.
+In the tag filters of the Library and Discover, right-click or Shift+F10 opens the
+picker, and in Discover also the controller's Menu button; in the two game dialogs,
+**Set color…** in the tag's menu does (see "Game links"). A tag on Discover's Hidden
+list shows no color in Discover and has no picker there, and DLsite's genres in a
+preview stay plain. The browser extension shows the same colors on the game sites
+(`docs/extension_api.md`, "Icons and tag colors"). Arrow keys move between
 swatches, Enter/Space selects, and Escape returns focus to the pill. Each current
 option exposes `aria-checked`; selected library filters keep `aria-pressed`, their
 color, a check icon, and a stronger border.
@@ -184,7 +191,7 @@ wLib uses `vue-router` for top-level views. The Library ships in the initial bun
 - **Build picker sites**: `DOWNLOAD_SITE_NAMES` (`utils/updateDownloads.ts`) names F95Zone, LewdCorner, DLsite and Ryuugames. The UI reads only `mirror.in_app`; Ryuugames mirror buttons and RyuuCloud open in the browser. `downloadSites(game, { lc_plus, sites_off })` (`utils/lewdcorner.ts`) mirrors the backend's `download_sites()` to decide where "Set up" and "Download update" offer the picker: the F95 and LC threads in use, a DLsite work the account bought (`game.dlsite_owned`, set by `get_games()`), and an own Ryuugames link in use, leaving out sites turned off in Settings.
 - **Download sources** (configure-game-download-sources). The picker and **Download selected** show the backend's one ranking (`get_update_download_links(game_id, "")`): `UpdateDownloadModal.vue` opens on `ranking.recommended`, shows `ranking.reason` and `ranking.fallback` only while that site is shown, and gives each site button a chip from `reviewChip()` (`utils/downloadPolicy.ts`: Older, Other version, Check version, Not comparable, Check edition). Older builds and platform mismatches also require confirmation. Undo restores only the edited preference, so changing purchase priority survives an undo of the provider order. When the shown site has a `review`, a warning callout says why and **Download** / **Open in browser** ask `confirmAction(reviewConfirmation())` first; RPDL torrents and mod mode skip it. `bulkDownloadDecision()` turns a `review` into a "Needs review: …" row note and continues with the other games. Three words stay apart in the UI: **ownership** (the library's Owned flag) never offers a download; **entitlement** (the device's DLsite purchase list has this game's own work, `purchase: "exact"`, or only a related listing, `"related"` → Check edition) decides whether DLsite is offered and preferred; **immediate access** (signed in now and DLsite still offers the files) is checked when the download starts, and a refusal shows in the picker without switching sites. Settings → Downloads → **Download sources** (`components/settings/DownloadSourceSettings.vue`) edits the global order with `SourceOrderEditor.vue` (To top / Up / Down, focus stays on the moved site; Apply, Use automatic order) and the **Prefer verified purchases** switch; both offer Undo and Reset to automatic. Game details → Info → **Where downloads come from** (`components/GameDownloadSources.vue`) sets the game's own order (library order, automatic, custom) and purchase choice; Undo restores the exact earlier value with `setGameDownloadPolicy(id, previous, true)`. The browser mocks rank with the copy in `utils/downloadPolicy.ts` (`services/mock/downloadPolicy.ts`); `wlib-mock-dlsite-purchase` = `related` makes the mock purchase a related listing, and signing the mock DLsite account out after the picker opened makes the DLsite start refuse.
 - **Sync View**: top-level left-navigation route for library sync settings and status.
-- **Extension View** shows the extension service status, folder shortcuts, and the “Turn on more sites” guide at `/extension#site-settings`. The view uses the shared `<main>` scroll area at the window's right edge.
+- **Extension View** shows the extension service status, folder shortcuts, and the “Turn on more sites” guide at `/extension#site-settings`, and “Icons and tag colors”, which explains each icon of the extension. The switch names, icons and colors come from `utils/extensionSiteSettings.ts`; its test compares them with the extension's files. The view uses the shared `<main>` scroll area at the window's right edge.
 - **Diagnostics View**: secondary route from Settings → Advanced → Diagnostics for copying a redacted report and opening the log folder.
 
 State is mostly local to components and composables; the app intentionally avoids a heavyweight global store.
@@ -449,7 +456,7 @@ A game's tags, developer and engine lead to the games that share them. In `GameD
 - `utils/filterLinks.ts` has the target type (`FilterTarget`: `tag`, `developer` or `engine`, and a value), the menu labels, the message texts, the filters of a target for each page (`libraryFilterSet()`, `discoverFilterView()`), the value lookups, and the one-shot hand-over: `handOverFilter()` keeps one link for the other page, and that page takes it once with `takeFilter()` when it mounts.
 - The dialogs emit `filter` with a `FilterLink`; the view closes the dialog and applies it. `applyFilterTarget()` in `LibraryView` and `DiscoverView` keeps a snapshot, clears the search and every filter, sets the value, scrolls to the top, focuses the first game and shows an Undo toast (key `filter-link`, `keepFocus`). The Library also goes to All games. A developer is the automatic tag `Developer: X` there. The sort, the layout and "Show hidden" stay. The toast closes when the view unmounts.
 - In the Library, `requestClose({ beforeClose })` settles the open fields first, then `confirmLeaveSmartEdit()` asks about unsaved rules, then the dialog closes. When a step says no, nothing changes.
-- `composables/useFilterLinkMenu.ts` is the menu of each link (`ContextMenu.vue`): **Show in Library**, **Search in Discover**, then the dialog's own items ("Set color…", or "Hide tag" / "Unhide tag"). An entry that finds nothing is off, and its label says why: "Not in your library", "Not in Discover", "Hidden in Discover" or "Discover is not available". The Library side reads `gamesStore` and includes every spelling with the same `discoverTagKey` or `developerKey` ("Any of" with more than one). The Discover side asks for the status, the Hidden list, and the tag and engine lists (kept until a full `wlib-refresh-library`, a change of the sites, or another catalog) or `searchDiscoverDevelopers()`. Until it answers, the entry is off.
+- `composables/useFilterLinkMenu.ts` is the menu of each link (`ContextMenu.vue`): **Show in Library**, **Search in Discover**, then the dialog's own items ("Set color…"; in Discover "Set color…" and "Hide tag", or only "Unhide tag"). An entry that finds nothing is off, and its label says why: "Not in your library", "Not in Discover", "Hidden in Discover" or "Discover is not available". The Library side reads `gamesStore` and includes every spelling with the same `discoverTagKey` or `developerKey` ("Any of" with more than one). The Discover side asks for the status, the Hidden list, and the tag and engine lists (kept until a full `wlib-refresh-library`, a change of the sites, or another catalog) or `searchDiscoverDevelopers()`. Until it answers, the entry is off.
 - `tests/filter_links_library_ui_check.js` and `tests/filter_links_discover_ui_check.js` check all of it.
 
 ## Discover page

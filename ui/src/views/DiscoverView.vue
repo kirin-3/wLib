@@ -33,6 +33,8 @@ import SearchNameField from "../components/discover/SearchNameField.vue";
 import TasteDialog from "../components/discover/TasteDialog.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
 import ContextMenu from "../components/ContextMenu.vue";
+import TagColorPicker from "../components/TagColorPicker.vue";
+import { colorForTag, loadTagColors } from "../utils/tagColors";
 import { useDiscoverHidden } from "../composables/useDiscoverHidden";
 import { useDiscoverSeen } from "../composables/useDiscoverSeen";
 import { useDiscoverTaste } from "../composables/useDiscoverTaste";
@@ -925,6 +927,7 @@ async function start(): Promise<void> {
 }
 onMounted(() => {
   window.addEventListener("wlib-refresh-library", onLibraryChanged);
+  void loadTagColors().catch(console.error);
   void start();
 });
 onUnmounted(() => {
@@ -1021,6 +1024,17 @@ const chooseTag = (name: string) => {
   if (tagPillState(view.value, name, hiddenTags.value) === "hidden") openHiddenList("tag");
   else view.value = includeTag(view.value, name, hiddenTags.value);
 };
+const tagColorPicker = ref<{ tag: string; anchor: HTMLElement } | null>(null);
+/** The color picker of a tag pill, as in the Library. A hidden tag shows no color, so it has none. */
+function openTagColorPicker(event: MouseEvent | KeyboardEvent, name: string): void {
+  if (hiddenTags.value.has(discoverTagKey(name))) return;
+  event.preventDefault();
+  tagColorPicker.value = { tag: name, anchor: event.currentTarget as HTMLElement };
+}
+/** Shift+F10, the context-menu key, and the controller Menu button, which sends that key. */
+function onTagPillKeydown(event: KeyboardEvent, name: string): void {
+  if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) openTagColorPicker(event, name);
+}
 // Sites turned off in Settings are no filter choice (the search hides games
 // found only on them).
 const sitesOff = useSitesOff();
@@ -1028,7 +1042,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 
 // A page in the tray may be unloaded (utils/pageResume.ts). The filters are
 // stored; the search and the number of loaded cards are only here.
-usePageResume("discover", () => (previewKey.value || cardMenu.value || hiddenListOpen.value || tasteOpen.value || retrying.value ? "Discover is in use" : ""));
+usePageResume("discover", () => (previewKey.value || cardMenu.value || tagColorPicker.value || hiddenListOpen.value || tasteOpen.value || retrying.value ? "Discover is in use" : ""));
 useKeptValue("discover.tagSearch", tagSearch);
 onScopeDispose(keepValue({
   key: "discover.results",
@@ -1304,11 +1318,16 @@ useKeptScroll("discover", () => scroller.value);
                   :key="tag.key"
                   :label="tag.name"
                   :count="tag.count"
+                  :color="hiddenTags.has(discoverTagKey(tag.name)) ? undefined : colorForTag(tag.name)"
                   :state="tagPillState(view, tag.name, hiddenTags)"
                   :title="hiddenTags.has(discoverTagKey(tag.name)) ? 'On your Hidden list. Click to open the list.' : undefined"
                   excludable
+                  class="tag-pill"
+                  :data-tag="tag.name"
                   @activate="chooseTag(tag.name)"
                   @exclude="view = excludeTag(view, tag.name, hiddenTags)"
+                  @contextmenu="openTagColorPicker($event, tag.name)"
+                  @keydown="onTagPillKeydown($event, tag.name)"
                 />
                 <p v-if="!tagList.shown.length" class="text-xs italic" style="color: var(--text-muted)">No matching tags</p>
               </div>
@@ -1665,6 +1684,7 @@ useKeptScroll("discover", () => scroller.value);
       @select="chooseCardMenuItem"
       @close="cardMenu = null"
     />
+    <TagColorPicker v-if="tagColorPicker" :key="tagColorPicker.tag" :tag="tagColorPicker.tag" :anchor="tagColorPicker.anchor" @close="tagColorPicker = null" />
   </div>
 </template>
 

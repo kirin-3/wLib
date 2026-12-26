@@ -366,6 +366,49 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
 
         return payload
 
+    def _versions(self) -> dict[str, object]:
+        """The app version, and the extension version the app has installed."""
+        versions: dict[str, object] = {"app_version": APP_VERSION}
+        sync_api = getattr(getattr(self, "server", None), "sync_api", None)
+        if sync_api is None:
+            sync_api = api_ref
+        if sync_api is not None:
+            try:
+                sync_status = sync_api.get_startup_extension_sync_status()
+                installed_version = sync_status.get("installed_version")
+                if sync_status.get("success") and installed_version:
+                    versions["extension_version"] = installed_version
+            except Exception:
+                pass
+        return versions
+
+    def _page_marks(self) -> tuple[int, dict[str, object]]:
+        """Status and answer of `POST /api/page-marks` for a paired caller."""
+        from core.page_marks import parse_threads
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            threads = parse_threads(
+                cast(object, json.loads(self.rfile.read(max(length, 0))))
+            )
+        except (ValueError, RecursionError) as exc:
+            error = "Request body must be JSON"
+            if type(exc) is ValueError:
+                error = str(exc) or error
+            return 400, {"success": False, "error": error}
+        if not self._wait_for_database() or api_ref is None:
+            return 503, {"success": False, "error": "Application is not ready"}
+        try:
+            marks = api_ref.get_page_marks(threads)
+        except Exception:
+            _log.exception("Could not look up the page marks")
+            return 500, {
+                "success": False,
+                "error": "wLib could not check the library. Try again.",
+                "error_code": "lookup_failed",
+            }
+        return 200, {"success": True, **marks, **self._versions()}
+
     def _prepare_game_payload(self, raw: object) -> dict[str, object]:
         from core.game_lookup import (
             combined_thread_entry,
@@ -944,18 +987,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                             error_code="lookup_failed",
                         )
 
-            check_payload["app_version"] = APP_VERSION
-            sync_api = getattr(getattr(self, "server", None), "sync_api", None)
-            if sync_api is None:
-                sync_api = api_ref
-            if sync_api is not None:
-                try:
-                    sync_status = sync_api.get_startup_extension_sync_status()
-                    installed_version = sync_status.get("installed_version")
-                    if sync_status.get("success") and installed_version:
-                        check_payload["extension_version"] = installed_version
-                except Exception:
-                    pass
+            check_payload.update(self._versions())
 
             self.send_response(200)
             self._send_cors_headers(allowed_origin)
@@ -1133,6 +1165,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             "/api/wishlist",
             "/api/add",
             "/api/thread-links",
+            "/api/page-marks",
         ) and not self._require_pairing(allowed_origin):
             return
         if self.path == "/api/runner-event":
@@ -1390,6 +1423,13 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 status = 400
                 response = {"success": False, "error": str(e)}
 
+            self.send_response(status)
+            self._send_cors_headers(allowed_origin)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            _ = self.wfile.write(json.dumps(response).encode())
+        elif self.path == "/api/page-marks":
+            status, response = self._page_marks()
             self.send_response(status)
             self._send_cors_headers(allowed_origin)
             self.send_header("Content-Type", "application/json")

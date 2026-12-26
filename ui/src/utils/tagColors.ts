@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { readonly, ref } from "vue";
+import { computed, readonly, ref } from "vue";
 import { api } from "../services/api";
+import { colorKey } from "./colorKey.ts";
 import { refreshEventGameIds } from "./libraryRefresh.ts";
 
 export const TAG_COLOR_SWATCHES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
 export type TagSwatch = typeof TAG_COLOR_SWATCHES[number];
+export { colorKey };
 export const normalizeTagName = (tag: string): string => tag.trim().toLowerCase();
 
 interface TagColorApi {
@@ -18,8 +20,8 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
   let loaded: Promise<void> | null = null;
   let loadGeneration = 0;
   let confirmed: Record<string, TagSwatch> = {};
-  // Edits not yet settled, the newest per tag (null clears). They stay on screen over refreshes.
-  const pending = new Map<string, TagSwatch | null>();
+  // Edits not yet settled, the newest per color key (null clears). They stay on screen over refreshes.
+  const pending = new Map<string, { name: string; swatch: TagSwatch | null }>();
   const tagRevisions = new Map<string, number>();
   let revisions = 0;
   // Successful saves are numbered so a refresh that started before one cannot undo it.
@@ -31,13 +33,29 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
       .map(([tag, swatch]) => [normalizeTagName(tag), swatch as TagSwatch]),
   );
   const hasOwn = (map: object, key: string) => Object.prototype.hasOwnProperty.call(map, key);
+  // The colors without any spelling of one tag: a color belongs to all of them.
+  const without = (map: Record<string, TagSwatch>, key: string) =>
+    Object.fromEntries(Object.entries(map).filter(([name]) => colorKey(name) !== key));
+  const withColor = (map: Record<string, TagSwatch>, key: string, name: string, swatch: TagSwatch | null) =>
+    ({ ...without(map, key), ...(swatch ? { [name]: swatch } : {}) });
   const render = () => {
-    const next = { ...confirmed };
-    for (const [key, swatch] of pending) {
-      if (swatch) next[key] = swatch;
-      else delete next[key];
-    }
+    let next = { ...confirmed };
+    for (const [key, { name, swatch }] of pending) next = withColor(next, key, name, swatch);
     colors.value = next;
+  };
+  // The first stored spelling wins when none is the tag's own.
+  const byKey = computed(() => {
+    const found = new Map<string, TagSwatch>();
+    for (const [name, swatch] of Object.entries(colors.value)) {
+      const key = colorKey(name);
+      if (!found.has(key)) found.set(key, swatch);
+    }
+    return found;
+  });
+  const colorForTag = (tag: string): TagSwatch | undefined => {
+    const name = normalizeTagName(tag);
+    if (hasOwn(colors.value, name)) return colors.value[name];
+    return byKey.value.size ? byKey.value.get(colorKey(name)) : undefined;
   };
   const load = (force = false): Promise<void> => {
     if (loaded && !force) return loaded;
@@ -45,12 +63,12 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
     const savesAtStart = saveCount;
     loaded = getApi().then(api => api.getSettings()).then(settings => {
       if (revision !== loadGeneration) return;
-      const next = normalize(settings.tag_colors || {});
+      let next = normalize(settings.tag_colors || {});
       // A save that settled after this read began is newer than what it read.
       for (const [key, count] of savedAt) {
         if (count <= savesAtStart) continue;
-        if (hasOwn(confirmed, key)) next[key] = confirmed[key]!;
-        else delete next[key];
+        next = without(next, key);
+        for (const [name, swatch] of Object.entries(confirmed)) if (colorKey(name) === key) next[name] = swatch;
       }
       confirmed = next;
       render();
@@ -58,10 +76,11 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
     return loaded;
   };
   const set = (tag: string, swatch: TagSwatch | null): Promise<void> => {
-    const key = normalizeTagName(tag);
+    const name = normalizeTagName(tag);
+    const key = colorKey(name);
     const revision = ++revisions;
     tagRevisions.set(key, revision);
-    pending.set(key, swatch);
+    pending.set(key, { name, swatch });
     render();
     const settle = () => {
       if (tagRevisions.get(key) === revision) pending.delete(key);
@@ -69,14 +88,10 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
     };
     const save = queue.then(async () => {
       try {
-        const result = await (await getApi()).setTagColor(key, swatch);
+        const result = await (await getApi()).setTagColor(name, swatch);
         if (!result.success) throw new Error(result.error || "Could not save tag color");
         if (result.tag_colors) confirmed = normalize(result.tag_colors);
-        else if (swatch) confirmed = { ...confirmed, [key]: swatch };
-        else {
-          confirmed = { ...confirmed };
-          delete confirmed[key];
-        }
+        else confirmed = withColor(confirmed, key, name, swatch);
         savedAt.set(key, ++saveCount);
       } catch (error) {
         settle();
@@ -87,7 +102,7 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
     queue = save.catch(() => {});
     return save;
   };
-  return { colors: readonly(colors), load, set, colorForTag: (tag: string) => hasOwn(colors.value, normalizeTagName(tag)) ? colors.value[normalizeTagName(tag)] : undefined };
+  return { colors: readonly(colors), load, set, colorForTag };
 }
 
 const shared = createTagColors(async () => api);

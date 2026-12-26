@@ -1367,7 +1367,9 @@ def _handler_reply(handler):
         ("b" * 64, "pairing_required"),
     ],
 )
-@pytest.mark.parametrize("path", ["/api/add", "/api/wishlist", "/api/thread-links"])
+@pytest.mark.parametrize(
+    "path", ["/api/add", "/api/wishlist", "/api/thread-links", "/api/page-marks"]
+)
 def test_unpaired_extension_cannot_post(monkeypatch, posted_events, path, token, code):
     window = MagicMock()
     monkeypatch.setattr(server_module, "window_ref", window)
@@ -1385,9 +1387,131 @@ def test_unpaired_extension_cannot_post(monkeypatch, posted_events, path, token,
     handler.send_response.assert_called_once_with(403)
     assert _handler_reply(handler)["error_code"] == code
     server_module.api_ref.add_game.assert_not_called()
+    server_module.api_ref.get_page_marks.assert_not_called()
+    assert set(_handler_reply(handler)) == {"success", "error", "error_code"}
     assert posted_events == (
         [("wlib-extension-pairing", None)] if code == "pairing_required" else []
     )
+
+
+def _post_page_marks(server, body, **headers):
+    connection = HTTPConnection(*server.server_address, timeout=3)
+    try:
+        connection.request(
+            "POST",
+            "/api/page-marks",
+            body if isinstance(body, str) else json.dumps(body),
+            headers={
+                "Host": "localhost:8183",
+                "Origin": "chrome-extension://wlib",
+                "X-wLib-Extension": PAIRED_EXTENSION_TOKEN,
+                **headers,
+            },
+        )
+        response = connection.getresponse()
+        data = response.read()
+        return response.status, json.loads(data) if data else None
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def marks_api(monkeypatch):
+    api = MagicMock()
+    api.get_page_marks.return_value = {
+        "marks": {"f95:48214": {"hidden": [{"kind": "tag", "label": "netorare"}]}},
+        "tags": {
+            "colors": {},
+            "hidden": ["netorare"],
+            "hidden_f95_ids": {"258": "netorare"},
+        },
+    }
+    api.get_startup_extension_sync_status.return_value = {
+        "success": True,
+        "installed_version": "1.4.0",
+    }
+    monkeypatch.setattr(server_module, "api_ref", api)
+    return api
+
+
+def test_page_marks_answer(extension_server, marks_api):
+    body = {"threads": {"f95": ["48214"], "lc": ["5583"]}}
+    status, reply = _post_page_marks(extension_server, body)
+    assert status == 200
+    assert reply == {
+        "success": True,
+        **marks_api.get_page_marks.return_value,
+        "app_version": server_module.APP_VERSION,
+        "extension_version": "1.4.0",
+    }
+    marks_api.get_page_marks.assert_called_once_with([("f95", "48214"), ("lc", "5583")])
+
+
+def test_page_marks_without_threads_asks_for_the_tags(extension_server, marks_api):
+    status, reply = _post_page_marks(extension_server, {"threads": {}})
+    assert (status, reply["success"]) == (200, True)
+    marks_api.get_page_marks.assert_called_once_with([])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "not json",
+        '"\\ud800',
+        [],
+        {"threads": ["1"]},
+        {"threads": {"f95": [48214]}},
+        {"threads": {"f95": [str(number) for number in range(1, 252)]}},
+    ],
+)
+def test_page_marks_refuses_a_bad_request(extension_server, marks_api, body):
+    status, reply = _post_page_marks(extension_server, body)
+    assert status == 400
+    assert reply["success"] is False and reply["error"]
+    marks_api.get_page_marks.assert_not_called()
+
+
+def test_page_marks_refuses_a_web_page(extension_server, marks_api):
+    status, reply = _post_page_marks(
+        extension_server, {"threads": {}}, Origin="https://f95zone.to"
+    )
+    assert status == 403
+    assert "marks" not in (reply or {})
+    marks_api.get_page_marks.assert_not_called()
+
+
+def test_page_marks_refuses_a_denied_extension(extension_server, marks_api):
+    from core.extension_pairing import store
+
+    token = "d" * 64
+    assert store().check(token, "chrome-extension://wlib")[0] == "pending"
+    request = store().snapshot()["pending"][0]
+    assert store().resolve(request["id"], False)
+    status, reply = _post_page_marks(
+        extension_server, {"threads": {}}, **{"X-wLib-Extension": token}
+    )
+    assert (status, reply["error_code"]) == (403, "pairing_denied")
+    assert set(reply) == {"success", "error", "error_code"}
+
+
+def test_page_marks_wait_for_startup(extension_server, marks_api, monkeypatch):
+    monkeypatch.setattr(server_module, "DATABASE_READY_TIMEOUT", 0.05)
+    extension_server.database_ready = threading.Event()
+    not_ready = {"success": False, "error": "Application is not ready"}
+    assert _post_page_marks(extension_server, {"threads": {}}) == (503, not_ready)
+    extension_server.database_ready.set()
+    assert _post_page_marks(extension_server, {"threads": {}})[0] == 200
+    monkeypatch.setattr(server_module, "api_ref", None)
+    assert _post_page_marks(extension_server, {"threads": {}}) == (503, not_ready)
+
+
+def test_page_marks_lookup_error(extension_server, marks_api):
+    marks_api.get_page_marks.side_effect = RuntimeError("secret path")
+    status, reply = _post_page_marks(extension_server, {"threads": {}})
+    assert status == 500
+    assert reply["error_code"] == "lookup_failed"
+    assert "marks" not in reply and "secret" not in reply["error"]
 
 
 def test_unpaired_check_reports_versions_but_not_the_library():

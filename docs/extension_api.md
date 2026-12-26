@@ -23,7 +23,7 @@ An extension `Origin` alone is not trusted: every installed browser extension ha
 
 - **First contact:** an unknown token becomes a pending request (at most 3 at once; an unanswered request expires after 10 minutes) and the server fires the `wlib-extension-pairing` window event. `App.vue` asks "Allow browser extension?" with the browser kind and a short code (the first 8 hex characters of the token's SHA-256, as `XXXX-XXXX`). The extension's options page shows the same code.
 - **Storage:** allowed tokens are stored as SHA-256 hashes in `<data dir>/extension-pairing.json` (mode 0600). The file is device-local and is never exported or synced. A refusal lasts until wLib restarts.
-- **Gated:** `/api/add`, `/api/wishlist`, `/api/thread-links`, `/api/bridge`, and `/api/open` with a `url` or `id`. These answer HTTP 403 with `error_code` `pairing_required`, `pairing_denied`, or `extension_outdated` (no token, or the old `1` value).
+- **Gated:** `/api/add`, `/api/wishlist`, `/api/thread-links`, `/api/page-marks`, `/api/bridge`, and `/api/open` with a `url` or `id`. These answer HTTP 403 with `error_code` `pairing_required`, `pairing_denied`, or `extension_outdated` (no token, or the old `1` value).
 - **`/api/check`** always answers HTTP 200. For an unpaired caller it returns `exists: false`, the `error` and `error_code` above, and the version fields, without a library lookup. This lets an old Chromium extension see the new `extension_version` and reload itself.
 - **Not gated:** a bare `GET /api/open` (it only shows the window; a second wLib instance sends it), `/covers/`, the OAuth callbacks, and the runner endpoints (they use `X-wLib-Runner`).
 - **Removal:** the Extension page lists allowed extensions. Removing one deletes its hash and closes its bridge sockets. At most 16 extensions stay allowed: allowing another drops the oldest, and its bridge sockets close the same way.
@@ -61,7 +61,7 @@ Allows the extension to decorate a supported page based on library ownership.
 - **Contract Notes:**
   - `canAttachThread: true` is present on F95 checks only when exactly one matching game has no F95 URL. The widget offers **Attach F95 thread** alongside Open; ambiguous matches never receive this flag.
   - `gameId` is the local integer ID when a game matches. On store pages the page's own work ID takes priority over related IDs. Ties at the same priority return the lowest local game ID. The check never modifies any of the matches.
-  - `exists` remains the stable boolean consumed by both the thread widget and latest-alpha page badges.
+  - `exists` remains the stable boolean consumed by the thread widget, and by the Latest Updates badges of extension 1.3 and older.
   - `playStatus` is optional enrichment for matching games only. It may contain a canonical desktop status or a custom name (at most 40 characters). This is the stored value; the widget takes the color from it.
   - `playStatusLabel` (added after wLib 2.0.0) is present whenever `playStatus` is. It is the name that the app shows for the status: `Completed` gives "Finished", `Plan to Play` gives "Plan to play", and a custom status gives its own name. The widget shows it, and falls back to `playStatus` when the field is missing, so it always uses the word of the running app. A wishlisted game still shows "Wishlisted".
   - `wishlisted` is present for matching games. It is `true` when `exe_path` is empty after trimming.
@@ -191,7 +191,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.3.6` and targets wLib `2.0.0`.
+The bundled manifest is `1.4.0` and targets wLib `2.0.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -221,7 +221,7 @@ On F95 thread pages, the content script injects a floating widget near the upper
 - After Wishlist saves a game or returns `duplicate_url`, the F95 widget rebuilds and the store-site widget redraws its actions. Both show `Open in wLib`, the game's status line, and `Wishlisted` or `Already in wLib` feedback without a page reload.
 - After `Add to wLib` opens the Add Game dialog, the F95 and store-site widgets show `Finish adding the game in wLib…`. They recheck the library when the browser window gets focus or the tab becomes visible. Once the game is saved, the widget shows `Open in wLib` and the game's status line. Until then, `Add to wLib` and `Wishlist` remain available. The recheck runs only on return and stops once the widget finds the game.
 - The side arrow moves the widget between edges. Collapse compresses it into a logo button in the bottom corner on the current side; expanding reverses that transition. Side and collapse state are saved locally, shared across F95 and supported store pages, and updated live in open tabs.
-- The latest-alpha page continues to reuse `GET /api/check` for its `In wLib` tile badges, but it only reads the `exists` field and ignores `playStatus`. Answers are cached per thread for the page's lifetime; a failed check (wLib closed or not ready) is not cached and is retried on a timer that backs off from 5 s to 60 s.
+- The widget can be turned off (`widget`, see "Settings of the extension"). It then leaves the page at once and comes back without a reload. The F95 thread check still runs while it is off, so a library game's store links are saved.
 - Reduced-motion preferences are respected by shortening the collapse/expand transition to an effectively instant state change.
 
 ## Widget Connection Errors
@@ -250,6 +250,116 @@ When exactly one matching game has no F95 thread, adding that thread attaches
 it and starts the normal metadata fetch. Wishlist returns HTTP 409 with
 `error_code: duplicate_url` and `attached: true` so the widget confirms that
 the game is already saved. Ambiguous matches never attach or create a game.
+
+## Page marks
+
+**`POST /api/page-marks`** tells the extension what to mark on an F95Zone or LC
+page: the state of the threads that the page links to, and the user's tags. One
+request carries all new links of the page, at most 250 thread numbers in all.
+Empty lists are allowed: a page with tags and no links asks for the tags only.
+
+```json
+{"threads": {"f95": ["48214"], "lc": ["5583"]}}
+```
+
+```json
+{
+  "success": true,
+  "marks": {
+    "f95:48214": {
+      "library": {"game_id": 7, "wishlisted": false, "status": "Completed", "label": "Finished"},
+      "hidden": [{"kind": "tag", "label": "netorare"}]
+    }
+  },
+  "tags": {"colors": {"sandbox": "green"}, "hidden": ["netorare"], "hidden_f95_ids": {"258": "netorare"}},
+  "app_version": "2.1.0",
+  "extension_version": "1.4.0"
+}
+```
+
+- `marks` has only threads with something to show. `library` and `hidden` are
+  left out when there is nothing.
+- `library` is the library game with this thread, or the one that Discover marks
+  for the catalog game with this thread (its partner thread or a store link).
+  `status` is the stored play status, `label` the name that the app shows.
+- `hidden` names each entry of Discover's Hidden list that matches the catalog
+  game: `kind` is `game`, `developer` or `tag`. Only the game's own threads
+  count, not threads that a post mentions.
+- `tags.colors` maps stored tag names to swatches, `tags.hidden` has the tag names
+  of the Hidden list, and `tags.hidden_f95_ids` maps F95Zone's numbers of these
+  tags to their names (its Latest Updates tiles have only numbers before a hover).
+- Without the catalog, or while the Discover index is missing, being built or
+  unreadable, the answer has the directly stored threads and the tag names only.
+  A site that is turned off in wLib has no catalog games, so its links get no
+  `hidden`.
+- Errors: 400 for a body that is not JSON, a wrong type or more than 250 numbers;
+  403 for a caller that is not paired (see Extension Pairing); 413 for a body over
+  1 MB; 500 with `error_code: "lookup_failed"`; 503 while the database is not
+  ready. wLib 2.0.0 and older answer 404.
+
+The extension asks only for what is new on the page and keeps the answers for the
+open page. See "Icons and tag colors".
+
+`core/page_marks.py` builds the answer. There is no cache: 250 threads take about
+50 ms with 5,000 library games and 1,000 hidden games.
+
+## Icons and tag colors
+
+`extension/page-marks.js` runs on all F95Zone pages except `/dl/` and `/masked/`, and
+on LewdCorner once its site is on. It reads the open page only, sends nothing to
+the two sites, and asks the local wLib through the background script
+(`getPageMarks`). It asks nothing on a page without game links, covers and tags.
+All selectors of the sites are in the tables `LINKS`, `COVERS`, `TAGS` and
+`EDITORS` at its top; `tests/fixtures/site_pages/` has saved page parts for the
+tests. A missing element gives no icon and no error.
+
+| Place | Icons | Where |
+|---|---|---|
+| Posts and quotes | one or two before the link | `.bbWrapper` |
+| Signatures | the same | `.message-signature` |
+| Forum lists, search and tag pages | before the title, once per row | `.structItem-title`, `.contentRow-title` |
+| Latest Updates covers | in a corner of the image, without a hover | F95 `.resource-tile`, LC `.lu6-tile` and the original layout `.lcCard` |
+
+- A library game gets one icon: a bookmark for the wishlist, one per built-in play
+  status, a tag shape for the user's own status, or the wLib logo when the game was
+  not started. A game that the Hidden list matches also gets a red crossed-eye icon.
+  The tooltip has the words, for example "wLib: Finished" or "Hidden in wLib: tag
+  netorare".
+- Links to the open thread, image banners, links without text and links in an editor
+  get no icon. An icon is a `span` with an SVG, without text or `<img>`, so a copied
+  text stays clean. It has XenForo's class `js-noSelectToQuote`: the sites' quote
+  function sends the selected HTML to the site and drops elements with this class
+  first, so a quote never carries a play status.
+- A cover also gets the red icon for the hidden tags that its tile lists itself, so it
+  works for a game that the catalog does not have yet: F95 tiles have tag numbers
+  (`data-tags`), LC tiles have names, also behind "+3". The numbers need the catalog
+  (`tags.hidden_f95_ids`), so without it F95 covers get no red icon.
+- Tags (`.tagItem` and the tags on covers) get `data-wlib-tag` with their swatch, or
+  `hidden`. `content.css` has the dark swatches of `ui/src/style.css`; a unit test
+  compares them. Names match by the color key, the same rule as `color_key()`.
+- Links go out in batches of 250. A failed request is repeated after 5 s, then with
+  growing waits up to 60 s, and the old icons stay until a new answer is complete.
+  After more than 5 s, a return to the tab asks for everything again, and so does an
+  action in the widget. An extension reload ends the script in open pages.
+- wLib 2.0.0 and older answer 404. The script then keeps the "In wLib" badge on covers
+  through `/api/check` (one request per F95 cover, batches on LC), and shows no other
+  icon and no tag color. It does not ask for page marks again on that page.
+
+## Settings of the extension
+
+`options.html` ("wLib extension settings") has the site permissions and the switches
+for what shows on game pages. The switches are one object, `pageSettings`, in
+`chrome.storage.local`, read by `extension/page-settings.js`. wLib never gets them.
+Only a stored `false` turns a switch off, so all are on at first. Open pages follow a
+change at once and without a request.
+
+| Section | Switches |
+|---|---|
+| On game pages | `widget` |
+| Icons on game links | `icons` (turns off all below and keeps their states) |
+| Show icons for | `iconWishlisted`, `iconStatus`, `iconLibrary`, `iconHidden` |
+| Show icons in | `inPosts`, `inSignatures`, `inLists`, `inCovers` |
+| Tags | `tagColors`, `tagHidden` |
 
 ## Optional store sites
 
@@ -294,6 +404,13 @@ advertises `can_fetch_lc_ai: true` in `hello`. The minimum wLib version stays
 
 Extension `1.3.6` shows `playStatusLabel` from `GET /api/check` and falls back
 to `playStatus`. The minimum wLib version stays `2.0.0`, which does not send it.
+
+Extension `1.4.0` adds icons on game links and covers, tag colors, and the switches
+above. The content script match for F95Zone grows from threads and Latest Updates to
+the whole site, which the required `https://f95zone.to/*` host already covers; the
+permissions stay the same, so no browser asks again. A LewdCorner registration of an
+older version is replaced at the next start of the background script. The minimum
+wLib version stays `2.0.0`, with the badge fallback above.
 
 ### Download resolution bridge messages
 
@@ -370,7 +487,7 @@ Pixeldrain or MEGA address. The browser User-Agent stays in memory.
 
 ## LewdCorner
 
-Enable LewdCorner in the extension options to grant the optional site permission. The extension reads the current thread page and sends page data to the paired local wLib server. The latest-updates page checks its tiles in batches as they appear.
+Enable LewdCorner in the extension options to grant the optional site permission. The extension reads the current thread page and sends page data to the paired local wLib server. Links, covers and tags on all LC pages are marked by `page-marks.js` (see "Icons and tag colors"), which works with the Latest Updates layout of December 2026 and the original one.
 
 The paired `/api/check` and `/api/open` routes accept a canonical LC thread URL or a slug URL with a page, post, query, or fragment suffix. For example:
 
@@ -393,4 +510,4 @@ A check can return `attach_lc_available: true` for an existing F95 partner. To a
 {"action":"attach_lc","url":"https://lewdcorner.com/threads/5583/"}
 ```
 
-A successful attach returns `{"success":true,"attached":true,"id":42}`. An already-owned LC thread returns HTTP 409 with `error_code: "duplicate_url"`. For badges, use `/api/check?batch=1` with repeated `url` parameters. Its `matches` object maps the submitted LC URLs that are already stored in the library to game IDs. When the library lookup fails, the answer has no `matches` and carries `error` and `error_code: "lookup_failed"` (still HTTP 200, with the version fields). Pairing errors, lookup failures and answers without `matches` trigger the extension's batch retry backoff and keep the existing badges.
+A successful attach returns `{"success":true,"attached":true,"id":42}`. An already-owned LC thread returns HTTP 409 with `error_code: "duplicate_url"`. For the badges of extension 1.3 and older, and for the fallback of 1.4.0 on an older wLib, use `/api/check?batch=1` with repeated `url` parameters. Its `matches` object maps the submitted LC URLs that are already stored in the library to game IDs. When the library lookup fails, the answer has no `matches` and carries `error` and `error_code: "lookup_failed"` (still HTTP 200, with the version fields). Pairing errors, lookup failures and answers without `matches` trigger the extension's batch retry backoff and keep the existing badges.

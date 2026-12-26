@@ -3,7 +3,10 @@
 ## Tag colors
 
 `Api.set_tag_color(tag, swatch)` updates one trimmed, lowercase, case-insensitive
-tag key and returns `{success, tag_colors}`. Swatches are `red`, `orange`, `yellow`,
+tag name and returns `{success, tag_colors}`. A set or a clear removes every other
+stored spelling with the same `tag_keys.color_key()`, so `big tits` and `big-tits`
+always have one color. `tag_key()` is not used here: it keeps Latin letters only,
+and the user's own tags can be in any script. Swatches are `red`, `orange`, `yellow`,
 `green`, `teal`, `blue`, `purple`, `pink`; unknown swatches return an error. `None`
 or an empty string clears a color. `get_settings()` includes the validated map.
 wLib assigns no colors itself, with one exception: the F95 account import

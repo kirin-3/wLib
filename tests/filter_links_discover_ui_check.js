@@ -208,7 +208,7 @@ async page => {
     check(await preview.isVisible(), 'Escape closes only the menu');
     await link(preview, 'tag', tag).focus();
     await page.keyboard.press('ContextMenu');
-    await until('Tag menu', items, ['Show in Library', 'Search in Discover', 'Hide tag']);
+    await until('Tag menu', items, ['Show in Library', 'Search in Discover', 'Set color…', 'Hide tag']);
     check(await menu.count() === 1, 'One menu opens');
     // To the Library: both spellings, and Undo there shows its earlier view.
     await page.keyboard.press('Enter');
@@ -270,7 +270,7 @@ async page => {
     await link(preview, 'tag', tag).focus();
     check((await hints()).includes('Menu: Options'), `Hints on a link: ${await hints()}`);
     await dispatch({ type: 'menu' });
-    await until('Controller menu', () => items().then(all => all.slice(1)), ['Search in Discover', 'Hide tag']);
+    await until('Controller menu', () => items().then(all => all.slice(1)), ['Search in Discover', 'Set color…', 'Hide tag']);
     await dispatch({ type: 'back' });
     await closed(menu);
     check(await preview.isVisible() && await focusedLink() === tag, 'B closes the menu only');

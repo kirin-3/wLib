@@ -1813,6 +1813,76 @@ def _hidden_reasons(
     return reasons
 
 
+@dataclass(frozen=True, slots=True)
+class ThreadMark:
+    """What a link to one forum thread shows on a site page."""
+
+    # The library game of the thread's card, as Discover marks it.
+    game_id: int | None
+    # The Hidden list entries that match the card: `{kind, label}`.
+    hidden: list[dict[str, str]]
+
+
+def thread_marks(
+    path: str | os.PathLike[str],
+    threads: Iterable[tuple[str, str]],
+    identities: Iterable[LibraryIdentity],
+    hidden: HiddenList,
+) -> dict[tuple[str, str], ThreadMark]:
+    """The marks of `("f95" | "lc", thread number)`; threads without one are left out.
+
+    Only a card's own thread counts: `entry_ids` also holds threads that a
+    post only mentions.
+    """
+    wanted = sorted(set(threads))
+    if not wanted:
+        return {}
+    with closing(_open(path)) as conn:
+        _ = conn.execute("CREATE TEMP TABLE page_threads (kind TEXT, value TEXT)")
+        _ = conn.executemany("INSERT INTO temp.page_threads VALUES (?, ?)", wanted)
+        cursor = conn.execute(
+            "SELECT DISTINCT t.kind AS thread_kind, t.value AS thread_id, "
+            + f"{', '.join(f'g.{column}' for column in SITE_COLUMNS.values())}, "
+            + "g.key, g.tags FROM temp.page_threads t "
+            + "CROSS JOIN entry_ids e ON e.kind = t.kind AND e.value = t.value "
+            + "CROSS JOIN games g ON g.key = e.key "
+            + "WHERE CAST(CASE t.kind WHEN 'f95' THEN g.f95_id "
+            + "WHEN 'lc' THEN g.lc_id END AS TEXT) = t.value"
+        )
+        names = [
+            str(column[0])
+            for column in cast(tuple[tuple[object, ...], ...], cursor.description)
+        ]
+        rows = [
+            dict(zip(names, row, strict=True))
+            for row in cast(list[tuple[object, ...]], cursor.fetchall())
+        ]
+        if not rows:
+            return {}
+        games: dict[str, int] = {}
+        for key, game_id, _rank in _library_matches(conn, identities):
+            _ = games.setdefault(key, game_id)
+        reasons: dict[str, list[dict[str, str]]] = {}
+        if not discover_hidden.is_empty(hidden):
+            if hidden["developers"]:
+                _fill_hidden_developers(conn, hidden)
+            cards = list({str(row["key"]): row for row in rows}.values())
+            reasons = _hidden_reasons(conn, hidden, cards)
+    marks: dict[tuple[str, str], ThreadMark] = {}
+    for row in rows:
+        key = str(row["key"])
+        mark = ThreadMark(
+            games.get(key),
+            [
+                {"kind": reason["kind"], "label": reason["label"]}
+                for reason in reasons.get(key, ())
+            ],
+        )
+        if mark.game_id is not None or mark.hidden:
+            marks[str(row["thread_kind"]), str(row["thread_id"])] = mark
+    return marks
+
+
 # --- For you ---------------------------------------------------------------
 
 

@@ -62,7 +62,14 @@ async function fetchWLibJson(url, options, timeoutMs = WLIB_REQUEST_TIMEOUT_MS) 
             if (error?.name === "TypeError") error.wlibOffline = true;
             throw error;
         }
-        const data = await response.json();
+        let data;
+        try {
+            data = await response.json();
+        } catch (error) {
+            // An unknown path has no JSON body; its status tells an older wLib.
+            if (error) error.status = response.status;
+            throw error;
+        }
         return { response, data };
     } finally {
         clearTimeout(timer);
@@ -309,6 +316,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 sendResponse({ success: true, matches });
             })
             .catch(error => sendResponse(wlibFailure(message.action, error)));
+        return true;
+    }
+
+    if (message.action === "getPageMarks") {
+        fetchWLibJson("http://localhost:8183/api/page-marks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ threads: message.threads }),
+        })
+            .then(result => {
+                const data = readWLibResponse(result);
+                maybeReloadForNewExtensionVersion(data);
+                if (!data.marks || typeof data.marks !== "object" || !data.tags || typeof data.tags !== "object") {
+                    throw new WLibServerError(result.response.status, data);
+                }
+                sendResponse({ success: true, marks: data.marks, tags: data.tags });
+            })
+            .catch(error => {
+                // wLib 2.0.0 and older do not know this path.
+                if (error?.status === 404) sendResponse({ success: false, outdated: true });
+                else sendResponse(wlibFailure(message.action, error));
+            });
         return true;
     }
 
@@ -1170,6 +1199,11 @@ const WLIB_OPTIONAL_SITES = {
     lewdcorner: 'https://lewdcorner.com/*',
     steam: 'https://store.steampowered.com/*',
 };
+// The scripts of a site, in load order. Links and tags are marked on LewdCorner only.
+function siteFiles(site) {
+    return ['store-links.js','page-settings.js','widget-placement.js','widget-recheck.js','site-widget.js',
+        ...(site === 'lewdcorner' ? ['page-marks.js'] : []), `sites/${site}.js`];
+}
 let siteRegistrationQueue = Promise.resolve();
 async function syncSiteScripts() {
     const siteApi = globalThis.browser || chrome;
@@ -1199,7 +1233,7 @@ async function syncSiteScripts() {
         const id = `wlib-${site}`;
         const allowed = await siteApi.permissions.contains({origins:[origin]});
         const existing = registered.find(script => script.id === id);
-        const files = ['store-links.js','widget-placement.js','widget-recheck.js','site-widget.js',`sites/${site}.js`];
+        const files = siteFiles(site);
         // Browsers may report registered paths with a leading slash or as full extension URLs.
         const registeredFiles = (existing?.js || []).map(file => String(file).replace(/^[a-z-]+:\/\/[^/]+\//i,'').replace(/^\//,''));
         const stale = existing && JSON.stringify(registeredFiles) !== JSON.stringify(files);

@@ -1,5 +1,7 @@
 # pyright: reportMissingImports=false
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
+
 import pytest
 
 from core.api import Api
@@ -195,6 +197,48 @@ def test_tag_color_set_change_clear():
     assert api.set_tag_color("sandbox", None)["tag_colors"] == {"other": "pink"}
     assert api.set_tag_color("OTHER", "")["tag_colors"] == {}
     assert not api.set_tag_color(" ", "blue")["success"]
+
+
+def test_tag_color_belongs_to_every_spelling():
+    from core.database import get_tag_colors, update_setting
+
+    api = Api()
+    # Two spellings with their own colors, stored before colors shared a key.
+    update_setting(
+        "tag_colors",
+        json.dumps({"big tits": "blue", "big-tits": "red", "rpg": "teal"}),
+    )
+    assert get_tag_colors() == {"big tits": "blue", "big-tits": "red", "rpg": "teal"}
+    assert api.set_tag_color("Big-Tits", "pink")["tag_colors"] == {
+        "big-tits": "pink",
+        "rpg": "teal",
+    }
+    assert api.set_tag_color("big tits", "green")["tag_colors"] == {
+        "rpg": "teal",
+        "big tits": "green",
+    }
+    assert api.set_tag_color("big_tits", None)["tag_colors"] == {"rpg": "teal"}
+
+
+def test_tag_colors_of_other_scripts_stay_apart():
+    api = Api()
+    assert api.set_tag_color("любимое 2", "blue")["success"]
+    assert api.set_tag_color("другое 2", "red")["tag_colors"] == {
+        "любимое 2": "blue",
+        "другое 2": "red",
+    }
+    assert api.set_tag_color("другое-2", "")["tag_colors"] == {"любимое 2": "blue"}
+
+
+def test_tag_color_set_again_does_not_change_the_setting():
+    from core.database import get_setting
+
+    api = Api()
+    _ = api.set_tag_color("rpg", "teal")
+    _ = api.set_tag_color("sandbox", "blue")
+    before = get_setting("tag_colors")
+    _ = api.set_tag_color("rpg", "teal")
+    assert get_setting("tag_colors") == before
 
 
 def test_diagnostics_payloads_and_log_folder_error(tmp_path, monkeypatch):

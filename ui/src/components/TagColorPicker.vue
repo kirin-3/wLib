@@ -69,7 +69,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div ref="panel" class="tag-color-picker" :style="{ left: `${toCssPx(left)}px`, top: `${toCssPx(top)}px` }"
-      role="menu" :aria-label="`Color for ${tag}`" @keydown="keydown">
+      role="menu" :aria-label="`Color for ${tag}`" @keydown="keydown" @contextmenu.prevent>
       <p class="picker-label">Color for {{ tag }}</p>
       <div class="swatch-grid">
         <button v-for="(swatch, index) in options" :key="swatch || 'none'" type="button"
