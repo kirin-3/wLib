@@ -3,14 +3,13 @@ import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtQml import QJSEngine
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QComboBox, QLineEdit
+from PyQt6.QtWidgets import QComboBox, QLineEdit
 
 from core.web_variables_pane import VariablesPane
 
 
 @pytest.fixture
-def pane():
-    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+def pane(widgets_app):
     engine = QJSEngine()
     engine.evaluate("var root={}, window={SugarCube:{State:{variables:root}}}")
 
@@ -22,10 +21,10 @@ def pane():
     widget = VariablesPane(evaluate)
     widget.show()
     widget.refresh()
-    app.processEvents()
+    widgets_app.processEvents()
     yield widget, engine.evaluate
     widget.close()
-    app.processEvents()
+    widgets_app.processEvents()
 
 
 def test_tree(pane):
