@@ -248,5 +248,45 @@
     "url": "not a url",
     "source": null,
     "id": null
+  },
+  {
+    "url": "https://vndb.org/V9876",
+    "source": "vndb",
+    "id": "v9876"
+  },
+  {
+    "url": "https://www.dmm.co.jp/DC/Doujin/-/Detail/=/CID=D_123456/",
+    "source": "fanza",
+    "id": "d_123456"
+  },
+  {
+    "url": "https://www.dmm.co.jp/detail/?q=game",
+    "source": null,
+    "id": null
+  },
+  {
+    "url": "https://www.patreon.com/posts",
+    "source": null,
+    "id": null
+  },
+  {
+    "url": "https://user@example.com/game",
+    "source": null,
+    "id": null
+  },
+  {
+    "url": "https://:pass@example.com/game",
+    "source": null,
+    "id": null
+  },
+  {
+    "url": "https://example.com:80/store/game",
+    "source": "other",
+    "id": "https://example.com:80/store/game"
+  },
+  {
+    "url": "http://example.com:443/store/game",
+    "source": "other",
+    "id": "http://example.com:443/store/game"
   }
 ]

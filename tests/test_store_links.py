@@ -111,6 +111,42 @@ def test_anime_sharing_is_matchable_and_buildable_from_its_id():
     assert link_from_id("animesharing", "abc") is None
 
 
+@pytest.mark.parametrize(
+    ("source", "identity"),
+    [
+        ("itch", "some-creator/some_game"),
+        ("fanza", "d_123456"),
+        ("dlsite", "RJ01234567"),
+        ("steam", "1234560"),
+        ("vndb", "v9876"),
+        ("ryuugames", "169625"),
+        ("animesharing", "2144998"),
+    ],
+)
+def test_a_link_built_from_an_id_has_that_id(source, identity):
+    from core.store_links import link_from_id
+
+    link = link_from_id(source, identity)
+    assert link is not None and (link["source"], link["id"]) == (source, identity)
+    assert parse_store_link(link["url"]) == link
+
+
+@pytest.mark.parametrize(
+    ("source", "identity"),
+    [
+        ("itch", "creator"),
+        ("itch", "creator/game/devlog"),
+        ("steam", "1234560/x"),
+        ("vndb", "r1234"),
+        ("other", "https://example.com/game"),
+    ],
+)
+def test_no_link_is_built_from_a_wrong_id(source, identity):
+    from core.store_links import link_from_id
+
+    assert link_from_id(source, identity) is None
+
+
 def test_parse_store_link_returns_a_new_dict_each_call():
     # The parse is cached; a caller that changes its result must not change
     # what the next call returns.
