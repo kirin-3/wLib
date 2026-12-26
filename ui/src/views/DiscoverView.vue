@@ -942,7 +942,7 @@ async function start(): Promise<void> {
     if (!link) savedSearches.showDefault();
   }
   if (link) applyFilterTarget(link);
-  if (discoverSession.status?.ready) {
+  if (!link && discoverSession.status?.ready) {
     // Show the kept results at once; the answers below correct them.
     status.value = discoverSession.status;
     await onReady();
