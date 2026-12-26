@@ -37,6 +37,7 @@ dependencies = [
 [dependency-groups]
 dev = [
   "basedpyright>=1.31.3",
+  "hypothesis",
   "pytest",
   "ruff",
 ]

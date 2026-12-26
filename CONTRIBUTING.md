@@ -97,6 +97,11 @@ uv run pytest
 
 The smoke check starts the backend without a window. It and the tests never touch your library.
 
+**A rule that must hold for every input**, such as "compress, then decompress, gives the same text", fits a [Hypothesis](https://hypothesis.readthedocs.io/en/latest/) test. Hypothesis looks for an input that breaks the rule and shows the smallest one. These tests are in `tests/test_*_properties.py` and run with the others.
+
+- Fixtures run once per test, not once per example, so undo what each example changes. For a temporary folder or a patch, write a module fixture.
+- CI uses the same examples each time. After a change to a rule or its code, search longer: `uv run pytest --hypothesis-profile thorough tests/test_versions_properties.py`
+
 **Interface or extension changes**, in `ui/`:
 
 ```bash
