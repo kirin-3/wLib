@@ -121,3 +121,17 @@ def test_an_idle_wlib_does_not_open_the_database(
     opened.clear()
     idle()
     assert opened == []
+
+
+def test_the_tray_offers_a_check_when_one_of_many_games_can_be_checked(
+    opened: list[int],
+) -> None:
+    for number in range(230):
+        _ = database.add_game(f"Game {number}", "")
+    api = Api()
+    assert api.has_games_to_check() is False
+    _ = database.add_game("Last", "", f95_url="https://f95zone.to/threads/1/")
+    # The answer counts for a minute.
+    assert api.has_games_to_check() is False
+    api._games_to_check = None
+    assert api.has_games_to_check() is True

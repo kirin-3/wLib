@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import time
+from itertools import batched
 
 from core import database
 from core.api_mixins.app_update import AppUpdateMixin
@@ -104,13 +105,16 @@ class ScheduleMixin(UpdatesMixin, AppUpdateMixin):
         known = self._games_to_check
         if known is not None and now - known[0] < GAMES_TO_CHECK_SECONDS:
             return known[1]
-        found = database.read_while_unchanged(
-            "games to check",
-            lambda: any(
+
+        def look() -> bool:
+            # A few at a time: mostly one of the first games answers it.
+            return any(
                 not database.updates_muted(game) and has_check_source(game)
-                for game in database.get_all_games()
-            ),
-        )
+                for some in batched(database.get_all_game_ids(), 100)
+                for game in database.get_games_by_ids(some)
+            )
+
+        found = database.read_while_unchanged("games to check", look)
         self._games_to_check: tuple[float, bool] | None = (now, found)
         return found
 
