@@ -110,6 +110,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 
 | Area | Modules |
 |---|---|
+| First library list | `first_library.py` (built while the window loads) |
 | Game details | `ownership.py` (owned, wishlisted, installed), `manual_details.py`, `thread_details.py`, `personal_bookmarks.py`, `series.py`, `f95_rating.py`, `game_attachments.py` |
 | Covers and artwork | `game_covers.py`, `cover_cards.py` (small copies of animated covers), `webp_anim.py`, `image_validation.py` (shared file type and size checks), `artwork.py` (content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `gallery_choice.py` |
 | Tags | `source_tags.py` and `api_mixins/tag_policy.py` (tag policy and edits), `f95_tags.py` (merge with the user's changes), `tag_keys.py` (compare spellings) |
@@ -281,6 +282,7 @@ The app itself runs in two contexts that never directly share memory. The other 
    - Starts the background game-catalog refresh when the catalog is enabled.
    - Removes app-owned legacy browser data in a background thread.
    - Binds the extension server from `core/extension_server.py` and serves it on a daemon thread for the browser extension.
+   - Builds the library list on a thread as soon as the database is ready (`core/first_library.py`), except for a start in the tray.
    - Starts the library sync watcher and allows a final sync push on exit.
    - Instantiates the `pywebview` window and maps a Python class object (`Api`) to the JavaScript runtime.
    - After the window's `loaded` event, starts `controller_watcher` at once, then waits for `report_first_library_load()` (up to 5 seconds) before starting `cover_cache` and `cover_cards`.

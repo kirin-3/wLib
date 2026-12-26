@@ -2125,6 +2125,8 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
     hidden = hidden and not api.setup_unfinished()
     if hidden:
         print("[wLib] Starting in the tray, without a window.")
+    else:
+        api.prepare_first_library()
     # The database is ready, and Qt has not read its variables yet.
     render_decision = prepare_render_mode(APP_DATA_DIR)
     record_renderer_stage(

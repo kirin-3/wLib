@@ -13,6 +13,7 @@ from contextlib import closing
 from typing import TYPE_CHECKING, Literal, cast, overload
 
 from core import database, display_server, game_lookup, lewdcorner
+from core.bridge_exposure import python_only
 from core.f95zone import extract_thread_id, is_thread_url, thread_urls_match
 from core.database import (
     normalize_launch_mode,
@@ -559,10 +560,14 @@ class LibraryMixin(ApiBase):
         receive and compare than to build here.
         """
         try:
-            games = self._library_records()
+            prepared = self._first_library.take()
+            if prepared is not None:
+                games, revision = prepared
+            else:
+                games, revision = self._library_records(), ""
             if known is None:
                 return games
-            revision = _list_revision(games)
+            revision = revision or _list_revision(games)
             if revision == known:
                 return {"revision": revision}
             return {"revision": revision, "games": games}
@@ -575,6 +580,16 @@ class LibraryMixin(ApiBase):
         games = database.get_all_games()
         with database.settings_snapshot(), game_lookup.catalog_read_batch():
             return self._build_game_records(games, all_games=True)
+
+    @python_only
+    def prepare_first_library(self) -> None:
+        """Build the list of the first get_games() call while the window loads."""
+
+        def build() -> tuple[list[dict[str, object]], str]:
+            games = self._library_records()
+            return games, _list_revision(games)
+
+        self._first_library.start(build)
 
     def get_games_by_ids(self, game_ids: object = None) -> dict[str, object]:
         """The library records of some games, for a partial refresh (design D8).
