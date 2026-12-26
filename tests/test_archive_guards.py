@@ -93,7 +93,7 @@ def test_a_folder_name_is_not_a_prefix(tmp_path):
     assert not ai.is_within_real(second, game)
     assert ai.is_within_real(os.path.join(game, "data"), game)
     # A drive root already ends with the separator.
-    assert ai.is_within_real(game, os.path.abspath(os.sep))
+    assert ai.is_within_real(game, tmp_path.anchor)
     assert ai.relative_inside(second, game) is None
     assert ai.relative_inside(os.path.join(game, "data"), game) == "data"
 
