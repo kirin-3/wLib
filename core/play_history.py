@@ -11,9 +11,15 @@ Sync combines instead of replacing. The rules give the same result in both
 orders, and combining the same data again changes nothing, so two computers
 settle after one exchange:
 
-- A session is identified by its start moment.
+- A session is identified by its start moment. If two copies give it different
+  versions, which the app never writes, the first copy's version stays.
 - Playtime is the sum of the combined sessions plus the playtime without a
   session, for which the larger value of the two copies counts.
+
+One case does depend on the order: a file from wLib 0.4.0 or older has a total
+but no sessions. A computer without the sessions takes the total as playtime
+without a session, so a later sync with the computer that has them counts the
+same hours twice. Only such old files do this, so it is accepted.
 """
 
 from __future__ import annotations
