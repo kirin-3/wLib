@@ -65,6 +65,7 @@ def test_waiting_downloads_and_unknown_time():
         (WorkItem("game", 1, game_ids=(1,), titles=("Secret",)), "1 game is running"),
         (WorkItem("game", 2), "2 games are running"),
         (WorkItem("files", 1, "install", titles=("Secret",)), "Installing a game"),
+        (WorkItem("files", 1, "copy"), "Copying games"),
         (WorkItem("files", 1, "saves"), "Backing up saves"),
         (WorkItem("import", 1), "Importing games"),
         (WorkItem("ui", 1), "Changing the library"),

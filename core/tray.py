@@ -105,6 +105,7 @@ def _counted(count: int, one: str, many: str) -> str:
 _FILE_JOBS = {
     "install": "Installing a game",
     "move": "Moving files",
+    "copy": "Copying games",
     "uninstall": "Uninstalling a game",
     "tool": "Changing game files",
     "saves": "Backing up saves",

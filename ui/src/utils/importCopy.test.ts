@@ -57,7 +57,7 @@ test("a row says why its game stays in place", () => {
 test("copies start for added games whose folder can be copied", () => {
   const games = [game("A"), game("B"), game("C")];
   const added = [{ id: 1, exe_path: "/old/A/Game.exe" }, { id: 2, exe_path: "/old/B/Game.exe" }];
-  assert.deepEqual(copyItems(added, games, plan("B", null, "Taken.")), [{ game_id: 1, folder: "/old/A" }]);
+  assert.deepEqual(copyItems(added, games, plan("B", null, "Taken.")), [{ game_id: 1, folder: "/old/A", exe_path: "/old/A/Game.exe" }]);
 });
 
 test("the toast names the copies", () => {

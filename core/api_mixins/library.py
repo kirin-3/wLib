@@ -1206,6 +1206,7 @@ class LibraryMixin(ApiBase):
 
     def scan_games_folder(self, folder: object = "") -> dict[str, object]:
         from core.database import get_all_games, get_library_folders
+        from core.game_files import exe_in_folder
         from core.game_scan import scan_games_folder
 
         folder_str = os.path.expanduser(str(folder or "").strip())
@@ -1243,10 +1244,9 @@ class LibraryMixin(ApiBase):
             def copy_in_library(game_folder: str, exe_path: str) -> bool:
                 # An earlier import copied this folder: the library game has
                 # the same launch file in a folder of the same name.
-                exe_real = os.path.realpath(exe_path)
-                launch_file = os.path.relpath(exe_real, os.path.realpath(game_folder))
+                launch_file = exe_in_folder(exe_path, game_folder)
                 name = os.path.basename(game_folder)
-                return any(
+                return bool(launch_file) and any(
                     in_library(
                         os.path.join(os.path.expanduser(path), name, launch_file)
                     )
@@ -2571,12 +2571,13 @@ class LibraryMixin(ApiBase):
     ) -> dict[str, object]:
         """Queue copies of imported games into a library folder.
 
-        Each item is `{game_id, folder}`. A game that uses other files (the
-        import joined it to an installed game) is left out. Each job checks
-        its folder again.
+        Each item is `{game_id, folder, exe_path}`, with the folder and the
+        launch file of the scan. A game that starts another file (the import
+        joined the row to an installed game) is left out. Each job checks its
+        folder again.
         """
         from core.archive_install import library_folder_status
-        from core.game_files import MoveJob, game_uses_folder
+        from core.game_files import MoveJob, game_starts_scanned_file
 
         if not isinstance(items, list) or not items:
             return {"success": False, "error": "Choose the games to copy."}
@@ -2590,9 +2591,18 @@ class LibraryMixin(ApiBase):
             item = cast(Mapping[str, object], raw) if isinstance(raw, Mapping) else None
             game_id = self._coerce_db_id(item.get("game_id")) if item else None
             folder = item.get("folder") if item else None
-            if game_id is None or not isinstance(folder, str) or not folder.strip():
+            exe_path = item.get("exe_path") if item else None
+            if (
+                game_id is None
+                or not isinstance(folder, str)
+                or not folder.strip()
+                or not isinstance(exe_path, str)
+                or not exe_path.strip()
+            ):
                 return {"success": False, "error": "Choose the games to copy."}
-            if not game_uses_folder(game_id, os.path.expanduser(folder)):
+            if not game_starts_scanned_file(
+                game_id, os.path.expanduser(folder), os.path.expanduser(exe_path)
+            ):
                 continue
             jobs.append(
                 MoveJob(

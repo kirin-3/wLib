@@ -73,7 +73,7 @@ export const copyItems = (
   const folders = new Map(games.map((game) => [game.exe_path, game.folder]));
   return added.flatMap(({ id, exe_path }) => {
     const folder = folders.get(exe_path);
-    return folder && !plans[folder]?.problem ? [{ game_id: id, folder }] : [];
+    return folder && !plans[folder]?.problem ? [{ game_id: id, folder, exe_path }] : [];
   });
 };
 

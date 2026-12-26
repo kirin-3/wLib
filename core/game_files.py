@@ -1587,7 +1587,7 @@ def _copy_folder(
 # ── Copies of a folder import ──
 
 
-def _exe_in_folder(exe: str, folder: str) -> str:
+def exe_in_folder(exe: str, folder: str) -> str:
     """`exe` relative to `folder`, or "" when the folder does not hold it."""
     if not exe or not folder or not os.path.isfile(exe):
         return ""
@@ -1597,12 +1597,19 @@ def _exe_in_folder(exe: str, folder: str) -> str:
     return os.path.relpath(exe_real, folder_real)
 
 
-def game_uses_folder(game_id: int, folder: str) -> bool:
-    """True when the library game starts a file inside `folder`."""
+def game_starts_scanned_file(game_id: int, folder: str, exe_path: str) -> bool:
+    """True when the library game starts `exe_path`, a file inside `folder`.
+
+    An import can join a row to a game that is installed already. That game
+    can start another file of the same folder, and its paths must not change.
+    """
     from core.database import get_game
 
     exe = absolute_game_path((get_game(game_id) or {}).get("exe_path"))
-    return bool(exe) and is_within_real(real_path(exe), real_path(folder))
+    try:
+        return bool(exe_in_folder(exe, folder)) and os.path.samefile(exe, exe_path)
+    except (OSError, ValueError):
+        return False
 
 
 def _copy_target(folder: str, dest: str) -> str:
@@ -1685,7 +1692,7 @@ def _run_copy_job(
     job.title = str(game.get("title") or job.title)
     folder = job.source_root
     dest = os.path.abspath(os.path.expanduser(job.dest_parent))
-    exe = _exe_in_folder(absolute_game_path(game.get("exe_path")), folder)
+    exe = exe_in_folder(absolute_game_path(game.get("exe_path")), folder)
     if not exe:
         return MoveOutcome("skipped", COPY_FILES_MISSING)
     problem = copy_problem(folder, dest, context.library_folders)

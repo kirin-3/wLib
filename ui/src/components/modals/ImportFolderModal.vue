@@ -77,6 +77,8 @@ const clearCopyPlans = () => {
 const planCopies = async () => {
   clearCopyPlans();
   if (!copying.value || !copyFolder.value || !newGames.value.length) return;
+  // Known from the folder list, so a slow count of the first batch does not hide it.
+  copyFree.value = libraryFolders.value.find((entry) => entry.path === copyFolder.value)?.free_bytes ?? null;
   const token = planToken;
   for (const batch of chunkArray(newGames.value, COPY_PLAN_BATCH)) {
     try {
@@ -263,15 +265,19 @@ const toggleIdentity = (exePath: string, key: string) => {
 const importSelected = async () => {
   if (!selectedGames.value.length || importing.value || copyProblem.value) return;
   importing.value = true;
+  // The rows and the choice can still change while the games are added.
+  const chosen = selectedGames.value;
+  const copyTo = copying.value ? copyFolder.value : "";
+  const plans = copyPlans.value;
   try {
-    const payload = toImportGameInputs(selectedGames.value, matchStates.value);
+    const payload = toImportGameInputs(chosen, matchStates.value);
     const { added, errors, games: addedGames } = await api.importGames(payload);
     if (errors.length) notifyError(`Some games could not be added:\n\n${errors.join("\n")}`);
-    const copies = copying.value ? copyItems(addedGames ?? [], selectedGames.value, copyPlans.value) : [];
+    const copies = copyTo ? copyItems(addedGames ?? [], chosen, plans) : [];
     let queued = 0;
     if (copies.length) {
       // The games are in the library now, so a refused copy only leaves them where they are.
-      const started = await api.startGameCopy(copies, copyFolder.value).catch((e: unknown) => ({
+      const started = await api.startGameCopy(copies, copyTo).catch((e: unknown) => ({
         success: false, error: String(e), queued: [] as number[],
       }));
       queued = started.queued?.length ?? 0;

@@ -448,6 +448,8 @@ export interface ImportGamesResult {
 export interface ImportCopyItem {
   game_id: number;
   folder: string;
+  /** The launch file of the scan. A game that starts another file is not copied. */
+  exe_path: string;
 }
 
 export interface ImportCopyFolder {

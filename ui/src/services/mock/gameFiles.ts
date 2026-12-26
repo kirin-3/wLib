@@ -165,7 +165,7 @@ export class MockGameFiles {
       if (!isRecord(item)) continue;
       const game = games.find((entry) => entry.id === item.game_id);
       const root = String(item.folder ?? "");
-      if (!game || !within(game.exe_path, root) || this.state(game.id)) continue;
+      if (!game || game.exe_path !== item.exe_path || !within(game.exe_path, root) || this.state(game.id)) continue;
       this.queue.push({ gameId: game.id, dest, root, title: game.title, copy: true });
       queued.push(game.id);
     }

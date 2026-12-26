@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
+
 import pytest
 
 from core.api import Api
@@ -691,10 +693,6 @@ def test_scan_returns_the_games_own_folder(tmp_path):
 
 
 def test_scan_knows_a_copy_only_by_folder_name_and_launch_file(tmp_path):
-    import json
-
-    from core.database import update_setting
-
     library, source = tmp_path / "Library", tmp_path / "old"
     for folder in (
         library / "Same" / "build",
@@ -731,3 +729,27 @@ def test_scan_knows_a_copy_only_by_folder_name_and_launch_file(tmp_path):
         "Same": (False, True),
     }
     assert copies(library) == {"Other": (True, False), "Same": (True, False)}
+
+
+def test_a_launch_file_outside_the_folder_is_no_copy(tmp_path, monkeypatch):
+    # A Windows junction inside the game folder can lead to another drive.
+    library, source = tmp_path / "Library", tmp_path / "old"
+    for folder in (library / "Shared", source / "Shared", source / "Game"):
+        folder.mkdir(parents=True)
+    (library / "Shared" / "Game.exe").touch()
+    (source / "Shared" / "Game.exe").touch()
+    api = Api()
+    update_setting("library_folders", json.dumps([str(library)]))
+    update_setting("library_folder", str(library))
+    add_game("Shared", str(library / "Shared" / "Game.exe"))
+    row = {
+        "title": "Game",
+        "version": "",
+        "engine": "",
+        "exe_path": str(source / "Shared" / "Game.exe"),
+        "folder": str(source / "Game"),
+    }
+    monkeypatch.setattr("core.game_scan.scan_games_folder", lambda _root: [row])
+
+    (game,) = api.scan_games_folder(str(source))["games"]
+    assert game["copy_in_library"] is False
