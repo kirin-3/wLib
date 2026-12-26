@@ -496,3 +496,95 @@ def test_projection_editability_rules():
     ids_only, edit_only = assign_ids(load_all(h_raw))
     assert edit_only == editable_ids
     assert set(ids_only.keys()) == set(_idx.keys())
+
+
+def _symbol(name: str = "a") -> SymbolNode:
+    return SymbolNode(name.encode())
+
+
+def _with_ivar(node: StringNode, name: str, value: bool) -> StringNode:
+    node.ivars = [(_symbol(name), BoolNode(value))]
+    return node
+
+
+def _linked(target: int) -> ArrayNode:
+    first, second = StringNode(b"x"), StringNode(b"x")
+    return ArrayNode([first, second, LinkNode((first, second)[target])])
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (IntNode(1), IntNode(2)),
+        (IntNode(1), FloatNode(1.0)),
+        (NilNode(), BoolNode(False)),
+        (BoolNode(True), BoolNode(False)),
+        (FloatNode(1.0), FloatNode(1.5)),
+        (FloatNode(0.0), FloatNode(-0.0)),
+        (FloatNode(math.nan), FloatNode(1.0)),
+        (StringNode(b"a"), StringNode(b"b")),
+        (_with_ivar(StringNode(b"a"), "E", True), StringNode(b"a")),
+        (
+            _with_ivar(StringNode(b"a"), "E", True),
+            _with_ivar(StringNode(b"a"), "E", False),
+        ),
+        (
+            _with_ivar(StringNode(b"a"), "E", True),
+            _with_ivar(StringNode(b"a"), "F", True),
+        ),
+        (_symbol("a"), _symbol("b")),
+        (RegexpNode(b"a", 0), RegexpNode(b"b", 0)),
+        (RegexpNode(b"a", 0), RegexpNode(b"a", 1)),
+        (ClassRefNode("c", b"A"), ClassRefNode("m", b"A")),
+        (ClassRefNode("c", b"A"), ClassRefNode("c", b"B")),
+        (ArrayNode([IntNode(1)]), ArrayNode([IntNode(2)])),
+        (ArrayNode([IntNode(1)]), ArrayNode([IntNode(1), IntNode(1)])),
+        (HashNode([(IntNode(1), NilNode())]), HashNode([(IntNode(2), NilNode())])),
+        (HashNode([(IntNode(1), IntNode(1))]), HashNode([(IntNode(1), IntNode(2))])),
+        (HashNode([(IntNode(1), NilNode())]), HashNode([])),
+        (HashNode([]), HashNode([], IntNode(0))),
+        (HashNode([], IntNode(0)), HashNode([], IntNode(1))),
+        (ObjectNode(_symbol("A")), ObjectNode(_symbol("B"))),
+        (
+            ObjectNode(_symbol(), [(_symbol("@a"), IntNode(1))]),
+            ObjectNode(_symbol(), [(_symbol("@a"), IntNode(2))]),
+        ),
+        (
+            ObjectNode(_symbol(), [(_symbol("@a"), IntNode(1))]),
+            ObjectNode(_symbol(), [(_symbol("@b"), IntNode(1))]),
+        ),
+        (ObjectNode(_symbol(), [(_symbol("@a"), IntNode(1))]), ObjectNode(_symbol())),
+        (StructNode(_symbol("A")), StructNode(_symbol("B"))),
+        (
+            StructNode(_symbol(), [(_symbol("a"), IntNode(1))]),
+            StructNode(_symbol(), [(_symbol("a"), IntNode(2))]),
+        ),
+        (
+            StructNode(_symbol(), [(_symbol("a"), IntNode(1))]),
+            StructNode(_symbol(), [(_symbol("b"), IntNode(1))]),
+        ),
+        (StructNode(_symbol(), [(_symbol("a"), IntNode(1))]), StructNode(_symbol())),
+        (UserDefNode(_symbol(), b"1"), UserDefNode(_symbol(), b"2")),
+        (UserDefNode(_symbol("A"), b"1"), UserDefNode(_symbol("B"), b"1")),
+        (UserMarshalNode(_symbol(), NilNode()), UserMarshalNode(_symbol(), IntNode(1))),
+        (
+            UserMarshalNode(_symbol("A"), NilNode()),
+            UserMarshalNode(_symbol("B"), NilNode()),
+        ),
+        (ExtendedNode(_symbol("A"), NilNode()), ExtendedNode(_symbol("B"), NilNode())),
+        (ExtendedNode(_symbol(), NilNode()), ExtendedNode(_symbol(), IntNode(1))),
+        (
+            UserClassNode(_symbol("A"), NilNode()),
+            UserClassNode(_symbol("B"), NilNode()),
+        ),
+        (UserClassNode(_symbol(), NilNode()), UserClassNode(_symbol(), IntNode(1))),
+        (_linked(0), _linked(1)),
+    ],
+)
+def test_trees_equal_sees_each_difference(first, second):
+    """An edited save is written only when it reads back equal to the edit."""
+    assert trees_equal([first], [first]) and trees_equal([second], [second])
+    assert not trees_equal([first], [second])
+    assert not trees_equal([second], [first])
+    assert not trees_equal([NilNode(), first], [NilNode(), second])
+    assert not trees_equal([first], [first, first])
