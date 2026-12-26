@@ -184,6 +184,9 @@ async page => {
     await choose('Green');
     await waitColor(shared, 'green', 'A tag of a library game');
     await page.evaluate(() => { location.hash = '#/'; });
+    // The tags are in the page once the filters pane has opened.
+    await page.locator('[data-game-id]').first().waitFor();
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
     const libraryTag = page.locator('.tag-pill[data-tag="Sand-Box"]').first();
     await libraryTag.waitFor();
     await waitColor(libraryTag, 'green', 'The Library after a change in Discover');

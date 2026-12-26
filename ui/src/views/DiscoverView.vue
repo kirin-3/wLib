@@ -271,6 +271,10 @@ const inlineFiltersOpen = computed({
 const { asDrawer: filtersAsDrawer, drawerOpen: filtersDrawerOpen, shown: filtersShown, closeDrawer: closeFiltersDrawer, toggle: toggleFilters } =
   useFiltersPane(filtersPane, inlineFiltersOpen);
 
+// The closed pane is empty until it opens for the first time.
+const filtersBuilt = ref(filtersShown.value);
+watch(filtersShown, (shown) => { if (shown) filtersBuilt.value = true; }, { flush: "sync" });
+
 // --- Loading results ---------------------------------------------------------
 let request = 0;
 const pageQuery = (offset: number, token: string): DiscoverQuery => ({
@@ -1102,7 +1106,7 @@ useKeptScroll("discover", () => scroller.value);
           : ['discover-filters shrink-0 h-full collapse-width-transition', view.filtersOpen ? 'w-64' : 'w-0 discover-filters-collapsed']
       "
     >
-      <div class="discover-filters-scroll h-full flex flex-col overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
+      <div v-if="filtersBuilt" class="discover-filters-scroll h-full flex flex-col overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
         <div v-if="filtersAsDrawer" class="filters-drawer-head">
           <h2 id="discover-filters-title" class="filters-drawer-title">Filters</h2>
           <button type="button" class="ui-icon-btn filters-drawer-close" aria-label="Close filters" title="Close filters" @click="closeFiltersDrawer">

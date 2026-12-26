@@ -869,6 +869,10 @@ watch(filtersAsDrawer, (drawer) => {
   if (!drawer && filtersDrawerOpen.value) isFiltersCollapsed.value = false;
   filtersDrawerOpen.value = false;
 });
+// The closed pane is empty until it opens for the first time: a pill for each
+// tag of the library is more than half of the page.
+const filtersPaneBuilt = ref(false);
+watch(filtersPaneShown, (shown) => { if (shown) filtersPaneBuilt.value = true; }, { flush: "sync" });
 // The app sidebar collapses while the pane is open beside the games.
 watch([filtersAsDrawer, filtersPaneShown], ([drawer, shown]) => { libraryFiltersPaneOpen.value = !drawer && shown; });
 watch(showLibraryTools, shown => { if (!shown) closeFiltersDrawer(); });
@@ -4627,6 +4631,7 @@ watch(showImportModal, (open) => {
 let removeSmartEditLeaveGuard: (() => void) | null = null;
 // Before the first render, so the cards of the default view are never rendered.
 restoreLibraryViewState();
+filtersPaneBuilt.value = filtersPaneShown.value;
 if (keptLibraryWindow.key === `${layoutMode.value} ${cardSize.value}`) {
   windowMetrics = keptLibraryWindow.metrics;
   windowView = { top: 0, height: keptLibraryWindow.height };
@@ -4722,7 +4727,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           : ['filters-pane shrink-0 h-full collapse-width-transition', isFiltersCollapsed ? 'w-0 filters-pane-collapsed' : 'w-64']
       "
     >
-      <div class="h-full flex flex-col overflow-y-auto" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
+      <div v-if="filtersPaneBuilt" class="h-full flex flex-col overflow-y-auto" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
         <div v-if="filtersAsDrawer" class="filters-drawer-head">
           <h2 id="library-filters-title" class="filters-drawer-title">Filters</h2>
           <button
