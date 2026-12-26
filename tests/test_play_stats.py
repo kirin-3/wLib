@@ -83,6 +83,10 @@ def test_the_parts_of_a_session_add_up():
     assert play_stats.session_days(datetime(2027, 1, 1, 23), 3600) == [
         (date(2027, 1, 1), 3600)
     ]
+    assert play_stats.session_days(datetime(2027, 1, 1, 23, 59, 30), 60) == [
+        (date(2027, 1, 1), 30),
+        (date(2027, 1, 2), 30),
+    ]
 
 
 def test_the_day_is_the_one_on_the_clock_of_the_player():
@@ -239,6 +243,8 @@ def test_calendar_ranges():
     assert len(in_year["days"]) == 4
     in_month = stats(played, period=month(2028, 2))["calendar"]
     assert (in_month["start"], in_month["end"]) == ("2028-02-01", "2028-02-29")
+    today = game("B", s("2027-06-15"))
+    assert calendar_days(stats(today)) == {"2027-06-15": HOUR}
     leap = stats(played, now=datetime(2028, 2, 29))["calendar"]
     assert (leap["start"], leap["end"]) == ("2027-03-01", "2028-02-29")
 
@@ -280,6 +286,12 @@ def test_records():
     assert result["best_day"] == {"date": "2027-03-01", "seconds": 5 * HOUR}
     assert result["busiest_month"] == {"month": "2027-03", "seconds": 11 * HOUR}
     assert result["current_streak"] == 0
+
+
+def test_the_busiest_month_is_not_always_the_last_one():
+    played = game("A", s("2027-01-10", 5 * HOUR), s("2027-02-10"))
+    result = stats(played)["records"]["busiest_month"]
+    assert result == {"month": "2027-01", "seconds": 5 * HOUR}
 
 
 def test_records_of_a_month_hold_only_that_month():
@@ -344,6 +356,7 @@ def test_first_time_played():
         return [item["title"] for item in recap["first_played"]]
 
     assert names(game("A", s("2027-02-01"))) == ["A"]
+    assert names(game("A", s("2027-01-01"))) == ["A"]
     # Imported playtime can be older.
     assert names(game("A", s("2027-02-01"), rest=6 * HOUR)) == []
     assert names(game("A", s("2026-02-01"), s("2027-02-01"))) == []
@@ -398,6 +411,22 @@ def test_spellings_are_one_tag():
     assert (tag.name, tag.seconds, tag.known_games) == ("big tits", 600, 3)
 
 
+def test_games_without_tags_do_not_hide_the_tags_of_later_games():
+    games = [game("A"), game("B", tags="sandbox")]
+    (tag,) = tag_profile(games, [100, 200])
+    assert (tag.name, tag.seconds, tag.library_share) == ("sandbox", 200, 1.0)
+
+
+def test_a_tag_is_in_the_library_with_one_library_game():
+    here = game("A", s("2027-05-01"), tags="sandbox")
+    gone = removed("B", s("2027-05-01"), tags="sandbox, gone")
+    tags = stats(here, gone)["tags"]["top"]
+    assert {tag["name"]: tag["in_library"] for tag in tags} == {
+        "sandbox": True,
+        "gone": False,
+    }
+
+
 def standout_library(on_library: int, total: int, played: int) -> list[StatsGame]:
     """`total` games, `on_library` with the tag, `played` of them with 80 %."""
     games = [
@@ -444,6 +473,8 @@ def test_minimum_counts_of_tags_that_stand_out():
         game(f"X{i}", s("2027-05-01", 600), tags="x") for i in range(3)
     ]
     assert "rare" not in [tag["name"] for tag in stats(*games)["tags"]["standout"]]
+    enough = stats(*standout_library(3, 20, 3), game("X", s("2027-05-01"), tags="x"))
+    assert "rare" in [tag["name"] for tag in enough["tags"]["standout"]]
     few = stats(*standout_library(5, 20, 3))["tags"]
     assert (few["standout"], few["games_missing"]) == ([], 1)
     # Games without tags do not count.
@@ -469,7 +500,9 @@ def test_at_most_eight_tags_stand_out_the_largest_difference_first():
     games = [game(f"A{i}", s("2027-05-01"), tags=tags) for i in range(4)]
     games += [game("B", s("2027-05-01"), tags="most, tag1")]
     games += [game(f"C{i}", tags="none") for i in range(10)]
-    names = [tag["name"] for tag in stats(*games)["tags"]["standout"]]
+    result = stats(*games, period=year(2027))
+    names = [tag["name"] for tag in result["tags"]["standout"]]
+    assert result["recap"]["tags"] == result["tags"]["standout"]
     assert len(names) == 8
     assert names[:2] == ["tag1", "tag0"]
 
@@ -480,19 +513,22 @@ def test_at_most_eight_tags_stand_out_the_largest_difference_first():
 def test_the_library_as_it_is_now():
     games = [
         game("A", s("2027-05-01"), installed=True, play_status="Playing"),
-        game("B", s("2027-05-01", 60), wishlisted=True, play_status="Not Started"),
-        game("C", wishlisted=True, play_status="Not Started"),
+        game(
+            "B", s("2027-05-01", 60), wishlisted=True, play_status="Waiting For Update"
+        ),
+        game("C", wishlisted=True, play_status="Waiting For Update"),
         game("D", rest=HOUR, play_status="playing"),
-        removed("E", s("2027-05-01"), completed=True),
+        game("E", play_status="Waiting For Update"),
+        removed("F", s("2027-05-01"), completed=True),
     ]
     expected = {
-        "games": 4,
+        "games": 5,
         "installed": 1,
         "wishlisted": 2,
-        "never_played": 2,
+        "never_played": 3,
         "statuses": [
+            {"status": "Waiting For Update", "games": 3},
             {"status": "Playing", "games": 2},
-            {"status": "Not Started", "games": 2},
         ],
     }
     for period in (ALL_TIME, year(2020), month(2027, 5)):
@@ -502,9 +538,10 @@ def test_the_library_as_it_is_now():
 def test_removed_games_newest_first():
     result = stats(
         removed(
-            "Old", s("2027-05-01"), uid="1", removed_at="2027-05-02T00:00:00+00:00"
+            "Old", s("2027-05-01"), uid="1", removed_at="2027-05-02T23:00:00+00:00"
         ),
-        removed("New", rest=60, uid="2", removed_at="2027-05-03T00:00:00+00:00"),
+        # 03:00 UTC on the 3rd.
+        removed("New", rest=60, uid="2", removed_at="2027-05-02T20:00:00-07:00"),
         removed("Odd", uid="3", removed_at="?"),
         game("Here"),
     )["removed"]
@@ -513,7 +550,7 @@ def test_removed_games_newest_first():
         "uid": "1",
         "title": "Old",
         "seconds": HOUR,
-        "removed_at": "2027-05-02T00:00:00+00:00",
+        "removed_at": "2027-05-02T23:00:00+00:00",
     }
 
 
@@ -640,6 +677,9 @@ def test_equal_versions_are_one():
     # Versions of two games do not add up, and a quick look is not play.
     more = [s("2027-05-01", version="1"), s("2027-05-01", 60, version="2")]
     assert badge("patch_notes_fan", game("A", *played), game("B", *more)) == (0, 2)
+    # Two quick looks at one version can add up to play.
+    twice = [s("2027-05-01", 200, version="3"), s("2027-05-02", 200, version="v3")]
+    assert badge("patch_notes_fan", game("A", *twice)) == (0, 1)
 
 
 def test_old_flame():
