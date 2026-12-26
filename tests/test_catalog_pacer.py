@@ -564,7 +564,7 @@ def test_every_site_has_its_hourly_budgets():
     }
     assert budgets == {
         "f95": (70, 3600.0, 10, None),
-        "f95_threads": (70, 3600.0, 7, 280),
+        "f95_threads": (70, 3600.0, 16, 500),
         "lc": (70, 3600.0, 10, None),
         "lc_threads": (60, 3600.0, 10, None),
         "lc_plus": (40, 3600.0, 5, None),

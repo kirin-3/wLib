@@ -326,9 +326,9 @@ def test_the_backfill_stops_at_its_background_budget(tmp_path):
     ctx.upsert("f95_threads", "thread_id", [_thread(n, n) for n in range(1, 101)])
     result = run_source(F95ThreadsSource(), ctx)
     assert result.status == "budget"
-    assert result.requests == 7
-    assert len(ctx.state.request_times("f95_threads", 0, "background")) == 7
-    assert ctx.pacer.remaining("f95_threads") == 63
+    assert result.requests == 16
+    assert len(ctx.state.request_times("f95_threads", 0, "background")) == 16
+    assert ctx.pacer.remaining("f95_threads") == 54
 
 
 def test_the_fresh_check_reads_changed_threads_and_a_background_step_one_old_one(
