@@ -92,6 +92,8 @@ async page => {
     check(await periodText() === String(year), `Year starts at ${await periodText()}`);
     check(/so far/.test(await id('stats-recap').textContent()) && /Not finished yet/.test(await id('stats-recap').textContent()), 'The running year is not marked');
     check(await id('stats-undated').count() === 0, 'A year speaks of playtime without a date');
+    check(/^Finished: 2 games/.test((await page.locator('[data-recap="completed"]').innerText()).trim()), `The recap list: ${await page.locator('[data-recap="completed"]').innerText()}`);
+    check(await number('completed') === '2' && /Games finished/.test(await page.getByText('Games finished', { exact: true }).innerText()), `Games finished: ${await number('completed')}`);
     check(await page.locator('[data-stats-step="1"]').getAttribute('aria-disabled') === 'true', 'A later year is offered');
     await page.locator('[data-stats-step="1"]').click({ force: true });
     check(await periodText() === String(year), 'The page went into the future');
@@ -260,6 +262,7 @@ async page => {
     check(/Level 2 of 3 · 17 of 40 games/.test(await badge('around_the_block')), `Between levels: ${await badge('around_the_block')}`);
     check(/Not earned yet · 6 of 10 sessions/.test(await badge('night_owl')), `Not earned: ${await badge('night_owl')}`);
     check(/^Old flame Earned/.test(await badge('old_flame')) && /^Backlog buster Not earned yet/.test(await badge('backlog_buster')), 'Badges with one level');
+    check(/Finish 1, 10 and 25 games\./.test(await badge('happy_ending')), `The rule: ${await badge('happy_ending')}`);
     check(await id('toast-stack').getByText(/badge/i).count() === 0, 'A notice about a badge');
 
     part = 'removed games';

@@ -635,7 +635,7 @@ const pollLibraryUpdates = async () => {
     for (const result of status.results) {
       if (result.newly_finished && !notifiedFinishedIds.has(result.id)) {
         notifiedFinishedIds.add(result.id);
-        notify(`${result.title} is finished`, "success");
+        notify(`${result.title} was completed by its developer`, "success");
       }
       if (result.newly_abandoned && !notifiedAbandonedIds.has(result.id)) {
         notifiedAbandonedIds.add(result.id);

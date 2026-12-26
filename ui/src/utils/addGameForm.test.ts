@@ -273,7 +273,7 @@ test("addedGameMessage names the game, the wishlist and what hides it", () => {
 test("threadStateFacts uses the Library card words in card order", () => {
   assert.deepEqual(threadStateFacts({}), []);
   assert.deepEqual(threadStateFacts({ completed: false, onhold: false, abandoned: false }), []);
-  assert.deepEqual(threadStateFacts({ completed: true }).map((fact) => fact.label), ["Finished"]);
+  assert.deepEqual(threadStateFacts({ completed: true }).map((fact) => fact.label), ["Completed"]);
   assert.deepEqual(
     threadStateFacts({ completed: true, onhold: true, abandoned: true }).map((fact) => fact.tone),
     ["finished", "onhold", "abandoned"],

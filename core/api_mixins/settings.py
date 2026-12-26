@@ -542,6 +542,7 @@ class SettingsMixin(ApiBase):
         from core.database import (
             CANONICAL_PLAY_STATUSES,
             DEFAULT_LIBRARY_FOLDER_PATTERN,
+            PLAY_STATUS_LABELS,
             PREVIOUS_VERSIONS_KEEP_MAX,
             PREVIOUS_VERSIONS_KEEP_SETTING,
             UPDATE_OLD_VERSION_CHOICES,
@@ -550,6 +551,7 @@ class SettingsMixin(ApiBase):
             AUTO_SAVE_BACKUP_KEEP_SETTING,
             SAVE_BACKUP_KEEP_MAX,
             get_collections,
+            get_custom_play_statuses,
             get_setting,
             normalize_play_status,
             registered_collection,
@@ -862,7 +864,11 @@ class SettingsMixin(ApiBase):
                     "success": False,
                     "error": "Play statuses must be a list of names",
                 }
-            seen = {status.casefold() for status in CANONICAL_PLAY_STATUSES}
+            built_in = {status.casefold() for status in CANONICAL_PLAY_STATUSES}
+            # A custom "Finished" from before a built-in status got this name stays.
+            stored = {status.casefold() for status in get_custom_play_statuses()}
+            seen = {label.casefold() for label in PLAY_STATUS_LABELS.values()}
+            seen -= stored - built_in
             for status in cast(list[object], raw_statuses):
                 if not isinstance(status, str) or not 1 <= len(status.strip()) <= 40:
                     return {
@@ -875,8 +881,9 @@ class SettingsMixin(ApiBase):
                         "success": False,
                         "error": f"Play status '{name}' already exists",
                     }
-                # Legacy aliases (e.g. "Replaying") would be rewritten to a built-in status on save.
-                if normalize_play_status(name) != name:
+                # No menu shows a built-in stored name like "Completed", and legacy aliases
+                # (e.g. "Replaying") would be rewritten to a built-in status on save.
+                if name.casefold() in built_in or normalize_play_status(name) != name:
                     return {
                         "success": False,
                         "error": f"Play status '{name}' is reserved",

@@ -2066,7 +2066,7 @@ export class MockBackend {
         if (commandSettingsError) return commandSettingsError;
         if (Array.isArray(payload.custom_play_statuses)) {
           if (!payload.custom_play_statuses.every((name) => typeof name === "string")) return { success: false, error: "Play statuses must be names" };
-          const error = validateCustomPlayStatuses(payload.custom_play_statuses as string[]);
+          const error = validateCustomPlayStatuses(payload.custom_play_statuses as string[], readMockSettings().custom_play_statuses);
           if (error) return { success: false, error };
           const removed = readMockSettings().custom_play_statuses.filter((name) => !(payload.custom_play_statuses as string[]).includes(name));
           localStorage.setItem("wlib-mock-games", JSON.stringify(readMockGames().map((game) => removed.some((name) => name.toLowerCase() === game.play_status?.toLowerCase()) ? { ...game, play_status: "Not Started" } : game)));

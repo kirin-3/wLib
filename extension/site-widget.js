@@ -81,9 +81,11 @@
             library.replaceChildren();
             if (!state.exists) return;
             const playStatus = state.wishlisted ? 'Wishlisted' : (typeof state.playStatus === 'string' && state.playStatus.trim()) || 'Not Started';
+            // The color follows the stored status, the word follows the app.
+            const label = (!state.wishlisted && typeof state.playStatusLabel === 'string' && state.playStatusLabel.trim()) || playStatus;
             const divider = document.createElement('div'); divider.className = 'wlib-status-divider';
             const line = document.createElement('p'); line.className = 'wlib-library-status-line'; line.append('Status: ');
-            const value = document.createElement('span'); value.className = `wlib-play-status ${playStatusClass(playStatus)}`; value.textContent = playStatus;
+            const value = document.createElement('span'); value.className = `wlib-play-status ${playStatusClass(playStatus)}`; value.textContent = label;
             line.append(value); library.append(divider,line);
         }
         let disarmReturnCheck;

@@ -12,7 +12,7 @@ const props = defineProps<{ recap: StatsRecap; year: number; openGame: (game: St
 const NAMES_SHOWN = 8;
 const lists = computed(() => [
   { id: "first", title: "Played for the first time", games: props.recap.first_played },
-  { id: "completed", title: "Completed", games: props.recap.completed },
+  { id: "completed", title: "Finished", games: props.recap.completed },
 ].filter((list) => list.games.length).map((list) => ({ ...list, shown: list.games.slice(0, NAMES_SHOWN), more: Math.max(0, list.games.length - NAMES_SHOWN) })));
 const before = computed(() => yearBeforeText(props.recap.seconds, props.recap.seconds_before, props.year));
 </script>

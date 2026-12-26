@@ -95,7 +95,7 @@ const tiles = computed<StatsTile[]>(() => {
     { id: "playtime", label: "Playtime", value: timeText(totals.seconds) },
     { id: "sessions", label: "Sessions", value: totals.sessions.toLocaleString() },
     { id: "games", label: "Games played", value: totals.games.toLocaleString() },
-    { id: "completed", label: "Games completed", value: totals.completed.toLocaleString() },
+    { id: "completed", label: "Games finished", value: totals.completed.toLocaleString() },
   ] : [];
 });
 const libraryTiles = computed<StatsTile[]>(() => {

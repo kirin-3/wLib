@@ -135,11 +135,15 @@ function normalizeCheckResult(data) {
     const playStatus = exists && data && typeof data.playStatus === 'string'
         ? data.playStatus.trim()
         : '';
+    const playStatusLabel = playStatus && typeof data.playStatusLabel === 'string'
+        ? data.playStatusLabel.trim()
+        : '';
 
     return {
         exists,
         canAttachThread: exists && Boolean(data?.canAttachThread),
         playStatus,
+        ...(playStatusLabel ? { playStatusLabel } : {}),
         wishlisted: exists && Boolean(data.wishlisted),
         appOutdated: Boolean(data && typeof data === 'object' && data.appOutdated),
         ...(data && typeof data === 'object' && typeof data.pairingNote === 'string' ? { pairingNote: data.pairingNote } : {}),
@@ -236,6 +240,7 @@ async function initThreadPageExtension({statusText = '', checkResult} = {}) {
     gameInfo.wlibReachable = checkResult.reachable;
     gameInfo.failureText = checkResult.failureText;
     gameInfo.playStatus = checkResult.playStatus;
+    gameInfo.playStatusLabel = checkResult.playStatusLabel;
     gameInfo.wishlisted = checkResult.wishlisted;
     gameInfo.appOutdated = checkResult.appOutdated;
     gameInfo.pairingNote = checkResult.pairingNote || '';
@@ -690,7 +695,8 @@ async function injectUI(gameInfo, statusText) {
 
         const statusValue = document.createElement('span');
         statusValue.className = `wlib-play-status ${getPlayStatusToneClass(playStatus)}`;
-        statusValue.textContent = playStatus;
+        // The color follows the stored status, the word follows the app.
+        statusValue.textContent = (!gameInfo.wishlisted && gameInfo.playStatusLabel) || playStatus;
 
         statusLine.appendChild(statusValue);
         libraryStatusBlock.appendChild(dividerEl);

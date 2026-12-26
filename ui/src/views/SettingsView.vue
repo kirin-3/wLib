@@ -1936,7 +1936,7 @@ watch([protonPath, prefixPath], () => {
 
 const addStatus = () => {
   const name = newStatus.value.trim();
-  statusError.value = validateCustomPlayStatuses([...customStatuses.value, name]);
+  statusError.value = validateCustomPlayStatuses([...customStatuses.value, name], customStatuses.value);
   if (statusError.value) return;
   customStatuses.value = [...customStatuses.value, name];
   newStatus.value = "";

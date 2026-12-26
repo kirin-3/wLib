@@ -154,6 +154,10 @@ function normalizeCheckPayload(data, minimumVersion = MIN_APP_VERSION) {
 
     if (payload.exists && data && typeof data.playStatus === 'string' && data.playStatus.trim()) {
         payload.playStatus = data.playStatus.trim();
+        // The app's name for the status (wLib after 2.0.0).
+        if (typeof data.playStatusLabel === 'string' && data.playStatusLabel.trim()) {
+            payload.playStatusLabel = data.playStatusLabel.trim();
+        }
     }
     if (payload.exists) {
         payload.wishlisted = Boolean(data.wishlisted);
@@ -845,12 +849,12 @@ async function bridgeGetCanFetch(origin = "https://f95zone.to/*") {
 function bridgeGetVersion() {
     try {
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest) {
-            return String(chrome.runtime.getManifest().version || "1.3.5");
+            return String(chrome.runtime.getManifest().version || "1.3.6");
         }
     } catch (error) {
         console.warn("wLib extension: version read failed.", error);
     }
-    return "1.3.5";
+    return "1.3.6";
 }
 
 // Firefox suspends an idle event page after 30 seconds, and WebSocket traffic

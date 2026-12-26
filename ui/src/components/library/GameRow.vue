@@ -218,7 +218,7 @@ const onUpdateClick = (event: MouseEvent) => {
             :title="manualStatus.attribution"
           >{{ manualStatus.label }}</span>
           <template v-else>
-            <span v-if="game.thread_completed" class="finished-pill shrink-0" title="Observed from source">Finished</span>
+            <span v-if="game.thread_completed" class="finished-pill shrink-0" title="Observed from source">Completed</span>
             <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0" title="Observed from source">On hold</span>
             <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0" title="Observed from source">Abandoned</span>
           </template>

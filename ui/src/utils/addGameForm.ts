@@ -398,7 +398,7 @@ export function addedGameMessage(
 
 /** A thread state for the game preview, with the Library card's words and colors. */
 export interface ThreadStateFact {
-  label: "Finished" | "On hold" | "Abandoned";
+  label: "Completed" | "On hold" | "Abandoned";
   tone: "finished" | "onhold" | "abandoned";
 }
 
@@ -409,7 +409,7 @@ export function threadStateFacts(states: {
   abandoned?: boolean | undefined;
 }): ThreadStateFact[] {
   const facts: ThreadStateFact[] = [];
-  if (states.completed) facts.push({ label: "Finished", tone: "finished" });
+  if (states.completed) facts.push({ label: "Completed", tone: "finished" });
   if (states.onhold) facts.push({ label: "On hold", tone: "onhold" });
   if (states.abandoned) facts.push({ label: "Abandoned", tone: "abandoned" });
   return facts;

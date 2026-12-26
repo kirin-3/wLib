@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import errno
 import json
+import re
 import sqlite3
 import threading
 import time
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import os
@@ -15,7 +17,9 @@ from core import database
 from core.recommendations import LibraryGame
 from core.database import (
     get_tag_colors,
+    CANONICAL_PLAY_STATUSES,
     DEFAULT_PLAY_STATUS,
+    PLAY_STATUS_LABELS,
     DEFAULT_LAUNCH_MODE,
     RPGMAKER_LINUX_RUNNER_SETTING,
     SYNC_GAME_COLUMNS,
@@ -43,6 +47,7 @@ from core.database import (
     update_setting,
     normalize_launch_mode,
     normalize_play_status,
+    play_status_label,
     reorder_game_launch_targets,
     update_custom_play_statuses,
     update_playtime,
@@ -2976,6 +2981,84 @@ def test_settings_reject_abandoned_and_archived_as_custom_status_names():
         assert result["success"] is False
         assert name in str(result["error"])
     assert get_custom_play_statuses() == []
+
+
+def test_shown_play_status_names_equal_the_ui_list():
+    source = (
+        Path(__file__).parent.parent / "ui" / "src" / "utils" / "playStatus.ts"
+    ).read_text(encoding="utf-8")
+    block = source.split("export const PLAY_STATUS_LABELS", 1)[1]
+    block = block.split("{", 1)[1].split("};", 1)[0]
+    shown = {
+        (quoted or plain): label
+        for quoted, plain, label in re.findall(
+            r'^\s*(?:"([^"]+)"|(\w+)): "([^"]+)",$', block, re.MULTILINE
+        )
+    }
+    assert shown == PLAY_STATUS_LABELS
+    assert tuple(PLAY_STATUS_LABELS) == CANONICAL_PLAY_STATUSES
+    assert play_status_label("Completed") == "Finished"
+    assert play_status_label("Backlog") == "Backlog"
+
+
+@pytest.mark.schema_fingerprint
+def test_second_start_with_finished_games_runs_no_migration(monkeypatch):
+    init_db()
+    # Read before the replacement below, which would change it.
+    fingerprint = database.schema_fingerprint()
+    game_id = add_game(title="Done", exe_path="")
+    update_game(game_id, {"play_status": "Completed"})
+    calls: list[int] = []
+    monkeypatch.setattr(database, "_migrate_schema", lambda _conn: calls.append(1))
+    monkeypatch.setattr(database, "schema_fingerprint", lambda: fingerprint)
+    init_db()
+    assert calls == []
+    assert get_game(game_id)["play_status"] == "Completed"
+
+
+def test_settings_refuse_the_shown_and_the_stored_name_of_finished():
+    from core.api import Api
+
+    api = Api()
+    result = api.save_settings({"custom_play_statuses": ["finished"]})
+    assert result == {
+        "success": False,
+        "error": "Play status 'finished' already exists",
+    }
+    for name in ("Completed", "completed"):
+        result = api.save_settings({"custom_play_statuses": [name]})
+        assert result == {
+            "success": False,
+            "error": f"Play status '{name}' is reserved",
+        }
+    assert get_custom_play_statuses() == []
+
+
+def test_custom_finished_status_from_an_import_stays_until_removed():
+    from core.api import Api
+
+    api = Api()
+    # An import or sync writes the list without the checks of Settings.
+    update_setting("custom_play_statuses", '["Finished"]')
+    own = add_game(title="Own", exe_path="")
+    update_game(own, {"play_status": "Finished"})
+    built_in = add_game(title="Built-in", exe_path="")
+    update_game(built_in, {"play_status": "Completed"})
+    init_db()
+    assert get_custom_play_statuses() == ["Finished"]
+
+    names = ["Finished", "Backlog"]
+    assert api.save_settings({"custom_play_statuses": names})["success"] is True
+    assert get_custom_play_statuses() == names
+    doubled = api.save_settings({"custom_play_statuses": ["Finished", "finished"]})
+    assert "already exists" in str(doubled["error"])
+    assert get_game(own)["play_status"] == "Finished"
+
+    assert api.save_settings({"custom_play_statuses": ["Backlog"]})["success"] is True
+    assert get_game(own)["play_status"] == "Not Started"
+    assert get_game(built_in)["play_status"] == "Completed"
+    # It is gone now, so the name is taken again.
+    assert api.save_settings({"custom_play_statuses": names})["success"] is False
 
 
 def test_init_db_moves_abandoned_statuses_custom_list_and_presets_to_archived():

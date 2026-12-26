@@ -51,7 +51,8 @@ Allows the extension to decorate a supported page based on library ownership.
   ```json
   {
     "exists": true,
-    "playStatus": "Playing",
+    "playStatus": "Completed",
+    "playStatusLabel": "Finished",
     "wishlisted": false,
     "app_version": "2.0.0",
     "extension_version": "1.3.1"
@@ -61,7 +62,8 @@ Allows the extension to decorate a supported page based on library ownership.
   - `canAttachThread: true` is present on F95 checks only when exactly one matching game has no F95 URL. The widget offers **Attach F95 thread** alongside Open; ambiguous matches never receive this flag.
   - `gameId` is the local integer ID when a game matches. On store pages the page's own work ID takes priority over related IDs. Ties at the same priority return the lowest local game ID. The check never modifies any of the matches.
   - `exists` remains the stable boolean consumed by both the thread widget and latest-alpha page badges.
-  - `playStatus` is optional enrichment for matching games only. It may contain a canonical desktop status or a custom name (at most 40 characters).
+  - `playStatus` is optional enrichment for matching games only. It may contain a canonical desktop status or a custom name (at most 40 characters). This is the stored value; the widget takes the color from it.
+  - `playStatusLabel` (added after wLib 2.0.0) is present whenever `playStatus` is. It is the name that the app shows for the status: `Completed` gives "Finished", `Plan to Play` gives "Plan to play", and a custom status gives its own name. The widget shows it, and falls back to `playStatus` when the field is missing, so it always uses the word of the running app. A wishlisted game still shows "Wishlisted".
   - `wishlisted` is present for matching games. It is `true` when `exe_path` is empty after trimming.
   - `app_version` is the running wLib app version without a leading `v`. It is present on every check response, including checks without a `url` parameter and checks whose library lookup fails.
   - `extension_version` is the manifest version currently installed in the synced Chromium extension folder. It is omitted when startup extension sync did not succeed or the installed version is unknown.
@@ -133,7 +135,7 @@ Lets a running browser retry a challenged or login-gated F95 request with its ow
 - **Protocol (JSON text messages):** the current extension sends protocol 2; the app also accepts protocol 1 for older clients.
   ```json
   // ext -> app (on connect, and on permission change)
-  {"type": "hello", "protocol": 2, "extension_version": "1.3.5", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_fetch_lc_ai": true, "can_resolve": true, "f95_user_handoff": true, "can_open_downloads": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
+  {"type": "hello", "protocol": 2, "extension_version": "1.3.6", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_fetch_lc_ai": true, "can_resolve": true, "f95_user_handoff": true, "can_open_downloads": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
   {"type": "status", "can_fetch": false, "can_fetch_lc": true, "can_resolve_lc": false, "can_fetch_lc_images": true}
   {"type": "ping"}
   // app -> ext
@@ -189,7 +191,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.3.5` and targets wLib `2.0.0`.
+The bundled manifest is `1.3.6` and targets wLib `2.0.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -289,6 +291,9 @@ version to `2.0.0`.
 Extension `1.3.5` accepts the LewdCorner `AI` and `AI+` feed categories and
 advertises `can_fetch_lc_ai: true` in `hello`. The minimum wLib version stays
 `2.0.0`, which ignores the new flag.
+
+Extension `1.3.6` shows `playStatusLabel` from `GET /api/check` and falls back
+to `playStatus`. The minimum wLib version stays `2.0.0`, which does not send it.
 
 ### Download resolution bridge messages
 

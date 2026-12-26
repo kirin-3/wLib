@@ -155,7 +155,7 @@ const recheck = async (game: GameRecord) => {
     if (result.note) notify(result.note, "info");
     if (result.newly_abandoned) notify(`${game.title} was abandoned by its developer`, "info");
     if (result.newly_finished) {
-      notify(`${game.title} is finished`, "success");
+      notify(`${game.title} was completed by its developer`, "success");
       return;
     }
     notify(

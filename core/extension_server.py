@@ -358,7 +358,11 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             payload["wishlisted"] = is_game_wishlisted(matching_game)
             play_status = matching_game.get("play_status")
             if isinstance(play_status, str) and play_status.strip():
+                from core.database import play_status_label
+
                 payload["playStatus"] = play_status.strip()
+                # The name this app shows, so the widget uses the same word.
+                payload["playStatusLabel"] = play_status_label(play_status.strip())
 
         return payload
 

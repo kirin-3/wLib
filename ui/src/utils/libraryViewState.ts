@@ -35,8 +35,11 @@ export type FilterMinRating = (typeof FILTER_MIN_RATING_VALUES)[number];
 // The Thread state filter section: the developer's state of the game's thread.
 export const THREAD_STATE_FILTER_VALUES = ["finished", "onhold", "abandoned", "ongoing"] as const;
 export type ThreadStateFilter = (typeof THREAD_STATE_FILTER_VALUES)[number];
+// "finished" is the stored value (saved views, smart collections and sync use it)
+// and is shown as "Completed" on purpose: the word of F95Zone and LewdCorner.
+// "Finished" on screen is the user's play status (PLAY_STATUS_LABELS).
 export const THREAD_STATE_FILTER_LABELS: Record<ThreadStateFilter, string> = {
-  finished: "Finished",
+  finished: "Completed",
   onhold: "On hold",
   abandoned: "Abandoned",
   ongoing: "Ongoing",

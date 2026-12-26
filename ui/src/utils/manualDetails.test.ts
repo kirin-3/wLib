@@ -77,7 +77,9 @@ test("resolveDisplayedDevelopmentStatus prefers manual status with clear attribu
   });
   assert.equal(observed?.origin, "observed");
   assert.equal(observed?.attribution, "Observed from source");
-  assert.equal(observed?.label, "Finished");
+  assert.equal(observed?.label, "Completed");
+  // The user's own status and the thread's use the same word.
+  assert.equal(resolveDisplayedDevelopmentStatus({ development_status: "completed" })?.label, "Completed");
 
   assert.equal(resolveDisplayedDevelopmentStatus({ development_status: "", thread_completed: 0 }), null);
 });

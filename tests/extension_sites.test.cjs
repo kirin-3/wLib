@@ -301,6 +301,36 @@ test('a failed LewdCorner library lookup keeps the badge and checks again', asyn
     }
 });
 
+test('the store widget shows the play status in the words of the app', async () => {
+    const makeNode = () => ({
+        children:[], dataset:{}, textContent:'', className:'', classList:{add(){},remove(){},toggle(){}},
+        append(...nodes){this.children.push(...nodes);}, replaceChildren(...nodes){this.children = nodes;},
+        setAttribute(){}, addEventListener(){}, querySelectorAll:()=>[],
+    });
+    const find = (node, name) => String(node.className).split(' ').includes(name)
+        ? node : (node.children || []).map(child=>find(child,name)).find(Boolean);
+    const source = readFileSync(path.join(__dirname,'../extension/site-widget.js'),'utf8');
+    for (const [answer, text, tone] of [
+        [{playStatus:'Completed',playStatusLabel:'Finished'},'Finished','completed'],
+        [{playStatus:'Completed'},'Completed','completed'],
+        [{playStatus:'Completed',playStatusLabel:'  '},'Completed','completed'],
+        [{playStatus:'Completed',playStatusLabel:'Finished',wishlisted:true},'Wishlisted','not-started'],
+    ]) {
+        const body = makeNode();
+        const context = vm.createContext({
+            location:{href:'https://vndb.org/v1'},
+            document:{title:'Game',body,createElement:makeNode,querySelector:()=>null,getElementById:()=>null},
+            chrome:{runtime:{id:'test',lastError:null,getURL:file=>file,sendMessage:(_message,reply)=>reply({success:true,data:{exists:true,...answer}})}},
+        });
+        vm.runInContext(source,context);
+        await vm.runInContext('WLibSiteWidget.show({source:"vndb",id:"v1"})',context);
+        await new Promise(resolve=>setImmediate(resolve));
+        const value = find(body,'wlib-play-status');
+        assert.equal(value?.textContent,text);
+        assert.ok(value.className.split(' ').includes(`wlib-play-status--${tone}`),`${text}: ${value.className}`);
+    }
+});
+
 test('the Steam widget shows only on app pages with the app name, developers and cover', () => {
     const source = readFileSync(path.join(__dirname,'../extension/sites/steam.js'),'utf8');
     const storeLinks = {};

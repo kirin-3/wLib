@@ -132,7 +132,7 @@ export const BADGE_TEXTS: Readonly<Record<StatsBadgeId, BadgeText>> = {
   regular: { name: "Regular", rule: "Play on 3, 7 and 30 days in a row.", unit: "days" },
   one_more_scene: { name: "One more scene", rule: "Play for 2, 4 and 8 hours in one session.", unit: "time" },
   night_owl: { name: "Night owl", rule: "Start 10 sessions between midnight and 5:00.", unit: "sessions" },
-  happy_ending: { name: "Happy ending", rule: "Complete 1, 10 and 25 games.", unit: "games" },
+  happy_ending: { name: "Happy ending", rule: "Finish 1, 10 and 25 games.", unit: "games" },
   patch_notes_fan: { name: "Patch notes fan", rule: "Play 3, 5 and 10 versions of one game.", unit: "versions" },
   old_flame: { name: "Old flame", rule: "Return to a game after 180 days or more.", unit: "games" },
   backlog_buster: { name: "Backlog buster", rule: "Play a game for the first time more than a year after you added it.", unit: "games" },

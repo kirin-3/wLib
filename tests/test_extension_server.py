@@ -186,6 +186,7 @@ def test_extension_check_payload_includes_play_status_for_matches():
     assert json.loads(response_body) == {
         "exists": True,
         "playStatus": "Playing",
+        "playStatusLabel": "Playing",
         "wishlisted": False,
         "gameId": 1,
         "app_version": server_module.APP_VERSION,
@@ -222,6 +223,7 @@ def test_extension_check_reports_ownership_separately_from_executable():
     assert json.loads(owned_handler.wfile.getvalue()) == {
         "exists": True,
         "playStatus": "Completed",
+        "playStatusLabel": "Finished",
         "wishlisted": False,
         "gameId": 5,
         "app_version": server_module.APP_VERSION,
@@ -262,6 +264,31 @@ def test_extension_check_reports_ownership_separately_from_executable():
         "gameId": 7,
         "app_version": server_module.APP_VERSION,
     }
+
+
+@pytest.mark.parametrize(
+    ("ownership", "stored", "label"),
+    [
+        ("owned", "Backlog", "Backlog"),
+        ("wishlist", "Plan to Play", "Plan to play"),
+        ("wishlist", "Completed", "Finished"),
+    ],
+)
+def test_extension_check_sends_the_shown_status_name(ownership, stored, label):
+    url = "https://f95zone.to/threads/demo.123/"
+    handler = _make_extension_handler(
+        f"/api/check?url={url}",
+        matching_game={
+            "id": 8,
+            "f95_url": url,
+            "ownership": ownership,
+            "play_status": stored,
+        },
+    )
+    handler.do_GET()
+    body = json.loads(handler.wfile.getvalue())
+    assert (body["playStatus"], body["playStatusLabel"]) == (stored, label)
+    assert body["wishlisted"] is (ownership == "wishlist")
 
 
 def test_extension_check_payload_omits_play_status_for_missing_matches():
@@ -305,6 +332,7 @@ def test_extension_check_includes_app_and_extension_versions(monkeypatch):
     assert json.loads(cast(BytesIO, handler.wfile).getvalue().decode("utf-8")) == {
         "exists": True,
         "playStatus": "Playing",
+        "playStatusLabel": "Playing",
         "wishlisted": False,
         "gameId": 1,
         "app_version": server_module.APP_VERSION,

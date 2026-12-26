@@ -70,14 +70,17 @@ const PLAY_STATUS_ICON_MAP: Record<PlayStatus, Component> = {
 };
 
 // Stored values stay Title Case (database, backup, sync and smart-collection
-// rules use them). The UI shows these sentence-case labels.
+// rules use them). The UI shows these sentence-case labels. "Completed" is
+// shown as "Finished" on purpose: the user finished the game, while "Completed"
+// on screen is the thread state that the developer set (THREAD_STATE_FILTER_LABELS).
+// core/database.py has the same names for the browser extension.
 export const PLAY_STATUS_LABELS: Record<PlayStatus, string> = {
   "Not Started": "Not started",
   "Plan to Play": "Plan to play",
   Playing: "Playing",
   "Waiting For Update": "Waiting for update",
   "On Hold": "On hold",
-  Completed: "Completed",
+  Completed: "Finished",
   Archived: "Archived",
 };
 
@@ -159,13 +162,23 @@ export const getPlayStatusOptions = (customStatuses: readonly string[]): PlaySta
   })];
 };
 
-export const validateCustomPlayStatuses = (statuses: readonly string[]): string => {
-  const seen = new Set(PLAY_STATUSES.map((status) => status.toLowerCase()));
+const SHOWN_PLAY_STATUS_NAMES = new Set(Object.values(PLAY_STATUS_LABELS).map((label) => label.toLowerCase()));
+
+/**
+ * Checks the whole list of custom statuses. `stored` is the list saved now: a
+ * custom status from before a built-in one got its shown name ("Finished") stays.
+ */
+export const validateCustomPlayStatuses = (statuses: readonly string[], stored: readonly string[] = []): string => {
+  const canonical = new Set(PLAY_STATUSES.map((status) => status.toLowerCase()));
+  const kept = new Set((Array.isArray(stored) ? stored : []).map((status) => String(status).trim().toLowerCase()));
+  const seen = new Set([...SHOWN_PLAY_STATUS_NAMES].filter((name) => canonical.has(name) || !kept.has(name)));
   const list = Array.isArray(statuses) ? statuses : [];
   for (const status of list) {
     const name = typeof status === "string" ? status.trim() : "";
     if (!name || name.length > 40) return "Play status names must contain 1–40 characters.";
     if (seen.has(name.toLowerCase())) return `Play status '${name}' already exists.`;
+    // No menu shows this name ("Completed" is shown as "Finished").
+    if (canonical.has(name.toLowerCase())) return `Play status '${name}' is reserved.`;
     // Legacy aliases (e.g. "Replaying") would be rewritten to a built-in status on save.
     if (normalizePlayStatus(name) !== name) return `Play status '${name}' is reserved.`;
     seen.add(name.toLowerCase());

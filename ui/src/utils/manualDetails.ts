@@ -176,7 +176,7 @@ export function resolveDisplayedDevelopmentStatus(game: {
   if (game.thread_completed) {
     return {
       status: "completed",
-      label: "Finished",
+      label: "Completed",
       tone: "finished",
       origin: "observed",
       attribution: "Observed from source",

@@ -499,7 +499,8 @@ export const compareLibraryGames = (
       case "recent_activity":
         return recentActivityTime(game);
       case "play_status":
-        return normalizePlayStatus(game.play_status, game.status).toLowerCase();
+        // The name on screen, so "A to Z" is true for the user.
+        return getPlayStatusMeta(game.play_status, game.status).label.toLowerCase();
       case "version":
         // "v0.9" and "0.9" are the same version. Sorting raw strings would put
         // every "v"-prefixed version on one side of the list regardless of the

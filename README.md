@@ -263,7 +263,7 @@ Screenshots: [sync settings](docs/screenshots/sync.png)
 
 [Discover](https://github.com/kirin-3/wLib/wiki/Discover) combines listings from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. A game listed on several sites gets one card. Search by original title or developer, filter by tags, engine and rating, or hide games already in your library. Open a card to preview screenshots.
 
-Waiting for a game to be finished? Put it on your **Wishlist** and wLib can notify you when it’s marked complete. You can also track abandoned or on-hold threads, choose which site supplies a game’s details and turn off sites you don’t use.
+Waiting for a game to be completed? Put it on your **Wishlist** and wLib can notify you when its developer marks it **Completed**. You can also track abandoned or on-hold threads, choose which site supplies a game’s details and turn off sites you don’t use.
 
 </details>
 

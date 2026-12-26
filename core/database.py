@@ -447,6 +447,18 @@ CANONICAL_PLAY_STATUSES = (
     "Completed",
     "Archived",
 )
+# The names on screen, the same as PLAY_STATUS_LABELS in
+# ui/src/utils/playStatus.ts. "Completed" is shown as "Finished" on purpose:
+# the user finished the game, and "Completed" is the developer's thread state.
+PLAY_STATUS_LABELS = {
+    DEFAULT_PLAY_STATUS: "Not started",
+    "Plan to Play": "Plan to play",
+    "Playing": "Playing",
+    "Waiting For Update": "Waiting for update",
+    "On Hold": "On hold",
+    "Completed": "Finished",
+    "Archived": "Archived",
+}
 
 _CANONICAL_PLAY_STATUS_MAP = {
     status.lower(): status for status in CANONICAL_PLAY_STATUSES
@@ -657,6 +669,11 @@ def normalize_play_status(
         return legacy_fallback
 
     return DEFAULT_PLAY_STATUS
+
+
+def play_status_label(play_status: str) -> str:
+    """The name on screen of a stored play status; a custom status has its own."""
+    return PLAY_STATUS_LABELS.get(play_status, play_status)
 
 
 ARCHIVED_PLAY_STATUS = "Archived"

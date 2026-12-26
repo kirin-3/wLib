@@ -146,8 +146,10 @@ async (page) => {
     await bar.getByRole('button', {name: 'Select all'}).click();
     await bar.getByText('3 selected').waitFor();
     await bar.getByRole('button', {name: 'Status', exact: true}).click();
-    await bar.getByRole('menuitem', {name: 'Set status: Completed', exact: true}).click();
+    await bar.getByRole('menuitem', {name: 'Set status: Finished', exact: true}).click();
     await page.getByText('2 changed, 1 skipped.').waitFor();
+    // The menu says Finished; the stored value stays Completed.
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-games')).every(game => game.play_status === 'Completed'));
     await page.getByRole('button', {name: 'Undo', exact: true}).last().click();
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-games')).every(game => game.play_status === (game.id === 1 ? 'Completed' : 'Playing')));
     await bar.getByRole('button', {name: 'Remove from library', exact: true}).click();

@@ -190,6 +190,52 @@ test('thread check still normalizes a successful response', async () => {
   });
 });
 
+// The words and colors of the widget: [answer of the app, shown text, color class].
+const statusCases = [
+  [{ playStatus: 'Completed', playStatusLabel: 'Finished' }, 'Finished', 'completed'],
+  [{ playStatus: 'Plan to Play', playStatusLabel: 'Plan to play' }, 'Plan to play', 'plan-to-play'],
+  // wLib 2.0.0 sends no shown name.
+  [{ playStatus: 'Completed' }, 'Completed', 'completed'],
+  [{ playStatus: 'Completed', playStatusLabel: '  ' }, 'Completed', 'completed'],
+  [{ playStatus: 'Completed', playStatusLabel: 7 }, 'Completed', 'completed'],
+  [{ playStatus: 'Backlog', playStatusLabel: 'Backlog' }, 'Backlog', 'not-started'],
+  [{ playStatus: 'Completed', playStatusLabel: 'Finished', wishlisted: true }, 'Wishlisted', 'not-started'],
+];
+
+test('the F95 widget shows the play status in the words of the app', async () => {
+  const makeNode = () => ({
+    children: [], get childElementCount() { return this.children.length; }, dataset: {}, style: {}, textContent: '', className: '',
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    append(...nodes) { this.children.push(...nodes); },
+    prepend(...nodes) { this.children.unshift(...nodes); },
+    appendChild(node) { this.children.push(node); return node; },
+    replaceChildren(...nodes) { this.children = nodes; },
+    setAttribute() {}, removeAttribute() {}, addEventListener() {}, remove() {},
+    querySelector: () => null, querySelectorAll: () => [],
+  });
+  const find = (node, name) => String(node.className).split(' ').includes(name)
+    ? node : (node.children || []).map(child => find(child, name)).find(Boolean);
+  const { context: background } = makePairingContext();
+  for (const [answer, text, tone] of statusCases) {
+    background.answer = { exists: true, app_version: '2.0.0', ...answer };
+    const data = vm.runInContext('normalizeCheckPayload(answer)', background);
+    const body = makeNode();
+    const context = vm.createContext({
+      console, body,
+      document: { createElement: makeNode, createTextNode: textContent => ({ textContent }), body, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+      WLibWidgetPlacement: { load: async () => ({ side: 'right', collapsed: false }), apply() {}, save() {}, watch: () => () => {} },
+      chrome: { runtime: { id: 'test', getURL: file => file } },
+      data,
+    });
+    vm.runInContext(source.slice(0, source.lastIndexOf('if (document.readyState')), context);
+    await vm.runInContext(`extractGameInfo = () => ({ title: "Game", url: "https://f95zone.to/threads/1/" });
+      initThreadPageExtension({ checkResult: { ...normalizeCheckResult(data), reachable: true } })`, context);
+    const value = find(body, 'wlib-play-status');
+    assert.equal(value?.textContent, text);
+    assert.ok(value.className.split(' ').includes(`wlib-play-status--${tone}`), `${text}: ${value.className}`);
+  }
+});
+
 const tileHelpers = source.slice(0, source.indexOf('function ensureLibraryBadge'));
 
 const createTilePage = (urls) => {
@@ -488,7 +534,7 @@ test('timeout also covers a response body that never finishes', async () => {
 
 test('manifest 1.1.x grants f95 host and alarms without tabs or cookies', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '1.3.5');
+  assert.equal(manifest.version, '1.3.6');
   assert.ok((manifest.permissions || []).includes('storage'));
   assert.ok((manifest.permissions || []).includes('alarms'));
   assert.ok(!(manifest.permissions || []).includes('tabs'));

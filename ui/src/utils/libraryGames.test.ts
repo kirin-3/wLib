@@ -316,6 +316,14 @@ test("table sorts versions naturally, statuses through normalization, and recent
   }
 });
 
+test("sorting by status follows the names on screen", () => {
+  const games = ["Playing", "Completed", "Dropped", "Archived"].map((play_status, id): GameRecord => ({ id, title: play_status, exe_path: "", play_status }));
+  const order = (direction: "asc" | "desc") => [...games].sort((a, b) => compareLibraryGames(a, b, "play_status", direction)).map((game) => game.play_status);
+  // "Completed" is shown as "Finished", so the custom "Dropped" comes before it.
+  assert.deepEqual(order("asc"), ["Archived", "Dropped", "Completed", "Playing"]);
+  assert.deepEqual(order("desc"), ["Playing", "Completed", "Dropped", "Archived"]);
+});
+
 test("natural compare keeps the localeCompare order with numeric collation", () => {
   const values = ["game 10", "Game 2", "game 2", "Émile", "emile", "Zeta", "alpha 1.10", "alpha 1.9", "", " space", "2nd", "10th", "ß", "ss", "Ärger", "arger"];
   for (const a of values)

@@ -22,6 +22,8 @@ async (page) => {
     { id: 5, title: "Missing files game", exe_path: "", developer: "C", version: "1", ownership: "owned", rating: "4.1", rating_count: 9, rating_site: "f95" },
     { id: 6, title: "Wishlist game", exe_path: "", developer: "D", version: "1", ownership: "wishlisted" },
     { id: 7, title: "Custom status game", exe_path: "/g", developer: "E", version: "1", latest_version: "2", f95_url: "https://f95zone.to/threads/7/", play_status: "Replaying soon" },
+    // The user and the developer are both done with it.
+    { id: 8, title: "Yearly both done game", exe_path: "/h", developer: "F", version: "1.0", thread_completed: true, play_status: "Completed" },
   ].map((game, index) => ({ created_at: `2026-01-${10 + index}`, ...game }));
   const card = (title) => page.getByRole("row", { name: title, exact: true });
   const route = "**/__cards/*.svg";
@@ -101,6 +103,8 @@ async (page) => {
       assert(custom.status === "Replaying soon" && custom.statusIcon, `${theme}: custom status "${custom.status}"`);
       assert((await look("Missing files game")).facts.join() === "Not installed", `${theme}: a game without files does not say Not installed`);
       assert((await look("Wishlist game")).facts.join() === "Wishlist", `${theme}: a wishlist game does not say Wishlist`);
+      const done = await look("Yearly both done game");
+      assert(done.status === "Finished" && done.statusIcon && done.facts.join() === "Completed", `${theme}: both done, card "${done.status}" and "${done.facts}"`);
 
       // Pointer: a green Play, and the hover ring around the cover.
       await card("Facts game").hover();
@@ -212,7 +216,7 @@ async (page) => {
 
     // A long launch-target menu in the first row stays in the window.
     for (const layout of ["grid", "compact"]) {
-      await load({ layout, size: 0, list: [{ ...games[3], launch_targets: Array.from({ length: 7 }, (_, index) => target(index + 1, `Target ${index + 1}`)) }, ...games.slice(4)] });
+      await load({ layout, size: 0, list: [{ ...games[3], launch_targets: Array.from({ length: 7 }, (_, index) => target(index + 1, `Target ${index + 1}`)) }, ...games.slice(4, 7)] });
       await card("Rated targets game").hover();
       const all = await page.locator("[data-game-id]").evaluateAll((nodes) => nodes.map((node) => node.dataset.gameId));
       const wanted = page.locator('[data-game-id="4"] .cover-target-toggle');
@@ -248,6 +252,19 @@ async (page) => {
     } finally {
       await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
       await session.detach();
+    }
+
+    // Both done: whole words at the smallest card size, and the same words in a row.
+    for (const theme of ["dark", "light"]) {
+      await load({ theme, size: 0 });
+      const words = await card("Yearly both done game").evaluate((node) => [...node.querySelectorAll(".card-status span, .card-fact--finished")].map((item) => [item.innerText.trim(), item.scrollWidth <= item.clientWidth + 1 || getComputedStyle(item).display === "inline"]));
+      const box = await look("Yearly both done game");
+      assert(words.map(([word]) => word).filter(Boolean).join() === "Finished,Completed" && words.every(([, whole]) => whole) && box.statusWhole && box.statusBox.right <= box.card.right + 0.5, `${theme}: smallest card ${JSON.stringify(words)}`);
+      const fact = await card("Yearly both done game").locator(".card-fact--finished").boundingBox();
+      assert(fact.x + fact.width <= box.card.right + 0.5, `${theme}: Completed leaves the smallest card`);
+      await load({ theme, layout: "list" });
+      const row = page.locator('[data-game-id="8"]');
+      assert(await row.locator(".finished-pill").innerText() === "Completed" && await row.getByText("Finished", { exact: true }).count() === 1, `${theme}: the row of a game that both finished`);
     }
 
     // The loading shape has the size of a card, so the page does not jump.
