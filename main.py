@@ -2211,7 +2211,8 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             start_hidden=hidden,
             session_end=lambda: finish_with_session(api),
         )
-        _ = install_shutdown_signals(closing.request_quit)
+        if install_shutdown_signals(closing.request_quit):
+            main_window.signals_are_watched()
         # Events to the page go through the GUI-thread dispatcher (design D5),
         # so no sender waits for the page.
         from core import ui_events
