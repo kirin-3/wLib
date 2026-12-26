@@ -3,7 +3,7 @@
 // device across restarts), and the search text and scroll position (kept only
 // while the app runs). None of this is exported or synced; saved searches are
 // (discoverSearches.ts).
-import type { DiscoverAdded, DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverTagOption } from "../services/api";
+import type { DiscoverAdded, DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverStatusResponse, DiscoverTagOption } from "../services/api";
 import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 import {
   filterValueState,
@@ -438,6 +438,8 @@ export const describeDiscoverNoResults = (
 export interface DiscoverSession {
   /** Discover has opened since wLib started, so the default saved search does not load again. */
   opened: boolean;
+  /** The last answer about the catalog, for the first paint of the next visit. */
+  status: DiscoverStatusResponse | null;
   search: string;
   /** The name of the saved search that was loaded, or "". */
   activeSearch: string;
@@ -461,7 +463,7 @@ export interface DiscoverSession {
 }
 
 export const discoverSession: DiscoverSession = {
-  opened: false, search: "", activeSearch: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
+  opened: false, status: null, search: "", activeSearch: "", showHidden: false, scrollTop: 0, queryKey: "", games: [], total: 0, hiddenTotal: 0, nextOffset: null,
   ranking: "", enough: true, tasteRevision: 0, added: { since: "", until: "", any: false },
 };
 

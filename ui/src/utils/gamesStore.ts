@@ -52,6 +52,12 @@ export const loadFailureMessage = (failure: unknown): string => {
 
 class GamesLoadFailure extends Error {}
 
+/** The bridge answer of `get_games`. Without `games` the list is still the one of the asked revision. */
+export interface GamesListAnswer<T> {
+  revision: string;
+  games?: T[];
+}
+
 /** The bridge answer of `get_games_by_ids`. */
 export interface GamesByIdsResult<T> {
   success?: boolean;
@@ -102,7 +108,7 @@ interface PartialLoad {
  * partial one waits replaces it.
  */
 export const createGamesStore = <T extends Identified>(
-  fetchGames: () => Promise<T[] | FailedGamesLoad | null | undefined>,
+  fetchGames: (known: string) => Promise<T[] | GamesListAnswer<T> | FailedGamesLoad | null | undefined>,
   onLoaded: (games: T[]) => void = () => {},
   fetchGamesByIds?: (ids: number[]) => Promise<GamesByIdsResult<T> | null | undefined>,
 ): GamesStore<T> => {
@@ -116,18 +122,31 @@ export const createGamesStore = <T extends Identified>(
   let generation = 0;
   // The start generation of the newest full load that finished.
   let fullFinished = 0;
+  // The revision of the list in `games`; "" when it is not known, or when a
+  // patch or a partial load changed the list since.
+  let revision = "";
+
+  const fetchList = async (known: string): Promise<GamesListAnswer<T>> => {
+    const result = await fetchGames(known);
+    if (isFailedLoad(result)) throw new GamesLoadFailure(loadFailureMessage(result));
+    return Array.isArray(result) || !result ? { revision: "", games: result || [] } : result;
+  };
 
   const load = async (): Promise<boolean> => {
     scheduled = null;
     const started = ++generation;
     try {
-      const result = await fetchGames();
-      if (isFailedLoad(result)) throw new GamesLoadFailure(loadFailureMessage(result));
-      const data = result || [];
-      const next = reconcileGames(games.value, data, snapshots);
-      const unchanged =
-        next.length === games.value.length && next.every((game, index) => game === games.value[index]);
-      if (!unchanged) games.value = next;
+      const known = revision;
+      let answer = await fetchList(known);
+      // A patch changed the list while this load ran, so "still the same" is not enough.
+      if (!answer.games && revision !== known) answer = await fetchList("");
+      if (answer.games) {
+        const next = reconcileGames(games.value, answer.games, snapshots);
+        const unchanged =
+          next.length === games.value.length && next.every((game, index) => game === games.value[index]);
+        if (!unchanged) games.value = next;
+        revision = answer.revision;
+      }
       loaded.value = true;
       error.value = "";
       fullFinished = Math.max(fullFinished, started);
@@ -169,7 +188,10 @@ export const createGamesStore = <T extends Identified>(
       next.push(...changedById.values());
       const unchanged =
         next.length === games.value.length && next.every((game, index) => game === games.value[index]);
-      if (!unchanged) games.value = next;
+      if (!unchanged) {
+        games.value = next;
+        revision = "";
+      }
       onLoaded(games.value);
       return true;
     } catch (failure) {
@@ -213,6 +235,7 @@ export const createGamesStore = <T extends Identified>(
 
   const patch = (id: number, fields: Partial<T>): void => {
     if (!games.value.some((game) => game.id === id)) return;
+    revision = "";
     games.value = games.value.map((game) => (game.id === id ? { ...game, ...fields } : game));
   };
 

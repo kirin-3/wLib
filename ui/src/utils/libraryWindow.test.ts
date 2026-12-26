@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createFirstFrame,
+  FIRST_WINDOW,
   gridColumnCount,
   INITIAL_WINDOW,
   measuredPitch,
@@ -9,6 +11,7 @@ import {
   nextMetrics,
   renderWindow,
   sameWindow,
+  showsOtherGames,
   steadyMetrics,
 } from "./libraryWindow.ts";
 
@@ -171,4 +174,59 @@ test("rows of different heights do not make the window move without end", () => 
   }
   // The old rule (a new pitch after every window move) loops for some of these positions.
   assert.ok(loopedBefore);
+});
+
+test("the first frame holds only the rows on screen", () => {
+  assert.equal(renderWindow(1000, null, screen, null, false, false).end, FIRST_WINDOW);
+  const top = renderWindow(1000, grid, screen, null, false, false);
+  assert.equal(top.end, 4 * 6);
+  const middle = renderWindow(1000, grid, { top: 30000, height: 1000 }, null, false, false);
+  assert.equal(middle.start, 100 * 6);
+  assert.equal(middle.end, 104 * 6);
+  // The space around the rows keeps the scroll height.
+  const rows = Math.ceil(1000 / 6);
+  assert.equal(middle.padTop + middle.padBottom + 4 * 300, rows * 300);
+  // The focused card stays in the page.
+  assert.ok(renderWindow(1000, grid, screen, 40, false, false).end > 40);
+});
+
+test("a list shows other games when most cards on screen are new", () => {
+  const list = Array.from({ length: 20 }, (_, id) => ({ id }));
+  const win = { start: 0, end: 6, padTop: 0, padBottom: 0, primary: 0 };
+  const other = (next: { id: number }[]) => showsOtherGames(list, next, win, (game) => game.id);
+  assert.equal(other(list.map((game) => ({ ...game }))), false);
+  // One game left the list, or joined it.
+  assert.equal(other(list.slice(1)), false);
+  assert.equal(other([{ id: 99 }, ...list]), false);
+  assert.equal(other([...list].reverse()), true);
+  assert.equal(other([]), false);
+  assert.equal(showsOtherGames([], list, win, (game) => game.id), true);
+});
+
+test("the first frame ends after it is painted, and a new one starts the wait again", async () => {
+  const frames: (() => void)[] = [];
+  const scope = globalThis as unknown as { requestAnimationFrame?: unknown; cancelAnimationFrame?: unknown };
+  scope.requestAnimationFrame = (run: () => void) => frames.push(run);
+  scope.cancelAnimationFrame = (id: number) => { frames[id - 1] = () => {}; };
+  try {
+    let ended = 0;
+    const first = createFirstFrame(() => { ended++; });
+    assert.equal(first.active, false);
+    first.hold();
+    first.hold();
+    assert.equal(first.active, true);
+    for (const run of frames) run();
+    assert.equal(ended, 0);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(ended, 1);
+    assert.equal(first.active, false);
+    first.hold();
+    first.stop();
+    for (const run of frames.slice(2)) run();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.equal(ended, 1);
+  } finally {
+    delete scope.requestAnimationFrame;
+    delete scope.cancelAnimationFrame;
+  }
 });

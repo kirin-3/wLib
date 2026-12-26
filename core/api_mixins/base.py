@@ -24,6 +24,7 @@ from core.database import (
     normalize_launch_mode,
     updates_muted,
 )
+from core.first_library import FirstLibrary
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
 from core.source_tags import (
     MERGED_ONCE_SETTING,
@@ -434,6 +435,11 @@ class ApiBase:
         # Set when the UI reports that its first game list load ended;
         # start_loaded_services() waits on it before starting the cover services.
         self._first_library_loaded: threading.Event = threading.Event()
+        # The list for the first get_games() call and its revision, built ahead
+        # by prepare_first_library().
+        self._first_library: FirstLibrary[tuple[list[dict[str, object]], str]] = (
+            FirstLibrary()
+        )
         # Grouped library reloads after LC cover copies (_lc_cover_cached).
         self._lc_cover_refresh_lock: threading.Lock = threading.Lock()
         self._lc_cover_refresh_timer: threading.Timer | None = None

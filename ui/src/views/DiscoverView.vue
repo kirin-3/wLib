@@ -72,11 +72,14 @@ import { toCssPx } from "../utils/interfaceScalePreference";
 import { useWindowCssWidth } from "../utils/windowWidth";
 import {
   FOCUS_HOLD_MS,
+  createFirstFrame,
   gridColumnCount,
+  keptDiscoverWindow,
   measuredPitch,
   nextMetrics,
   renderWindow,
   sameWindow,
+  showsOtherGames,
   type RenderWindow,
   type WindowMetrics,
   type WindowView,
@@ -267,6 +270,10 @@ const inlineFiltersOpen = computed({
 });
 const { asDrawer: filtersAsDrawer, drawerOpen: filtersDrawerOpen, shown: filtersShown, closeDrawer: closeFiltersDrawer, toggle: toggleFilters } =
   useFiltersPane(filtersPane, inlineFiltersOpen);
+
+// The closed pane is empty until it opens for the first time.
+const filtersBuilt = ref(filtersShown.value);
+watch(filtersShown, (shown) => { if (shown) filtersBuilt.value = true; }, { flush: "sync" });
 
 // --- Loading results ---------------------------------------------------------
 let request = 0;
@@ -558,7 +565,7 @@ async function refreshStatus(): Promise<void> {
   clearTimeout(statusTimer);
   const result = await api.getDiscoverStatus();
   const wasReady = ready.value;
-  status.value = result;
+  status.value = discoverSession.status = result;
   if (result.ready) {
     if (!wasReady) dates.value = result.dates === true;
     if (!wasReady) await onReady();
@@ -642,19 +649,25 @@ function removeChip(chip: DiscoverFilterChip, index: number): void {
 // --- The card window -----------------------------------------------------------
 const scroller = useTemplateRef<HTMLElement>("scroller");
 const windowContainer = useTemplateRef<HTMLElement>("windowContainer");
-let windowMetrics: WindowMetrics | null = null;
+let windowMetrics: WindowMetrics | null = keptDiscoverWindow.metrics;
 let pitchStale = true;
 let measuredWidth = -1;
-let windowView: WindowView = { top: 0, height: 0 };
+let windowView: WindowView = { top: 0, height: keptDiscoverWindow.height };
 const shownWindow = shallowRef<RenderWindow>(renderWindow(0, null, { top: 0, height: 0 }));
 let focusedKey: string | null = null;
 let focusMovedAt = -Infinity;
 let focusHoldTimer: ReturnType<typeof setTimeout> | undefined;
 
+// Other cards appear: render the ones on screen first. Their few rows do not
+// give the exact pitch, so the old one stays until the other rows are there.
+const firstFrame = createFirstFrame(() => {
+  pitchStale = true;
+  updateWindow();
+});
 const updateWindow = () => {
   const focus = focusedKey === null ? -1 : games.value.findIndex((game) => game.key === focusedKey);
   const moving = performance.now() - focusMovedAt < FOCUS_HOLD_MS;
-  const next = renderWindow(games.value.length, windowMetrics, windowView, focus < 0 ? null : focus, moving);
+  const next = renderWindow(games.value.length, windowMetrics, windowView, focus < 0 ? null : focus, moving, !firstFrame.active);
   if (!sameWindow(next, shownWindow.value)) shownWindow.value = next;
   // Load the next page before the last loaded row comes into view.
   const columns = windowMetrics?.columns ?? 1;
@@ -684,17 +697,23 @@ function measureWindow(): void {
     const lastRowTop = items[(rows - 1) * columns]?.getBoundingClientRect().top ?? first.top;
     const pitch = measuredPitch(toCssPx(first.top), toCssPx(lastRowTop), rows, toCssPx(first.height), Number.parseFloat(style.rowGap) || 0);
     if (pitch > 0) {
-      windowMetrics = nextMetrics(windowMetrics, { columns, pitch }, pitchStale);
+      windowMetrics = nextMetrics(windowMetrics, { columns, pitch }, pitchStale && !firstFrame.active);
       pitchStale = false;
     }
   }
   const origin = toCssPx(container.getBoundingClientRect().top - element.getBoundingClientRect().top) - element.clientTop + element.scrollTop;
   windowView = { top: element.scrollTop - origin, height: element.clientHeight };
+  Object.assign(keptDiscoverWindow, { metrics: windowMetrics, height: windowView.height });
   updateWindow();
 }
 const renderedGames = computed(() => {
   const { start, end } = shownWindow.value;
   return start === 0 && end >= games.value.length ? games.value : games.value.slice(start, end);
+});
+watch(games, (list, old) => {
+  if (!showsOtherGames(old, list, shownWindow.value, (game) => game.key)) return;
+  firstFrame.hold();
+  updateWindow();
 });
 watch(games, () => { pitchStale = true; measureWindow(); }, { flush: "post" });
 watch(shownWindow, measureWindow, { flush: "post" });
@@ -822,7 +841,7 @@ interface FilterLinkSnapshot {
   view: DiscoverViewState;
   search: string;
   loadedName: string;
-  results: Omit<DiscoverSession, "opened" | "search" | "activeSearch" | "showHidden">;
+  results: Omit<DiscoverSession, "opened" | "status" | "search" | "activeSearch" | "showHidden">;
 }
 let filterLinkToast: number | null = null;
 const closeFilterLinkToast = () => {
@@ -847,7 +866,7 @@ async function focusLinkResult(first: boolean): Promise<void> {
 }
 /** Show the games with one value as the only filter. `values` are its spellings. */
 function applyFilterTarget({ target, values }: FilterLink): void {
-  const { opened: _opened, search: _search, activeSearch: _activeSearch, showHidden: _showHidden, ...shownResults } = discoverSession;
+  const { opened: _opened, status: _status, search: _search, activeSearch: _activeSearch, showHidden: _showHidden, ...shownResults } = discoverSession;
   const before: FilterLinkSnapshot = {
     view: view.value,
     search: search.value,
@@ -923,6 +942,12 @@ async function start(): Promise<void> {
     if (!link) savedSearches.showDefault();
   }
   if (link) applyFilterTarget(link);
+  if (discoverSession.status?.ready) {
+    // Show the kept results at once; the answers below correct them.
+    status.value = discoverSession.status;
+    await onReady();
+    if (left) return;
+  }
   await refreshStatus();
 }
 onMounted(() => {
@@ -939,6 +964,7 @@ onUnmounted(() => {
   clearTimeout(statusTimer);
   clearTimeout(focusHoldTimer);
   clearTimeout(refreshCueTimer);
+  firstFrame.stop();
   request++;
 });
 
@@ -1086,7 +1112,7 @@ useKeptScroll("discover", () => scroller.value);
           : ['discover-filters shrink-0 h-full collapse-width-transition', view.filtersOpen ? 'w-64' : 'w-0 discover-filters-collapsed']
       "
     >
-      <div class="discover-filters-scroll h-full flex flex-col overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
+      <div v-if="filtersBuilt" class="discover-filters-scroll h-full flex flex-col overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
         <div v-if="filtersAsDrawer" class="filters-drawer-head">
           <h2 id="discover-filters-title" class="filters-drawer-title">Filters</h2>
           <button type="button" class="ui-icon-btn filters-drawer-close" aria-label="Close filters" title="Close filters" @click="closeFiltersDrawer">
