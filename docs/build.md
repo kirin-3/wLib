@@ -66,6 +66,21 @@ Backend changes are validated through `.github/workflows/python-checks.yml`, whi
 - Keep CodeQL's default setup off in the repository settings. GitHub refuses results from a workflow while it is on.
 - Dismiss a false alarm with a reason; it stays dismissed in later scans.
 
+### Mutation testing
+
+[mutmut](https://mutmut.readthedocs.io/en/latest/) shows which lines can break without a failing test. It makes one small change in the code, runs the tests that reach it, and lists the changes that no test caught. Run it by hand, on Linux, for one module at a time. It is not a CI check: many of the changes it lists make no difference, so read the list and don't aim for a score.
+
+```bash
+uv run --with mutmut mutmut run       # change the module and run its tests
+uv run --with mutmut mutmut results   # the changes that no test caught
+uv run --with mutmut mutmut show core.versions.x_compare_versions__mutmut_37
+```
+
+- `[tool.mutmut]` in `pyproject.toml` names the module and its tests. Change both for another module, delete the old `.mutmut/` folder, and don't commit the change.
+- It suits small modules with fast tests, such as `versions.py`, `store_links.py` or `play_history.py` (about 20 minutes). It doesn't suit `database.py` (hours), or Qt, launcher and torrent code, where tests wait for processes.
+- It only changes code inside functions. Tables, regular expressions at the top of a file and functions with a decorator stay as they are.
+- [Hypothesis](https://hypothesis.readthedocs.io/en/latest/) tests use the `mutmut` profile from `tests/conftest.py`: the same examples for every change.
+
 ### Compatibility suite
 
 `tests/compat` (in the normal `pytest` run) and `scripts/compat_check.py` (the `compat` CI job) keep this tree compatible with older wLib releases. Every run uses temporary data folders and a dead HTTP proxy, so it never reads a real library or sends a request.

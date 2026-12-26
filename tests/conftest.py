@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from hypothesis import settings
+from hypothesis import Phase, settings
 
 
 ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -23,6 +23,15 @@ os.environ["WLIB_DATA_DIR"] = _SESSION_DATA_DIR
 
 # A longer search by hand: `pytest --hypothesis-profile thorough FILES`.
 settings.register_profile("thorough", max_examples=5000, deadline=None)
+# The same examples for every change that mutmut makes, and no time spent on
+# finding the smallest one.
+settings.register_profile(
+    "mutmut",
+    database=None,
+    deadline=None,
+    derandomize=True,
+    phases=(Phase.explicit, Phase.generate),
+)
 
 
 @pytest.fixture(autouse=True)
