@@ -695,6 +695,8 @@ export class MockBackend {
       case "uninstall_games":
       case "plan_game_move":
       case "start_game_move":
+      case "plan_import_copy":
+      case "start_game_copy":
       case "get_move_status":
       case "cancel_game_move":
         return this._mockGameFiles.respond(method, args);
@@ -3361,7 +3363,12 @@ export class MockBackend {
         return {
           success: true,
           mock: true,
-          games: rows.map((game) => ({ ...game, in_library: known.has(game.exe_path) })),
+          games: rows.map((game) => {
+            const name = game.exe_path.startsWith(`${root}/`) ? game.exe_path.slice(root.length + 1).split("/")[0]! : "";
+            const folder = name ? `${root}/${name}` : game.exe_path.replace(/\/[^/]*$/, "");
+            const copied = name && readMockSettings().library_folders.some((library) => known.has(`${library}/${game.exe_path.slice(root.length + 1)}`));
+            return { ...game, folder, in_library: known.has(game.exe_path), copy_in_library: !known.has(game.exe_path) && !!copied };
+          }),
         };
       }
       case "get_available_runners":

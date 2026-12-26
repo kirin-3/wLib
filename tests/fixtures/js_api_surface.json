@@ -809,6 +809,10 @@
     "root_overrides",
     "target_id"
   ],
+  "plan_import_copy": [
+    "folders",
+    "dest"
+  ],
   "plan_save_backup_move": [
     "folder"
   ],
@@ -1200,6 +1204,10 @@
   ],
   "start_f95_account_read": [
     "allow_network_once"
+  ],
+  "start_game_copy": [
+    "items",
+    "dest"
   ],
   "start_game_move": [
     "game_ids",

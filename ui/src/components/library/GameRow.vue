@@ -20,6 +20,7 @@ import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
 import { resolveDisplayedDevelopmentStatus } from "../../utils/manualDetails";
 import { gameCoverSrc } from "../../utils/gameCover";
+import { moveLabel, queuedGameNote } from "../../utils/gameFiles";
 import {
   formatLastPlayed,
   formatPlaytime,
@@ -41,6 +42,8 @@ const props = defineProps<{
   /** "moving" or "waiting" while the game is in the move queue. */
   moveState?: "" | "moving" | "waiting";
   movePercent?: number;
+  /** The queued job copies the game and keeps its original folder. */
+  moveCopy?: boolean;
   canDownloadUpdate: boolean;
   downloadStatus: string;
   downloadRunning: boolean;
@@ -194,7 +197,7 @@ const onUpdateClick = (event: MouseEvent) => {
       </td>
       <td class="col-status library-table-clip" :title="playStatus.label">
         <div v-if="moveState" class="row-move" role="status">
-          <span class="row-move-label">{{ moveState === "moving" ? `Moving ${movePercent ?? 0}%` : "Waiting" }}</span>
+          <span class="row-move-label">{{ moveLabel(moveState, movePercent ?? 0, !!moveCopy) }}</span>
           <span v-if="moveState === 'moving'" class="row-move-track" aria-hidden="true"><span class="row-move-fill" :style="{ width: `${movePercent ?? 0}%` }"></span></span>
         </div>
         <span
@@ -247,7 +250,7 @@ const onUpdateClick = (event: MouseEvent) => {
           <button
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState || !!backingUpSaves"
-            :title="moveState ? 'This game is being moved. Wait for the move to finish.' : backingUpSaves ? 'Backing up saves…' : playLabel"
+            :title="moveState ? queuedGameNote(!!moveCopy) : backingUpSaves ? 'Backing up saves…' : playLabel"
             class="play-btn rounded-md"
             :class="[
               !installed ? 'ui-setup-btn row-setup-btn' : running ? 'ui-stop-btn row-play-icon-btn' : 'ui-play-btn row-play-icon-btn',

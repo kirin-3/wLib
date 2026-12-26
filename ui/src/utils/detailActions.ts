@@ -6,6 +6,7 @@
 // chooses there. An update that cannot start now is left out, so the first item
 // always works; the footer says why. The file actions follow after a separator;
 // the two that delete are marked.
+import { queuedGameNote } from "./gameFiles.ts";
 
 export interface DetailPage {
   url: string;
@@ -39,6 +40,8 @@ export interface MoreMenuInput {
   folder: string;
   deleting: boolean;
   moving: boolean;
+  /** The queued job is a copy of a folder import. */
+  copying?: boolean;
 }
 
 export type MoreMenuAction =
@@ -63,8 +66,6 @@ export interface MoreMenuItem {
   /** Draw a separator above this item. */
   separatorBefore?: boolean;
 }
-
-const MOVING_NOTE = "This game is being moved. Wait for the move to finish.";
 
 export function moreMenuItems(input: MoreMenuInput): MoreMenuItem[] {
   const safe: MoreMenuItem[] = [];
@@ -99,7 +100,7 @@ export function moreMenuItems(input: MoreMenuInput): MoreMenuItem[] {
   const files: MoreMenuItem[] = [];
   if (input.hasFiles) {
     const busy = input.deleting || input.moving;
-    const title = input.moving ? MOVING_NOTE : undefined;
+    const title = input.moving ? queuedGameNote(!!input.copying) : undefined;
     files.push({ id: "move", label: "Move…", action: { kind: "move" }, disabled: busy, ...(title ? { title } : {}) });
     files.push({ id: "uninstall", label: "Uninstall…", action: { kind: "uninstall" }, disabled: busy, danger: true, ...(title ? { title } : {}) });
   }

@@ -6348,6 +6348,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               :row-index="shownWindow.start + index + 2"
               :move-state="gameMoves.moveStateFor(game.id).state"
               :move-percent="gameMoves.moveStateFor(game.id).percent"
+              :move-copy="gameMoves.moveStateFor(game.id).copy"
               :selected="selectedIds.has(game.id)"
               :selection-mode="selectionMode"
               :running="runningGameIds.has(game.id)"
@@ -6393,6 +6394,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           :game="game"
           :move-state="gameMoves.moveStateFor(game.id).state"
           :move-percent="gameMoves.moveStateFor(game.id).percent"
+          :move-copy="gameMoves.moveStateFor(game.id).copy"
           :layout-mode="layoutMode"
           :selected="selectedIds.has(game.id)"
           :running="runningGameIds.has(game.id)"
@@ -6766,7 +6768,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         @use-browser="webMediaUseBrowser"
         @play-anyway="webMediaPlayAnyway"
       />
-      <ImportFolderModal ref="importModal" v-model="showImportModal" />
+      <ImportFolderModal ref="importModal" v-model="showImportModal" @copies-started="gameMoves.refresh" />
       <AddGameModal
         ref="addModal"
         v-model="showAddModal"
@@ -6813,6 +6815,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         :update-check-state="shownModalUpdateState"
         :toggle-update-checks="toggleUpdateChecks"
         :moving="!!selectedGame && !!gameMoves.moveStateFor(selectedGame.id).state"
+        :copying="!!selectedGame && gameMoves.moveStateFor(selectedGame.id).copy"
         @remove="scheduleRemoval([$event])"
         @uninstall="(game, id) => openUninstall([game], undefined, id)"
         @move="openMove([$event])"

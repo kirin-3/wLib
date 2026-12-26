@@ -27,10 +27,11 @@ test("each kind of work says what quitting does to it", () => {
     "The install of “Alpha” is running. Quitting stops it, and you must start it again.",
   );
   assert.match(closeWorkLine(item({ kind: "files", job: "install" })), /^An install is running\. Quitting stops it/);
-  for (const job of ["move", "uninstall", "saves", "tool", "something new"]) {
+  for (const job of ["move", "copy", "uninstall", "saves", "tool", "something new"]) {
     assert.match(closeWorkLine(item({ kind: "files", job })), /Quitting/);
     assert.match(closeWorkLine(item({ kind: "files", job, count: 2, titles: ["A", "B"] })), /“A” and “B”.*Quitting/);
   }
+  assert.match(closeWorkLine(item({ kind: "files", job: "copy", titles: ["A"] })), /“A” is being copied.*stay in their original folder\.$/);
   assert.match(closeWorkLine(item({ kind: "import" })), /Quitting stops it/);
   assert.match(closeWorkLine(item({ kind: "ui" })), /Quitting stops it/);
 });

@@ -3,7 +3,7 @@
 import { computed } from "vue";
 import { IconFolderShare } from "@tabler/icons-vue";
 import type { MoveStatus } from "../../services/api";
-import { moveProgressText } from "../../utils/gameFiles";
+import { currentMoveVerb, moveProgressText } from "../../utils/gameFiles";
 
 const props = defineProps<{ status: MoveStatus | null }>();
 const emit = defineEmits<{ cancel: [all: boolean] }>();
@@ -13,6 +13,7 @@ const percent = computed(() => {
   const item = current.value;
   return item && item.bytes_total > 0 ? Math.min(100, Math.floor((item.bytes_done / item.bytes_total) * 100)) : 0;
 });
+const verb = computed(() => currentMoveVerb(props.status));
 const progressText = computed(() => moveProgressText(props.status));
 const waitingCount = computed(() => props.status?.waiting.length ?? 0);
 </script>
@@ -22,10 +23,10 @@ const waitingCount = computed(() => props.status?.waiting.length ?? 0);
     <IconFolderShare class="ui-action-icon shrink-0" style="color: var(--brand)" aria-hidden="true" />
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
-        <strong style="color: var(--text-primary)">Moving {{ status.position || 1 }} of {{ status.total || 1 }}</strong>
+        <strong style="color: var(--text-primary)">{{ verb }} {{ status.position || 1 }} of {{ status.total || 1 }}</strong>
         <span v-if="current" class="truncate" style="color: var(--text-secondary)">{{ current.title }}</span>
       </div>
-      <div class="move-track mt-1.5" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100" :aria-label="current ? `Moving ${current.title}` : 'Moving games'">
+      <div class="move-track mt-1.5" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100" :aria-label="current ? `${verb} ${current.title}` : 'Moving games'">
         <div class="move-fill" :style="{ width: `${percent}%` }"></div>
       </div>
       <div class="mt-1 text-xs" style="color: var(--text-muted)">

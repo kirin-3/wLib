@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Browser-preview mocks for uninstall and move (plan_game_uninstall, uninstall_games,
-// plan_game_move, start_game_move, get_move_status, cancel_game_move).
-import type { GameFilePlanEntry, GameRecord, MoveStatus, MoveSummary, UninstallOptions, UninstallResult } from "../api";
+// plan_game_move, start_game_move, get_move_status, cancel_game_move) and for the
+// copies of a folder import (plan_import_copy, start_game_copy).
+import type { GameFilePlanEntry, GameRecord, ImportCopyPlanResponse, MoveStatus, MoveSummary, UninstallOptions, UninstallResult } from "../api";
 import { isRecord, readMockGames } from "./games";
 import { readMockLaunchTargets, writeMockLaunchTargets } from "./launchTargets";
 import { settleMockVersion } from "./gameParts";
 import { readMockSettings } from "./settings";
+import { queuedGameNote } from "../../utils/gameFiles";
 
 const dirname = (path: string): string => path.replace(/[/\\][^/\\]*$/, "");
 const basename = (path: string): string => path.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || "";
@@ -17,13 +19,23 @@ const writeMockGames = (games: GameRecord[]): void => localStorage.setItem("wlib
 const MOCK_MOVE_MS_PER_GB = 2500;
 const mockSize = (gameId: number): number => Math.round((1.5 + (gameId % 5) * 0.7) * 1024 ** 3);
 
-interface MockMoveJob { gameId: number; dest: string; root: string; title: string }
+interface MockMoveJob { gameId: number; dest: string; root: string; title: string; copy?: boolean }
+
+const noTotals = () => ({ moved: 0, copied: 0, skipped: 0, cancelled: 0, failed: 0, first_reason: "", done: 0 });
+
+/** `wlib-mock-import-copy`: `{ free_gb, size_gb }` of the browser preview's copies. */
+const mockCopySizes = (): { free: number; size: number } => {
+  let raw: unknown = null;
+  try { raw = JSON.parse(localStorage.getItem("wlib-mock-import-copy") ?? "null"); } catch { /* use the defaults */ }
+  const number = (key: string, fallback: number) => (isRecord(raw) && typeof raw[key] === "number" ? raw[key] : fallback) * 1024 ** 3;
+  return { free: number("free_gb", 500), size: number("size_gb", 2) };
+};
 
 export class MockGameFiles {
   running = new Set<number>();
   queue: MockMoveJob[] = [];
   current: (MockMoveJob & { started: number; total: number }) | null = null;
-  totals: MoveSummary & { done: number } = { moved: 0, skipped: 0, cancelled: 0, failed: 0, first_reason: "", done: 0 };
+  totals: MoveSummary & { done: number } = noTotals();
   summary: MoveSummary | null = null;
   constructor(private readonly isRunning: (id: number) => boolean) {}
 
@@ -60,7 +72,7 @@ export class MockGameFiles {
       if (/rpg/i.test(game.engine ?? "")) { entry.saves_folder = `${root}/www/save`; entry.saves_inside_root = true; }
       else if (/ren.?py/i.test(game.engine ?? "")) entry.saves_folder = `~/.renpy/${game.title.replace(/\W+/g, "")}-1234567890`;
       if (this.isRunning(id)) entry.blocked_reason = dest === null ? "Close the game before uninstalling it." : "Close the game before moving it.";
-      else if (this.state(id)) entry.blocked_reason = "This game is being moved. Wait for the move to finish.";
+      else if (this.state(id)) entry.blocked_reason = queuedGameNote(this.copies().includes(id));
       else if (index === 0) {
         if (folderInUse === "game") entry.blocked_reason = "Game.exe still runs from this folder. Close it first.";
         if (folderInUse === "other") entry.in_use_warning = `Open in dolphin. wLib can still ${dest === null ? "delete" : "move"} it.`;
@@ -111,12 +123,51 @@ export class MockGameFiles {
 
   start(ids: number[], dest: string, overrides: Record<string, string>): { success: boolean; mock: true; queued?: number[]; error?: string } {
     if (!dest) return { success: false, mock: true, error: "The destination folder does not exist." };
-    if (!this.current && !this.queue.length) { this.totals = { moved: 0, skipped: 0, cancelled: 0, failed: 0, first_reason: "", done: 0 }; this.summary = null; }
+    if (!this.current && !this.queue.length) { this.totals = noTotals(); this.summary = null; }
     const queued = ids.filter((id) => !this.state(id));
     const games = readMockGames();
     for (const id of queued) {
       const game = games.find((g) => g.id === id);
       this.queue.push({ gameId: id, dest, root: overrides[String(id)] || dirname(game?.exe_path ?? ""), title: game?.title ?? "" });
+    }
+    this.advance();
+    return { success: true, mock: true, queued };
+  }
+
+  /** Games that are copied now or wait for it. */
+  copies(): number[] {
+    return [...(this.current ? [this.current] : []), ...this.queue].filter((job) => job.copy).map((job) => job.gameId);
+  }
+
+  private copyProblem(folder: string, dest: string): string {
+    if (readMockSettings().library_folders.some((library) => within(folder, library))) return "The game is already in a library folder.";
+    const target = `${dest.replace(/\/+$/, "")}/${basename(folder)}`;
+    return readMockGames().some((game) => game.exe_path && within(game.exe_path, target)) ? "The target folder already exists." : "";
+  }
+
+  planCopy(folders: string[], dest: string): ImportCopyPlanResponse {
+    if (!readMockSettings().library_folders.includes(dest)) return { success: false, mock: true, error: "Choose one of your library folders." };
+    const { free, size } = mockCopySizes();
+    return {
+      success: true, mock: true, free_bytes: free,
+      folders: folders.map((folder) => {
+        const problem = this.copyProblem(folder, dest);
+        return { folder, problem, size_bytes: problem ? null : size };
+      }),
+    };
+  }
+
+  startCopy(items: unknown[], dest: string): { success: boolean; mock: true; queued?: number[]; error?: string } {
+    if (!readMockSettings().library_folders.includes(dest)) return { success: false, mock: true, error: "Choose one of your library folders." };
+    const games = readMockGames();
+    const queued: number[] = [];
+    for (const item of items) {
+      if (!isRecord(item)) continue;
+      const game = games.find((entry) => entry.id === item.game_id);
+      const root = String(item.folder ?? "");
+      if (!game || !within(game.exe_path, root) || this.state(game.id)) continue;
+      this.queue.push({ gameId: game.id, dest, root, title: game.title, copy: true });
+      queued.push(game.id);
     }
     this.advance();
     return { success: true, mock: true, queued };
@@ -146,7 +197,7 @@ export class MockGameFiles {
           const nextRoot = `${job.dest.replace(/\/+$/, "")}/${basename(root)}`;
           return { ...t, exe_path: nextRoot + t.exe_path.slice(root.length), install_root: t.version_kind ? nextRoot : "" };
         }));
-        this.finish("moved");
+        this.finish(job.copy ? "copied" : "moved");
         this.current = null;
         if (typeof window !== "undefined") window.dispatchEvent(new Event("wlib-refresh-library"));
       }
@@ -155,9 +206,15 @@ export class MockGameFiles {
         if (this.totals.done) {
           const { done: _done, ...summary } = this.totals;
           this.summary = summary;
-          this.totals = { moved: 0, skipped: 0, cancelled: 0, failed: 0, first_reason: "", done: 0 };
+          this.totals = noTotals();
         }
         return;
+      }
+      if (next.copy) {
+        const problem = this.copyProblem(next.root, next.dest);
+        if (problem) { this.finish("skipped", problem); continue; }
+        this.current = { ...next, started: now, total: mockCopySizes().size };
+        continue;
       }
       const entry = this.plan([next.gameId], { [String(next.gameId)]: next.root }, next.dest)[0]!;
       const problem = entry.blocked_reason || (entry.removable ? "" : entry.reason) || entry.move_reason || "";
@@ -178,6 +235,7 @@ export class MockGameFiles {
       running,
       current: current ? { game_id: current.gameId, title: current.title, bytes_done: Math.min(current.total, Math.round((elapsed / 1000) * speed)), bytes_total: current.total, speed_bps: Math.round(speed) } : null,
       waiting: this.queue.map((job) => job.gameId),
+      copies: this.copies(),
       position: this.totals.done + (current ? 1 : 0),
       total: this.totals.done + (current ? 1 : 0) + this.queue.length,
     };
@@ -203,6 +261,10 @@ export class MockGameFiles {
         return { success: true, mock: true, games: this.plan(ids, isRecord(args[2]) ? (args[2] as Record<string, string>) : {}, String(args[1] ?? "")) };
       case "start_game_move":
         return this.start(ids, String(args[1] ?? ""), isRecord(args[2]) ? (args[2] as Record<string, string>) : {});
+      case "plan_import_copy":
+        return this.planCopy(Array.isArray(args[0]) ? args[0].map(String) : [], String(args[1] ?? ""));
+      case "start_game_copy":
+        return this.startCopy(Array.isArray(args[0]) ? args[0] : [], String(args[1] ?? ""));
       case "get_move_status":
         return this.status();
       default:
