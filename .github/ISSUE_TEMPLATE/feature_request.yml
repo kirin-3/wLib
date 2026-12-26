@@ -1,6 +1,5 @@
 name: ✨ Feature request
 description: Suggest a new feature or a change to an existing one
-title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
