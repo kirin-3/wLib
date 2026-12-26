@@ -3,6 +3,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -114,6 +115,10 @@ def _stop_source_resolvers(monkeypatch):
 
     monkeypatch.setattr(SourceResolveService, "__init__", tracking_init)
     yield
+    # Adding a game fetches its metadata on a thread that ends with a resolve.
+    for thread in threading.enumerate():
+        if "_fetch_added_game_metadata" in thread.name:
+            thread.join(timeout=10)
     for service in created:
         service.shutdown()
 
