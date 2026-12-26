@@ -2055,10 +2055,21 @@ def _ensure_wal_mode(conn: sqlite3.Connection) -> None:
     # Wait if another wLib process is briefly using the database while we
     # switch the journal mode back to WAL.
     _ = conn.execute("PRAGMA busy_timeout = 120000")
-    updated = cast(
-        tuple[object, ...] | None,
-        conn.execute("PRAGMA journal_mode=WAL;").fetchone(),
-    )
+    # SQLite does not use busy_timeout when another connection is writing or
+    # switching the mode too: it fails at once, so try again here.
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            updated = cast(
+                tuple[object, ...] | None,
+                conn.execute("PRAGMA journal_mode=WAL;").fetchone(),
+            )
+            break
+        except sqlite3.OperationalError as error:
+            busy = error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+            if not busy or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
     new_mode = str(updated[0]).lower() if updated and updated[0] is not None else ""
     if new_mode != "wal":
         raise sqlite3.OperationalError(

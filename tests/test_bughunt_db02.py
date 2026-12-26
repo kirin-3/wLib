@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -415,6 +416,24 @@ def test_init_db_restores_wal_on_current_schema_database(monkeypatch):
     database.init_db()
     assert calls == []
     assert not any("journal_mode=wal" in s.lower() for s in statements)
+
+
+def test_init_db_waits_for_a_writer_before_it_switches_to_wal():
+    with closing(database.get_connection()) as conn:
+        assert conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0] == "delete"
+    writer = sqlite3.connect(
+        database.DB_PATH, isolation_level=None, check_same_thread=False
+    )
+    with closing(writer):
+        _ = writer.execute("BEGIN IMMEDIATE")
+        release = threading.Timer(0.5, lambda: writer.execute("COMMIT"))
+        release.start()
+        try:
+            database.init_db()
+        finally:
+            release.join()
+    with closing(database.get_connection()) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
 def test_page_read_does_not_hide_a_later_feed_completed_for_the_same_release(
