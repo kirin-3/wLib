@@ -15,6 +15,11 @@ settle after one exchange:
   versions, which the app never writes, the first copy's version stays.
 - Playtime is the sum of the combined sessions plus the playtime without a
   session, for which the larger value of the two copies counts.
+
+One case does depend on the order: a file from wLib 0.4.0 or older has a total
+but no sessions. A computer without the sessions takes the total as playtime
+without a session, so a later sync with the computer that has them counts the
+same hours twice. Only such old files do this, so it is accepted.
 """
 
 from __future__ import annotations

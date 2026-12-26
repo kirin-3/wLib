@@ -88,6 +88,16 @@ def test_three_computers_settle_in_any_order(first, second, third):
     )
 
 
+def test_the_total_of_a_very_old_file_can_count_twice():
+    """Accepted: only files from wLib 0.4.0 or older have no session list."""
+    played = Session("1.0", _at(0, 0), _at(1, 0), 3600)
+    with_sessions = PlayData(playtime=3600, sessions=(played,))
+    old_file = PlayData(playtime=3600, sessions=None)
+    empty = PlayData()
+    assert combine(combine(with_sessions, old_file), empty).playtime == 3600
+    assert combine(combine(empty, old_file), with_sessions).playtime == 7200
+
+
 @given(removed_games, removed_games)
 def test_the_earlier_removal_describes_the_game(first, second):
     combined = combine_removed(first, second)
