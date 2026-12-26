@@ -8,16 +8,19 @@ import pytest
 from catalog_fakes import FakeTransport, make_context
 from catalog_server.__main__ import main
 from catalog_server.config import discord_webhook_from_env
-from catalog_server.net import Response
+from catalog_server.net import PauseEvent, Response
 from catalog_server.notify import (
+    ALERT_ATTEMPTS,
     COLOR_FAILED,
     COLOR_OK,
     COLOR_WARNING,
     build_report,
+    quick_check_alert,
     send_report,
 )
-from catalog_server.runner import RunResult, SourceResult, run
+from catalog_server.runner import RunResult, SourceResult, run, run_source
 from catalog_server.sources.f95_threads import NO_LOGIN as F95_NO_LOGIN
+from catalog_server.sources.f95_threads import QUICK_CHECK_REASON, F95ThreadsSource
 from catalog_server.sources.lc import NO_LOGIN as LC_NO_LOGIN
 from catalog_server.tag_map import TagMapResult
 
@@ -366,3 +369,141 @@ def test_a_publish_reports_its_whole_cycle_and_only_its_own_map_rows(
     tag_map = _field(second, "Tag map")
     assert "Line 9: new problem" in tag_map
     assert "Line 2: old problem" not in tag_map
+
+
+def _gated_threads(tmp_path):
+    """A context whose changed threads 1 and 2 both answer with /quick-check/."""
+    transport = FakeTransport()
+    transport.route(
+        "/threads/",
+        Response(
+            200,
+            b'<html id="XF" data-logged-in="true"><body>Quick check</body></html>',
+            url="https://f95zone.to/quick-check/?t=1",
+        ),
+    )
+    ctx, clock = make_context(tmp_path, transport)
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [
+            {"thread_id": n, "title": f"T{n}", "url": f"u{n}", "ts": n * 10}
+            for n in (1, 2)
+        ],
+    )
+    ctx.state.put("f95_threads", "since_ts", 0)
+    return ctx, clock, transport
+
+
+def test_quick_check_alerts_once_when_the_pause_starts(tmp_path):
+    ctx, clock, _ = _gated_threads(tmp_path)
+    webhook = FakeTransport()
+    webhook.route(WEBHOOK, Response(204, b""))
+    ctx.pacer.on_pause = quick_check_alert(WEBHOOK, webhook, clock.sleep)
+    assert run_source(F95ThreadsSource(), ctx).status == "rate_limited"
+    assert len(webhook.requests) == 1
+    payload = json.loads(webhook.requests[0].body)
+    assert payload["allowed_mentions"] == {"parse": []}
+    assert "/quick-check/" in _embed(payload)["title"]
+    assert _embed(payload)["color"] == COLOR_FAILED
+    until = int(ctx.pacer.pause_end("f95_threads"))
+    assert f"<t:{until}:f>" in _embed(payload)["description"]
+    assert "2 in the last 24 hours" in _field(payload, "Thread requests")
+
+    # The pause goes on, as after a restart: no second alert.
+    assert run_source(F95ThreadsSource(), ctx).status == "rate_limited"
+    assert len(webhook.requests) == 1
+
+    # F95 still blocks after the pause: a new alert.
+    clock.now += 24 * 3600 + 1
+    assert run_source(F95ThreadsSource(), ctx).status == "rate_limited"
+    assert len(webhook.requests) == 2
+
+
+def test_the_alert_counts_this_utc_day_apart_from_the_last_24_hours(tmp_path):
+    ctx, clock, _ = _gated_threads(tmp_path)
+    midnight = clock.now - clock.now % 86400 + 86400
+    clock.now = midnight + 60
+    for at in (midnight - 90_000, midnight - 10, midnight, midnight + 5):
+        ctx.state.log_request("f95_threads", at, 200, "fresh")
+    events = []
+    ctx.pacer.on_pause = events.append
+    ctx.pacer.pause("f95_threads", QUICK_CHECK_REASON, duration=86400)
+    assert (events[0].sent_today, events[0].sent_last_day) == (2, 3)
+
+
+def test_other_pauses_send_no_alert(tmp_path):
+    ctx, clock, _ = _gated_threads(tmp_path)
+    webhook = FakeTransport()
+    ctx.pacer.on_pause = quick_check_alert(WEBHOOK, webhook, clock.sleep)
+    ctx.pacer.pause("f95", "rate limited (HTTP 429)")
+    assert webhook.requests == []
+
+
+def test_a_failed_alert_is_sent_again_and_never_stops_the_step(tmp_path, caplog):
+    event = PauseEvent("f95_threads", QUICK_CHECK_REASON, 86400.0, 1, 2)
+    answers = iter([Response(500, b""), Response(204, b"")])
+    sent, waits = [], []
+
+    def flaky(request):
+        sent.append(request)
+        return next(answers)
+
+    quick_check_alert(WEBHOOK, flaky, waits.append)(event)
+    assert len(sent) == 2 and len(waits) == 1
+
+    def down(request):
+        sent.append(request)
+        raise ConnectionError(f"{WEBHOOK}: down")
+
+    sent.clear()
+    quick_check_alert(WEBHOOK, down, waits.append)(event)
+    assert len(sent) == ALERT_ATTEMPTS
+
+    def broken(_event):
+        raise RuntimeError(WEBHOOK)
+
+    ctx, _, _ = _gated_threads(tmp_path)
+    ctx.pacer.on_pause = broken
+    assert run_source(F95ThreadsSource(), ctx).status == "rate_limited"
+    assert "the pause alert failed: RuntimeError" in caplog.text
+    assert WEBHOOK not in caplog.text
+
+
+@pytest.mark.parametrize("command", ["run", "serve"])
+def test_cli_connects_the_quick_check_alert(tmp_path, monkeypatch, command):
+    from catalog_server import __main__ as cli
+
+    ctx, _, transport = _gated_threads(tmp_path)
+    ctx.catalog.close()
+    ctx.state.close()
+    monkeypatch.setenv("WLIB_CATALOG_DISCORD_WEBHOOK", WEBHOOK)
+    monkeypatch.setenv("WLIB_CATALOG_F95_COOKIE", "1%2Ctest")
+    monkeypatch.delenv("WLIB_CATALOG_LC_COOKIE", raising=False)
+    monkeypatch.setenv("WLIB_CATALOG_BROWSER_SITES", "f95")
+    monkeypatch.setattr(cli.NetworkSettings, "transports", lambda _self, _browser: {})
+    webhook = FakeTransport()
+    webhook.route(WEBHOOK, Response(204, b""))
+    if command == "serve":
+
+        class OneStep(cli.Daemon):
+            def run(self, until=None):
+                self._step("f95_threads", "fresh")
+                return 0
+
+        monkeypatch.setattr(cli, "Daemon", OneStep)
+    _ = main(
+        [
+            "--data-dir",
+            str(tmp_path),
+            command,
+            "--no-publish",
+            "--sources",
+            "f95_threads",
+        ],
+        transport=transport,
+        sleep=lambda _seconds: None,
+        webhook_transport=webhook,
+    )
+    assert len(webhook.requests) == 1
+    assert "/quick-check/" in _embed(json.loads(webhook.requests[0].body))["title"]

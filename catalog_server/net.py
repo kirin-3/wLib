@@ -74,6 +74,18 @@ class RateLimited(Exception):
         self.reason: str = reason
 
 
+@dataclass(frozen=True)
+class PauseEvent:
+    """A pause that starts now, for `Pacer.on_pause`."""
+
+    site: str
+    reason: str
+    until: float
+    # Requests to the site so far: this UTC day, and the last 24 hours.
+    sent_today: int
+    sent_last_day: int
+
+
 class BudgetExhausted(Exception):
     def __init__(self, site: str) -> None:
         super().__init__(f"{site}: request budget used up")
@@ -173,6 +185,7 @@ class Pacer:
         proxies: Mapping[str, str] | None = None,
         transports: Mapping[str, Transport] | None = None,
         may_wait: bool = True,
+        on_pause: Callable[[PauseEvent], None] | None = None,
     ) -> None:
         self._state: StateStore = state
         self._transport: Transport = transport
@@ -189,6 +202,8 @@ class Pacer:
         # False in the daemon: a full budget ends the step instead of sleeping
         # in it, also for sites with `wait`, so the loop works on other sites.
         self._may_wait: bool = may_wait
+        # Called once when a pause starts, not while it lasts or after a restart.
+        self.on_pause: Callable[[PauseEvent], None] | None = on_pause
         # The lane of requests that do not name one; see `using_lane`.
         self.lane: str = LANE_FRESH
         self.sent: dict[str, int] = {}
@@ -216,9 +231,26 @@ class Pacer:
 
     def pause(self, site: str, reason: str, *, duration: float = PAUSE_SECONDS) -> None:
         """Stop requests to `site` for `duration` seconds; kept across restarts."""
-        until = self._clock() + duration
+        now = self._clock()
+        until = now + duration
         self._state.set_pause(site, until, reason)
         log.warning("%s paused for %d hours: %s", site, round(duration / 3600), reason)
+        if self.on_pause is None:
+            return
+        times = self._state.request_times(site, now - DAILY_WINDOW)
+        midnight = now - now % DAILY_WINDOW
+        event = PauseEvent(
+            site,
+            reason,
+            until,
+            sent_today=sum(at >= midnight for at in times),
+            sent_last_day=len(times),
+        )
+        try:
+            self.on_pause(event)
+        except Exception as exc:  # noqa: BLE001 - an alert must not stop the step
+            # Only the type: the text could hold the webhook URL.
+            log.warning("%s: the pause alert failed: %s", site, type(exc).__name__)
 
     def pause_end(self, site: str) -> float | None:
         """When `site` and the keys it follows are all out of their pause, or None."""

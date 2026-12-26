@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A Discord webhook report after each publish (or publish attempt).
+"""Discord webhook messages: a report after each publish (or publish attempt),
+and an alert at once when F95 stops the thread reads with /quick-check/.
 
 The daemon sends one report per publish, built from the cycle's run record:
 all steps since the previous publish. The report gives each step's new,
@@ -12,16 +13,18 @@ file, and problems with the VNDB tag tree.
 
 import json
 import logging
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import cast
 
 from core.catalog_format import MANIFEST_SNAPSHOT, SNAPSHOT_PATH, SNAPSHOT_SIZE
 
 from .config import USER_AGENT
-from .net import Request, Transport, urllib_transport
+from .net import PauseEvent, Request, Transport, urllib_transport
 from .runner import RunResult, SourceResult
 from .sources.f95_threads import NO_LOGIN as F95_NO_LOGIN
+from .sources.f95_threads import QUICK_CHECK_REASON
 from .sources.lc import NO_LOGIN as LC_NO_LOGIN
 
 log = logging.getLogger("catalog_server.notify")
@@ -33,6 +36,10 @@ COLOR_FAILED = 0xE74C3C
 # Discord's limits are 1024 characters per field value and 4096 per description.
 _FIELD_LIMIT = 1024
 _DETAIL_LIMIT = 300
+
+# An alert has no later copy like a report, so a failed send is tried again.
+ALERT_ATTEMPTS = 3
+ALERT_RETRY_SECONDS = 10.0
 
 _LOGIN_TEXTS = (F95_NO_LOGIN, LC_NO_LOGIN)
 
@@ -196,3 +203,51 @@ def send_report(
         log.warning("Discord refused the report: HTTP %s", response.status)
         return False
     return True
+
+
+def build_quick_check_alert(event: PauseEvent) -> dict[str, object]:
+    """The webhook payload for F95's /quick-check/ gate."""
+    until = int(event.until)
+    return {
+        "username": "wLib catalog",
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+            {
+                "title": "F95 blocked the thread reads (/quick-check/)",
+                "color": COLOR_FAILED,
+                # Discord shows <t:…> in the reader's own time zone.
+                "description": (
+                    "F95 sent two thread pages in a row to /quick-check/. Thread reads "
+                    + f"are paused until <t:{until}:f> (<t:{until}:R>). The F95 feed "
+                    + "and the other sources go on."
+                ),
+                "fields": [
+                    {
+                        "name": "Thread requests",
+                        "value": f"{event.sent_today:,} today (UTC) · "
+                        + f"{event.sent_last_day:,} in the last 24 hours",
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def quick_check_alert(
+    webhook: str,
+    transport: Transport = urllib_transport,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Callable[[PauseEvent], None]:
+    """A `Pacer.on_pause` that posts to Discord when /quick-check/ is the reason."""
+
+    def alert(event: PauseEvent) -> None:
+        if event.reason != QUICK_CHECK_REASON:
+            return
+        payload = build_quick_check_alert(event)
+        for attempt in range(ALERT_ATTEMPTS):
+            if attempt:
+                sleep(ALERT_RETRY_SECONDS)
+            if send_report(webhook, payload, transport):
+                return
+
+    return alert

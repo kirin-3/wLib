@@ -34,8 +34,8 @@ from .locks import (
     serve_lock_held,
     tool_lock,
 )
-from .net import Pacer, Request, Transport, urllib_transport
-from .notify import build_report, send_report
+from .net import Pacer, PauseEvent, Request, Transport, urllib_transport
+from .notify import build_report, quick_check_alert, send_report
 from .publish import R2Storage, Storage
 from .runner import RunResult, accept_held_removals, run
 from .sources import STEPS, get_sources
@@ -495,13 +495,26 @@ def main(
         if webhook is not None and storage is not None
         else None
     )
+    on_pause = (
+        quick_check_alert(webhook, webhook_transport, sleep)
+        if webhook is not None
+        else None
+    )
     with serve_lock(folder) as acquired:
         if not acquired:
             log.error("%s", ALREADY_RUNNING)
             return 1
         if args.command == "serve":
             return _serve(
-                folder, settings, browser, transport, sleep, storage, report, steps
+                folder,
+                settings,
+                browser,
+                transport,
+                sleep,
+                storage,
+                report,
+                on_pause,
+                steps,
             )
         catalog, state = open_stores(folder)
         browser = settings.browser(browser)
@@ -514,6 +527,7 @@ def main(
                 wait_for_budget=until,
                 proxies=settings.proxies,
                 transports=settings.transports(browser),
+                on_pause=on_pause,
             )
             result = run(
                 catalog,
@@ -554,6 +568,7 @@ def _serve(
     sleep: Callable[[float], None],
     storage: Storage | None,
     report: Callable[[RunResult], None] | None,
+    on_pause: Callable[[PauseEvent], None] | None,
     steps: Sequence[str],
 ) -> int:
     catalog, state = open_stores(folder)
@@ -568,6 +583,7 @@ def _serve(
             proxies=settings.proxies,
             transports=settings.transports(browser),
             may_wait=False,
+            on_pause=on_pause,
         )
         daemon = Daemon(
             catalog,
