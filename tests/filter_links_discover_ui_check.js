@@ -247,8 +247,13 @@ async page => {
     await detail.waitFor();
     await link(detail, 'tag', tag).click({ button: 'right' });
     await until('Tag menu in the Library', items, ['Show in Library', 'Search in Discover', 'Set color…']);
+    await countRequests();
     await item('Search in Discover').click();
     await until('A later visit', chips, [tag]);
+    await ready();
+    await page.waitForTimeout(400);
+    const later = await queries();
+    check(later.length === 1 && JSON.stringify(later[0]) === JSON.stringify([[], [tag], []]), `One request on a later visit: ${JSON.stringify(later)}`);
     await page.getByRole('button', { name: `Remove filter: tag ${tag}` }).click();
     await until('No filter', count, '240 games');
     await page.evaluate(() => { location.hash = '#/'; });

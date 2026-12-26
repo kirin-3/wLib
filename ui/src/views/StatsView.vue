@@ -15,6 +15,7 @@ import StatsRemoved from "../components/stats/StatsRemoved.vue";
 import StatsTiles, { type StatsTile } from "../components/stats/StatsTiles.vue";
 import { gamesStore } from "../composables/useGamesStore";
 import { usePageResume } from "../composables/usePageResume";
+import { readStats } from "../composables/useStatsAhead";
 import { loadStatsEnabled, turnStatsOff } from "../composables/useStatsEnabled";
 import { useEventListener } from "../composables/useEventListener";
 import { api, onWebviewReady, type PlayStats, type StatsGameRef, type StatsPeriodKind, type StatsTag } from "../services/api";
@@ -46,11 +47,10 @@ const load = async (): Promise<void> => {
   const request = ++newest;
   loading.value = true;
   today.value = localToday();
-  const { kind, year, month } = period.value;
-  let answer: Awaited<ReturnType<typeof api.getPlayStats>> | null = null;
+  let answer: Awaited<ReturnType<typeof readStats>> | null = null;
   let failure = "";
   try {
-    answer = await api.getPlayStats(kind, year, month);
+    answer = await readStats(period.value);
   } catch (cause) {
     console.error("Could not load the statistics", cause);
     failure = errorReason(cause);

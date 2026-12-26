@@ -6,7 +6,7 @@ import { settleUninstalls } from "../utils/pendingUninstalls";
 
 /** The library list shared by every view. */
 export const gamesStore = createGamesStore<GameRecord>(
-  () => api.getGames(),
+  (known) => api.getGames(known),
   (games) => {
     settleRemovals(games.map((game) => game.id));
     settleUninstalls(games);

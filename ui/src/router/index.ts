@@ -2,6 +2,7 @@
 import { confirmLeave } from "../utils/leaveGuard";
 import { createRouter, createWebHashHistory } from "vue-router";
 import type { RouteRecordRaw } from "vue-router";
+import { askStatsAhead } from "../composables/useStatsAhead";
 import { statsAllowed } from "../composables/useStatsEnabled";
 import LibraryView from "../views/LibraryView.vue";
 
@@ -45,7 +46,11 @@ const routes: RouteRecordRaw[] = [
     name: "stats",
     component: StatsView,
     // Also for a page that comes back from the tray.
-    beforeEnter: async () => (await statsAllowed()) || "/",
+    beforeEnter: async () => {
+      if (!(await statsAllowed())) return "/";
+      askStatsAhead();
+      return true;
+    },
   },
   {
     path: "/storage",

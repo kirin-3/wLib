@@ -94,7 +94,9 @@ async (page) => {
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
 
-    // 5. The library tag filter picker gets the same Escape handling.
+    // 5. The library tag filter picker gets the same Escape handling. The tags
+    // are in the page once the filters pane has opened.
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
     const filterTag = page.locator(".tag-pill", { hasText: "Adventure" }).first();
     await filterTag.waitFor();
     await filterTag.dispatchEvent("contextmenu");
