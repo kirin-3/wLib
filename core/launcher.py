@@ -60,6 +60,10 @@ from .wine_process_names import WINE_BACKGROUND_NAMES
 # playtime tracker treats the game as ended.
 SANDBOX_LIST_FAILURE_LIMIT = 60
 
+# The real class, also while a test replaces subprocess.Popen: only a child
+# process of wLib has a pid that wait_for_exit() may open.
+_POPEN = subprocess.Popen
+
 
 def wait_for_exit(
     process: "subprocess.Popen[bytes] | _ElevatedProcess", timeout: float
@@ -70,7 +74,7 @@ def wait_for_exit(
     wLib during the whole time of a game.
     """
     pidfd_open = cast(Callable[[int], int] | None, getattr(os, "pidfd_open", None))
-    if pidfd_open is not None:
+    if pidfd_open is not None and isinstance(process, _POPEN):
         try:
             descriptor = pidfd_open(process.pid)
         except OSError:
