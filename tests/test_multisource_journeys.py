@@ -89,6 +89,9 @@ def compat_check() -> ModuleType:
 @pytest.fixture
 def network(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     """Record and refuse every outgoing connection and name lookup."""
+    # A proxy on this computer counts as loopback and would pass requests on.
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "*")
     attempts: list[object] = []
     real_connect = socket.socket.connect
     real_lookup = socket.getaddrinfo
@@ -258,7 +261,7 @@ def _dlsite_link(
 
 
 def test_j1_manual_entries_refuse_duplicates(journey: dict[str, object]) -> None:
-    # Adding a forum game reads its thread page: the one permitted host.
+    # Adding a forum game tries to read its thread page. The recorder refuses it.
     cast(set[str], journey["allowed"]).add("f95zone.to")
     api = _api()
     local = api.add_game("Compat Local Game", str(Path("games") / "local" / "game.exe"))
