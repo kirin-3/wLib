@@ -1,15 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import test from "node:test";
-import { INACTIVE_POLL_MS, pollDelay, startPoller, watchActivation, type ActivationSource } from "./polling.ts";
+import { INACTIVE_POLL_MS, POLL_TICK_MS, pollDelay, startPoller, watchActivation, type ActivationSource } from "./polling.ts";
 
 test("polls slow down only while the window is inactive", () => {
-  assert.equal(pollDelay(5000, true), 5000);
-  assert.equal(pollDelay(5000, false), INACTIVE_POLL_MS);
-  assert.equal(pollDelay(60_000, false), 60_000);
+  assert.equal(pollDelay(5000, true, 0), 5000);
+  assert.equal(pollDelay(5000, false, 0), INACTIVE_POLL_MS);
+  assert.equal(pollDelay(60_000, false, 0), 60_000);
+});
+
+test("slow polls that start at different times meet on the same ticks", () => {
+  for (const base of [5000, 10_000, 15_000]) {
+    for (const now of [1, 730, 2600, 4400, 4999.8, 5000, 123_456.7]) {
+      const delay = pollDelay(base, true, now);
+      const offTick = (now + delay) % POLL_TICK_MS;
+      assert.ok(Math.min(offTick, POLL_TICK_MS - offTick) < 0.001, `${base} ms from ${now}`);
+      assert.ok(delay > base - POLL_TICK_MS && delay <= base + 500, `${base} ms from ${now}: ${delay}`);
+      assert.ok(delay >= 500, "never twice for one tick");
+    }
+  }
+});
+
+test("a poll that shows progress keeps its own pace", () => {
+  assert.equal(pollDelay(500, true, 4321), 500);
+  assert.equal(pollDelay(2000, true, 4321), 2000);
 });
 
 test("the poller waits between runs, runs now on request, and stops", (t) => {
+  t.mock.method(performance, "now", () => 0);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let runs = 0, active = true;
   const poller = startPoller(() => { runs++; }, () => 5000, () => active);

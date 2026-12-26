@@ -643,8 +643,10 @@ const pollLibraryUpdates = async () => {
       }
     }
     // A catalog update can find an abandoned thread before any check does.
-    for (const notice of await api.takeAbandonedNotices().catch(() => [])) {
-      notify(`${notice.title} was abandoned by its developer`, "info");
+    if (status.abandoned_notices) {
+      for (const notice of await api.takeAbandonedNotices().catch(() => [])) {
+        notify(`${notice.title} was abandoned by its developer`, "info");
+      }
     }
     const { signature, changed, refresh } = libraryRefreshAfterPoll(
       lastUpdateProgress,

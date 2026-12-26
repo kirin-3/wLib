@@ -251,6 +251,8 @@ class UpdatesMixin(ApiBase):
                 "source_failures": list(getattr(self, "_update_source_failures", [])),
                 "delay_seconds": getattr(self, "_update_delay_seconds", 2),
                 "refresh_info": getattr(self, "_update_refresh_info", False),
+                # Whether take_abandoned_notices() has something to give.
+                "abandoned_notices": bool(self._abandoned_notices),
             }
 
     def get_source_health(self) -> dict[str, object]:
