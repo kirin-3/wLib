@@ -1480,6 +1480,11 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
 
+# serve_forever() of the standard library looks every half second whether it
+# must stop, which wakes an idle wLib twice a second.
+STOP_CHECK_SECONDS = 3600.0
+
+
 class ExtensionServer(ThreadingHTTPServer):
     # The port doubles as the single-instance lock. Windows SO_REUSEADDR would
     # let a second wLib bind it while the first is still listening.
@@ -1487,6 +1492,26 @@ class ExtensionServer(ThreadingHTTPServer):
     sync_api: Api | None = None
     # Set by main() while Api() has not run init_db() yet.
     database_ready: threading.Event | None = None
+
+    @override
+    def serve_forever(self, poll_interval: float = STOP_CHECK_SECONDS) -> None:
+        super().serve_forever(poll_interval)
+
+    @override
+    def shutdown(self) -> None:
+        """Stop serve_forever(), which looks for the request only when a
+        connection comes or its long wait ends."""
+        stopping = threading.Thread(target=super().shutdown, daemon=True)
+        stopping.start()
+        while stopping.is_alive():
+            try:
+                with socket.create_connection(
+                    ("127.0.0.1", self.server_port), timeout=1
+                ):
+                    pass
+            except OSError:
+                pass
+            stopping.join(0.05)
 
 
 def bind_extension_server() -> ThreadingHTTPServer | None:

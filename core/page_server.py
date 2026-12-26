@@ -22,6 +22,10 @@ from wsgiref.types import WSGIApplication
 # An idle connection closes after this many seconds. A page load sends its
 # request line at once, so only preconnects and stalled clients reach it.
 REQUEST_TIMEOUT = 30.0
+# serve_forever() waits this long for a request before it looks whether to
+# stop. Nothing stops this server, it ends with the process, so the default of
+# half a second only wakes an idle wLib twice a second.
+STOP_CHECK_SECONDS = 3600.0
 _ADAPTER_MARKER = "_wlib_page_server_adapter"
 
 
@@ -68,7 +72,7 @@ def _make_adapter(base: type) -> type:
             server_class=PageServer,
             handler_class=QuietPageRequestHandler if quiet else PageRequestHandler,
         )
-        server.serve_forever()
+        server.serve_forever(poll_interval=STOP_CHECK_SECONDS)
 
     return type(
         "WlibThreadedAdapter",
