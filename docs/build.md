@@ -6,7 +6,7 @@
 
 ## Locked dependencies
 
-[uv](https://docs.astral.sh/uv/) manages the Python dependencies. `pyproject.toml` states what wLib needs: `[project].dependencies` for the app (Pillow only on Windows) and the `dev` dependency group for `basedpyright`, `pytest` and `ruff`. `uv.lock` pins every package with hashes for Linux x86_64 and Windows x64 (`[tool.uv].environments`); the lock fails when a package has no wheel for one of them. `.python-version` selects Python 3.12.
+[uv](https://docs.astral.sh/uv/) manages the Python dependencies. `pyproject.toml` states what wLib needs: `[project].dependencies` for the app (Pillow only on Windows) and the `dev` dependency group for `basedpyright`, `hypothesis`, `pytest` and `ruff`. `uv.lock` pins every package with hashes for Linux x86_64 and Windows x64 (`[tool.uv].environments`); the lock fails when a package has no wheel for one of them. `.python-version` selects Python 3.12.
 
 CI and release builds install the lock with `uv sync --locked`, which stops when `pyproject.toml` and `uv.lock` do not agree. Builds add `--no-dev --inexact`, so they skip the dev tools but keep them in a developer's `.venv`. CI uses the uv version pinned in the `setup-uv` steps and the Python from `setup-python` (`UV_PYTHON_DOWNLOADS=never`). `wlib.sh` installs the `pyproject.toml` ranges with pip instead, since a user's system Python varies.
 

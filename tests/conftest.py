@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 
 ROOT_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -19,6 +20,9 @@ if ROOT_DIR not in sys.path:
 # at the real ~/.local/share/wLib.
 _SESSION_DATA_DIR = tempfile.mkdtemp(prefix="wlib-test-data-")
 os.environ["WLIB_DATA_DIR"] = _SESSION_DATA_DIR
+
+# A longer search by hand: `pytest --hypothesis-profile thorough FILES`.
+settings.register_profile("thorough", max_examples=5000, deadline=None)
 
 
 @pytest.fixture(autouse=True)
