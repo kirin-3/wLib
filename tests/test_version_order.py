@@ -21,6 +21,8 @@ def test_same_version(a, b, expected):
 @pytest.mark.parametrize(("a", "b", "expected"), CASES["compare_versions"])
 def test_compare_versions(a, b, expected):
     assert compare_versions(a, b) == expected
+    # The other way around, and no order stays no order.
+    assert compare_versions(b, a) == (None if expected is None else -expected)
 
 
 def test_compare_versions_with_very_long_segments():

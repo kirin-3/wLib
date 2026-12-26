@@ -20,6 +20,8 @@ for (const [a, b, expected] of cases.same_version) {
 for (const [a, b, expected] of cases.compare_versions) {
   test(`compareVersions orders "${a}" and "${b}"`, () => {
     assert.equal(compareVersions(a, b), expected);
+    // The other way around; `&&` keeps 0 and null as they are.
+    assert.equal(compareVersions(b, a), expected && -expected);
   });
 }
 
