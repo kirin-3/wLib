@@ -585,6 +585,7 @@ def test_queue_runs_in_order_and_summarizes():
     assert order == [1, 2, 3, 4]
     assert status["summary"] == {
         "moved": 2,
+        "copied": 0,
         "skipped": 1,
         "cancelled": 0,
         "failed": 1,

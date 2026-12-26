@@ -326,7 +326,7 @@ def test_mod_change_refuses_while_another_job_runs(env, tmp_path, job):
         api._archive_install_status = {**api._archive_install_status, "running": True}
         api._archive_install_game_id = game_id
     elif job == "move":
-        api._game_moves.state = lambda gid: "moving" if gid == game_id else ""
+        api._game_moves.busy_reason = lambda gid: "Moving" if gid == game_id else ""
     elif job == "uninstall":
         api._uninstalling.add(game_id)
     elif job == "tool":

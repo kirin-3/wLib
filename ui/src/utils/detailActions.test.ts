@@ -130,6 +130,8 @@ test("Uninstall never takes the first focus", () => {
   const moving = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, folder: "", moving: true });
   assert.equal(initialMoreMenuItem(moving), undefined);
   assert.equal(moving[0]?.title, "This game is being moved. Wait for the move to finish.");
+  const copying = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, folder: "", moving: true, copying: true });
+  assert.equal(copying[0]?.title, "This game is being copied. Wait for the copy to finish, or cancel it.");
   const removeOnly = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, hasFiles: false });
   assert.equal(initialMoreMenuItem(removeOnly), undefined);
 });

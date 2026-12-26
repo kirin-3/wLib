@@ -273,6 +273,8 @@ const props = defineProps<{
   backingUpSaves?: boolean;
   /** The game is moving or waits in the move queue: its file fields are read-only. */
   moving?: boolean;
+  /** That job copies the game and keeps its original folder. */
+  copying?: boolean;
   /**
    * The tab shown when the dialog opens. "Launch commands" opens Launch with
    * Integrations expanded (a launch refused for command review).
@@ -1726,6 +1728,7 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
   folder: props.game ? gameFolder(props.game.exe_path || "") : "",
   deleting: deleting.value,
   moving: !!props.moving,
+  copying: !!props.copying,
 }));
 const runMoreItem = (item: MoreMenuItem) => {
   if (item.disabled) return;
@@ -5833,7 +5836,7 @@ const removeAttachment = async (name: string) => {
               </div>
               <FieldSaveFeedback v-if="hasError('exe_path')" v-bind="feedbackOf('exe_path')" class="mt-1" />
               <PathStatus :path="exePath" kind="file" />
-              <p v-if="moving" id="detail-moving-note" class="text-xs mt-1" style="color: var(--text-muted)">This game is being moved. Its file paths change when the move ends.</p>
+              <p v-if="moving" id="detail-moving-note" class="text-xs mt-1" style="color: var(--text-muted)">This game is being {{ copying ? "copied" : "moved" }}. Its file paths change when the {{ copying ? "copy" : "move" }} ends.</p>
             </div>
 
             <div>

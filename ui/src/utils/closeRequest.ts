@@ -77,6 +77,8 @@ export const closeWorkLine = (item: CloseWorkItem): string => {
           return `${forGame(item, "The install of {}", "The install of {}", "An install")} is running. Quitting stops it, and you must start it again.`;
         case "move":
           return `${forGame(item, "{} is moving to another folder", "{} are moving to another folder", "Files are moving to another folder")}. Quitting stops the move.`;
+        case "copy":
+          return `${forGame(item, "{} is being copied to your library folder", "{} are being copied to your library folder", "Games are being copied to your library folder")}. Quitting stops the copies, and games that are not copied yet stay in their original folder.`;
         case "uninstall":
           return `${forGame(item, "{} is being uninstalled", "{} are being uninstalled", "An uninstall is running")}. Quitting can leave some of the files.`;
         case "saves":

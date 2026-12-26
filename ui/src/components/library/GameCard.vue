@@ -24,6 +24,7 @@ import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
 import type { LayoutMode } from "../../utils/libraryViewState";
 import { gameCoverSrc } from "../../utils/gameCover";
+import { moveLabel, queuedGameNote } from "../../utils/gameFiles";
 import { resolveDisplayedDevelopmentStatus } from "../../utils/manualDetails";
 import {
   formatCardRating,
@@ -49,6 +50,8 @@ const props = defineProps<{
   /** "moving" or "waiting" while the game is in the move queue. */
   moveState?: "" | "moving" | "waiting";
   movePercent?: number;
+  /** The queued job copies the game and keeps its original folder. */
+  moveCopy?: boolean;
   menuOpen: boolean;
   updating: boolean;
   updateBusy: boolean;
@@ -96,7 +99,7 @@ const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, 
 const effectiveTargets = computed(() => (props.menuOpen ? getEffectiveLaunchTargets(props.game) : []));
 const playVerb = computed(() => (props.backingUpSaves ? "Backing up saves…" : !installed.value ? "Set up" : props.running ? "Stop" : "Play"));
 const playLabel = computed(() => (props.backingUpSaves ? `Backing up saves for ${props.game.title}` : `${playVerb.value} ${props.game.title}`));
-const playTitle = computed(() => (props.moveState ? "This game is being moved. Wait for the move to finish." : props.backingUpSaves ? "Backing up saves…" : playLabel.value));
+const playTitle = computed(() => (props.moveState ? queuedGameNote(!!props.moveCopy) : props.backingUpSaves ? "Backing up saves…" : playLabel.value));
 const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 // The menu opens above Play. A card in the first row has little room there: open it below then.
 const targetMenu = useTemplateRef<HTMLElement>("targetMenu");
@@ -165,7 +168,7 @@ const onUpdateClick = (event: MouseEvent) => {
     >
       <span v-if="updateAvailable" :id="`versions-${game.id}`" hidden>Installed {{ game.version || "Unknown" }}. Update {{ game.latest_version }}.</span>
       <div v-if="moveState" class="card-move" role="status">
-        <span class="card-move-label">{{ moveState === "moving" ? `Moving ${movePercent ?? 0}%` : "Waiting" }}</span>
+        <span class="card-move-label">{{ moveLabel(moveState, movePercent ?? 0, !!moveCopy) }}</span>
         <span class="card-move-track" aria-hidden="true"><span class="card-move-fill" :style="{ width: `${moveState === 'moving' ? (movePercent ?? 0) : 0}%` }"></span></span>
       </div>
       <CoverImage

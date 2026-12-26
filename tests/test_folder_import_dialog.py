@@ -18,17 +18,25 @@ const { createRenderer, h, ref } = require("vue");
 
 const first = "/games/A";
 const second = "/games/B";
-const game = (path) => ({ title: path, exe_path: `${path}/Game.exe`, in_library: false });
+const game = (path) => ({ title: path, exe_path: `${path}/Game.exe`, folder: path, in_library: false });
 let finishFirstScan;
 const firstScan = new Promise((resolve) => { finishFirstScan = resolve; });
 const imported = [];
+const editing = process.argv[2] === "edit-while-importing";
+const copied = [];
+let finishImport;
 const api = {
   scanGamesFolder: (path) => path === first ? firstScan : { success: true, games: [game(path)] },
   matchGameNames: async () => ({ success: true, results: [] }),
   importGames: async (games) => {
     imported.push(...games.map(({ exe_path }) => exe_path));
-    return { added: games.length, errors: [] };
+    if (editing) await new Promise((resolve) => { finishImport = resolve; });
+    return { added: games.length, errors: [], games: [] };
   },
+  listLibraryFolders: async () => [{ path: "/library", is_default: true, available: true, free_bytes: null }],
+  // "Keep in place" is the default: no copy is planned or started.
+  planImportCopy: editing ? async (folders) => ({ success: true, free_bytes: 9, folders: folders.map((folder) => ({ folder, problem: "", size_bytes: 1 })) }) : assert.fail,
+  startGameCopy: editing ? async (items, dest) => { copied.push([items, dest]); return { success: true, queued: [1] }; } : assert.fail,
 };
 
 const filename = process.argv[1];
@@ -51,6 +59,18 @@ const imports = {
     sharedMatchRows: () => new Set(),
     toImportGameInputs: (games) => games,
   },
+  "../../utils/importCopy": {
+    COPY_PLAN_BATCH: 20,
+    copyItems: editing ? (_added, games) => games.map(({ folder }) => folder) : assert.fail,
+    copyRowNote: () => "",
+    copySpaceProblem: editing ? () => "" : assert.fail,
+    copySpaceText: () => "",
+    copySummary: () => ({ count: 0, blocked: 0, needed: 0, counting: false }),
+    importedText: () => "",
+    preselectCopyFolder: () => "/library",
+    selectedAfterScan: (games) => games.map(({ exe_path }) => exe_path),
+  },
+  "../../utils/gameFiles": { formatBytes: () => "" },
   "../../utils/toast": { notify() {}, notifyError: assert.fail },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../PathStatus.vue": {},
@@ -71,6 +91,21 @@ const app = renderer.createApp({ render: () => h(component, { ref: dialog, model
 async function check() {
   app.mount({});
   const form = dialog.value.$.setupState;
+  if (editing) {
+    await new Promise((resolve) => setImmediate(resolve));
+    form.folder = second;
+    await form.scan();
+    form.fileChoice = "copy";
+    const importing = form.importSelected();
+    // The user changes the choice and the folder before the games are added.
+    form.fileChoice = "keep";
+    form.folder = first;
+    finishImport();
+    await importing;
+    assert.deepEqual(copied, [[[second], "/library"]], "The confirmed copies start");
+    app.unmount();
+    return;
+  }
   form.folder = first;
   const scan = form.scan();
   const complete = () => finishFirstScan({ success: true, games: [game(first)] });
@@ -101,7 +136,7 @@ check().catch((error) => { console.error(error); process.exitCode = 1; });
 """
 
 
-@pytest.mark.parametrize("scenario", ["completed", "pending"])
+@pytest.mark.parametrize("scenario", ["completed", "pending", "edit-while-importing"])
 def test_editing_folder_invalidates_scan(scenario: str) -> None:
     node = shutil.which("node")
     if node is None or not (UI / "node_modules/@vue/compiler-sfc").is_dir():

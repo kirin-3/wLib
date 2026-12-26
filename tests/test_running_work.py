@@ -112,6 +112,31 @@ def test_moves_keep_their_summary_for_the_page(api):
     assert isinstance(summary, dict) and summary["moved"] == 2
 
 
+def test_copies_of_an_import_are_their_own_job(api, game):
+    go = threading.Event()
+
+    def run(*_args):
+        assert go.wait(10)
+        return MoveOutcome("cancelled")
+
+    moves = MoveQueue(run)
+    api._move_queue = moves
+    moves.enqueue(
+        [
+            MoveJob(game[0], "/library", keep_source=True, source_root="/old/Alpha"),
+            MoveJob(99, "/library"),
+        ]
+    )
+    assert kinds(api) == [("files", "move", 1), ("files", "copy", 1)]
+    assert work_payload(running_work(api))[1]["titles"] == ["Alpha"]
+    assert api._app_update_busy()[0] == "files"
+    go.set()
+    deadline = time.monotonic() + 10
+    while running_work(api) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert running_work(api) == []
+
+
 def test_games_of_a_steam_shortcut_do_not_count(api, monkeypatch):
     monkeypatch.setattr(api, "get_running_games", lambda: [7])
     assert running_work(api) == []
