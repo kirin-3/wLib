@@ -1180,6 +1180,30 @@ def test_folder_write_survives_unsupported_flock(tmp_path, monkeypatch):
     assert (tmp_path / "wlib-library.json").read_bytes() == b"data"
 
 
+@pytest.mark.parametrize("lock", ["none", "refused"])
+def test_folder_write_without_a_lock_file_still_checks_the_revision(
+    tmp_path, monkeypatch, lock
+):
+    import core.library_sync as library_sync
+
+    def no_flock(*_args):
+        raise OSError(95, "Operation not supported")
+
+    # Windows has no fcntl; some network drives refuse the lock.
+    without = types.SimpleNamespace(flock=no_flock, LOCK_EX=2, LOCK_UN=8)
+    monkeypatch.setattr(
+        library_sync, "_fcntl_module", None if lock == "none" else without
+    )
+    location = FolderLocation(str(tmp_path))
+    first = location.write(b"one", None)
+    with pytest.raises(SyncConflict):
+        location.write(b"other", None)
+    assert location.write(b"two", first) == location.revision()
+    with pytest.raises(SyncConflict):
+        location.write(b"three", first)
+    assert (tmp_path / "wlib-library.json").read_bytes() == b"two"
+
+
 def test_merge_once_triggers_on_pull_and_records_ambiguous():
     pulled = False
 
@@ -1616,6 +1640,11 @@ def test_auto_push_due_waits_for_quiet_but_not_for_a_future_change_time():
     database.add_game("Clock", "/clock.exe")
     assert sync.run()["state"] == "idle"
 
+    # A change that is already in the file is not pushed again.
+    database.update_setting("sync_local_modified_at", "2000-01-01T00:00:00Z")
+    assert not sync.local_changed()
+    assert sync._auto_push_due() is False
+
     database.update_setting("sync_last_synced_at", "2000-01-01T00:00:00Z")
     database.update_setting("sync_local_modified_at", utc_now())
     assert sync.local_changed()
@@ -1626,6 +1655,45 @@ def test_auto_push_due_waits_for_quiet_but_not_for_a_future_change_time():
     database.update_setting("sync_local_modified_at", "2099-01-01T00:00:00Z")
     assert timestamp(database.get_setting("sync_local_modified_at")) > time.time()
     assert sync._auto_push_due() is True
+
+
+@pytest.mark.parametrize(
+    ("local", "remote", "asks"),
+    [
+        (0, 0, False),
+        (1, 0, True),
+        (9, 1, False),
+        (10, 4, True),
+        (10, 5, False),
+        (11, 5, True),
+    ],
+)
+def test_a_file_that_removes_most_games_needs_a_choice(local, remote, asks):
+    for number in range(local):
+        database.add_game(f"Game {number}", "")
+    backup = {"games": [{}] * remote}
+    assert SyncManager._removes_most_games(backup) is asks
+    # A damaged list counts as no games.
+    assert SyncManager._removes_most_games({"games": "x" * local}) is (local > 0)
+
+
+@pytest.mark.parametrize(
+    ("pending", "expected"),
+    [
+        ({"modified_at": "2026-10-09T10:00:00Z", "device": "here"}, True),
+        # Another device's file can have the same change time.
+        ({"modified_at": "2026-10-09T10:00:00Z", "device": "other"}, False),
+        ({"modified_at": "2026-10-09T09:00:00Z", "device": "here"}, False),
+        ([], False),
+        (None, False),
+    ],
+)
+def test_only_the_upload_of_this_device_is_adopted(pending, expected):
+    database.update_setting(
+        "sync_pending_push", "broken" if pending is None else json.dumps(pending)
+    )
+    remote = {"modified_at": "2026-10-09T10:00:00Z", "device": "here"}
+    assert manager(MemoryLocation())._is_unconfirmed_push(remote) is expected
 
 
 def test_reselecting_the_same_folder_keeps_sync_state(tmp_path):
