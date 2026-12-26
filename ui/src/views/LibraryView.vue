@@ -84,11 +84,14 @@ import { DROP_MESSAGES, type DropSurface } from "../utils/nativeDrop";
 import { gamesStore } from "../composables/useGamesStore";
 import {
   FOCUS_HOLD_MS,
+  createFirstFrame,
   gridColumnCount,
+  keptLibraryWindow,
   measuredPitch,
   nextMetrics,
   renderWindow,
   sameWindow,
+  showsOtherGames,
   type RenderWindow,
   type WindowMetrics,
   type WindowView,
@@ -1734,10 +1737,18 @@ let windowView: WindowView = { top: 0, height: 0 };
 let focusedGameId: number | null = null;
 let focusMovedAt = -Infinity;
 let focusHoldTimer: ReturnType<typeof setTimeout> | undefined;
+// The few rows of a first frame do not give the exact pitch. A new pitch would
+// move the page, so the old one stays until the other rows are there.
+let keepPitch = false;
+// Other cards appear: render the ones on screen first.
+const firstFrame = createFirstFrame(() => {
+  pitchStale = true;
+  updateWindow();
+});
 const updateWindow = () => {
   const focus = focusedGameId === null ? -1 : filteredGames.value.findIndex((game) => game.id === focusedGameId);
   const moving = performance.now() - focusMovedAt < FOCUS_HOLD_MS;
-  const next = renderWindow(filteredGames.value.length, windowMetrics, windowView, focus < 0 ? null : focus, moving);
+  const next = renderWindow(filteredGames.value.length, windowMetrics, windowView, focus < 0 ? null : focus, moving, !firstFrame.active);
   if (!sameWindow(next, shownWindow.value)) shownWindow.value = next;
 };
 const measureWindow = () => {
@@ -1763,13 +1774,14 @@ const measureWindow = () => {
     const lastRowTop = items[(rows - 1) * columns]?.getBoundingClientRect().top ?? first.top;
     const pitch = measuredPitch(toCssPx(first.top), toCssPx(lastRowTop), rows, toCssPx(first.height), Number.parseFloat(style.rowGap) || 0);
     if (pitch > 0) {
-      windowMetrics = nextMetrics(windowMetrics, { columns, pitch }, pitchStale);
+      windowMetrics = nextMetrics(windowMetrics, { columns, pitch }, pitchStale && !(firstFrame.active && keepPitch));
       pitchStale = false;
     }
   }
   const stickyInset = layoutMode.value !== "list" && stickyContextVisible.value ? stickyBarHeight.value : 0;
   const origin = toCssPx(container.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - scroller.clientTop + scroller.scrollTop;
   windowView = { top: scroller.scrollTop + stickyInset - origin, height: Math.max(0, scroller.clientHeight - stickyInset) };
+  Object.assign(keptLibraryWindow, { key: `${layoutMode.value} ${cardSize.value}`, metrics: windowMetrics, height: windowView.height });
   updateWindow();
 };
 const focusFirstResult = async (event: KeyboardEvent) => {
@@ -1800,6 +1812,13 @@ const renderedGames = computed(() => {
   const { start, end } = shownWindow.value;
   const list = filteredGames.value;
   return start === 0 && end >= list.length ? list : list.slice(start, end);
+});
+watch([filteredGames, layoutMode, cardSize], ([games, layout, size], [oldGames, oldLayout, oldSize]) => {
+  const sameLayout = layout === oldLayout && size === oldSize;
+  if (sameLayout && !showsOtherGames(oldGames, games, shownWindow.value, (game) => game.id)) return;
+  firstFrame.hold();
+  keepPitch = sameLayout;
+  updateWindow();
 });
 // Measure again after the shown cards change: the columns and the position come
 // from them. The pitch is taken again only after a layout change.
@@ -1852,6 +1871,7 @@ watch([libraryScroller, listScroller, windowContainer, libraryHeaderContext, bot
 }, { flush: "post" });
 onUnmounted(() => {
   windowResize?.disconnect();
+  firstFrame.stop();
   clearTimeout(focusHoldTimer);
 });
 // A single floating comparison keeps full versions readable without changing
@@ -4605,9 +4625,16 @@ watch(showImportModal, (open) => {
 });
 
 let removeSmartEditLeaveGuard: (() => void) | null = null;
+// Before the first render, so the cards of the default view are never rendered.
+restoreLibraryViewState();
+if (keptLibraryWindow.key === `${layoutMode.value} ${cardSize.value}`) {
+  windowMetrics = keptLibraryWindow.metrics;
+  windowView = { top: 0, height: keptLibraryWindow.height };
+}
+firstFrame.hold();
+updateWindow();
 onMounted(() => {
   removeSmartEditLeaveGuard = addLeaveGuard(() => confirmLeaveSmartEdit());
-  restoreLibraryViewState();
   const link = takeFilter("library");
   if (link) void applyFilterTarget(link);
   libraryFiltersPaneOpen.value = !filtersAsDrawer.value && filtersPaneShown.value;
