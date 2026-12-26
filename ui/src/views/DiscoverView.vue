@@ -565,7 +565,7 @@ async function refreshStatus(): Promise<void> {
   clearTimeout(statusTimer);
   const result = await api.getDiscoverStatus();
   const wasReady = ready.value;
-  status.value = result;
+  status.value = discoverSession.status = result;
   if (result.ready) {
     if (!wasReady) dates.value = result.dates === true;
     if (!wasReady) await onReady();
@@ -841,7 +841,7 @@ interface FilterLinkSnapshot {
   view: DiscoverViewState;
   search: string;
   loadedName: string;
-  results: Omit<DiscoverSession, "opened" | "search" | "activeSearch" | "showHidden">;
+  results: Omit<DiscoverSession, "opened" | "status" | "search" | "activeSearch" | "showHidden">;
 }
 let filterLinkToast: number | null = null;
 const closeFilterLinkToast = () => {
@@ -866,7 +866,7 @@ async function focusLinkResult(first: boolean): Promise<void> {
 }
 /** Show the games with one value as the only filter. `values` are its spellings. */
 function applyFilterTarget({ target, values }: FilterLink): void {
-  const { opened: _opened, search: _search, activeSearch: _activeSearch, showHidden: _showHidden, ...shownResults } = discoverSession;
+  const { opened: _opened, status: _status, search: _search, activeSearch: _activeSearch, showHidden: _showHidden, ...shownResults } = discoverSession;
   const before: FilterLinkSnapshot = {
     view: view.value,
     search: search.value,
@@ -942,6 +942,12 @@ async function start(): Promise<void> {
     if (!link) savedSearches.showDefault();
   }
   if (link) applyFilterTarget(link);
+  if (discoverSession.status?.ready) {
+    // Show the kept results at once; the answers below correct them.
+    status.value = discoverSession.status;
+    await onReady();
+    if (left) return;
+  }
   await refreshStatus();
 }
 onMounted(() => {
