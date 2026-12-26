@@ -3,15 +3,22 @@
 type Version = string | null | undefined;
 
 // Keep in sync with normalize_version() in core/versions.py. String() also
-// handles non-string values from hand-edited or imported library rows.
+// handles non-string values from hand-edited or imported library rows. A space
+// goes, except between two numbers: "0.5 2" is not "0.52".
 export const normalizeVersion = (version: Version): string =>
   String(version || "")
-    .replace(/\s+/g, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/(?<![0-9]) | (?![0-9])/g, "")
     .toLowerCase()
     .replace(/^v(?=\d)/, "");
 
+// Keep in sync with _version_spelling() in core/versions.py. Whatever stands
+// between two numbers keeps them apart: "1-12" is not "11-2".
 const versionSpelling = (version: Version): string => {
-  const value = normalizeVersion(version).replace(/[/()[\]\-_,:]/g, "");
+  const value = normalizeVersion(version)
+    .replace(/(?<=[0-9])[ /()[\]\-_,:]+(?=[0-9])/g, "|")
+    .replace(/[/()[\]\-_,:]/g, "");
   return value !== "final" ? value.replace(/final$/, "") : value;
 };
 

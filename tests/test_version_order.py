@@ -38,6 +38,7 @@ def test_compare_versions_with_very_long_segments():
         ("1.2.1", "1.3.0", None, True),
         ("v1.1a/UNCEN 3.1", "1.1a(UNCEN 3.1) Final", None, False),
         ("0.8k", "0.75", None, True),
+        *CASES["has_update"],
     ],
 )
 def test_has_update(installed, latest, skipped, expected):

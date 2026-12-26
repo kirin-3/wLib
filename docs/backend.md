@@ -1323,7 +1323,7 @@ Ren'Py builds before 7.5 use their bundled SDL defaults in Wayland mode. Their S
 - `core/gamelist_hyperfile.py`: bounded, read-only Game-List table and memo reader for HyperFile 7 records of 2456 bytes. The source timestamp shown as Updated in Game-List is imported as Date added.
 - `core/catalog_format.py`: shared catalog schema version, manifest field names, and `meta` keys.
 - `core/f95zone.py`: host-limited thread-ID extraction, thread URL normalization, and equivalent-thread matching used by the database, scraper, and backup import.
-- `core/versions.py`: normalized version comparison mirrored by `normalizeVersion()` in `ui/src/utils/libraryGames.ts`, and version order (the higher version wins; post times decide only when two versions have no clear order) mirrored by `ui/src/utils/versionOrder.ts`. Both sides run one shared case file.
+- `core/versions.py`: normalized version comparison mirrored by `normalizeVersion()` in `ui/src/utils/libraryGames.ts`, and version order (the higher version wins; post times decide only when two versions have no clear order) mirrored by `ui/src/utils/versionOrder.ts`. Two spellings of one version may differ in punctuation, but not in where one number ends and the next begins: `1.0-2` is `1.0_2`, not `1.02`. Both sides run one shared case file.
 - `core/backup_format.py`: leaf module with shared backup format identifiers, the SQLite integer bound, and `BackupValidationError`; `core.library_backup` re-exports these names.
 - `core/extension_ws.py`: minimal RFC 6455 handshake, frame encoding, strict masked-frame reading, and the 8 MiB message limit for `GET /api/bridge`.
 - `core/umu.py`: discovery, release downloading, runtime preparation, and invocation construction for Proton launches via `umu-launcher`.

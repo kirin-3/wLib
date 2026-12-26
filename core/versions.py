@@ -3,17 +3,25 @@ import re
 from itertools import zip_longest
 
 _VERSION_PUNCTUATION = str.maketrans("", "", "/()[]-_,:")
+# Whatever stands between two numbers keeps them apart: "1-12" is not "11-2".
+_BETWEEN_NUMBERS = re.compile(r"(?<=[0-9])[ /()\[\]\-_,:]+(?=[0-9])")
+_OTHER_SPACE = re.compile(r"(?<![0-9]) | (?![0-9])")
 _ORDERABLE_VERSION = re.compile(r"([0-9]+(?:\.[0-9]+)*)[a-z]*")
 
 
 def normalize_version(version: object) -> str:
-    """Mirror normalizeVersion() in the UI while preserving raw stored versions."""
-    value = "".join(str(version or "").split()).lower()
+    """Mirror normalizeVersion() in the UI while preserving raw stored versions.
+
+    A space goes, except between two numbers: "0.5 2" is not "0.52".
+    """
+    value = " ".join(str(version or "").split()).lower()
+    value = _OTHER_SPACE.sub("", value)
     return re.sub(r"^v(?=\d)", "", value)
 
 
 def _version_spelling(version: object) -> str:
-    value = normalize_version(version).translate(_VERSION_PUNCTUATION)
+    value = _BETWEEN_NUMBERS.sub("|", normalize_version(version))
+    value = value.translate(_VERSION_PUNCTUATION)
     return value.removesuffix("final") if value != "final" else value
 
 
