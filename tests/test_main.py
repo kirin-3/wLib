@@ -1898,9 +1898,11 @@ def test_start_webview_installs_the_daemon_page_server(monkeypatch, tmp_path):
 
     made: list[dict[str, object]] = []
 
+    server = MagicMock()
+
     def fake_make_server(host, port, app, **kwargs):
         made.append({"host": host, "port": port, **kwargs})
-        return MagicMock()
+        return server
 
     monkeypatch.setattr(page_server, "make_server", fake_make_server)
     adapter = installed(host="127.0.0.1", port=4321)
@@ -1913,6 +1915,8 @@ def test_start_webview_installs_the_daemon_page_server(monkeypatch, tmp_path):
     assert page_server.PageServer.block_on_close is False
     assert page_server.PageServer.allow_reuse_address is (sys.platform != "win32")
     assert page_server.PageRequestHandler.timeout == page_server.REQUEST_TIMEOUT
+    # Nothing stops this server, so it must not wake wLib to look.
+    server.serve_forever.assert_called_once_with(poll_interval=3600.0)
 
 
 def test_missing_page_server_patch_point_logs_and_continues(capsys):

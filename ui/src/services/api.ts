@@ -874,6 +874,8 @@ export interface UpdateStatusResponse extends ApiBasicResponse {
   source_failures?: CheckSourceFailure[];
   delay_seconds: number;
   refresh_info?: boolean;
+  /** Whether takeAbandonedNotices() has something to give. */
+  abandoned_notices?: boolean;
 }
 
 /** "catalog" sends no check to the sites: updates come from the game catalog. */

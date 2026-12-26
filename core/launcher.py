@@ -3,6 +3,7 @@ import ntpath
 import os
 import posixpath
 import re
+import select
 import shlex
 import subprocess
 import sys
@@ -58,6 +59,36 @@ from .wine_process_names import WINE_BACKGROUND_NAMES
 # Consecutive failed sandbox process-list reads (one per second) before the
 # playtime tracker treats the game as ended.
 SANDBOX_LIST_FAILURE_LIMIT = 60
+
+# The real class, also while a test replaces subprocess.Popen: only a child
+# process of wLib has a pid that wait_for_exit() may open.
+_POPEN = subprocess.Popen
+
+
+def wait_for_exit(
+    process: "subprocess.Popen[bytes] | _ElevatedProcess", timeout: float
+) -> int:
+    """`process.wait(timeout)` that sleeps until the process ends.
+
+    With a timeout, `Popen.wait()` on Linux looks 20 times a second. That woke
+    wLib during the whole time of a game.
+    """
+    pidfd_open = cast(Callable[[int], int] | None, getattr(os, "pidfd_open", None))
+    if pidfd_open is not None and isinstance(process, _POPEN):
+        try:
+            descriptor = pidfd_open(process.pid)
+        except OSError:
+            pass  # An old kernel, a sandbox that forbids it, or it has ended.
+        else:
+            try:
+                # Readable once the process ends.
+                ended = select.poll()
+                ended.register(descriptor, select.POLLIN)
+                if not ended.poll(timeout * 1000):
+                    raise subprocess.TimeoutExpired(process.args, timeout)
+            finally:
+                os.close(descriptor)
+    return process.wait(timeout=timeout)
 
 
 def wrap_performance_tools(
@@ -2420,7 +2451,7 @@ class Launcher:
                                 time.sleep(1)
                             elif game_proc.poll() is None:
                                 try:
-                                    _ = game_proc.wait(timeout=60)
+                                    _ = wait_for_exit(game_proc, 60)
                                 except subprocess.TimeoutExpired:
                                     pass
                                 else:

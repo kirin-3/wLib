@@ -10,8 +10,17 @@ export function windowActive(): boolean {
   return document.visibilityState === "visible" && document.hasFocus();
 }
 
-export function pollDelay(baseMs: number, active: boolean): number {
-  return active ? baseMs : Math.max(baseMs, INACTIVE_POLL_MS);
+// Slow polls run on shared ticks. Each poll on its own time would wake Python,
+// Qt and the renderer again; together they wake them once.
+export const POLL_TICK_MS = 5000;
+// A timer can fire a moment before its tick. The next wait must not end there.
+const EARLY_MS = 500;
+
+export function pollDelay(baseMs: number, active: boolean, now = performance.now()): number {
+  const delay = active ? baseMs : Math.max(baseMs, INACTIVE_POLL_MS);
+  if (delay < POLL_TICK_MS) return delay;
+  const early = delay - (now % POLL_TICK_MS);
+  return early < EARLY_MS ? early + POLL_TICK_MS : early;
 }
 
 /** Adds and removes an event listener (a window or a document). */

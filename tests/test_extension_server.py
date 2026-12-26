@@ -8,6 +8,7 @@ import os
 import socket
 import json
 import threading
+import time
 from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
@@ -2249,3 +2250,24 @@ def test_open_keeps_a_maximized_window_maximized(qt_window, before):
         getattr(native, before)()
     open_window()
     assert native.isVisible() and native.isMaximized() and not native.isMinimized()
+
+
+def test_the_server_sleeps_until_a_request_and_still_stops_at_once():
+    class Counting(server_module.ExtensionServer):
+        rounds = 0
+
+        def service_actions(self):
+            self.rounds += 1
+
+    server = Counting(("127.0.0.1", 0), server_module.ExtensionRequestHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    time.sleep(1.2)
+    # The standard library looks twice a second whether it must stop.
+    assert server.rounds == 0
+    started = time.monotonic()
+    server.shutdown()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert time.monotonic() - started < 3
+    server.server_close()

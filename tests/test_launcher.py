@@ -6082,3 +6082,46 @@ def test_game_env_has_no_wlib_software_rendering_after_a_fallback(monkeypatch, w
     env = popen.call_args.kwargs["env"]
     for name in ("QT_QUICK_BACKEND", "WLIB_OWNED_ENV", "WLIB_GPU_REASON"):
         assert name not in env
+
+
+def _voluntary_waits() -> int:
+    """How often this thread went to sleep and woke up again (Linux)."""
+    with open(f"/proc/self/task/{threading.get_native_id()}/status") as file:
+        line = next(line for line in file if line.startswith("voluntary_ctxt"))
+    return int(line.split()[1])
+
+
+@pytest.mark.skipif(not hasattr(os, "pidfd_open"), reason="needs pidfd_open")
+def test_waiting_for_a_game_does_not_wake_wlib():
+    from core.launcher import wait_for_exit
+
+    process = subprocess.Popen(["sleep", "30"])
+    try:
+        before = _voluntary_waits()
+        with pytest.raises(subprocess.TimeoutExpired):
+            wait_for_exit(process, 1)
+        # Popen.wait(timeout=1) wakes about 25 times.
+        assert _voluntary_waits() - before < 8
+    finally:
+        process.kill()
+        process.wait()
+
+
+@pytest.mark.parametrize("pidfd", [True, False])
+def test_wait_for_exit_returns_as_soon_as_the_game_ends(monkeypatch, pidfd):
+    from core.launcher import wait_for_exit
+
+    if not pidfd:
+
+        def refuse(_pid):
+            raise PermissionError("blocked by a sandbox")
+
+        monkeypatch.setattr(os, "pidfd_open", refuse, raising=False)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(0.3); raise SystemExit(5)"]
+    )
+    started = time.monotonic()
+    assert wait_for_exit(process, 30) == 5
+    assert time.monotonic() - started < 10
+    # It ended before the wait, and another thread already took its status.
+    assert wait_for_exit(process, 30) == 5

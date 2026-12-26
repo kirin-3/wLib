@@ -11,6 +11,7 @@ made in PyWebView's `before_show` event, which runs on that thread.
 
 from __future__ import annotations
 
+import inspect
 import threading
 from collections.abc import Callable
 from typing import Protocol, cast, final, override
@@ -73,6 +74,8 @@ class _State:
         self.starts_hidden: bool = False
         self.wanted: bool = False
         self.lock: threading.Lock = threading.Lock()
+        # See stop_signal_timer().
+        self.signals_watched: bool = False
 
 
 _state = _State()
@@ -121,6 +124,8 @@ def install(window: object, *, starts_hidden: bool = False) -> None:
         owner, calls = _make_caller()
         with _state.lock:
             _state.owner, _state.calls = owner, calls
+        if _state.signals_watched:
+            _ = run_on_gui(stop_signal_timer, later=True)
 
     events = cast(object, getattr(window, "events", None))
     hook = cast(_EventHook | None, getattr(events, "before_show", None))
@@ -153,6 +158,36 @@ def run_on_gui(function: Callable[[], None], *, later: bool = False) -> bool:
         return False
     calls.emit(function, later)
     return True
+
+
+def signals_are_watched() -> None:
+    """A thread of wLib gets the signals (`install_shutdown_signals()` in
+    main.py), so Qt need not run Python for them. Call before Qt runs."""
+    _state.signals_watched = True
+
+
+def stop_signal_timer() -> None:
+    """Stop the timer with which pywebview wakes Python twice a second, so
+    that Python notices a signal. GUI thread only, while Qt runs.
+
+    The timer is a local variable of the pywebview function that runs Qt, so
+    this looks for that function among the callers.
+    """
+    from PyQt6.QtCore import QTimer
+
+    frame = inspect.currentframe()
+    while frame is not None:
+        if (
+            frame.f_code.co_name == "create_window"
+            and frame.f_globals.get("__name__") == "webview.platforms.qt"
+        ):
+            timer = cast(object, frame.f_locals.get("timer"))
+            if isinstance(timer, QTimer):
+                timer.stop()
+                return
+            break
+        frame = frame.f_back
+    print("[wLib] pywebview has no signal timer to stop.")
 
 
 def stays_hidden() -> bool:
