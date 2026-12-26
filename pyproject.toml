@@ -95,6 +95,9 @@ ignore = [
 # change `only_mutate` and the tests; do not commit that.
 # A hidden folder, so that a plain `pytest` doesn't collect the copied tests.
 mutants_dir = ".mutmut"
+# Start every run with empty caches. With the default, a cached function still
+# gives its answers from before the change, and store_links.py looks untested.
+process_isolation = "forkserver"
 source_paths = ["core"]
 only_mutate = ["core/versions.py"]
 also_copy = ["catalog_server", "extension", "main.py"]
