@@ -104,9 +104,12 @@ class ScheduleMixin(UpdatesMixin, AppUpdateMixin):
         known = self._games_to_check
         if known is not None and now - known[0] < GAMES_TO_CHECK_SECONDS:
             return known[1]
-        found = any(
-            not database.updates_muted(game) and has_check_source(game)
-            for game in database.get_all_games()
+        found = database.read_while_unchanged(
+            "games to check",
+            lambda: any(
+                not database.updates_muted(game) and has_check_source(game)
+                for game in database.get_all_games()
+            ),
         )
         self._games_to_check: tuple[float, bool] | None = (now, found)
         return found

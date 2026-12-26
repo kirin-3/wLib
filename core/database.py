@@ -16,6 +16,7 @@ from collections.abc import (
     Callable,
     Collection,
     Generator,
+    Hashable,
     Iterable,
     Mapping,
     Sequence,
@@ -24,7 +25,7 @@ from contextlib import closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypedDict, cast, final
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
@@ -1855,6 +1856,64 @@ def get_connection() -> sqlite3.Connection:
     conn = _open_database()
     _ = conn.execute("PRAGMA foreign_keys=ON;")
     return conn
+
+
+# How old the last change of wlib.db must be before kept answers count. Within
+# the resolution of a file time (2 s on FAT) two changes can look like one.
+_SETTLED_SECONDS = 3.0
+
+
+@final
+class _KeptAnswers:
+    """What read_while_unchanged() read while wlib.db was in one state."""
+
+    def __init__(self, state: tuple[object, ...]) -> None:
+        self.state = state
+        self.answers: dict[Hashable, object] = {}
+
+
+_kept = _KeptAnswers(())
+
+
+def _settled_state() -> tuple[object, ...] | None:
+    """What identifies the present content of wlib.db, or None while it can change.
+
+    SQLite removes the WAL file when the last connection closes. Without one,
+    everything is in wlib.db and no connection is open, in any process, so a
+    later change always gives the file another time.
+    """
+    path = DB_PATH
+    try:
+        info = os.stat(path)
+        if os.path.lexists(path + "-wal"):
+            return None
+    except OSError:
+        return None
+    if time.time() - info.st_mtime < _SETTLED_SECONDS:
+        return None  # Also when the clock was set back.
+    return path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def read_while_unchanged[Kept](key: Hashable, read: Callable[[], Kept]) -> Kept:
+    """`read()`, or its last answer while nobody changed wlib.db since.
+
+    For what an idle wLib asks again and again: each connection to a database
+    that nobody else has open makes the WAL files and deletes them again, so
+    the disk never rests. `read` may depend on the database only, and callers
+    must not change the answer.
+    """
+    global _kept
+    state = _settled_state()
+    if state is None:
+        return read()
+    kept = _kept
+    if kept.state != state:
+        kept = _kept = _KeptAnswers(state)
+    elif key in kept.answers:
+        return cast(Kept, kept.answers[key])
+    answer = read()
+    kept.answers[key] = answer
+    return answer
 
 
 class _Digest(Protocol):
@@ -7325,13 +7384,15 @@ def get_setting(key: str) -> str | None:
     snapshot = _settings_snapshot.get()
     if snapshot is not None:
         return snapshot.get(key)
-    with closing(get_connection()) as conn:
-        cursor = conn.cursor()
-        _ = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,))
-        row = cast(tuple[object, ...] | None, cursor.fetchone())
-    if row is None:
-        return None
-    return str(row[0])
+
+    def read() -> str | None:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            _ = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,))
+            row = cast(tuple[object, ...] | None, cursor.fetchone())
+        return None if row is None else str(row[0])
+
+    return read_while_unchanged(("setting", key), read)
 
 
 def update_setting(key: str, value: str) -> None:

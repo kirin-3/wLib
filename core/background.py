@@ -297,15 +297,18 @@ class Background:
         threading.Thread(target=guarded, name="wlib-tray-action", daemon=True).start()
 
     def _tray_state(self) -> TrayState:
-        from core.database import get_recent_games
+        from core.database import get_recent_games, read_while_unchanged
 
         running = set(self._api.get_running_games())
         # More than needed: a browser game takes no place in the list.
+        games = read_while_unchanged(
+            "tray games", lambda: get_recent_games(MAX_RECENT_GAMES * 4)
+        )
         recent = [
             RecentGame(
                 game_id, str(game.get("title") or "Game"), running=game_id in running
             )
-            for game in get_recent_games(MAX_RECENT_GAMES * 4)
+            for game in games
             if (game_id := int(str(game.get("id") or 0))) and _startable(game)
         ]
         return TrayState(
