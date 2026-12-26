@@ -484,7 +484,9 @@
   "get_game_tracking": [
     "game_id"
   ],
-  "get_games": [],
+  "get_games": [
+    "known"
+  ],
   "get_games_by_ids": [
     "game_ids"
   ],

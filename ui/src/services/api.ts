@@ -9,6 +9,7 @@ import type { DiagnosticsRendering, GraphicsFallback, GraphicsRendering } from "
 import type { LaunchMode, TargetLaunchMode } from "../utils/launchMode";
 import type { GallerySourceId } from "../utils/galleryChoice";
 import { LibraryChangeCollector, changedGameIds, libraryRefreshEvent } from "../utils/libraryRefresh";
+import type { GamesListAnswer } from "../utils/gamesStore";
 import { createSharedRequest, shouldInvalidateSharedSettings } from "../utils/sharedRequest";
 import { trackUiWork } from "../utils/uiBusy";
 import type { PageState } from "../utils/pageResume";
@@ -4779,8 +4780,9 @@ class ApiService {
     return this.invoke<GameScreenshotsResponse>("get_game_screenshots", gameId);
   }
 
-  async getGames(): Promise<GameRecord[]> {
-    return this.invoke<GameRecord[]>("get_games");
+  /** The library list; `known` is the revision of the list the page has ("" for none). */
+  async getGames(known: string): Promise<GameRecord[] | GamesListAnswer<GameRecord>> {
+    return this.invoke<GameRecord[] | GamesListAnswer<GameRecord>>("get_games", known);
   }
 
   /** Records of some games for a partial refresh; `missing` lists ids that no longer exist. At most 500 ids. */

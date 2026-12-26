@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast, overload
 
 from core import database, display_server, game_lookup, lewdcorner
 from core.f95zone import extract_thread_id, is_thread_url, thread_urls_match
@@ -517,6 +518,12 @@ if TYPE_CHECKING:
 _THREAD_ATTACH_LOCK = threading.Lock()
 
 
+def _list_revision(games: list[dict[str, object]]) -> str:
+    """Names this exact list; the page only compares it."""
+    data = json.dumps(games).encode()
+    return hashlib.blake2b(data, digest_size=16).hexdigest()
+
+
 class LibraryMixin(ApiBase):
     @staticmethod
     def _coerce_names_sequence(value: object) -> list[object] | None:
@@ -537,17 +544,37 @@ class LibraryMixin(ApiBase):
             resolved = os.path.abspath(expanded)
         return os.path.normcase(resolved)
 
-    def get_games(self) -> list[dict[str, object]]:
-        from core.database import get_all_games
+    @overload
+    def get_games(self, known: None = None) -> list[dict[str, object]]: ...
+    @overload
+    def get_games(self, known: object) -> dict[str, object]: ...
+    def get_games(
+        self, known: object = None
+    ) -> list[dict[str, object]] | dict[str, object]:
+        """The library list.
 
+        The page passes `known`, the revision of the list it has ("" for none).
+        The answer is then `{"revision", "games"}`, without `games` when the
+        list is still the same: a large library takes the page longer to
+        receive and compare than to build here.
+        """
         try:
-            games = get_all_games()
-            with database.settings_snapshot(), game_lookup.catalog_read_batch():
-                return self._build_game_records(games, all_games=True)
+            games = self._library_records()
+            if known is None:
+                return games
+            revision = _list_revision(games)
+            if revision == known:
+                return {"revision": revision}
+            return {"revision": revision, "games": games}
         finally:
             # Without a window there is no renderer to report the first paint.
             if self.window is None:
                 self._catalog_start_ready.set()
+
+    def _library_records(self) -> list[dict[str, object]]:
+        games = database.get_all_games()
+        with database.settings_snapshot(), game_lookup.catalog_read_batch():
+            return self._build_game_records(games, all_games=True)
 
     def get_games_by_ids(self, game_ids: object = None) -> dict[str, object]:
         """The library records of some games, for a partial refresh (design D8).

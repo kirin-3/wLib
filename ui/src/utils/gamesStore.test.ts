@@ -284,3 +284,56 @@ test("over the limit, a failed partial, or no by-id loader: a full load", async 
   await plain.refreshGames([1]);
   assert.equal(calls.at(-1), "plain");
 });
+
+test("a load asks with the revision it has, and an unchanged list stays", async () => {
+  const asked: string[] = [];
+  const store = createGamesStore<Game>(async (known) => {
+    asked.push(known);
+    return known === "r1" ? { revision: "r1" } : { revision: "r1", games: library() };
+  });
+  assert.equal(await store.refresh(), true);
+  const before = store.games.value;
+  assert.equal(await store.refresh(), true);
+  assert.deepEqual(asked, ["", "r1"]);
+  assert.equal(store.games.value, before);
+});
+
+test("after a local change the whole list is asked again", async () => {
+  const asked: string[] = [];
+  const store = createGamesStore<Game>(
+    async (known) => {
+      asked.push(known);
+      return known === "r1" ? { revision: "r1" } : { revision: "r1", games: library() };
+    },
+    () => {},
+    async () => ({ success: true, games: [{ id: 2, title: "Beta 2" }], missing: [] }),
+  );
+  await store.refresh();
+  store.patch(1, { title: "Local" });
+  await store.refresh();
+  assert.equal(store.games.value[0].title, "Alpha");
+  await store.refreshGames([2]);
+  assert.equal(store.games.value[1].title, "Beta 2");
+  await store.refresh();
+  assert.equal(store.games.value[1].title, "Beta");
+  assert.deepEqual(asked, ["", "", ""]);
+});
+
+test("a change during a load does not survive the answer that nothing changed", async () => {
+  const asked: string[] = [];
+  let release: () => void = () => {};
+  const store = createGamesStore<Game>(async (known) => {
+    asked.push(known);
+    if (known !== "r1") return { revision: "r1", games: library() };
+    await new Promise<void>((resolve) => { release = resolve; });
+    return { revision: "r1" };
+  });
+  await store.refresh();
+  const second = store.refresh();
+  await new Promise((resolve) => setTimeout(resolve));
+  store.patch(1, { title: "Local" });
+  release();
+  assert.equal(await second, true);
+  assert.equal(store.games.value[0].title, "Alpha");
+  assert.deepEqual(asked, ["", "r1", ""]);
+});
