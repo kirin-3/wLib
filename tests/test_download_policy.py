@@ -381,9 +381,77 @@ def test_review_codes(site, version, target_site, older, review):
     )
 
 
+@pytest.mark.parametrize(
+    ("site", "version", "message"),
+    [
+        ("f95", "1.0", "F95Zone has 1.0, older than the tracked version 1.1."),
+        ("lc", "1.2", "LewdCorner has 1.2, not the tracked version 1.1."),
+        (
+            "lc",
+            "",
+            "LewdCorner gives no version, so it may not be the tracked version 1.1.",
+        ),
+        (
+            "dlsite",
+            "",
+            "Your DLsite purchase gives no version, so it may not be the tracked"
+            " version 1.1.",
+        ),
+    ],
+)
+def test_a_review_names_the_site_and_both_versions(site, version, message):
+    game = {"latest_site": "both", "latest_version": "1.1"}
+    ranking = _rank(game, [_option(site, version)], purchase="exact")
+    assert ranking["sites"][0]["review_message"] == message
+
+
+@pytest.mark.parametrize(
+    ("tracked", "target", "older"),
+    [("both", "1.2", [False, True]), ("lc", "1.1", [False, False])],
+)
+def test_the_version_of_the_tracked_site_stands_in_for_a_missing_one(
+    tracked, target, older
+):
+    game = {"latest_site": tracked, "latest_version": ""}
+    ranking = _rank(game, [_option("f95", "1.2"), _option("lc", "1.1")])
+    assert ranking["target_version"] == target
+    assert [site["older"] for site in ranking["sites"]] == older
+
+
+@pytest.mark.parametrize(
+    ("primary", "expected"), [("dlsite", "dlsite"), ("", "lc"), ("f95", "lc")]
+)
+def test_the_primary_source_opens_first_when_the_latest_site_is_not_offered(
+    primary, expected
+):
+    options = [_option("lc"), _option("dlsite")]
+    for latest in ("", "f95"):
+        ranking = _rank({"latest_site": latest}, options, primary=primary)
+        assert ranking["recommended"] == expected
+        assert ranking["reason_code"] == "automatic"
+
+
+@pytest.mark.parametrize("latest", ["", "both"])
+def test_f95_opens_before_the_primary_source_without_one_latest_site(latest):
+    options = [_option("lc"), _option("f95")]
+    ranking = _rank({"latest_site": latest}, options, primary="lc")
+    assert ranking["recommended"] == "f95"
+
+
+def test_a_tracked_site_that_is_not_offered_is_explained():
+    game = {"latest_site": "lc", "latest_version": "1.2"}
+    options = [_option("f95", "1.1"), _option("ryuugames", "V1.2")]
+    ranking = _rank(game, options, unavailable={"lc": "it is turned off in Settings"})
+    assert ranking["fallback"] == (
+        "LewdCorner has the tracked version, but it is turned off in Settings."
+    )
+    assert ranking["reason"] == "No site has a verified match; F95Zone opens first."
+
+
 def test_no_target_needs_no_review():
     ranking = _rank({"latest_site": ""}, [_option("dlsite")], purchase="exact")
     assert ranking["sites"][0]["review"] == ""
+    assert ranking["sites"][0]["older"] is False
     assert ranking["recommended"] == "dlsite"
 
 
