@@ -3,14 +3,12 @@ import json
 
 import pytest
 from PyQt6.QtQml import QJSEngine
-from PyQt6.QtWidgets import QApplication
 
 from core import web_variables as v
 
 
 @pytest.fixture
-def js():
-    app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+def js(widgets_app):
     engine = QJSEngine()
 
     def run(script):
@@ -20,7 +18,6 @@ def js():
 
     run("var window={}, root={};")
     yield run
-    assert app
 
 
 @pytest.fixture

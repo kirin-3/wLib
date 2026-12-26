@@ -270,6 +270,36 @@ def test_two_rows_with_one_start_keep_the_total():
     assert len(combined.sessions or ()) == 1 and combined.playtime == 1200
 
 
+def test_the_open_row_of_two_with_one_start_stays():
+    # A running game goes on writing to it.
+    game_id = played(sessions=0)
+    for ended_at in (at(2), None):
+        write(
+            "INSERT INTO play_sessions (game_id, version, started_at, ended_at, duration_seconds) VALUES (?, '1.0', ?, ?, 600)",
+            game_id,
+            at(1),
+            ended_at,
+        )
+    with closing(database.get_connection()) as conn, conn:
+        ids = [row[0] for row in conn.execute("SELECT id FROM play_sessions")]
+        play_history.combine_into_game(conn.cursor(), game_id, play(session(5)))
+        left = conn.execute("SELECT id, started_at FROM play_sessions ORDER BY id")
+        assert [tuple(row) for row in left][0] == (max(ids), at(1))
+
+
+@pytest.mark.parametrize("prefer_copy", [False, True])
+def test_the_preferred_side_names_the_version_of_a_shared_session(prefer_copy):
+    game_id = played(sessions=1)
+    copy = play(session(0, version="2.0"), session(5, version="2.0"))
+    with closing(database.get_connection()) as conn, conn:
+        cursor = conn.cursor()
+        play_history.combine_into_game(cursor, game_id, copy, prefer_copy=prefer_copy)
+        after = play_history.load_play(cursor, game_id)
+    assert after is not None
+    versions = [item.version for item in after.sessions or ()]
+    assert versions == ["2.0" if prefer_copy else "1.0", "2.0"]
+
+
 def test_last_played_is_the_later_one_with_its_version():
     early = PlayData(last_played=at(1), last_played_version="1.0")
     late = PlayData(last_played=at(2), last_played_version="2.0")
@@ -342,6 +372,44 @@ def test_file_entries_are_checked_one_by_one():
     assert one_bad is not None and len(one_bad.play.sessions or ()) == 1
 
 
+def test_two_entries_of_one_game_in_a_file_are_combined():
+    uid, gone = "a" * 32, "b" * 32
+    other = {**entry()["play_sessions"][0], "started_at": at(3)}
+    parsed = play_history.parse_file(
+        {
+            "play_history": {
+                "removed_games": [
+                    entry(uid),
+                    entry(uid, title="Later", removed_at=at(10), play_sessions=[other]),
+                ],
+                "forgotten": [{"uid": gone, "at": at(9)}, {"uid": gone, "at": at(5)}],
+            }
+        }
+    )
+    (history,) = parsed.removed.values()
+    assert (history.title, len(history.play.sessions or ())) == ("Gone", 2)
+    assert parsed.forgotten == {gone: at(5)}
+
+
+def test_the_identity_of_an_old_record_depends_on_what_names_the_game():
+    steam = ("steam", "440", STEAM["url"])
+    records = [
+        RemovedGame("", "Game", f95_url=F95),
+        RemovedGame("", "Game", lc_url=LC),
+        RemovedGame("", "Game", links=(steam,)),
+        RemovedGame("", "Game"),
+        RemovedGame("", "Other"),
+        RemovedGame("", "Game", developer="Dev"),
+    ]
+    found = [play_history.identity_uid(record) for record in records]
+    assert len(set(found)) == len(records)
+    assert all(play_history.valid_uid(uid) for uid in found)
+    # Every computer finds the same one, whatever title the game has there.
+    renamed = RemovedGame("", "New title", f95_url=F95 + "page-2", links=(steam,))
+    assert play_history.identity_uid(renamed) == found[0]
+    assert play_history.identity_uid(RemovedGame("", " GAME ")) == found[3]
+
+
 @pytest.mark.parametrize(
     "section", [None, [], "x", {}, {"removed_games": 5, "forgotten": {"a": 1}}]
 )
@@ -411,6 +479,14 @@ def test_removing_with_stats_off_keeps_only_the_identity():
     assert not kept() and forgotten() == {uid}
     with closing(database.get_connection()) as conn:
         assert play_history.stats_enabled(conn.cursor()) is False
+
+
+def test_removing_a_game_with_an_old_forgotten_mark_keeps_its_history():
+    game_id = played()
+    uid = uid_of(game_id)
+    write("INSERT INTO forgotten_games (uid) VALUES (?)", uid)
+    database.delete_game(game_id)
+    assert set(kept()) == {uid} and not forgotten()
 
 
 def test_a_failed_removal_leaves_the_game_and_no_history():
@@ -560,7 +636,38 @@ def test_giving_back_combines_with_a_game_that_was_played():
     assert len(database.get_play_sessions(game_id)) == 3
 
 
+def test_giving_back_later_play_leaves_the_last_played_version():
+    database.delete_game(played(f95_url=F95, sessions=5))
+    game_id = played("Another", sessions=1)
+    write("UPDATE games SET last_played_version = '0.9' WHERE id = ?", game_id)
+    database.update_game(game_id, {"f95_url": F95})
+    after = game(game_id)
+    assert after["last_played"] == at(5)
+    assert after["last_played_version"] == "0.9"
+
+
 # ── Forget (2.4) ──
+
+
+@pytest.mark.parametrize(
+    ("known", "again", "expected"),
+    [
+        (at(5), at(9), at(5)),
+        (at(9), at(5), at(5)),
+        # 09:00 at +05:00 is 04:00 UTC.
+        (at(5), at(9, offset="+05:00"), at(9, offset="+05:00")),
+        ("", at(5), at(5)),
+        (at(5), "", at(5)),
+    ],
+)
+def test_a_game_forgotten_twice_keeps_the_earlier_time(known, again, expected):
+    uid = "a" * 32
+    with closing(database.get_connection()) as conn, conn:
+        cursor = conn.cursor()
+        for time in (known, again):
+            mark = play_history.FileHistory(removed={}, forgotten={uid: time})
+            play_history.apply_file(cursor, mark)
+        assert play_history.load_forgotten(cursor) == {uid: expected}
 
 
 def test_forgetting_leaves_only_the_random_identity():
