@@ -530,7 +530,7 @@ def run(stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
     next_tick = time.monotonic() + STATUS_INTERVAL
     while True:
         try:
-            line = lines.get(timeout=0.2)
+            line = lines.get(timeout=max(0.0, next_tick - time.monotonic()))
         except queue.Empty:
             line = ""
         if line is None:
