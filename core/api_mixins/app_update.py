@@ -431,9 +431,9 @@ class AppUpdateMixin(SettingsMixin):
             return
         if kind == "windows-portable":
             install = self._app_update_paths().exe_dir
-            staged = install + au.UPDATE_SUFFIX
+            staged = au.portable_staging_path(install)
             needed = au.zip_uncompressed_size(dest)
-            problem = au.writable_folder_problem(os.path.dirname(install), needed * 2)
+            problem = au.writable_folder_problem(install, needed * 2)
             if problem:
                 raise au.AppUpdateError(problem, "no_space")
             cleanup.append(staged)

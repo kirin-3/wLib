@@ -497,7 +497,25 @@ def make_install(tmp_path):
         f.write("new")
     with open(os.path.join(staging, "VERSION"), "w") as f:
         f.write("1.2.0\n")
+    # "Extract here" in a games folder: the user's files are beside wLib.exe.
+    touch(os.path.join(install, "My Game", "game.exe"))
+    touch(os.path.join(install, "notes.txt"))
     return install, staging
+
+
+def backups(install):
+    return [n for n in os.listdir(install) if n.startswith(au.PORTABLE_OLD_PREFIX)]
+
+
+def assert_untouched(install):
+    assert read(os.path.join(install, "wLib.exe")) == "old"
+    assert sorted(os.listdir(install)) == [
+        "My Game",
+        "_internal",
+        "notes.txt",
+        "wLib.exe",
+    ]
+    assert os.path.isfile(os.path.join(install, "My Game", "game.exe"))
 
 
 def read(path):
@@ -510,27 +528,110 @@ def test_swap_success(tmp_path):
     result = au.apply_portable_swap(install, staging, wait_for_exit=lambda: True)
     assert result.success, result.error
     assert read(os.path.join(install, "wLib.exe")) == "new"
-    assert read(os.path.join(install + ".old", "wLib.exe")) == "old"
+    (old,) = backups(install)
+    # Only wLib's own files go to the folder that the next start deletes.
+    assert sorted(os.listdir(os.path.join(install, old))) == ["_internal", "wLib.exe"]
+    assert read(os.path.join(install, old, "wLib.exe")) == "old"
+    assert os.path.isfile(os.path.join(install, "My Game", "game.exe"))
+    assert os.path.isfile(os.path.join(install, "notes.txt"))
     assert os.path.isdir(staging)  # The helper runs from it; the next start removes it.
+
+
+def test_swap_never_renames_the_install_folder(tmp_path):
+    """Windows refuses that while the folder is a process's working directory."""
+    install, staging = make_install(tmp_path)
+    renamed = []
+
+    def rename(src, dst):
+        renamed.append(src)
+        os.rename(src, dst)
+
+    result = au.apply_portable_swap(
+        install, staging, wait_for_exit=lambda: True, rename=rename
+    )
+    assert result.success, result.error
+    assert renamed == [
+        os.path.join(install, "_internal"),
+        os.path.join(install, "wLib.exe"),
+    ]
+
+
+def test_swap_from_staging_inside_the_install_folder(tmp_path):
+    install, legacy = make_install(tmp_path)
+    staging = au.portable_staging_path(install)
+    os.rename(legacy, staging)
+    result = au.apply_portable_swap(install, staging, wait_for_exit=lambda: True)
+    assert result.success, result.error
+    assert read(os.path.join(install, "wLib.exe")) == "new"
+    removed = au.cleanup_stale_update_files(
+        staging_dir=os.path.join(str(tmp_path), "none"), portable_install=install
+    )
+    assert len(removed) == 2
+    assert sorted(os.listdir(install)) == [
+        "My Game",
+        "VERSION",
+        "_internal",
+        "notes.txt",
+        "wLib.exe",
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows locks the folder")
+def test_swap_while_the_install_folder_is_a_working_directory(tmp_path):
+    install, staging = make_install(tmp_path)
+    holder = subprocess.Popen(
+        [sys.executable, "-c", "input()"], stdin=subprocess.PIPE, cwd=install
+    )
+    try:
+        result = au.apply_portable_swap(
+            install, staging, wait_for_exit=lambda: True, attempts=2, delay=0.1
+        )
+    finally:
+        holder.communicate(b"\n")
+    assert result.success, result.error
+
+
+def test_swap_without_a_new_exe_changes_nothing(tmp_path):
+    install, staging = make_install(tmp_path)
+    os.remove(os.path.join(staging, "wLib.exe"))
+    result = au.apply_portable_swap(install, staging, wait_for_exit=lambda: True)
+    assert not result.success
+    assert_untouched(install)
+
+
+def test_swap_puts_back_what_it_moved_when_the_exe_is_locked(tmp_path):
+    install, staging = make_install(tmp_path)
+
+    def rename(src, dst):
+        if src == os.path.join(install, "wLib.exe"):
+            raise PermissionError(13, "in use")
+        os.rename(src, dst)
+
+    result = au.apply_portable_swap(
+        install,
+        staging,
+        wait_for_exit=lambda: True,
+        rename=rename,
+        sleep=lambda _: None,
+    )
+    assert not result.success
+    assert_untouched(install)
 
 
 def test_swap_copy_failure_rolls_back(tmp_path):
     install, staging = make_install(tmp_path)
 
     def broken_copy(src, dst):
-        os.makedirs(dst)
-        with open(os.path.join(dst, "partial"), "w") as f:
-            f.write("x")
+        touch(os.path.join(dst, "partial") if os.path.isdir(src) else dst)
         raise OSError("disk error")
 
     result = au.apply_portable_swap(
-        install, staging, wait_for_exit=lambda: True, copy_tree=broken_copy
+        install, staging, wait_for_exit=lambda: True, copy_item=broken_copy
     )
     assert not result.success
     assert "copy" in result.error
-    assert read(os.path.join(install, "wLib.exe")) == "old"
-    assert not os.path.exists(os.path.join(install, "partial"))
-    assert not os.path.exists(install + ".old")
+    assert_untouched(install)
+    assert os.listdir(os.path.join(install, "_internal")) == []
 
 
 def test_swap_rename_retries_then_succeeds(tmp_path):
@@ -552,7 +653,7 @@ def test_swap_rename_retries_then_succeeds(tmp_path):
         sleep=sleeps.append,
     )
     assert result.success
-    assert len(calls) == 3 and len(sleeps) == 2
+    assert len(calls) == 4 and len(sleeps) == 2
 
 
 def test_swap_rename_failure_changes_nothing(tmp_path):
@@ -570,7 +671,7 @@ def test_swap_rename_failure_changes_nothing(tmp_path):
     )
     assert not result.success
     assert "in use" in result.error
-    assert read(os.path.join(install, "wLib.exe")) == "old"
+    assert_untouched(install)
 
 
 def test_swap_waits_for_old_process(tmp_path):
@@ -694,7 +795,7 @@ def test_cleanup_keeps_pending_files(tmp_path):
     touch(os.path.join(appimage_dir, "other.part"))
     install = os.path.join(str(tmp_path), "portable", "wLib")
     touch(os.path.join(install, "wLib.exe"))
-    touch(os.path.join(install + ".old", "wLib.exe"))
+    touch(os.path.join(install, au.PORTABLE_OLD_PREFIX + "12", "wLib.exe"))
     touch(os.path.join(install + ".update", "wLib.exe"))
 
     removed = au.cleanup_stale_update_files(
@@ -709,10 +810,29 @@ def test_cleanup_keeps_pending_files(tmp_path):
     assert not os.path.exists(os.path.join(appimage_dir, ".wlib-update-1.2.0.part"))
     assert os.path.exists(os.path.join(appimage_dir, "other.part"))
     assert os.path.exists(appimage)
-    assert not os.path.exists(install + ".old")
     assert not os.path.exists(install + ".update")
-    assert os.path.exists(os.path.join(install, "wLib.exe"))
+    assert os.listdir(install) == ["wLib.exe"]
     assert len(removed) == 5
+
+
+def test_cleanup_keeps_the_users_folders_beside_the_install(tmp_path):
+    """wLib.exe in `Games`: `Games.old` and `Games.update` can be the user's."""
+    install = os.path.join(str(tmp_path), "Games")
+    touch(os.path.join(install, "wLib.exe"))
+    kept = [
+        os.path.join(install + ".old", "wLib.exe"),
+        os.path.join(install + ".old", "My Game", "game.exe"),
+        os.path.join(install + ".update", "wLib.exe"),
+        os.path.join(install + ".update", "My Game", "game.exe"),
+        os.path.join(install, "My Game", "game.exe"),
+    ]
+    for path in kept:
+        touch(path)
+    removed = au.cleanup_stale_update_files(
+        staging_dir=os.path.join(str(tmp_path), "none"), portable_install=install
+    )
+    assert removed == []
+    assert all(os.path.exists(path) for path in kept)
 
 
 def test_cleanup_keeps_staged_portable_folder(tmp_path):

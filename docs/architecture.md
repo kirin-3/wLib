@@ -82,7 +82,7 @@ Blue: the wLib process. Purple: a separate process. Gray: outside wLib.
 | `--play-web` | Built-in web game player, `core/web_player.py` | Its own window; not the API, the database or the extension server |
 | `--dlsite-sign-in` | DLsite sign-in window, `core/dlsite_login.py` | An off-the-record browser profile. It writes the session as one JSON line and exits |
 | `--launch <game id>` | Steam launch runner (Linux), `core/steam_runner.py` | The database, but no window. It asks a running wLib before it starts the game |
-| `--apply-update` | Update helper of the Windows portable build, `core/app_update.py` | No window. It swaps the install folder after wLib exits |
+| `--apply-update` | Update helper of the Windows portable build, `core/app_update.py` | No window. It replaces wLib's own files in the install folder after wLib exits |
 
 A move of the data folder also runs on its own, between two starts of wLib (`core/data_folder_start.py`).
 
@@ -244,7 +244,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Marker for a restart that stays in the tray (device-local, removed at the next start) | `~/.local/share/wLib/app-update-hidden.json` | `%LOCALAPPDATA%\wLib\app-update-hidden.json` |
 | In-app wLib update staging (device-local; portable ZIP, MSI and its log) | `~/.cache/wLib/app-update/` | `%LOCALAPPDATA%\wLib\cache\wLib\app-update\` |
 | In-app wLib update records (device-local) | `~/.local/share/wLib/app-update-pending.json` + `app-update-result.json` | `%LOCALAPPDATA%\wLib\app-update-pending.json` + `app-update-result.json` |
-| In-app wLib update download beside the install (device-local) | AppImage: `<AppImage folder>/.wlib-update-<version>.part`; deb/rpm: the Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`) | Portable: `<install folder>.update\` and, until the next start, `<install folder>.old\` |
+| In-app wLib update download beside the install (device-local) | AppImage: `<AppImage folder>/.wlib-update-<version>.part`; deb/rpm: the Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`) | Portable: `<install folder>\.wlib-app-update\` and, until the next start, `<install folder>\.wlib-app-old-<pid>\` |
 
 Attachment copies are limited to PDF, TXT and MD. PDF files must start with `%PDF-`; text files must contain no NUL in their first 8 KiB. The bridge exposes `browse_attachment_file` and reports rejected types as `unsupported_attachment`.
 

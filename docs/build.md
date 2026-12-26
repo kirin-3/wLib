@@ -196,7 +196,7 @@ Build options:
 | `-SkipFrontend` | Reuses an existing `ui/dist/` build |
 | `-SkipMsi` | Builds only the portable ZIP and checksums; does not require WiX |
 
-Keep the whole extracted portable folder, including `_internal/`, beside `wLib.exe`. Both ZIP and MSI launches use `%LOCALAPPDATA%\wLib` for user data and browser downloads, so the portable ZIP does not store the library in its extraction directory.
+Keep the whole extracted portable folder, including `_internal/`, beside `wLib.exe`. A new file or folder at the top of the payload must be added to `PORTABLE_NAMES` in `core/app_update.py`: an update replaces only those names. Both ZIP and MSI launches use `%LOCALAPPDATA%\wLib` for user data and browser downloads, so the portable ZIP does not store the library in its extraction directory.
 
 The MSI installs per-user beneath `%LOCALAPPDATA%\Programs\wLib`, creates a Start Menu shortcut, and never targets `%LOCALAPPDATA%\wLib` user data. Its setup wizard (WiX UI extension, added automatically by the build script) offers an unchecked desktop-shortcut option and a "Launch wLib" option on the finish page; silent installs can pass `INSTALLDESKTOPSHORTCUT=1`. Validate install, repair, major upgrade, installed smoke, uninstall, shortcut cleanup, and data retention with the script below. An uninstall runs `wLib.exe --remove-login-entry` before the files go (custom action `RemoveLoginEntry`, not in a major upgrade, result ignored), so no entry for a removed program stays at login. Run:
 

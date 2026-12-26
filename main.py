@@ -98,7 +98,7 @@ if __name__ == "__main__" and "--torrent-helper" in sys.argv:
     raise SystemExit(torrent_helper.run())
 
 # The Windows portable update helper (`--apply-update`) runs from the staged
-# new version, with no window. It swaps the install folder after the old wLib
+# new version, with no window. It replaces wLib's own files after the old wLib
 # exits. The options are a contract between versions (core/app_update.py).
 if __name__ == "__main__" and "--apply-update" in sys.argv:
     from core import app_update

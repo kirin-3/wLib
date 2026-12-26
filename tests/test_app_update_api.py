@@ -328,7 +328,7 @@ def test_msi_stages_pending_record(server, make_api, paths):
     assert not pending.launched and not pending.relaunch
 
 
-def test_portable_extracts_next_to_install(server, make_api, paths):
+def test_portable_extracts_inside_install(server, make_api, paths):
     import io
     import zipfile
 
@@ -341,7 +341,7 @@ def test_portable_extracts_next_to_install(server, make_api, paths):
     api, _ = make_api("windows-portable")
     assert api.start_app_update()["success"] is True
     wait_state(api, {"ready"})
-    staged = paths.exe_dir + ".update"
+    staged = os.path.join(paths.exe_dir, ".wlib-app-update")
     with open(os.path.join(staged, "wLib.exe")) as f:
         assert f.read() == "new"
     pending = au.read_pending(paths.pending)
@@ -455,7 +455,7 @@ def test_restart_windows_records_relaunch_and_exit_runs_finish(make_api, paths, 
     api, spawned = make_api(kind)
     api._app_update_close_window = lambda: None  # type: ignore[method-assign]
     staged = (
-        paths.exe_dir + ".update"
+        au.portable_staging_path(paths.exe_dir)
         if kind == "windows-portable"
         else paths.pending + ".msi"
     )
@@ -502,8 +502,8 @@ def test_start_reads_failure_and_cleans(make_api, paths):
     api, _ = make_api("windows-portable")
     os.makedirs(os.path.dirname(paths.result), exist_ok=True)
     au.write_json_atomic(paths.result, {"success": False, "error": "A file is in use"})
-    os.makedirs(paths.exe_dir + ".old")
-    os.makedirs(paths.exe_dir + ".update")
+    os.makedirs(os.path.join(paths.exe_dir, ".wlib-app-old-5"))
+    os.makedirs(au.portable_staging_path(paths.exe_dir))
     api.prepare_app_update_on_start()
     status = api.get_app_update_status()
     assert status["state"] == "idle"
@@ -513,8 +513,7 @@ def test_start_reads_failure_and_cleans(make_api, paths):
         "version": "",
     }
     assert not os.path.exists(paths.result)
-    assert not os.path.exists(paths.exe_dir + ".old")
-    assert not os.path.exists(paths.exe_dir + ".update")
+    assert os.listdir(paths.exe_dir) == ["wLib.exe"]
 
 
 def test_start_keeps_staged_update_not_launched(make_api, paths):

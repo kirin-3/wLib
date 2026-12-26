@@ -83,6 +83,8 @@ _INTERNAL_DIR_PREFIXES = (
     ".wlib-trash-",
     # Game mods (core/game_mods.py): mod files and replaced game files.
     ".wlib-mods",
+    # Updates of a portable wLib that sits in a games folder (core/app_update.py).
+    ".wlib-app-",
     MOVE_PREFIX,
     UNINSTALL_PREFIX,
 )
