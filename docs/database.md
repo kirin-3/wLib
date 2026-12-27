@@ -127,6 +127,7 @@ Stores the library records and their associated configuration flags.
 | `update_checks_off` | `INTEGER NOT NULL DEFAULT 0` | Boolean user choice independent of Archived. Checks start enabled. Backups and sync preserve the local choice when the key is missing. |
 | `update_checked_at` | `TEXT NOT NULL DEFAULT ''` | When an update check of this device last read the game's version (UTC ISO), `''` never. Written by `record_update_checks()`. Device-local: never exported or synced. `update_game()` and a sync or backup merge clear it when the game gets an F95, LC or Ryuugames source that no check has read; undo of a thread change restores it. |
 | `update_check_failed_at` | `TEXT NOT NULL DEFAULT ''` | When a check last failed to read a version source of the game, `''` after a check that read them all. Later than `update_checked_at`: the last check failed. Equal to it: one source gave a version and another failed. Device-local, cleared with `update_checked_at`. |
+| `f95_full_version` | `TEXT` | `NULL` until a wLib that keeps the words of an F95 version stored one for the game's thread. Then `''`, or the installed version when that read gave it its words (`0.6 Part 1` for `0.6`). Written by `store_thread_update()`; another F95 thread sets it back to `NULL`. Device-local: never exported or synced. |
 | `exe_path` | `TEXT` | Absolute path to the executable binary. |
 | `cover_image_path` | `TEXT` | Remote cover image URL. |
 | `cover_cache` | `TEXT` | Device-only random filename in `<data dir>/covers/cache/`; nullable. |

@@ -98,8 +98,46 @@ def test_a_release_after_the_last_check_is_an_update():
 
 
 def test_words_that_a_later_check_finds_are_an_update():
-    game = _check(_game("2026-12-21T00:00:00Z"), "0.6 Part 2")
+    game_id = _game()
+    assert not _shows_update(_check(game_id, "0.6"))
+    game = _check(game_id, "0.6 Part 2")
     assert game["version"] == "0.6" and _shows_update(game)
+
+
+def test_a_new_source_does_not_hide_a_later_update():
+    # The new source clears the check time, but this wLib has read the thread.
+    game_id = _game()
+    _ = _check(game_id, "0.6")
+    database.record_update_checks({game_id: "checked"})
+    _ = database.update_game(
+        game_id, {"lc_url": "https://lewdcorner.com/threads/game.2/"}
+    )
+    game = database.get_game(game_id)
+    assert game is not None and game["update_checked_at"] == ""
+    game = _check(game_id, "0.6 Part 2")
+    assert game["version"] == "0.6" and _shows_update(game)
+
+
+@pytest.mark.parametrize("checked_at", ["2026-12-21T00:00:00Z", ""])
+def test_the_first_f95_read_can_come_after_a_check_without_f95(checked_at):
+    # The check read only the other sources, or a new source cleared its time.
+    # 1795824000 is 2026-11-28, before the stored version was first seen.
+    entry: dict[str, object] = {"version": "v0.6 Part 1", "ts": 1795824000}
+    game = _check(_game(checked_at), "0.6 Part 1", entry)
+    assert game["version"] == "0.6 Part 1" and not _shows_update(game)
+    # 1797552000 is 2026-12-18.
+    entry = {"version": "v0.6 Part 2", "ts": 1797552000}
+    database.delete_game(int(str(game["id"])))
+    game = _check(_game(checked_at), "0.6 Part 2", entry)
+    assert game["version"] == "0.6" and _shows_update(game)
+
+
+def test_another_thread_starts_again():
+    game_id = _game()
+    assert _check(game_id, "0.6 Part 1")["f95_full_version"] == "0.6 Part 1"
+    _ = database.update_game(game_id, {"f95_url": "https://f95zone.to/threads/2/"})
+    game = database.get_game(game_id)
+    assert game is not None and game["f95_full_version"] is None
 
 
 @pytest.mark.parametrize("version", ["0.7 Part 1", "0.7", "S2 v0.1 Public"])

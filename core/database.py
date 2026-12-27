@@ -360,6 +360,10 @@ UPDATE_CHECK_FAILED_AT_COLUMN = "update_check_failed_at"
 # When this database first met a wLib that keeps the words of an F95 version
 # ("0.6 Part 1"; before, it stored "0.6"). UTC, device-local.
 F95_FULL_VERSIONS_SINCE_SETTING = "f95_full_versions_since"
+# NULL until such a wLib stored an F95 version of the game's thread. Then '', or
+# the installed version when that read gave it its words ("0.6 Part 1" for
+# "0.6"). Device-local: never exported or synced.
+F95_FULL_VERSION_COLUMN = "f95_full_version"
 MATCH_REJECTIONS_COLUMN = "match_rejections"
 MATCH_REJECTIONS_MAX = 200
 
@@ -2931,6 +2935,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # Written by record_update_checks(). Device-local: never exported or synced.
         (UPDATE_CHECKED_AT_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         (UPDATE_CHECK_FAILED_AT_COLUMN, "TEXT NOT NULL DEFAULT ''"),
+        # Written by store_thread_update(). Device-local: never exported or synced.
+        (F95_FULL_VERSION_COLUMN, "TEXT"),
         (MATCH_REJECTIONS_COLUMN, "TEXT NOT NULL DEFAULT '[]'"),
         # One series per game and its position label (core/series.py).
         ("series", "TEXT NOT NULL DEFAULT ''"),
@@ -4633,10 +4639,12 @@ def _is_full_text_of_stored(
 ) -> bool:
     """Whether an F95 check read the stored version again, now with its words.
 
-    An older wLib stored "0.6" for "0.6 Part 1". The first check with this
+    An older wLib stored "0.6" for "0.6 Part 1". The first F95 read with this
     wLib takes the full text as the same version, except when the thread got
-    it (`released_at`, "" when unknown) after the last check.
+    it (`released_at`, "" when unknown) after the last check of the older wLib.
     """
+    if game.get(F95_FULL_VERSION_COLUMN) is not None:
+        return False
     short = short_f95_version(version)
     if not short or normalize_version(short) != normalize_version(
         game.get("f95_latest_version")
@@ -4650,12 +4658,11 @@ def _is_full_text_of_stored(
         ).fetchone(),
     )
     checked_at = str(game.get(UPDATE_CHECKED_AT_COLUMN) or "")
-    if not checked_at:
-        return True
-    return (
-        _compare_moments(checked_at, str(row[0] if row else "")) == -1
-        and _compare_moments(released_at, checked_at) != 1
-    )
+    if _compare_moments(checked_at, str(row[0] if row else "")) != -1:
+        # A new source cleared the time, or a check since the upgrade read only
+        # the game's other sources. The stored version was there at this time.
+        checked_at = str(game.get("f95_latest_at") or "")
+    return _compare_moments(released_at, checked_at) != 1
 
 
 def _full_version_fields(
@@ -4848,6 +4855,7 @@ def store_thread_update(
                 same = True
                 fields.update(_full_version_fields(conn, game, version))
                 if "version" in fields:
+                    fields[F95_FULL_VERSION_COLUMN] = version
                     _rename_release_part(
                         conn, game_id, str(game.get("version") or ""), version
                     )
@@ -4861,6 +4869,8 @@ def store_thread_update(
                 fields[version_key] = version
                 # An undated read of this version takes the first date seen.
                 fields[time_key] = (stored_at or obs_at) if same else obs_at
+                if site == "f95" and game.get(F95_FULL_VERSION_COLUMN) is None:
+                    _ = fields.setdefault(F95_FULL_VERSION_COLUMN, "")
             fields["latest_version"], fields["latest_site"] = _latest_for_game(
                 {**game, **fields}
             )
@@ -6389,6 +6399,7 @@ def update_game(
                 safe_fields["latest_version"] = ""
                 safe_fields["f95_latest_version"] = ""
                 safe_fields["f95_latest_at"] = ""
+                safe_fields[F95_FULL_VERSION_COLUMN] = None
                 safe_fields["latest_site"] = ""
                 refresh_winner = True
                 safe_fields["skipped_version"] = ""
@@ -6735,6 +6746,7 @@ THREAD_RESET_COLUMNS: tuple[str, ...] = (
     "latest_version",
     "f95_latest_version",
     "f95_latest_at",
+    F95_FULL_VERSION_COLUMN,
     "latest_site",
     "skipped_version",
     "thread_main_post_last_edit_at",
