@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from core import game_sandbox
 from core.host_platform import host_open_env
 from core.web_launch import resolve_web_player
-from core.launcher import Launcher
+from core.launcher import Launcher, RunningGame, _close_windows, self_env
 
 
 @pytest.mark.parametrize(
@@ -559,3 +561,181 @@ def test_web_player_env_keeps_wlib_software_rendering(game_dir, monkeypatch, san
     assert "--env=QT_QUICK_BACKEND=software" in flatpak
     # Host programs the player opens do not get it.
     assert "QT_QUICK_BACKEND" not in host_open_env(player_env)
+
+
+def test_only_the_builtin_player_is_marked_as_one(game_dir):
+    launcher = Launcher()
+    with (
+        patch("core.launcher.get_setting", return_value=None),
+        patch("core.launcher.web_player_devtools_enabled", return_value=False),
+        patch("subprocess.Popen", return_value=MagicMock(pid=4242)),
+        patch("threading.Thread"),
+    ):
+        page, jar = game_dir / "index.html", game_dir / "game.jar"
+        jar.write_bytes(b"")
+        assert launcher.launch(str(page), game_id=1, html_player="builtin")["success"]
+        assert launcher.launch(str(jar), game_id=2)["success"]
+    assert launcher._running[1].web_player is True
+    assert launcher._running[2].web_player is False
+
+
+# The wrapper stands for gamescope or the sandbox's shell: when it ends first,
+# the player loses its display, or the sandbox kills it.
+_WRAPPER = """
+import os, signal, subprocess, sys
+player = subprocess.Popen(sys.argv[1:])
+def stop(*_):
+    player.kill()
+    sys.exit(3)
+signal.signal(signal.SIGTERM, stop)
+player.wait()
+signal.pause() if {stays} else None
+# At once: Python drops its signal handlers first when it exits, and the signal
+# after the player's end would then set the exit code.
+os._exit(0)
+"""
+_PLAYER = """
+import pathlib, signal, sys, time
+def stop(*_):
+    time.sleep(0.3)
+    pathlib.Path(sys.argv[2]).write_text("saved")
+    sys.exit(0)
+signal.signal(signal.SIGTERM, signal.SIG_IGN if {hangs} else stop)
+pathlib.Path(sys.argv[2] + ".ready").touch()
+while True:
+    time.sleep(0.05)
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+@pytest.mark.parametrize(
+    ("stays", "hangs"), [(False, False), (True, False), (False, True)]
+)
+def test_stop_lets_the_player_write_before_its_wrapper_ends(
+    tmp_path, monkeypatch, stays, hangs
+):
+    script, storage = tmp_path / "player.py", tmp_path / "storage"
+    script.write_text(_PLAYER.format(hangs=hangs))
+    command = [sys.executable, str(script), "--play-web"]
+    monkeypatch.setattr("core.launcher.web_player_command", lambda: command)
+    monkeypatch.setattr("core.launcher.STOP_GRACE_SECONDS", 1.5)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", _WRAPPER.format(stays=stays), *command, str(storage)],
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while not (tmp_path / "storage.ready").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        launcher = Launcher()
+        launcher._running[1] = RunningGame(proc, None, web_player=True)
+        assert launcher.stop(1) == {"success": True}
+        # The wrapper ends with the player, on the signal after it, or by force.
+        assert proc.wait(timeout=20) == (-9 if hangs else 3 if stays else 0)
+        assert storage.exists() is not hangs
+        with pytest.raises(ProcessLookupError):
+            while time.monotonic() < deadline:
+                os.killpg(proc.pid, 0)
+                time.sleep(0.02)
+    finally:
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, 9)
+
+
+class _WindowsPlayer:
+    """A player in a Windows job; it ends after `closes` requests to close."""
+
+    def __init__(self, launcher, monkeypatch, closes, *, box=""):
+        self.asked = []
+        self.killed = 0
+        self.launcher = launcher
+        self.closes = closes
+        self.entry = RunningGame(
+            MagicMock(pid=50), None, job=self, web_player=True, sandbox_box=box
+        )
+        launcher._running[1] = self.entry
+        monkeypatch.setattr("core.launcher.is_windows", lambda: True)
+        monkeypatch.setattr("core.launcher.STOP_GRACE_SECONDS", 1.2)
+        monkeypatch.setattr("core.launcher._close_windows", self.close)
+
+    def process_ids(self):
+        return [50, 51]
+
+    def close(self, pids):
+        self.asked.append(list(pids))
+        if len(self.asked) == self.closes:
+            self.end()
+        return self.closes != 0
+
+    def end(self):
+        with self.launcher._running_lock:
+            _ = self.launcher._running.pop(1, None)
+
+    def stop_game(self):
+        self.killed += 1
+        self.end()
+        return True
+
+
+@pytest.mark.parametrize(
+    ("closes", "killed"),
+    # Closes at once, after a dialog closed first, never, and shows no window.
+    [(1, 0), (2, 0), (99, 1), (0, 1)],
+)
+def test_windows_stop_closes_the_player_before_it_kills(monkeypatch, closes, killed):
+    launcher = Launcher()
+    player = _WindowsPlayer(launcher, monkeypatch, closes)
+    assert launcher.stop(1) == {"success": True}
+    deadline = time.monotonic() + 10
+    while launcher.get_running_games() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.6)
+    assert launcher.get_running_games() == []
+    assert player.asked[0] == [50, 51]
+    assert player.killed == killed
+
+
+def test_windows_stop_closes_the_player_in_its_sandboxie_box(monkeypatch):
+    launcher = Launcher()
+    player = _WindowsPlayer(launcher, monkeypatch, 1, box="wLib_1")
+    monkeypatch.setattr(game_sandbox, "list_box_pids", lambda _start, _box: [70, 71])
+    terminate = MagicMock()
+    monkeypatch.setattr(game_sandbox, "terminate_box", terminate)
+    assert launcher.stop(1) == {"success": True}
+    assert player.asked == [[70, 71]]
+    terminate.assert_not_called()
+
+
+def test_windows_stop_kills_other_games_at_once(monkeypatch):
+    launcher = Launcher()
+    player = _WindowsPlayer(launcher, monkeypatch, 1)
+    player.entry.web_player = False
+    assert launcher.stop(1) == {"success": True}
+    assert player.asked == []
+    assert player.killed == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows windows")
+def test_real_windows_window_gets_a_close_request():
+    code = (
+        "from PyQt6.QtWidgets import QApplication, QWidget\n"
+        "app = QApplication([]); window = QWidget(); window.show()\n"
+        "app.exec(); print('written', flush=True)"
+    )
+    env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+    # Not the venv's python.exe: that one starts the interpreter as a child.
+    proc = subprocess.Popen(
+        [getattr(sys, "_base_executable"), "-c", code],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=self_env(env),
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not _close_windows([proc.pid]) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        output, _ = proc.communicate(timeout=30)
+        assert output.strip() == "written"
+    finally:
+        proc.kill()

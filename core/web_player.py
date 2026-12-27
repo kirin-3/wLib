@@ -12,6 +12,8 @@ import html
 import mimetypes
 import ntpath
 import os
+import signal
+import socket
 import sys
 import threading
 import unicodedata
@@ -24,6 +26,8 @@ from urllib.parse import quote, unquote, urlsplit
 from core.host_platform import is_windows
 
 if TYPE_CHECKING:
+    from PyQt6.QtWidgets import QApplication
+
     from core.web_variables_pane import VariablesPane
 
 SCHEME = "wlib-game"
@@ -424,6 +428,48 @@ def gui_thread_relay(callback: Callable[[str], None]) -> Callable[[str], None]:
         relay.called.emit(text)
 
     return emit
+
+
+def quit_on_sigterm(app: QApplication) -> socket.socket | None:
+    """End the player on SIGTERM as if the user closed its window.
+
+    Stop in wLib and "Exit game" in Steam send SIGTERM. Chromium writes
+    localStorage some seconds after the game saved, so a player that dies on
+    the signal loses the last save. Windows has no SIGTERM: there wLib asks the
+    window to close (core/launcher.py).
+
+    Python runs a signal handler only between its own instructions, and Qt's
+    event loop runs none while it waits. The socket that Python writes each
+    signal to wakes the loop. Keep the returned socket while the loop runs.
+    """
+    if is_windows():
+        return None
+    from PyQt6.QtCore import QSocketNotifier, QTimer
+
+    reader, writer = socket.socketpair()
+    reader.setblocking(False)
+    writer.setblocking(False)
+
+    def on_signal() -> None:
+        try:
+            _ = reader.recv(64)
+        except BlockingIOError:
+            pass
+
+    def stop(_signum: int, _frame: object) -> None:
+        # From a timer, so a signal just before app.exec() counts too.
+        QTimer.singleShot(0, app.quit)
+
+    notifier = QSocketNotifier(
+        # The PyQt6 stub wants a voidptr; a file descriptor is an int.
+        reader.fileno(),  # pyright: ignore[reportArgumentType]
+        QSocketNotifier.Type.Read,
+        app,
+    )
+    _ = notifier.activated.connect(on_signal)
+    _ = signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+    _ = signal.signal(signal.SIGTERM, stop)
+    return writer
 
 
 def ruffle_root() -> str:
@@ -1001,6 +1047,8 @@ def run(args: PlayerArgs) -> int:
             window.showNormal()
 
     _ = page.fullScreenRequested.connect(on_fullscreen)
+    # A game's own Exit button calls window.close().
+    _ = page.windowCloseRequested.connect(window.close)
 
     def toggle_fullscreen() -> None:
         if window.isFullScreen():
@@ -1027,6 +1075,7 @@ def run(args: PlayerArgs) -> int:
     view.setUrl(QUrl(f"{SCHEME}://{GAME_HOST}/{entry}"))
     window.show()
     app.setQuitOnLastWindowClosed(True)
+    _signal_writer = quit_on_sigterm(app)
     code = app.exec()
     # Delete the pages before their profile, so storage is flushed and released
     # in order instead of at interpreter shutdown.

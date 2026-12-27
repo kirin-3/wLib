@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import threading
+from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing
 from typing import TYPE_CHECKING, Literal, cast, overload
@@ -2590,7 +2591,10 @@ class LibraryMixin(ApiBase):
         with self._status_lock:
             self._uninstalling.discard(game_id)
 
-    def _backup_saves_before_uninstall(self, game_id: int) -> str | None:
+    def _backup_saves_before_uninstall(
+        self, game_id: int, made: set[str]
+    ) -> str | None:
+        """`made` holds the backups of this uninstall; the limit spares them."""
         from core.database import get_game, get_save_backup_keep
         from core.game_saves import (
             BackupReason,
@@ -2605,11 +2609,12 @@ class LibraryMixin(ApiBase):
         game = get_game(game_id) or {}
         try:
             with self._save_operation(game_id):
-                _ = backup_saves(
+                backup = backup_saves(
                     effective,
                     self._save_backups_root(),
                     game_id,
                     get_save_backup_keep(),
+                    protect=made,
                     reason=BackupReason(
                         "uninstall", database.default_target_version(game)
                     ),
@@ -2619,10 +2624,15 @@ class LibraryMixin(ApiBase):
             return None
         except GameSavesError as exc:
             return str(exc) or "The save backup failed."
+        made.add(backup.name)
         return None
 
     def _backup_save_files_before_uninstall(
-        self, game_id: int, folder: str, files: Sequence[str] | None = None
+        self,
+        game_id: int,
+        folder: str,
+        files: Sequence[str] | None,
+        made: set[str],
     ) -> str | None:
         from core.database import get_game, get_save_backup_keep
         from core.game_saves import (
@@ -2635,11 +2645,12 @@ class LibraryMixin(ApiBase):
         title = str((get_game(game_id) or {}).get("title") or "")
         try:
             with self._save_operation(game_id):
-                _ = backup_saves(
+                backup = backup_saves(
                     folder,
                     self._save_backups_root(),
                     game_id,
                     get_save_backup_keep(),
+                    protect=made,
                     files=files,
                     # The folder can be the default or a kept version: no version.
                     reason=BackupReason("uninstall"),
@@ -2649,6 +2660,7 @@ class LibraryMixin(ApiBase):
             return None
         except GameSavesError as exc:
             return str(exc) or "The save backup failed."
+        made.add(backup.name)
         return None
 
     def _remove_entry_after_uninstall(self, game_id: int) -> None:
@@ -2677,16 +2689,29 @@ class LibraryMixin(ApiBase):
         ):
             return {"success": False, "error": "Choose one game version."}
         base = self._game_file_hooks()
+        # Each version can have saves of its own. The backups of one uninstall
+        # must not push each other out.
+        made: defaultdict[int, set[str]] = defaultdict(set)
         hooks = UninstallHooks(
             version_saves=base.version_saves,
-            backup_version=self._backup_save_files_before_uninstall,
+            backup_version=lambda game_id, folder: (
+                self._backup_save_files_before_uninstall(
+                    game_id, folder, None, made[game_id]
+                )
+            ),
             running=base.running,
             busy=base.busy,
             saves_folder=base.saves_folder,
             reserve=self._reserve_uninstall,
             release=self._release_uninstall,
-            backup_saves=self._backup_saves_before_uninstall,
-            backup_save_files=self._backup_save_files_before_uninstall,
+            backup_saves=lambda game_id: self._backup_saves_before_uninstall(
+                game_id, made[game_id]
+            ),
+            backup_save_files=lambda game_id, folder, files: (
+                self._backup_save_files_before_uninstall(
+                    game_id, folder, files, made[game_id]
+                )
+            ),
             remove_entry=self._remove_entry_after_uninstall,
         )
         results = run_uninstall(

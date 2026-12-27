@@ -15,8 +15,8 @@ import shutil
 import threading
 import time
 from urllib.parse import quote
-from contextlib import nullcontext
-from collections.abc import Callable, Sequence
+from contextlib import nullcontext, suppress
+from collections.abc import Callable, Collection, Sequence
 from _thread import LockType, start_new_thread
 from dataclasses import dataclass
 from typing import IO, Protocol, TypedDict, cast, final
@@ -442,6 +442,9 @@ class _ElevatedProcess:
             return None
 
 
+# How long Stop waits for a game to end before it kills it.
+STOP_GRACE_SECONDS = 5.0
+
 _CREATE_SUSPENDED = 0x00000004
 # The real host, unlike is_windows(), which tests replace.
 _NATIVE_WINDOWS: bool = sys.platform == "win32"
@@ -793,6 +796,82 @@ def web_player_command() -> list[str]:
     return self_command("--play-web")
 
 
+def _web_player_pids(pgid: int) -> list[int]:
+    """The built-in player's own process in a process group, from /proc.
+
+    Not gamescope or bubblewrap around it, and not Chromium's helpers. Empty
+    when it cannot be seen here (no /proc, another PID namespace).
+    """
+    command = [os.fsencode(part) for part in web_player_command()]
+    getpgid = cast(Callable[[int], int], getattr(os, "getpgid"))
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return []
+    found: list[int] = []
+    for name in entries:
+        if not name.isdigit():
+            continue
+        try:
+            if getpgid(int(name)) != pgid:
+                continue
+            with open(f"/proc/{name}/cmdline", "rb") as cmdline:
+                argv = cmdline.read().split(b"\0")
+        except OSError:
+            continue
+        if argv[: len(command)] == command:
+            found.append(int(name))
+    return found
+
+
+def _close_windows(pids: Collection[int]) -> bool:
+    """Ask the visible windows of these processes to close, as their X does.
+
+    Windows only. True when at least one window got the request.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    load_dll = cast(type[ctypes.CDLL], getattr(ctypes, "WinDLL"))
+    user32 = load_dll("user32", use_last_error=True)
+    make_callback = cast(
+        Callable[..., Callable[[Callable[[int, int], bool]], object]],
+        getattr(ctypes, "WINFUNCTYPE"),
+    )
+    enum_callback = make_callback(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    enum_windows = user32.EnumWindows
+    # A callback type, which the Linux type stubs do not know.
+    enum_windows.argtypes = [enum_callback, wintypes.LPARAM]  # pyright: ignore[reportAttributeAccessIssue]
+    enum_windows.restype = wintypes.BOOL
+    window_process = user32.GetWindowThreadProcessId
+    window_process.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    window_process.restype = wintypes.DWORD
+    is_visible = user32.IsWindowVisible
+    is_visible.argtypes = [wintypes.HWND]
+    is_visible.restype = wintypes.BOOL
+    post_message = user32.PostMessageW
+    post_message.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    ]
+    post_message.restype = wintypes.BOOL
+    asked = False
+
+    def visit(window: int, _data: int) -> bool:
+        nonlocal asked
+        owner = wintypes.DWORD()
+        _ = cast(int, window_process(window, ctypes.byref(owner)))
+        if owner.value in pids and is_visible(window):
+            # 0x0010 = WM_CLOSE
+            asked = bool(cast(int, post_message(window, 0x0010, 0, 0))) or asked
+        return True
+
+    _ = cast(int, enum_windows(enum_callback(visit), 0))
+    return asked
+
+
 def web_player_runtime_paths() -> tuple[str, ...]:
     """Read-only folders the player needs inside a sandbox: wLib's own files and Python."""
     if getattr(sys, "frozen", False):
@@ -988,6 +1067,8 @@ class RunningGame:
     network_bwrap: str = ""
     # Windows: the job that holds the game and the processes it starts.
     job: _WindowsJob | None = None
+    # The built-in player: Stop closes its window first, so it writes its saves.
+    web_player: bool = False
     # Steam runner reservations: which runner invocation made it (see release_external).
     launch_token: str = ""
 
@@ -1462,28 +1543,10 @@ class Launcher:
             self._close_tool_processes(tools)
             pid = proc.pid
             try:
-                if running.sandbox_box:
-                    game_sandbox.terminate_box(
-                        running.sandbox_tool, running.sandbox_box
-                    )
-                elif (
-                    is_windows() and running.job is not None and running.job.stop_game()
-                ):
-                    # Also ends what a launcher that already exited started.
-                    pass
-                elif is_windows():
-                    result = subprocess.run(
-                        ["taskkill", "/T", "/F", "/PID", str(pid)],
-                        capture_output=True,
-                        timeout=5,
-                        check=False,
-                        creationflags=no_console_window(),
-                    )
-                    if result.returncode:
-                        return {
-                            "success": False,
-                            "error": "Could not stop the game. It may require administrator rights; close the game itself.",
-                        }
+                if is_windows() or running.sandbox_box:
+                    if running.web_player and self._close_player(game_id, running):
+                        return {"success": True}
+                    return self._end_windows_game(running, pid)
                 else:
                     if running.kill_info and not prefix_shared:
                         wineserver, env = running.kill_info
@@ -1519,14 +1582,34 @@ class Launcher:
                             except ProcessLookupError:
                                 pass
 
+                    # The player writes its storage when it closes. Only it gets
+                    # the first signal: gamescope would take the display away.
+                    players = _web_player_pids(pid) if running.web_player else []
                     try:
-                        signal_game(signal.SIGTERM)
+                        if players:
+                            for player in players:
+                                with suppress(ProcessLookupError):
+                                    os.kill(player, signal.SIGTERM)
+                        else:
+                            signal_game(signal.SIGTERM)
                     except ProcessLookupError:
                         # The tracking thread removes the entry and flushes final playtime.
                         return {"success": True}
 
                     def force_stop() -> None:
-                        time.sleep(5)
+                        deadline = time.monotonic() + STOP_GRACE_SECONDS
+                        try:
+                            while players and time.monotonic() < deadline:
+                                if not _web_player_pids(pid):
+                                    # End what the player left in its group.
+                                    signal_game(signal.SIGTERM)
+                                    break
+                                time.sleep(0.1)
+                        except ProcessLookupError:
+                            return
+                        except OSError as exc:
+                            print(f"Could not stop game {game_id}: {exc}")
+                        time.sleep(max(0.0, deadline - time.monotonic()))
                         try:
                             # Check the group even if its original parent already exited.
                             killpg(pid, 0)
@@ -1544,6 +1627,82 @@ class Launcher:
             if kill_prefix:
                 with self._running_lock:
                     self._killing_prefixes.discard(kill_prefix)
+
+    def _end_windows_game(self, running: RunningGame, pid: int) -> dict[str, object]:
+        """End a game's processes on Windows. They get no chance to react."""
+        if running.sandbox_box:
+            game_sandbox.terminate_box(running.sandbox_tool, running.sandbox_box)
+        elif running.job is not None and running.job.stop_game():
+            # Also ends what a launcher that already exited started.
+            pass
+        else:
+            result = subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(pid)],
+                capture_output=True,
+                timeout=5,
+                check=False,
+                creationflags=no_console_window(),
+            )
+            if result.returncode:
+                return {
+                    "success": False,
+                    "error": "Could not stop the game. It may require administrator rights; close the game itself.",
+                }
+        return {"success": True}
+
+    def _close_player(self, game_id: int, running: RunningGame) -> bool:
+        """Close the built-in player's window on Windows, so it writes its saves.
+
+        False when it shows no window. A player that does not end in time is
+        ended by force.
+        """
+
+        def ask() -> bool:
+            try:
+                if running.sandbox_box:
+                    pids = game_sandbox.list_box_pids(
+                        running.sandbox_tool, running.sandbox_box
+                    )
+                elif running.job is not None:
+                    pids = running.job.process_ids() or []
+                else:
+                    pids = [running.proc.pid] if running.proc is not None else []
+                return bool(pids) and _close_windows(pids)
+            except (
+                AttributeError,
+                OSError,
+                RuntimeError,
+                subprocess.TimeoutExpired,
+            ) as exc:
+                print(f"Could not close the web player's window: {exc}")
+                return False
+
+        def is_running() -> bool:
+            with self._running_lock:
+                return self._running.get(game_id) is running
+
+        if not ask():
+            return False
+
+        def force_stop() -> None:
+            deadline = time.monotonic() + STOP_GRACE_SECONDS
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                if not is_running():
+                    return
+                # Again, because an open file dialog blocks the window behind it.
+                _ = ask()
+            if not is_running() or running.proc is None:
+                return
+            try:
+                result = self._end_windows_game(running, running.proc.pid)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                result = {"error": str(exc)}
+            if result.get("error"):
+                print(f"Could not force-stop game {game_id}: {result['error']}")
+
+        threading.Thread(target=force_stop, daemon=True).start()
+        return True
 
     def _resolve_runner_candidate_path(self, raw_path: str) -> str:
         path_module = _host_path_module()
@@ -2068,6 +2227,7 @@ class Launcher:
                 network_bwrap=network_status["path"]
                 if network_status is not None and not sandboxed
                 else "",
+                web_player=web_kind == "builtin",
             )
             # Serialize the prefix-tool check and running-game reservation.
             # Prefix tools take these locks in the same order.

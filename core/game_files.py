@@ -1363,12 +1363,12 @@ def run_uninstall(
                 continue
             reserved = True
             parts = plan_parts(entry)
-            backed_up: set[str] = set()
-            for part in plan_parts(entry, with_covered=True):
-                folder = str(part["saves_folder"])
-                if not backup or not folder or folder in backed_up:
-                    continue
-                backed_up.add(folder)
+            to_back_up: dict[str, dict[str, object]] = {}
+            for part in plan_parts(entry, with_covered=True) if backup else ():
+                if part["saves_folder"]:
+                    _ = to_back_up.setdefault(str(part["saves_folder"]), part)
+            # The current version last: its saves become the newest backup.
+            for folder, part in reversed(to_back_up.items()):
                 save_files = cast(list[str], part["save_files"])
                 if save_files:
                     error = hooks.backup_save_files(game_id, folder, save_files)

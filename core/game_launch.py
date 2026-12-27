@@ -637,10 +637,13 @@ def launch_tracked(
         key: str(get_setting(key) or "")
         for key in ("pre_launch_command", "post_exit_command", "launch_commands_review")
     }
+    launch_version, other_version = _session_launch_version(
+        stored_game, target_path, game_id
+    )
     command_context = launch_commands.CommandContext(
         game_id=int(game_id or 0),
         title=str(stored_game.get("title") or ""),
-        version=str(stored_game.get("version") or ""),
+        version=launch_version,
         game_exe=target_path,
     )
     after_lines = (
@@ -739,9 +742,6 @@ def launch_tracked(
             os.close(lock_fd)
             lock_fd = None
 
-    launch_version, other_version = _session_launch_version(
-        stored_game, target_path, game_id
-    )
     session_id: int | None = None
     session_failed = False
     session_lock = threading.Lock()

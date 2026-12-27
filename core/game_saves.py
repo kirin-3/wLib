@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, TypedDict, cast
 
+from core import web_storage
 from core.database import get_setting
 from core.host_platform import (
     WINDOWS_FOLDER_DOCUMENTS,
@@ -31,7 +32,7 @@ from core.host_platform import (
     is_windows,
     windows_known_folder,
 )
-from core.launcher import proton_compat_data_path
+from core.launcher import launch_env_overrides, proton_compat_data_path
 from core.save_backup_folder import (
     MSG_UNAVAILABLE,
     game_backup_dir as game_backup_dir,
@@ -87,12 +88,31 @@ def loose_save_files(folder: str) -> list[str]:
     return found
 
 
-def infolder_save_relpaths(root: str) -> list[str]:
-    """Relative in-folder save paths under root (dirs + loose save files)."""
+def infolder_save_dirs(root: str) -> list[str]:
+    """The INFOLDER_SAVE_DIRS that exist under root, by the names on the drive.
+
+    exFAT, FAT32 and Windows open `save` under every spelling, so asking for
+    each one would find the same folder several times. Linux gives each
+    spelling an inode of its own there, so only the listing tells.
+    """
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
     found: list[str] = []
     for rel in INFOLDER_SAVE_DIRS:
-        if os.path.isdir(os.path.join(root, rel)):
+        if not os.path.isdir(os.path.join(root, rel)):
+            continue
+        if os.sep not in rel and rel not in names:
+            rel = next((n for n in names if n.casefold() == rel.casefold()), rel)
+        if rel not in found:
             found.append(rel)
+    return found
+
+
+def infolder_save_relpaths(root: str) -> list[str]:
+    """Relative in-folder save paths under root (dirs + loose save files)."""
+    found = infolder_save_dirs(root)
     for path in loose_save_files(root):
         found.append(os.path.relpath(path, root))
     return found
@@ -253,6 +273,64 @@ def _renpy_children(base: str, title_clean: str, game_name: str) -> list[str]:
     return matched
 
 
+def _is_own_folder(
+    folder: str, title: str, game_name: str, *, renpy: bool = False
+) -> bool:
+    """True when a matched folder is this game's, not one with a longer name.
+
+    A match only needs the title somewhere in the name, so "College Kings" also
+    finds CollegeKings2-123. Such a folder is listed, but never used by itself.
+    After the title or the executable's name only save words and a version may
+    follow; one number alone ("My Game 2") names a sequel.
+    """
+    name = os.path.basename(folder)
+    if renpy:
+        # Ren'Py names the folder "<save_directory>-<number>".
+        name = re.sub(r"-\d+$", "", name)
+    tokens = _name_tokens(name)
+    game_key = "".join(_name_tokens(game_name))
+    if game_key in _GENERIC_EXE_STEMS:
+        game_key = ""
+    for key in filter(None, ("".join(_name_tokens(title)), game_key)):
+        for start in range(len(tokens)):
+            joined = ""
+            for end, token in enumerate(tokens[start:], start + 1):
+                joined += token
+                if joined == key and _is_save_or_version(tokens[end:]):
+                    return True
+    # A title in another script has no words above.
+    plain = title.casefold().replace(" ", "")
+    return bool(plain) and name.casefold().replace(" ", "") == plain
+
+
+def _is_own_profile_folder(entry: str, title: str, game_name: str) -> bool:
+    """`_is_own_folder()` for a folder that `_name_matches_game()` found.
+
+    That one also takes a generic executable's name ("Game-Saves") and the
+    title's longer words alone ("Long Road Home" for "The Long Road Home").
+    """
+    if _is_own_folder(entry, title, game_name):
+        return True
+    tokens = _name_tokens(entry)
+    game_key = "".join(_name_tokens(game_name))
+    if game_key in _GENERIC_EXE_STEMS and tokens[0] == game_key:
+        return all(token in _SAVE_WORDS for token in tokens[1:])
+    title_tokens = _name_tokens(title)
+    needed = {t for t in title_tokens if len(t) >= 4 or t.isdigit()}
+    # Without its number, the folder is the one of the game before a sequel.
+    if not needed or not needed <= set(tokens):
+        return False
+    last = max(i for i, token in enumerate(tokens) if token in title_tokens)
+    return _is_save_or_version(tokens[last + 1 :])
+
+
+def _is_save_or_version(words: list[str]) -> bool:
+    versions = [word for word in words if word not in _SAVE_WORDS]
+    if not all(re.fullmatch(r"v?\d+", word) for word in versions):
+        return False
+    return len(versions) != 1 or versions[0].startswith("v")
+
+
 def _joins_whole_words(key: str, tokens: list[str]) -> bool:
     """True when whole words in a row spell `key` ("mygame" in my, game, 0, 5)."""
     for start in range(len(tokens)):
@@ -387,7 +465,9 @@ def detect_save_locations(
     """Searches common save locations for a game.
 
     The executable's own folder is reported with `eligible: False`: it only
-    qualifies as a lead (loose save files), never as an automatic target.
+    qualifies as a lead (loose save files), never as an automatic target. So is
+    a folder whose name says more than the game's (`_is_own_folder()`,
+    `_is_own_profile_folder()`).
     """
     if windows is None:
         windows = is_windows()
@@ -433,8 +513,8 @@ def detect_save_locations(
     game_name = os.path.splitext(os.path.basename(exe_path))[0] if exe_path else ""
     title_clean = title.strip() if title else game_name
 
-    def add(path: str, kind: str, description: str) -> None:
-        eligible = not (game_dir and _same_path(path, game_dir))
+    def add(path: str, kind: str, description: str, *, own: bool = True) -> None:
+        eligible = own and not (game_dir and _same_path(path, game_dir))
         results.append(
             {
                 "path": path,
@@ -445,18 +525,19 @@ def detect_save_locations(
         )
 
     # ── 1. Check game directory for common save folders/files ──
+    saves_in_game = False
     if game_dir and os.path.isdir(game_dir):
-        for pattern in INFOLDER_SAVE_DIRS:
-            candidate = os.path.join(game_dir, pattern)
-            if os.path.isdir(candidate):
-                is_www = pattern == os.path.join("www", "save")
-                add(
-                    candidate,
-                    "RPGMaker MV/MZ" if is_www else "Game folder",
-                    "RPGMaker MV/MZ web save folder"
-                    if is_www
-                    else f'Found "{pattern}/" folder next to executable',
-                )
+        infolder = infolder_save_dirs(game_dir)
+        saves_in_game = _is_rpg_maker_web_save(game_dir, infolder)
+        for name in infolder:
+            is_www = name == os.path.join("www", "save")
+            add(
+                os.path.join(game_dir, name),
+                "RPGMaker MV/MZ" if is_www else "Game folder",
+                "RPGMaker MV/MZ web save folder"
+                if is_www
+                else f'Found "{name}/" folder next to executable',
+            )
 
         # Loose save files (.dat excluded: too many games ship data as .dat)
         found = loose_save_files(game_dir)
@@ -484,6 +565,7 @@ def detect_save_locations(
                 candidate,
                 "Ren'Py",
                 f"Ren'Py native save folder: {candidate}",
+                own=_is_own_folder(candidate, title_clean, game_name, renpy=True),
             )
 
     if windows:
@@ -537,16 +619,22 @@ def detect_save_locations(
                                     child,
                                     f"Windows ({label})",
                                     f"{label}/{entry}/{os.path.basename(child)}",
+                                    own=_is_own_folder(child, title, game_name),
                                 )
                             continue
                         if entry.casefold() == "my games":
                             # Never treat the shared container as one game's saves.
                             continue
                     if _name_matches_game(entry, title_clean, game_name):
-                        add(candidate, f"Windows ({label})", f"{label}/{entry}")
+                        add(
+                            candidate,
+                            f"Windows ({label})",
+                            f"{label}/{entry}",
+                            own=_is_own_profile_folder(entry, title_clean, game_name),
+                        )
             except PermissionError:
                 continue
-        return _dedupe(results)
+        return _choose_save_locations(results, saves_in_game)
 
     for base in (
         os.path.join(profile_home, ".config"),
@@ -563,6 +651,7 @@ def detect_save_locations(
                             candidate,
                             "Linux Profile",
                             f"Linux save/config folder: {candidate}",
+                            own=_is_own_profile_folder(entry, title_clean, game_name),
                         )
         except OSError:
             continue
@@ -635,6 +724,9 @@ def detect_save_locations(
                                     child,
                                     "Ren'Py",
                                     f"Ren'Py save folder in Wine prefix: {child}",
+                                    own=_is_own_folder(
+                                        child, title_clean, game_name, renpy=True
+                                    ),
                                 )
                             continue
                         if label in _NESTED_SAVE_ROOTS:
@@ -649,6 +741,7 @@ def detect_save_locations(
                                         child,
                                         f"Wine Prefix ({label})",
                                         f"{label}/{entry}/{os.path.basename(child)}",
+                                        own=_is_own_folder(child, title, game_name),
                                     )
                                 continue
                             if entry.casefold() == "my games":
@@ -658,11 +751,47 @@ def detect_save_locations(
                                 candidate,
                                 f"Wine Prefix ({label})",
                                 f"{label}/{entry}",
+                                own=_is_own_profile_folder(
+                                    entry, title_clean, game_name
+                                ),
                             )
                 except PermissionError:
                     continue
 
-    return _dedupe(results)
+    return _choose_save_locations(results, saves_in_game)
+
+
+def _is_rpg_maker_web_save(game_dir: str, infolder: Collection[str]) -> bool:
+    """True when `infolder` has the saves folder of an RPG Maker MV or MZ game."""
+    if os.path.join("www", "save") in infolder:
+        return True
+    return any(name.casefold() == "save" for name in infolder) and any(
+        os.path.isfile(os.path.join(game_dir, "js", core))
+        for core in ("rmmz_core.js", "rpg_core.js")
+    )
+
+
+def _is_nwjs_profile(folder: str) -> bool:
+    """True for the browser profile that NW.js makes for a game."""
+    return os.path.isfile(os.path.join(folder, "Default", "Preferences")) or (
+        os.path.isfile(os.path.join(folder, "User Data", "Default", "Preferences"))
+    )
+
+
+def _choose_save_locations(
+    results: Sequence[SaveLocation], saves_in_game: bool
+) -> list[SaveLocation]:
+    """The unique locations, without a second one that is no choice.
+
+    RPG Maker MV and MZ save in the game folder (`saves_in_game`) and also leave
+    a browser profile named after the game: that one stays listed only.
+    """
+    unique = _dedupe(results)
+    if saves_in_game:
+        for result in unique:
+            if _is_nwjs_profile(result["path"]):
+                result["eligible"] = False
+    return unique
 
 
 def _dedupe(results: Sequence[SaveLocation]) -> list[SaveLocation]:
@@ -716,6 +845,10 @@ def resolve_game_saves_folder(
     from core.web_launch import resolve_web_player
 
     native = normalize_launch_mode(game.get("launch_mode")) == "native"
+    # Like the launcher, a WINEPREFIX= in the launch arguments wins.
+    launch_prefix = launch_env_overrides(
+        game.get("command_line_args"), game.get("launch_mode")
+    ).get("WINEPREFIX", "")
     uses_player = (
         resolve_web_player(
             game.get("exe_path"),
@@ -728,7 +861,7 @@ def resolve_game_saves_folder(
     locations = detect_save_locations(
         str(game.get("exe_path") or ""),
         str(game.get("title") or ""),
-        "" if native else str(game.get("custom_prefix") or ""),
+        "" if native else launch_prefix or str(game.get("custom_prefix") or ""),
         "" if native else str(game.get("proton_version") or ""),
         windows=is_windows(),
         game_id=game_id,
@@ -1220,15 +1353,40 @@ def _file_stamps(folder: str) -> dict[str, tuple[int, float]]:
     return stamps
 
 
+def _saved_stamps(
+    stamps: Mapping[str, tuple[int, float]],
+) -> dict[str, tuple[int, float]]:
+    return {
+        rel: stamp
+        for rel, stamp in stamps.items()
+        if web_storage.is_saved_file(rel, stamps.keys())
+    }
+
+
+def _is_web_player_storage(folder: str) -> bool:
+    from core.game_sandbox import web_player_folder
+
+    return _same_path(os.path.dirname(folder), os.path.dirname(web_player_folder(1)))
+
+
 def saves_match_backup(saves_dir: str, backup: str) -> bool:
     """True when the backup holds the same files as the saves folder.
 
-    Compares path, size and time. A folder that cannot be read does not match.
+    Compares path, size and time. In the built-in player's storage only what the
+    game stored counts, because Chromium writes there at every start. A folder
+    that cannot be read does not match.
     """
     try:
         saves = _file_stamps(saves_dir)
         copies = _file_stamps(backup)
-    except OSError:
+        if _is_web_player_storage(saves_dir):
+            if web_storage.database_writes(
+                saves_dir, saves
+            ) != web_storage.database_writes(backup, copies):
+                return False
+            saves = _saved_stamps(saves)
+            copies = _saved_stamps(copies)
+    except (OSError, ValueError):
         return False
     return saves.keys() == copies.keys() and all(
         size == copies[rel][0] and abs(changed - copies[rel][1]) <= _TIME_TOLERANCE

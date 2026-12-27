@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from core import game_saves
+from core.database import init_db
 from core.game_saves import (
     INFO_NOTE_SUFFIX,
     BackupReason,
@@ -892,6 +893,31 @@ def test_web_player_storage_missing_is_not_listed(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("name", ["save", "Save", "savedata", "SAVES"])
+def test_a_drive_that_ignores_case_has_one_saves_folder(tmp_path, monkeypatch, name):
+    game = tmp_path / "game"
+    _write(game / name / "file1.rmmzsave")
+    real_isdir = os.path.isdir
+
+    # exFAT opens a folder under every spelling, but lists the real one.
+    def isdir(path):
+        folder, wanted = os.path.split(os.fspath(path))
+        return real_isdir(path) or (
+            real_isdir(folder)
+            and wanted.casefold() in {n.casefold() for n in os.listdir(folder)}
+        )
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    results = detect_save_locations(
+        str(game / "Game.exe"),
+        "Zq",
+        windows=False,
+        _profile_home=str(tmp_path / "nohome"),
+    )
+    assert [r["path"] for r in results] == [str(game / name)]
+    assert game_saves.infolder_save_relpaths(str(game)) == [name]
+
+
 def test_short_exe_name_does_not_match_other_renpy_folders(tmp_path):
     home = tmp_path / "home"
     own = home / ".renpy" / "Zelda-1234567890"
@@ -932,6 +958,120 @@ def test_renpy_exe_name_matches_versioned_and_split_folder_names(tmp_path):
         os.path.basename(p) for p in game_saves._renpy_children(str(base), "", "mygame")
     )
     assert found == ["MyGame-0.5-1234", "My_Game-12"]
+
+
+@pytest.mark.parametrize(
+    ("title", "exe", "folder", "used"),
+    [
+        ("College Kings", "CollegeKings.sh", "CollegeKings-1624520830", True),
+        ("College Kings", "CollegeKings.sh", "CollegeKings2-1646219130", False),
+        ("College Kings", "Game.exe", "College_Kings_2-1646219130", False),
+        ("College Kings 2", "CollegeKings2.sh", "CollegeKings2-1646219130", True),
+        ("Harem", "Harem.sh", "HaremHotel-1528229391", False),
+        ("Being a DIK", "game.exe", "BeingADIK-1538167000", True),
+        ("Summer's Gone", "game.exe", "summersgone-1", True),
+        ("My Game", "MyGame.sh", "MyGame-0.5-1234", True),
+        ("My Game", "MyGame.sh", "MyGame-v2-1234", True),
+        ("My Game", "MyGame.sh", "MyGame-saves", True),
+        ("Eternum", "game.exe", "CaribdisEternum-1", True),
+        ("夏の日", "game.exe", "夏の日-12", True),
+        ("夏の日", "game.exe", "夏の日2-12", False),
+    ],
+)
+def test_a_longer_renpy_folder_name_is_listed_but_not_used(
+    tmp_path, title, exe, folder, used
+):
+    home = tmp_path / "home"
+    saves = home / ".renpy" / folder
+    _write(saves / "1-1-LT1.save")
+    found = detect_save_locations(
+        f"/games/x/{exe}", title, windows=False, _profile_home=str(home)
+    )
+    assert [r["path"] for r in found] == [str(saves)]
+    assert resolve_effective_folder("", found) == (str(saves) if used else "")
+
+
+def test_the_saves_of_a_sequel_do_not_stop_the_automatic_choice(tmp_path):
+    prefix = tmp_path / "prefix"
+    appdata = prefix / "drive_c" / "users" / "steamuser" / "AppData"
+    for parent in (
+        tmp_path / "home" / ".renpy",
+        appdata / "Roaming" / "RenPy",
+        appdata / "LocalLow" / "Dev",
+    ):
+        for name in ("CollegeKings", "College_Kings_2"):
+            _write(parent / name / "save.dat")
+        found = detect_save_locations(
+            "/games/ck/ck.exe",
+            "College Kings",
+            custom_prefix=str(prefix),
+            windows=False,
+            _profile_home=str(tmp_path / "home"),
+        )
+        assert {os.path.basename(r["path"]) for r in found} == {
+            "CollegeKings",
+            "College_Kings_2",
+        }
+        assert resolve_effective_folder("", found) == str(parent / "CollegeKings")
+        shutil.rmtree(parent)
+
+
+@pytest.mark.parametrize(
+    ("title", "exe", "folder", "used"),
+    [
+        ("College Kings", "CollegeKings.exe", "College Kings", True),
+        ("College Kings", "CollegeKings.exe", "CollegeKings2", False),
+        ("College Kings", "Game.exe", "College Kings 2", False),
+        ("College Kings", "Game.exe", "CollegeKings-2", False),
+        ("College Kings", "Game.exe", "College Kings v2", True),
+        ("College Kings 2", "Game.exe", "CollegeKings2", True),
+        ("College Kings 2", "Game.exe", "College Kings", False),
+        ("The Long Road Home", "x.exe", "Long Road Home", True),
+        ("The Long Road Home", "x.exe", "Long Road Home 2", False),
+        ("Eternum", "x.exe", "CaribdisEternum", True),
+        ("Eternum", "x.exe", "Eternum 2", False),
+        ("Zq", "Game.exe", "Game-Saves", True),
+        ("Zq", "Story.exe", "Story-Saves", True),
+    ],
+)
+@pytest.mark.parametrize("place", ["config", "wine", "windows"])
+@pytest.mark.parametrize("label", ["Roaming", "Local", "LocalLow"])
+def test_a_longer_profile_folder_name_is_listed_but_not_used(
+    tmp_path, title, exe, folder, used, place, label
+):
+    home, prefix = tmp_path / "home", tmp_path / "prefix"
+    appdata = {
+        "config": home / ".config",
+        "wine": prefix / "drive_c" / "users" / "me" / "AppData" / label,
+        "windows": home / "AppData" / label,
+    }[place]
+    saves = appdata / folder
+    _write(saves / "save.dat")
+    found = detect_save_locations(
+        f"/games/x/{exe}",
+        title,
+        custom_prefix=str(prefix),
+        windows=place == "windows",
+        _profile_home=str(home),
+    )
+    assert [r["path"] for r in found] == [str(saves)]
+    assert resolve_effective_folder("", found) == (str(saves) if used else "")
+
+
+@pytest.mark.parametrize(
+    ("core", "used"), [("rmmz_core.js", True), ("rpg_core.js", True), ("", False)]
+)
+def test_only_an_rpg_maker_saves_folder_beats_the_browser_profile(tmp_path, core, used):
+    game, home = tmp_path / "game", tmp_path / "home"
+    _write(home / ".config" / "ForestTale" / "Default" / "Preferences", "{}")
+    (game / "save").mkdir(parents=True)
+    if core:
+        _write(game / "js" / core)
+    results = detect_save_locations(
+        str(game / "Game.exe"), "Forest Tale", windows=False, _profile_home=str(home)
+    )
+    # Another NW.js game can save in either one, so the user has to choose.
+    assert resolve_effective_folder("", results) == (str(game / "save") if used else "")
 
 
 @pytest.mark.parametrize(
@@ -1282,3 +1422,64 @@ def test_a_failed_backup_removes_only_its_own_partial(tmp_path, monkeypatch):
         os.utime(other, (1_600_000_000, 1_600_000_000))
     _ = backup_saves(str(saves), str(root), 7, None, now=NOW)
     assert not any(other.exists() for other in others)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Wine prefixes")
+@pytest.mark.parametrize(
+    ("args", "mode", "custom", "found"),
+    [
+        ("WINEPREFIX={other} %command%", "auto", "", "other"),
+        ("WINEPREFIX={other} %command% -x", "wine_proton", "{own}", "other"),
+        ("LANG=ja WINEPREFIX={other} wine %command%", "custom", "", "other"),
+        ("-x", "auto", "{own}", "own"),
+        # These arguments go to the game.
+        ("WINEPREFIX={other}", "auto", "{own}", "own"),
+        # A native launch has no prefix.
+        ("WINEPREFIX={other} %command%", "native", "", ""),
+    ],
+)
+def test_saves_are_searched_in_the_prefix_of_the_launch(
+    tmp_path, monkeypatch, args, mode, custom, found
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    init_db()
+    prefixes = {name: str(tmp_path / f"my {name}") for name in ("own", "other")}
+    saves = {}
+    for name, prefix in prefixes.items():
+        saves[name] = os.path.join(
+            prefix, "drive_c", "users", "me", "AppData", "Roaming", "Harbor Tale"
+        )
+        os.makedirs(saves[name])
+    quoted = {name: f"'{prefix}'" for name, prefix in prefixes.items()}
+    game = {
+        "title": "Harbor Tale",
+        "exe_path": str(tmp_path / "Game" / "Game.exe"),
+        "launch_mode": mode,
+        "command_line_args": args.format(**quoted),
+        "custom_prefix": custom.format(**prefixes),
+    }
+    effective, _detected = game_saves.resolve_game_saves_folder(game, 1)
+    assert effective == saves.get(found, "")
+
+
+@pytest.mark.parametrize("in_game", [True, False])
+@pytest.mark.parametrize("windows", [True, False])
+def test_the_browser_profile_of_an_rpg_maker_game_is_no_second_choice(
+    tmp_path, windows, in_game
+):
+    game, home = tmp_path / "game", tmp_path / "home"
+    if windows:
+        profile = home / "AppData" / "Local" / "ForestTale"
+        _write(profile / "User Data" / "Default" / "Preferences", "{}")
+    else:
+        profile = home / ".config" / "ForestTale"
+        _write(profile / "Default" / "Preferences", "{}")
+    saves = game / "www" / "save"
+    if in_game:
+        _write(saves / "file1.rpgsave")
+    results = detect_save_locations(
+        str(game / "Game.exe"), "Forest Tale", windows=windows, _profile_home=str(home)
+    )
+    # Other NW.js games can keep their saves in the profile.
+    assert str(profile) in {r["path"] for r in results}
+    assert resolve_effective_folder("", results) == str(saves if in_game else profile)

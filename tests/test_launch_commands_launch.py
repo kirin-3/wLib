@@ -110,6 +110,40 @@ def test_commands_run_in_order_around_the_game(tmp_path, monkeypatch):
     ]
 
 
+@pytest.mark.parametrize(("started", "expected"), [("old", "0.5"), ("game", "1.0")])
+def test_commands_get_the_version_that_starts(tmp_path, monkeypatch, started, expected):
+    script, log = tmp_path / "version.py", tmp_path / "version.log"
+    _ = script.write_text(
+        "import os, sys\n"
+        "open(sys.argv[1], 'a').write(os.environ['WLIB_GAME_VERSION'] + '\\n')\n"
+    )
+    line = " ".join(_quote(part) for part in (sys.executable, str(script), str(log)))
+    old = tmp_path / "old" / "game.sh"
+    old.parent.mkdir()
+    _ = old.write_text("")
+    game = _game(
+        tmp_path,
+        pre_launch_command=line,
+        post_exit_command=line,
+        launch_targets=[
+            {"id": 3, "exe_path": str(old), "version": "0.5", "version_kind": "kept"}
+        ],
+    )
+    _patch_game(monkeypatch, game)
+    done = threading.Event()
+
+    result = launch_tracked(
+        _launcher(tmp_path / "order.log"),
+        7,
+        {"exe_path": str(tmp_path / started / "game.sh")},
+        after_commands_done=done,
+    )
+
+    assert result["success"]
+    assert done.wait(30)
+    assert log.read_text().split() == [expected, expected]
+
+
 def test_a_failed_before_command_stops_the_launch(tmp_path, monkeypatch):
     script = tmp_path / "fail.py"
     _ = script.write_text("print('mount failed')\nraise SystemExit(2)\n")
