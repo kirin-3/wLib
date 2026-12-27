@@ -32,7 +32,12 @@ if TYPE_CHECKING:
     from core.field_evidence import FieldOrigin, Observation
 
 from core.f95_rating import parse_f95_rating_text_count
-from core.f95zone import extract_thread_id, normalize_thread_url, thread_urls_match
+from core.f95zone import (
+    extract_thread_id,
+    normalize_thread_url,
+    short_f95_version,
+    thread_urls_match,
+)
 from core.data_folder import is_chosen, make_data_folder
 from core.data_folder_paths import follow_data_folder
 from core.host_platform import (
@@ -75,6 +80,7 @@ from core.tracking_policy import (
     TRACKING_POLICY_COLUMN as TRACKING_POLICY_COLUMN,
     RolePolicy,
     TRACKING_POLICY_SETTING as TRACKING_POLICY_SETTING,
+    effective_role_policy,
     encode_tracking_policy,
     normalize_tracking_policy,
     tracking_policy_payload,
@@ -351,6 +357,9 @@ UPDATE_CHECKS_OFF_COLUMN = "update_checks_off"
 # another device says nothing about this one, so never exported or synced.
 UPDATE_CHECKED_AT_COLUMN = "update_checked_at"
 UPDATE_CHECK_FAILED_AT_COLUMN = "update_check_failed_at"
+# When this database first met a wLib that keeps the words of an F95 version
+# ("0.6 Part 1"; before, it stored "0.6"). UTC, device-local.
+F95_FULL_VERSIONS_SINCE_SETTING = "f95_full_versions_since"
 MATCH_REJECTIONS_COLUMN = "match_rejections"
 MATCH_REJECTIONS_MAX = 200
 
@@ -2757,6 +2766,10 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('last_update_check', '')"
     )
+    _ = cursor.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+        (F95_FULL_VERSIONS_SINCE_SETTING, utc_now_iso()),
+    )
     _ = cursor.execute("DELETE FROM settings WHERE key = 'playwright_browsers_path'")
     _ = cursor.execute(
         f"INSERT OR IGNORE INTO settings (key, value) VALUES ('{RPGMAKER_LINUX_RUNNER_SETTING}', '')"
@@ -3876,17 +3889,23 @@ def rename_installed_release(game_id: int, old: object, new: object) -> None:
     with closing(get_connection()) as conn, conn:
         conn.row_factory = sqlite3.Row
         _ = conn.execute("BEGIN IMMEDIATE")
-        game = get_game(game_id, connection=conn)
-        if game is None or default_part_version(game) is None:
-            return
-        rows = _list_launch_targets_for_games(conn, [game_id]).get(game_id, [])
-        for target in rows:
-            if is_part_target(target) and same_version(target["version"], old_text):
-                _ = _update_launch_target_row(
-                    conn,
-                    target["id"],
-                    _checked_launch_target_fields({"version": new_text}),
-                )
+        _rename_release_part(conn, game_id, old_text, new_text)
+
+
+def _rename_release_part(
+    conn: sqlite3.Connection, game_id: int, old: str, new: str
+) -> None:
+    game = get_game(game_id, connection=conn)
+    if game is None or default_part_version(game) is None:
+        return
+    rows = _list_launch_targets_for_games(conn, [game_id]).get(game_id, [])
+    for target in rows:
+        if is_part_target(target) and same_version(target["version"], old):
+            _ = _update_launch_target_row(
+                conn,
+                target["id"],
+                _checked_launch_target_fields({"version": new}),
+            )
 
 
 def add_game_part(
@@ -4606,6 +4625,78 @@ def _latest_for_game(
     return lewdcorner.pick_latest(f95, lc)
 
 
+def _is_full_text_of_stored(
+    conn: sqlite3.Connection,
+    game: Mapping[str, object],
+    version: str,
+    released_at: str,
+) -> bool:
+    """Whether an F95 check read the stored version again, now with its words.
+
+    An older wLib stored "0.6" for "0.6 Part 1". The first check with this
+    wLib takes the full text as the same version, except when the thread got
+    it (`released_at`, "" when unknown) after the last check.
+    """
+    short = short_f95_version(version)
+    if not short or normalize_version(short) != normalize_version(
+        game.get("f95_latest_version")
+    ):
+        return False
+    row = cast(
+        tuple[object] | None,
+        conn.execute(
+            "SELECT value FROM settings WHERE key = ?",
+            (F95_FULL_VERSIONS_SINCE_SETTING,),
+        ).fetchone(),
+    )
+    checked_at = str(game.get(UPDATE_CHECKED_AT_COLUMN) or "")
+    if not checked_at:
+        return True
+    return (
+        _compare_moments(checked_at, str(row[0] if row else "")) == -1
+        and _compare_moments(released_at, checked_at) != 1
+    )
+
+
+def _full_version_fields(
+    conn: sqlite3.Connection, game: Mapping[str, object], version: str
+) -> dict[str, object]:
+    """The user's versions that name the stored F95 version by its short text.
+
+    They get the full text too, or an up-to-date, skipped or finished game
+    would show an update after an upgrade of wLib. Only while the F95 version
+    is the one the game's update rules use.
+    """
+    row = cast(
+        tuple[object] | None,
+        conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (TRACKING_POLICY_SETTING,)
+        ).fetchone(),
+    )
+    policy, _ = effective_role_policy(
+        "version",
+        normalize_tracking_policy(game.get(TRACKING_POLICY_COLUMN)),
+        normalize_tracking_policy(row[0] if row else None),
+    )
+    if (
+        game.get("latest_site") not in ("", None, "f95", "both")
+        if policy.automatic
+        else policy.sources[:1] != ("f95",)
+    ):
+        return {}
+    short = normalize_version(game.get("f95_latest_version"))
+    return {
+        column: version
+        for column in (
+            "version",
+            "skipped_version",
+            "finished_version",
+            "last_played_version",
+        )
+        if normalize_version(game.get(column)) == short
+    }
+
+
 def refresh_latest_versions() -> int:
     """Recompute the latest version for each game with an LC thread."""
     changed = 0
@@ -4686,9 +4777,13 @@ def store_thread_update(
     lc_completed: bool | None = None,
     lc_completed_from_feed: bool = False,
     catalog_completed: bool = False,
+    f95_released_at: str | None = None,
     only_if: Callable[[Mapping[str, object]], bool] | None = None,
 ) -> tuple[dict[str, object], bool, bool] | None:
     """Write the observation and winner together, if the thread still matches.
+
+    An F95 check passes `f95_released_at`: when the thread got this version,
+    "" when unknown. See `_is_full_text_of_stored`.
 
     `lc_completed` is an LC read's Completed prefix; None means the read had
     no live prefix data. False clears the Completed flag of an LC-only game;
@@ -4744,6 +4839,18 @@ def store_thread_update(
             same = normalize_version(version) == normalize_version(
                 game.get(version_key)
             )
+            if (
+                site == "f95"
+                and not same
+                and f95_released_at is not None
+                and _is_full_text_of_stored(conn, game, version, f95_released_at)
+            ):
+                same = True
+                fields.update(_full_version_fields(conn, game, version))
+                if "version" in fields:
+                    _rename_release_part(
+                        conn, game_id, str(game.get("version") or ""), version
+                    )
             older_version = bool(
                 keep_newer
                 and obs_at

@@ -7,6 +7,10 @@ _VERSION_PUNCTUATION = str.maketrans("", "", "/()[]-_,:")
 _BETWEEN_NUMBERS = re.compile(r"(?<=[0-9])[ /()\[\]\-_,:]+(?=[0-9])")
 _OTHER_SPACE = re.compile(r"(?<![0-9]) | (?![0-9])")
 _ORDERABLE_VERSION = re.compile(r"([0-9]+(?:\.[0-9]+)*)[a-z]*")
+# A number, then words that hold more: "0.6 Part 2", "1.0 + DLC".
+_NUMBER_AND_WORDS = re.compile(
+    r"v?([0-9]+(?:\.[0-9]+)*)[a-z]*\s[\W_]*[^\W\d_]", re.IGNORECASE
+)
 
 
 def normalize_version(version: object) -> str:
@@ -37,6 +41,11 @@ def compare_versions(a: object, b: object) -> int | None:
 
     left = _ORDERABLE_VERSION.fullmatch(normalize_version(a))
     right = _ORDERABLE_VERSION.fullmatch(normalize_version(b))
+    # Against a plain number, the number before the words decides.
+    if left is None and right is not None:
+        left = _NUMBER_AND_WORDS.match(str(a).strip())
+    elif right is None and left is not None:
+        right = _NUMBER_AND_WORDS.match(str(b).strip())
     if left is None or right is None:
         return None
 

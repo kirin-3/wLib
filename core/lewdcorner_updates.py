@@ -215,14 +215,20 @@ def store_f95_version(
     the same game) applies only while the game's states are unknown. Returns the stored game and whether it is newly
     abandoned. With `page_read` the states stay as the page read left them.
     """
-    at = matching_catalog_time(version, entry) or database.utc_now_iso()
+    released_at = matching_catalog_time(version, entry)
     # A thread page read is newer than the catalog and already stored its states.
     if page_read:
         states, lc_states = None, None
     else:
         states, lc_states = database.thread_states_from(entry), fallback_states
     stored = database.store_thread_update(
-        game_id, "f95", url, (version, at), states=states, lc_states=lc_states
+        game_id,
+        "f95",
+        url,
+        (version, released_at or database.utc_now_iso()),
+        states=states,
+        lc_states=lc_states,
+        f95_released_at=released_at,
     )
     return (stored[0], stored[2]) if stored is not None else None
 

@@ -191,7 +191,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.4.0` and targets wLib `2.0.0`.
+The bundled manifest is `1.4.1` and targets wLib `2.0.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -199,7 +199,7 @@ Extension version `1.0.12` updates itself without manual steps. In Chromium brow
 
 Extension version `1.0.7` adds non-numeric title versions: after numeric/chapter/bare-v parsing fails, titles with at least two brackets use the trimmed first bracket as version. `Game [Final] [Dev]` sends version `Final` and developer `Dev`; a single developer bracket does not supply a version. The backend uses the same fallback and string comparison for updates. Release packaging requires a newly signed Firefox XPI.
 
-The scraper's `_extract_version_from_title` mirrors these title rules exactly (both parsers are tested against `tests/version_title_cases.json`), so a version stored by the extension is not later reported as an update. Hyphenated releases such as `[v1.0.0-beta2]` are kept whole. 1.0.7 also sends `X-wLib-Extension` on open and add requests and reports wLib's `{"success": false}` replies as failures instead of success.
+The scraper's `_extract_version_from_title` mirrors these title rules exactly (both parsers are tested against `tests/version_title_cases.json`), so a version stored by the extension is not later reported as an update. Hyphenated releases such as `[v1.0.0-beta2]` are kept whole, and so is a bracket with words after or before a `v<number>` (`[v0.6 Part 2]`). 1.0.7 also sends `X-wLib-Extension` on open and add requests and reports wLib's `{"success": false}` replies as failures instead of success.
 
 The packaged extension files used by browsers live in the default app-data folder, also when the user chose another data folder, because browsers load the unpacked extension from that path (`~/.local/share/wLib/extension/` by default on Linux, `%LOCALAPPDATA%\wLib\extension` on Windows). **Open Extension Folder** resolves the actual location, including any `WLIB_DATA_DIR` or `XDG_DATA_HOME` override:
 
@@ -273,7 +273,7 @@ Empty lists are allowed: a page with tags and no links asks for the tags only.
   },
   "tags": {"colors": {"sandbox": "green"}, "hidden": ["netorare"], "hidden_f95_ids": {"258": "netorare"}},
   "app_version": "2.1.0",
-  "extension_version": "1.4.0"
+  "extension_version": "1.4.1"
 }
 ```
 
@@ -411,6 +411,10 @@ the whole site, which the required `https://f95zone.to/*` host already covers; t
 permissions stay the same, so no browser asks again. A LewdCorner registration of an
 older version is replaced at the next start of the background script. The minimum
 wLib version stays `2.0.0`, with the badge fallback above.
+
+Extension `1.4.1` sends the whole text of a title bracket that holds a `v<number>`
+and other words: `Game [v0.6 Part 2] [Dev]` has version `0.6 Part 2`. Older versions
+send `0.6`, and an update check then finds `0.6 Part 2`.
 
 ### Download resolution bridge messages
 

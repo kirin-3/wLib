@@ -57,6 +57,8 @@ def test_signed_in_first_post():
         ("Game [Ch.2 v1.0] [Dev]", "Ch.2 v1.0"),
         ("Game [b12 &amp; DLC] [Dev]", "b12 & DLC"),
         ("Game v1.5 [395games]", "1.5"),
+        ("Game [v0.6 Part 2] [Dev]", "v0.6 Part 2"),
+        ("Game [Version 4.5] [Dev]", "4.5"),
         ("Game [395games]", "Unknown"),
         (
             '<a class="labelLink"><span>VN</span></a><span class="label-append">'

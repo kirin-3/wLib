@@ -306,7 +306,15 @@ function extractGameInfo() {
 
             if (!info.version) {
                 const bareVersionMatch = fullTitleText.match(/\bv(\d+[\d.]*[a-zA-Z]?)(?:\s|$|\[)/i);
-                if (bareVersionMatch) {
+                // Inside brackets, the version is the whole bracket ("v0.6 Part 2").
+                const position = bareVersionMatch ? bareVersionMatch.index : -1;
+                const versionBracket = [...fullTitleText.matchAll(/\[([^\]]*)\]/g)]
+                    .find((m) => m.index < position && position < m.index + m[0].length);
+                if (versionBracket) {
+                    info.version = versionBracket[1].trim().replace(/^v(?=\d)/i, '');
+                    fullTitleText = fullTitleText.slice(0, versionBracket.index)
+                        + fullTitleText.slice(versionBracket.index + versionBracket[0].length);
+                } else if (bareVersionMatch) {
                     info.version = bareVersionMatch[1].trim();
                     fullTitleText = fullTitleText.replace(bareVersionMatch[0], bareVersionMatch[0].endsWith('[') ? '[' : ' ');
                 }

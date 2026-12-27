@@ -26,12 +26,17 @@ export const sameVersion = (a: Version, b: Version): boolean =>
   versionSpelling(a) === versionSpelling(b);
 
 const orderableVersion = /^([0-9]+(?:\.[0-9]+)*)[a-z]*$/;
+// A number, then words that hold more: "0.6 Part 2", "1.0 + DLC".
+const numberAndWords = /^v?([0-9]+(?:\.[0-9]+)*)[a-z]*\s[^\p{L}\p{N}]*\p{L}/iu;
 
 export const compareVersions = (a: Version, b: Version): -1 | 0 | 1 | null => {
   if (sameVersion(a, b)) return 0;
 
-  const left = orderableVersion.exec(normalizeVersion(a))?.[1];
-  const right = orderableVersion.exec(normalizeVersion(b))?.[1];
+  let left = orderableVersion.exec(normalizeVersion(a))?.[1];
+  let right = orderableVersion.exec(normalizeVersion(b))?.[1];
+  // Against a plain number, the number before the words decides.
+  if (!left && right) left = numberAndWords.exec(String(a).trim())?.[1];
+  else if (left && !right) right = numberAndWords.exec(String(b).trim())?.[1];
   if (!left || !right) return null;
 
   const leftSegments = left.split(".");
