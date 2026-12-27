@@ -710,8 +710,9 @@ class _PatternWalk:
         ):
             return game
         guessed = guessed or extras
-        if level == 0 and not _is_one_version(guessed):
-            # Never fewer games than a scan without a pattern.
+        if level == 0 and len(guessed) < 2 and not _is_one_version(guessed):
+            # Never fewer games than a scan without a pattern, and never one in
+            # place of the several that were found below.
             return self._guess(folder, links, level) or guessed
         return guessed or self._guess(folder, links, level)
 

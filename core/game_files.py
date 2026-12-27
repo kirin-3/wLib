@@ -1706,7 +1706,8 @@ def plan_import_copy(
 ) -> list[dict[str, object]]:
     """The size of each folder, or why it cannot be copied.
 
-    `root` is the scanned folder (`import_copy_target()`). The sizes are counted on worker threads, one tree each.
+    `root` is the scanned folder (`import_copy_target()`). The sizes are counted
+    on worker threads, one tree each.
     """
     context = ctx or load_context()
     dest = os.path.abspath(os.path.expanduser(library_folder))

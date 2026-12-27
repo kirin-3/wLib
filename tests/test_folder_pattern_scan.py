@@ -225,6 +225,14 @@ def test_a_developer_named_like_the_game_fits_with_a_version_folder(tmp_path):
     }
 
 
+def test_no_game_is_dropped_when_one_has_the_name_of_the_developer(tmp_path):
+    _files(tmp_path, "Dev/Dev Quest/x.exe", "Dev/Other/Other.exe")
+    assert _rows(tmp_path, "{creator}/{title} [{version}]") == {
+        "Dev/Dev Quest": ("Dev Quest", "", "", False),
+        "Dev/Other": ("Other", "", "", False),
+    }
+
+
 def test_a_pattern_finds_no_fewer_games_in_a_flat_folder(tmp_path):
     _files(
         tmp_path,
