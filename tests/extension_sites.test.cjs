@@ -178,8 +178,35 @@ test('widget sizes are fixed px, so the host root font size does not change them
     const widths = [...css.matchAll(/--wlib-widget-width:\s*([^;]+);/g)].map(match=>match[1]);
     assert.ok(widths.length >= 1);
     widths.forEach(width=>assert.match(width, /^min\(185px,/));
-    const container = css.match(/^\.wlib-add-container \{([\s\S]*?)^\}/m)[1];
-    assert.match(container, /box-shadow: 0 4px 12px rgba\(0, 0, 0, 0\.35\), 0 0 0 1px rgba\(255, 255, 255, 0\.04\) inset;/);
+});
+
+test('the widget and the settings page have the New style: hard edges, no gradient, no blur, no glow', () => {
+    for (const file of ['content.css', 'options.css']) {
+        const css = readFileSync(path.join(__dirname,'../extension',file),'utf8').replace(/\/\*[\s\S]*?\*\//g,'');
+        assert.doesNotMatch(css, /border-radius:\s*[^0\s]|gradient\(|backdrop-filter|text-shadow:\s*[^n\s]/, file);
+        // A ring drawn as an inset shadow marks the user's tag colors.
+        for (const [,shadow] of css.matchAll(/box-shadow:\s*([^;]+);/g)) assert.match(shadow, /^(?:none|inset 0 0 0 1px .*)$/, file);
+    }
+});
+
+test('the logo of the extension is the drawing of the app', () => {
+    const app = readFileSync(path.join(__dirname,'../ui/src/components/AppLogo.vue'),'utf8').split('v-else')[0];
+    const shapes = svg => [...svg.matchAll(/<path[^>]* d="([^"]+)"/g)].map(match=>match[1]);
+    const logo = readFileSync(path.join(__dirname,'../extension/logo.svg'),'utf8');
+    assert.ok(shapes(logo).length > 5);
+    assert.deepEqual(shapes(logo), shapes(app));
+});
+
+test('every file that the manifest and the settings page name is there', () => {
+    const folder = path.join(__dirname,'../extension');
+    const manifest = JSON.parse(readFileSync(path.join(folder,'manifest.json'),'utf8'));
+    const page = readFileSync(path.join(folder,'options.html'),'utf8');
+    const files = [...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon), ...manifest.web_accessible_resources[0].resources,
+        ...[...page.matchAll(/(?:src|href)="([^"]+)"/g)].map(match=>match[1])];
+    for (const file of files) assert.ok(readFileSync(path.join(folder,file)).length, file);
+    // A site can only load what the manifest lists.
+    const code = ['content.js','site-widget.js','widget-placement.js'].map(file=>readFileSync(path.join(folder,file),'utf8')).join('\n');
+    for (const [file] of code.matchAll(/[\w-]+\.(?:svg|png|woff2)/g)) assert.ok(manifest.web_accessible_resources[0].resources.includes(file), file);
 });
 
 test('a LewdCorner batch answer without matches is a failed check, not an empty library', async () => {

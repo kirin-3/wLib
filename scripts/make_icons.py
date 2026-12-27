@@ -47,7 +47,9 @@ def main() -> None:
         # The tray scales this one down (core/tray.py).
         ROOT / "wlib-tray.png": png(128, SMALL),
         ROOT / "packaging" / "windows" / "wlib.ico": ico(WINDOWS_SIZES),
-        # Browsers scale the 48 one down for the toolbar.
+        # The toolbar shows 16 or 32 pixels, on some screens more.
+        extension / "icon-16.png": png(16),
+        extension / "icon-32.png": png(32),
         extension / "icon-48.png": png(48, SMALL),
         extension / "icon-128.png": png(128),
     }

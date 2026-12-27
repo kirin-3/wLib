@@ -10,7 +10,7 @@ async mainPage => {
     check(a === b, `${message}: expected ${b}, got ${a}`);
   };
   const OPTIONS = 'https://settings.test/options.html';
-  const files = ['options.html', 'options.css', 'options.js', 'page-settings.js'];
+  const files = ['options.html', 'options.css', 'options.js', 'page-settings.js', 'logo.svg', 'halftone.svg', 'icon-48.png', 'overpass.woff2'];
   // One browser profile: all pages of one origin share the switches, as extension pages do.
   await context.addInitScript(() => {
     const listeners = [];
@@ -99,10 +99,14 @@ async mainPage => {
         const parse = color => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = color; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
         const light = color => parse(color).map(v => v / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
           .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
-        const ground = light(getComputedStyle(document.body).backgroundColor);
+        const groundOf = node => {
+          while (getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') node = node.parentElement;
+          return light(getComputedStyle(node).backgroundColor);
+        };
         document.querySelector('fieldset').disabled = true;
         const bad = [...document.querySelectorAll('h1, h2, p, label, legend')].filter(node => {
           const text = light(getComputedStyle(node).color);
+          const ground = groundOf(node);
           return (Math.max(text, ground) + .05) / (Math.min(text, ground) + .05) < 4.5;
         }).map(node => node.textContent.trim());
         document.querySelector('fieldset').disabled = false;

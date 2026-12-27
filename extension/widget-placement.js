@@ -59,5 +59,20 @@
             else setTimeout(restore, 0);
         }
     }
-    globalThis.WLibWidgetPlacement = {load, save, watch, apply};
+    // The heavy font of the app, for the widget only. Not in content.css: a style sheet needs one fixed address, and it
+    // differs per browser. Without the font the widget uses the font of the computer.
+    let fontAdded = false;
+    function loadFont() {
+        if (fontAdded) return;
+        fontAdded = true;
+        try {
+            const face = new FontFace('wLib Overpass', `url("${chrome.runtime.getURL('overpass.woff2')}")`, {
+                weight: '100 900', display: 'swap',
+                // As in ui/src/fonts.css: they center the capitals in a button.
+                ascentOverride: '98.3%', descentOverride: '28.3%', lineGapOverride: '0%',
+            });
+            document.fonts.add(face);
+        } catch (_error) { /* An old browser, or the extension was reloaded. */ }
+    }
+    globalThis.WLibWidgetPlacement = {load, save, watch, apply, loadFont};
 })();

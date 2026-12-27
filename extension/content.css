@@ -1,11 +1,23 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* wLib Extension Styles */
+/* The New style of the app (ui/src/styleInk.css): ink, cream and one strong pink, hard edges, heavy Overpass. It does
+   not follow the accent or the Classic style: the extension does not know them. Cream = pointed at, pink = the main
+   action, green = open. */
 .wlib-add-container {
+    --wlib-ink: #17101c;
+    --wlib-raised: #211828;
+    --wlib-line: #3a2b45;
+    --wlib-edge: #5b4a64;
+    --wlib-control: #857291;
+    --wlib-cream: #fff4e4;
+    --wlib-soft: #c9bccf;
+    --wlib-pink: #ff4f93;
+    --wlib-green: #4ade80;
     --wlib-widget-left: 15px;
     --wlib-widget-top: 90px;
     --wlib-widget-bottom-gap: 15px;
     --wlib-widget-width: min(185px, calc(100vw - (var(--wlib-widget-left) * 2)));
-    --wlib-widget-collapsed-size: 24px;
+    --wlib-widget-collapsed-size: 32px;
     --wlib-widget-current-width: var(--wlib-widget-width);
     box-sizing: border-box;
     position: fixed;
@@ -13,28 +25,21 @@
     left: var(--wlib-widget-left);
     z-index: 999999;
     width: var(--wlib-widget-current-width);
-    background:
-        linear-gradient(180deg, rgba(32, 39, 54, 0.96) 0%, rgba(18, 23, 35, 0.96) 100%),
-        radial-gradient(circle at top left, rgba(209, 82, 209, 0.16), transparent 52%);
-    border: 1px solid rgba(166, 110, 196, 0.42);
-    border-radius: 18px;
-    padding: 10px;
+    background: var(--wlib-ink);
+    border: 2px solid var(--wlib-edge);
+    border-radius: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 9px;
-    color: #fff;
-    font-family: "Segoe UI", "Helvetica Neue", sans-serif;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-    backdrop-filter: blur(16px);
+    color: var(--wlib-cream);
+    font-family: "wLib Overpass", system-ui, "Segoe UI", "Helvetica Neue", sans-serif;
+    font-weight: 500;
     overflow: hidden;
     will-change: top, width, opacity, transform;
     transition:
         left 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
         top 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
         width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
-        padding 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
-        border-radius 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
-        box-shadow 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
         border-color 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
         background 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
         opacity 220ms ease,
@@ -54,12 +59,8 @@
     top: calc(100vh - var(--wlib-widget-bottom-gap) - var(--wlib-widget-collapsed-size));
     --wlib-widget-current-width: var(--wlib-widget-collapsed-size);
     height: var(--wlib-widget-collapsed-size);
-    padding: 0;
-    gap: 0;
     border: 0;
-    border-radius: 0;
     background: transparent;
-    box-shadow: none;
     overflow: visible;
     transform: none;
 }
@@ -73,6 +74,7 @@
     line-height: 1.4;
     letter-spacing: normal;
     text-transform: none;
+    text-shadow: none;
 }
 
 .wlib-add-container p,
@@ -85,6 +87,8 @@
     font-family: inherit;
     min-width: 0;
     min-height: 0;
+    border-radius: 0;
+    box-shadow: none;
 }
 
 .wlib-add-container .wlib-side-btn,
@@ -98,22 +102,35 @@
 }
 
 .wlib-header-row {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 18px;
-    max-height: 26px;
+    padding: 8px 8px 8px 10px;
+    max-height: 48px;
+    overflow: hidden;
     transition:
         opacity 180ms ease,
         transform 220ms ease,
-        max-height 220ms ease,
-        margin 220ms ease;
+        padding 220ms ease,
+        max-height 220ms ease;
+}
+
+/* Dots that grow toward the corner, as in the sidebar of the app. */
+.wlib-dots {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 124px;
+    height: auto;
+    pointer-events: none;
 }
 
 .wlib-header-actions {
+    position: relative;
     display: inline-flex;
-    gap: 3px;
+    gap: 4px;
 }
 
 .wlib-side-btn img, .wlib-collapse-btn img {
@@ -123,6 +140,7 @@
 .wlib-add-container[data-side="right"] .wlib-collapse-btn img { transform: scaleX(-1); }
 
 .wlib-brand {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -135,47 +153,44 @@
     align-items: center;
     justify-content: center;
     border: 0;
-    border-radius: 999px;
-    color: #f5e7ff;
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--wlib-raised);
     cursor: pointer;
     transition:
-        background-color 180ms ease,
+        background-color 120ms ease,
         transform 180ms ease,
         opacity 180ms ease;
 }
 
 .wlib-side-btn,
 .wlib-collapse-btn {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     flex: 0 0 auto;
 }
 
 .wlib-side-btn:hover,
-.wlib-collapse-btn:hover,
-.wlib-collapsed-toggle:hover {
-    background: rgba(255, 255, 255, 0.12);
-    transform: translateY(-1px);
+.wlib-collapse-btn:hover {
+    background: var(--wlib-cream);
 }
 
-.wlib-side-btn:active,
-.wlib-collapse-btn:active,
-.wlib-collapsed-toggle:active {
-    transform: translateY(0);
-}
-
+/* The icons are image files: white, or black on a bright button. */
 .wlib-icon {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
     flex: 0 0 auto;
     display: block;
     filter: brightness(0) invert(1);
 }
 
+.wlib-side-btn:hover .wlib-icon,
+.wlib-collapse-btn:hover .wlib-icon,
+.wlib-add-btn .wlib-icon {
+    filter: brightness(0);
+}
+
 .wlib-logo {
-    width: 18px;
-    height: 18px;
+    width: 92px;
+    height: 26px;
     display: block;
     object-fit: contain;
 }
@@ -184,20 +199,20 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    max-height: 240px;
+    padding: 4px 10px 10px;
+    max-height: 420px;
     transition:
         opacity 180ms ease,
         transform 220ms ease,
-        max-height 220ms ease,
-        margin 220ms ease;
+        padding 220ms ease,
+        max-height 220ms ease;
 }
 
 .wlib-add-container.is-collapsed .wlib-header-row,
 .wlib-add-container.is-collapsed .wlib-widget-body {
-    min-height: 0;
     opacity: 0;
     max-height: 0;
-    margin: 0;
+    padding: 0;
     overflow: hidden;
     transform: translateY(-4px) scale(0.98);
     pointer-events: none;
@@ -207,112 +222,96 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 7px;
     width: 100%;
-    background: linear-gradient(135deg, #d152d1 0%, #a83aa8 100%);
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    padding: 8px 10px;
-    font-size: 11px;
-    font-weight: 600;
+    background: var(--wlib-pink);
+    color: var(--wlib-ink);
+    border: 2px solid var(--wlib-pink);
+    padding: 6px 8px;
+    font-size: 13px;
+    font-weight: 800;
     cursor: pointer;
     transition:
-        background 180ms ease,
-        transform 180ms ease,
-        box-shadow 180ms ease,
+        background-color 120ms ease,
+        border-color 120ms ease,
+        color 120ms ease,
         opacity 180ms ease;
     text-align: center;
-    box-shadow: 0 10px 22px rgba(168, 58, 168, 0.22);
-    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.3);
 }
 
 .wlib-action-row {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     width: 100%;
 }
 
 .wlib-wishlist-btn {
-    background: #273247;
-    color: #fff;
-    border-color: #8795ad;
-    box-shadow: none;
-    text-shadow: none;
+    background: transparent;
+    color: var(--wlib-cream);
+    border-color: var(--wlib-control);
 }
 
-.wlib-add-btn.wlib-wishlist-btn:hover:not(:disabled) {
-    background: #36445d;
-    box-shadow: none;
-}
-
-.wlib-add-btn:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
-}
-
-.wlib-add-btn.is-open-action {
-    background: linear-gradient(135deg, #159a52 0%, #0f7c42 100%);
-    box-shadow: 0 10px 22px rgba(21, 154, 82, 0.2);
-}
-
+.wlib-add-btn.is-open-action,
 .wlib-add-btn.is-success-action {
-    background: linear-gradient(135deg, #0891b2 0%, #0f766e 100%);
-    box-shadow: 0 10px 22px rgba(8, 145, 178, 0.2);
+    background: var(--wlib-green);
+    border-color: var(--wlib-green);
 }
 
 .wlib-add-btn:hover:not(:disabled) {
-    background: linear-gradient(135deg, #e26be2 0%, #be4bbe 100%);
-    transform: translateY(-1px);
-    box-shadow: 0 14px 28px rgba(168, 58, 168, 0.28);
+    background: var(--wlib-cream);
+    border-color: var(--wlib-cream);
+    color: var(--wlib-ink);
 }
 
-.wlib-add-btn.is-open-action:hover:not(:disabled) {
-    background: linear-gradient(135deg, #19b05f 0%, #118b4a 100%);
-    box-shadow: 0 14px 28px rgba(21, 154, 82, 0.24);
+.wlib-add-btn:focus-visible,
+.wlib-side-btn:focus-visible,
+.wlib-collapse-btn:focus-visible,
+.wlib-collapsed-toggle:focus-visible {
+    outline: 2px solid var(--wlib-cream);
+    outline-offset: 2px;
 }
 
-.wlib-add-btn.is-success-action:hover:not(:disabled) {
-    background: linear-gradient(135deg, #14a9cf 0%, #15807a 100%);
-    box-shadow: 0 14px 28px rgba(8, 145, 178, 0.24);
-}
-
-.wlib-add-btn:active:not(:disabled) {
-    transform: translateY(1px);
-    box-shadow: 0 8px 16px rgba(8, 11, 19, 0.2);
+/* The box cuts off what is outside of it, so here the ring is inside. */
+.wlib-side-btn:focus-visible,
+.wlib-collapse-btn:focus-visible {
+    outline-offset: -2px;
 }
 
 .wlib-add-btn:disabled {
     cursor: not-allowed;
-    opacity: 0.88;
+    opacity: 0.7;
 }
 
 .wlib-library-status-block {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 7px;
+}
+
+.wlib-library-status-block:empty {
+    display: none;
 }
 
 .wlib-status-divider {
     width: 100%;
     height: 1px;
-    background: linear-gradient(90deg, rgba(166, 110, 196, 0), rgba(166, 110, 196, 0.5), rgba(166, 110, 196, 0));
+    background: var(--wlib-line);
 }
 
 .wlib-library-status-line {
     margin: 0;
-    font-size: 10px;
-    color: #c6d0e0;
+    font-size: 12px;
+    color: var(--wlib-soft);
     text-align: center;
 }
 
 .wlib-play-status {
-    font-weight: 700;
+    font-weight: 800;
 }
 
 .wlib-play-status--not-started {
-    color: #d5dbe6;
+    color: var(--wlib-cream);
 }
 
 .wlib-play-status--plan-to-play {
@@ -340,20 +339,18 @@
 }
 
 .wlib-status {
-    font-size: 9.5px;
-    color: #cbd5e1;
+    font-size: 12px;
+    color: var(--wlib-soft);
     text-align: center;
 }
 
 .wlib-outdated-warning {
     margin: 0;
-    padding: 5px 7px;
-    border-radius: 10px;
-    border: 1px solid rgba(251, 191, 36, 0.55);
-    background: rgba(251, 191, 36, 0.14);
+    padding: 6px 8px;
+    border: 2px solid #fbbf24;
+    background: #2e2413;
     color: #fde68a;
-    font-size: 9.5px;
-    line-height: 1.4;
+    font-size: 12px;
     text-align: center;
 }
 
@@ -372,9 +369,10 @@
     transform: scale(0.82);
 }
 
-.wlib-collapsed-toggle:hover,
-.wlib-collapsed-toggle:active {
-    background: transparent;
+/* The small box shows the app icon, which has its own ground. */
+.wlib-collapsed-toggle .wlib-logo {
+    width: 100%;
+    height: 100%;
 }
 
 .wlib-add-container.is-collapsed .wlib-collapsed-toggle {
@@ -383,13 +381,17 @@
     transform: scale(1);
 }
 
+.wlib-add-container.is-collapsed .wlib-collapsed-toggle:hover {
+    transform: scale(1.08);
+}
+
 @media (max-width: 720px) {
     .wlib-add-container {
         --wlib-widget-left: 8px;
         --wlib-widget-top: 80px;
         --wlib-widget-bottom-gap: 10px;
         --wlib-widget-width: min(185px, calc(100vw - (var(--wlib-widget-left) * 2)));
-        --wlib-widget-collapsed-size: 22px;
+        --wlib-widget-collapsed-size: 30px;
     }
 }
 
@@ -424,18 +426,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    padding: 4px 8px;
-    border-radius: 999px;
-    background: linear-gradient(135deg, rgba(209, 82, 209, 0.9) 0%, rgba(90, 57, 104, 0.94) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #f8fafc;
+    padding: 5px 7px 4px;
+    background: #ff4f93;
+    color: #17101c;
+    font-family: system-ui, sans-serif;
     font-size: 11px;
-    font-weight: 700;
+    font-weight: 800;
     line-height: 1;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.24), 0 0 14px rgba(209, 82, 209, 0.18);
-    backdrop-filter: blur(6px);
     pointer-events: none;
 }
 
@@ -474,9 +471,8 @@
     padding: 0.08em;
     vertical-align: -0.22em;
     line-height: 0;
-    border-radius: 0.25em;
-    background: #1b2130;
-    color: #d5dbe6;
+    background: #17101c;
+    color: #fff4e4;
 }
 
 .wlib-mark svg {
@@ -506,12 +502,11 @@
     height: 24px;
     margin: 0;
     padding: 4px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.4);
+    border: 1px solid #857291;
 }
 
 .wlib-mark--wishlisted { color: #f9a8d4; }
-.wlib-mark--library,
+.wlib-mark--library { color: #ff4f93; }
 .wlib-mark--custom { color: #d8b4fe; }
 .wlib-mark--plan-to-play { color: #93c5fd; }
 .wlib-mark--playing { color: #86efac; }

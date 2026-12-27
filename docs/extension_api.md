@@ -193,7 +193,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.4.2` and targets wLib `2.0.0`.
+The bundled manifest is `1.4.3` and targets wLib `2.0.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -218,6 +218,7 @@ On Windows, Chromium-based browsers load `%LOCALAPPDATA%\wLib\extension\chrome` 
 
 On F95 thread pages, the content script injects a floating widget near the upper-right viewport edge by default using rem-based offsets instead of anchoring it into the page rails.
 
+- It has the New style of the app (`content.css`): ink, square corners, pink for the main action, green for `Open in wLib`, cream under the pointer. It does not follow the accent or the Classic style, which the extension does not know. The font comes from `overpass.woff2` through `loadFont()` in `widget-placement.js`: a style sheet would need one fixed address, and it differs per browser.
 - The expanded widget shows the wLib logo, side and collapse controls, `Add to wLib` and `Wishlist` for an unsaved thread, or `Open in wLib` for a saved thread. It shows `Check again` after a failed check and displays action feedback, including when a game is already in wLib.
 - When the thread already matches a library entry, the widget also renders a non-interactive status line beneath the action. An exe-less game says `Wishlisted`; an installed game shows its play status.
 - After Wishlist saves a game or returns `duplicate_url`, the F95 widget rebuilds and the store-site widget redraws its actions. Both show `Open in wLib`, the game's status line, and `Wishlisted` or `Already in wLib` feedback without a page reload.
@@ -275,7 +276,7 @@ Empty lists are allowed: a page with tags and no links asks for the tags only.
   },
   "tags": {"colors": {"sandbox": "green"}, "hidden": ["netorare"], "hidden_f95_ids": {"258": "netorare"}},
   "app_version": "2.1.0",
-  "extension_version": "1.4.2"
+  "extension_version": "1.4.3"
 }
 ```
 
@@ -354,6 +355,10 @@ for what shows on game pages. The switches are one object, `pageSettings`, in
 `chrome.storage.local`, read by `extension/page-settings.js`. wLib never gets them.
 Only a stored `false` turns a switch off, so all are on at first. Open pages follow a
 change at once and without a request.
+
+The page is light or dark like the browser. The names and explanations of the site switches are the ones of the app's
+Extension page (`ui/src/utils/extensionSiteSettings.ts`); a unit test compares them, and the icon colors. The font
+is set on `body`: Chromium gives the body of extension pages its own font and 75% text size.
 
 | Section | Switches |
 |---|---|

@@ -21,7 +21,7 @@
         img.width = size; img.height = size; img.decoding = 'async'; if (!alt) img.setAttribute('aria-hidden','true');
         return img;
     }
-    const logo = () => image('icon.svg','wlib-logo',28,'wLib');
+    const logo = file => image(file,'wlib-logo',28,'wLib');
     const icon = name => image(icons[name],'wlib-icon',16);
     const toneClasses = {'plan to play':'plan-to-play',playing:'playing','waiting for update':'waiting','on hold':'on-hold',completed:'completed',archived:'archived',abandoned:'archived'};
     const playStatusClass = status => `wlib-play-status--${toneClasses[String(status || '').trim().toLowerCase()] || 'not-started'}`;
@@ -48,6 +48,7 @@
         else { on = true; await update(); }
     }
     function render(page, extra, metadata, placement) {
+        placementHelper?.loadFont?.();
         const links = [...new Map([page,...extra].filter(Boolean).map(link => [`${link.source}:${link.id}`,link])).values()];
         const payload = {url:'',pageUrl:location.href,links,title:document.querySelector('meta[property="og:title"]')?.content || document.querySelector('h1')?.textContent?.trim() || document.title,coverImage:document.querySelector('meta[property="og:image"]')?.content || '',tags:[]};
         Object.assign(payload, metadata);
@@ -55,18 +56,18 @@
         const ids = links.map(link => `${link.source}:${link.id}`);
         const root = document.createElement('section'); root.id = 'wlib-store-widget'; root.className = 'wlib-add-container wlib-site-widget'; root.setAttribute('aria-label','wLib');
         const header = document.createElement('div'); header.className = 'wlib-header-row';
-        const brand = document.createElement('div'); brand.className = 'wlib-brand'; brand.append(logo());
+        const brand = document.createElement('div'); brand.className = 'wlib-brand'; brand.append(logo('logo.svg'));
         const collapse = document.createElement('button'); collapse.type = 'button'; collapse.className = 'wlib-collapse-btn'; collapse.setAttribute('aria-label','Collapse wLib widget'); collapse.append(icon('arrowDownLeft'));
         const side = document.createElement('button'); side.type = 'button'; side.className = 'wlib-side-btn'; side.append(icon('arrowRight'));
         const headerActions = document.createElement('div'); headerActions.className = 'wlib-header-actions'; headerActions.append(side,collapse);
-        header.append(brand,headerActions);
+        header.append(image('halftone.svg','wlib-dots',124),brand,headerActions);
         const body = document.createElement('div'); body.className = 'wlib-widget-body';
         const warning = document.createElement('p'); warning.className = 'wlib-outdated-warning'; warning.hidden = true; warning.textContent = 'Your wLib app is out of date. Some actions may not work.';
         const actions = document.createElement('div'); actions.className = 'wlib-action-row';
         const library = document.createElement('div'); library.className = 'wlib-library-status-block';
         const status = document.createElement('p'); status.className = 'wlib-status'; status.setAttribute('aria-live','polite');
         body.append(warning,actions,library,status);
-        const expand = document.createElement('button'); expand.type = 'button'; expand.className = 'wlib-collapsed-toggle'; expand.setAttribute('aria-label','Expand wLib widget'); expand.append(logo());
+        const expand = document.createElement('button'); expand.type = 'button'; expand.className = 'wlib-collapsed-toggle'; expand.setAttribute('aria-label','Expand wLib widget'); expand.append(logo('icon.svg'));
         root.append(header,body,expand);
         const apply = (state, animate = true) => {
             if (placementHelper) placementHelper.apply(root,state,{animate});

@@ -46,7 +46,9 @@ Two drawings are the source: `icon.svg`, and `packaging/icon-small.svg` for 32 p
 | `icon.svg`, `wlib.png` | The Linux app menu and taskbar, the app window, Steam |
 | `wlib-tray.png` | The tray (`core/tray.py` scales it) |
 | `packaging/windows/wlib.ico` | `wLib.exe`, the Start menu and Installed apps |
-| `extension/icon.svg`, `icon-48.png`, `icon-128.png` | The box on the forums, the browser toolbar, the extension stores |
+| `extension/icon.svg`, `icon-16.png` to `icon-128.png` | The collapsed box on the forums, the browser toolbar, the extension stores |
+
+`extension/logo.svg` is the logo with the name (`ui/src/components/AppLogo.vue`) in fixed colors, `halftone.svg` the dots of the sidebar, `overpass.woff2` the Latin file of `@fontsource-variable/overpass` with its license. A unit test compares the logo with the app; copy the other two again when they change.
 
 After a change, raise `version` in `extension/manifest.json` too. The icon does not follow the accent or the style of the app. `ui/public/icon.svg` and `icon-dark.svg` are the older logo of the Classic sidebar: the script leaves them alone.
 

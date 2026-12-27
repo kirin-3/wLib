@@ -43,3 +43,15 @@ test('applies side, state, labels and tab order', () => {
     helper.apply(root,{side:'left',collapsed:false});
     assert.equal(attributes['aria-label'],'Move wLib widget to the right'); assert.equal(buttons['.wlib-side-btn'].tabIndex,0); assert.equal(buttons['.wlib-collapsed-toggle'].tabIndex,-1);
 });
+test('adds the font of the widget once, from the extension, and works without it', () => {
+    const added = [];
+    class FontFace { constructor(family, src, options) { Object.assign(this,{family,src,options}); } }
+    const context = vm.createContext({chrome:{runtime:{getURL: file => `moz-extension://id/${file}`}},FontFace,document:{fonts:{add: face => added.push(face)}}});
+    vm.runInContext(source,context);
+    context.WLibWidgetPlacement.loadFont(); context.WLibWidgetPlacement.loadFont();
+    assert.equal(added.length,1);
+    assert.equal(added[0].src,'url("moz-extension://id/overpass.woff2")');
+    const css = readFileSync(require('node:path').join(__dirname,'../extension/content.css'),'utf8');
+    assert.ok(css.includes(`font-family: "${added[0].family}", system-ui`));
+    assert.doesNotThrow(() => setup({runtime:{}}).loadFont());
+});

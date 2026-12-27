@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "wLib",
-    "version": "1.4.2",
+    "version": "1.4.3",
     "description": "Recognise, add and wishlist games in wLib from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames and Steam.",
     "permissions": [
         "storage",
@@ -84,6 +84,9 @@
         {
             "resources": [
                 "icon.svg",
+                "logo.svg",
+                "halftone.svg",
+                "overpass.woff2",
                 "arrow-down-left.svg",
                 "arrow-right.svg",
                 "library-plus.svg",
@@ -100,11 +103,17 @@
         }
     ],
     "icons": {
+        "16": "icon-16.png",
+        "32": "icon-32.png",
         "48": "icon-48.png",
         "128": "icon-128.png"
     },
     "action": {
-        "default_icon": "icon-48.png",
+        "default_icon": {
+            "16": "icon-16.png",
+            "32": "icon-32.png",
+            "48": "icon-48.png"
+        },
         "default_title": "wLib Integration"
     },
     "optional_host_permissions": [

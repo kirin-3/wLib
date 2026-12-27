@@ -8,13 +8,13 @@ import {
 import { PLAY_STATUS_LABELS } from "./playStatus.ts";
 
 const extension = (file: string) => readFileSync(new URL(`../../../extension/${file}`, import.meta.url), "utf8");
-/** `[attributes, label]` of each switch of the extension settings. */
-const switches = [...extension("options.html").matchAll(/<label\b[^>]*>\s*<input\b([^>]*\btype="checkbox"[^>]*)>([^<]+)<\/label>/g)]
-  .map(([, attributes, name]) => [attributes!, name!.trim()] as const);
+/** `[attributes, label, explanation]` of each switch of the extension settings. */
+const switches = [...extension("options.html").matchAll(/<label\b[^>]*>\s*<input\b([^>]*\btype="checkbox"[^>]*)>([\s\S]*?)<\/label>/g)]
+  .map(([, attributes, content]) => [attributes!, /<span\b[^>]*>([^<]+)<\/span>/.exec(content!)![1]!, /<small\b[^>]*>([^<]+)<\/small>/.exec(content!)?.[1] ?? ""] as const);
 
 test("the guide lists the extension's switches in options page order", () => {
   const sites = switches.filter(([attributes]) => !attributes.includes("data-page-setting"));
-  assert.deepEqual(EXTENSION_SITE_SWITCHES.map(({ name }) => name), sites.map(([, name]) => name));
+  assert.deepEqual(EXTENSION_SITE_SWITCHES.map(({ name, description }) => ({ name, description })), sites.map(([, name, description]) => ({ name, description })));
 });
 
 test("the guide explains every icon switch and every icon of the extension", () => {
@@ -43,5 +43,9 @@ test("the icons in the guide have the extension's colors", () => {
     if (mark !== "hidden") assert.equal(color, colors.get(mark), mark);
   }
   assert.match(css, new RegExp(`\\.wlib-mark \\{[^}]*background: ${EXTENSION_MARK_GROUND};`));
+  // The settings page of the extension shows four of them.
+  const settings = extension("options.css");
+  for (const mark of ["wishlisted", "playing", "library"]) assert.ok(settings.includes(`.mark--${mark} { color: ${colors.get(mark)}; }`), mark);
+  assert.ok(settings.includes(`background: ${EXTENSION_MARK_GROUND};`) && settings.includes(`.mark--hidden { background: ${EXTENSION_HIDDEN_GROUND}; color: #fff; }`));
   assert.match(css, new RegExp(`\\.wlib-mark--hidden \\{[^}]*background: ${EXTENSION_HIDDEN_GROUND};[^}]*color: #fff;`));
 });

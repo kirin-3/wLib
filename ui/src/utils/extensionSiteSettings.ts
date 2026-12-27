@@ -15,7 +15,7 @@ export const EXTENSION_SITE_SWITCHES = [
 
 /** An icon of extension/page-marks.js with its color from extension/content.css, on the same dark ground on every page. */
 export interface ExtensionMark { mark: string; color: string; label: string }
-export const EXTENSION_MARK_GROUND = "#1b2130";
+export const EXTENSION_MARK_GROUND = "#17101c";
 export const EXTENSION_HIDDEN_GROUND = "#e5091a";
 
 /** The icons on game links, by the switch of the extension settings that shows them. */
@@ -38,7 +38,7 @@ export const EXTENSION_ICON_GUIDE: readonly { setting: string; name: string; des
   },
   {
     setting: "iconLibrary", name: "Other library games", description: "The game is in your library, and you have not started it.",
-    marks: [{ mark: "library", color: "#d8b4fe", label: "In your library" }],
+    marks: [{ mark: "library", color: "#ff4f93", label: "In your library" }],
   },
   {
     setting: "iconHidden", name: "Hidden games", description: "The game, its developer or one of its tags is on your Hidden list in Discover.",

@@ -7,10 +7,6 @@ const wlibPlacementPromise = globalThis.WLibWidgetPlacement?.load();
 let wlibWidgetOn = true;
 let wlibRemoveWidget = null;
 
-function getLogoUrl() {
-    return getAssetUrl('icon.svg');
-}
-
 function getAssetUrl(filename) {
     if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
         return chrome.runtime.getURL(filename);
@@ -19,14 +15,25 @@ function getAssetUrl(filename) {
     return filename;
 }
 
-function createLogoImage() {
+function createLogoImage(filename) {
     const image = document.createElement('img');
     image.className = 'wlib-logo';
-    image.src = getLogoUrl();
+    image.src = getAssetUrl(filename);
     image.alt = 'wLib';
     image.width = 28;
     image.height = 28;
     image.decoding = 'async';
+    return image;
+}
+
+// The dots behind the logo, only for looks.
+function createDotsImage() {
+    const image = document.createElement('img');
+    image.className = 'wlib-dots';
+    image.src = getAssetUrl('halftone.svg');
+    image.alt = '';
+    image.decoding = 'async';
+    image.setAttribute('aria-hidden', 'true');
     return image;
 }
 
@@ -474,6 +481,7 @@ function setActionButtonContent(button, label, iconName, variant) {
 }
 
 async function injectUI(gameInfo, statusText) {
+    globalThis.WLibWidgetPlacement?.loadFont?.();
     const container = document.createElement('div');
     container.id = WLIB_THREAD_ROOT_ID;
     container.className = 'wlib-add-container';
@@ -484,7 +492,7 @@ async function injectUI(gameInfo, statusText) {
 
     const brandEl = document.createElement('div');
     brandEl.className = 'wlib-brand';
-    brandEl.appendChild(createLogoImage());
+    brandEl.appendChild(createLogoImage('logo.svg'));
 
     const collapseBtn = document.createElement('button');
     collapseBtn.type = 'button';
@@ -499,7 +507,7 @@ async function injectUI(gameInfo, statusText) {
     const headerActions = document.createElement('div');
     headerActions.className = 'wlib-header-actions';
     headerActions.append(sideBtn, collapseBtn);
-    headerRow.append(brandEl, headerActions);
+    headerRow.append(createDotsImage(), brandEl, headerActions);
 
     const body = document.createElement('div');
     body.className = 'wlib-widget-body';
@@ -551,7 +559,7 @@ async function injectUI(gameInfo, statusText) {
     collapsedToggle.type = 'button';
     collapsedToggle.className = 'wlib-collapsed-toggle';
     collapsedToggle.setAttribute('aria-label', 'Expand wLib widget');
-    collapsedToggle.appendChild(createLogoImage());
+    collapsedToggle.appendChild(createLogoImage('icon.svg'));
 
     let placement = await wlibPlacementPromise;
     const updatePlacement = next => {
