@@ -582,7 +582,7 @@ def test_only_the_builtin_player_is_marked_as_one(game_dir):
 # The wrapper stands for gamescope or the sandbox's shell: when it ends first,
 # the player loses its display, or the sandbox kills it.
 _WRAPPER = """
-import signal, subprocess, sys
+import os, signal, subprocess, sys
 player = subprocess.Popen(sys.argv[1:])
 def stop(*_):
     player.kill()
@@ -590,6 +590,9 @@ def stop(*_):
 signal.signal(signal.SIGTERM, stop)
 player.wait()
 signal.pause() if {stays} else None
+# At once: Python drops its signal handlers first when it exits, and the signal
+# after the player's end would then set the exit code.
+os._exit(0)
 """
 _PLAYER = """
 import pathlib, signal, sys, time
