@@ -411,6 +411,25 @@ def test_spellings_are_one_tag():
     assert (tag.name, tag.seconds, tag.known_games) == ("big tits", 600, 3)
 
 
+def test_tags_in_every_script_count():
+    games = [
+        game("A", tags="触手, お気に入り, ★"),
+        game("B", tags="国产RPG"),
+        game("C", tags="RPG, Ｒｐｇ"),
+        game("D", tags="любимое 2, другое 2"),
+    ]
+    tags = tag_profile(games, [40, 30, 2, 20])
+    assert {tag.name: tag.seconds for tag in tags} == {
+        "触手": 40,
+        "お気に入り": 40,
+        "★": 40,
+        "国产RPG": 30,
+        "RPG": 2,
+        "любимое 2": 20,
+        "другое 2": 20,
+    }
+
+
 def test_games_without_tags_do_not_hide_the_tags_of_later_games():
     games = [game("A"), game("B", tags="sandbox")]
     (tag,) = tag_profile(games, [100, 200])
