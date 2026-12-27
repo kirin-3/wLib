@@ -1246,14 +1246,37 @@ class LibraryMixin(ApiBase):
         except (OSError, ValueError) as e:
             return {"success": False, "error": str(e) or "File not found"}
 
-    def scan_games_folder(self, folder: object = "") -> dict[str, object]:
+    def scan_games_folder(
+        self, folder: object = "", pattern: object = ""
+    ) -> dict[str, object]:
+        """The games below `folder`, read with an optional folder pattern.
+
+        Rows have the pattern fields of `ScannedGame` only with a pattern.
+        """
         from core.database import get_all_games, get_library_folders
-        from core.game_files import exe_in_folder
-        from core.game_scan import scan_games_folder
+        from core.folder_pattern import FolderPatternError, parse_folder_pattern
+        from core.game_files import exe_in_folder, import_copy_target
+        from core.game_scan import (
+            PatternScan,
+            scan_games_by_pattern,
+            scan_games_folder,
+            scan_root,
+        )
 
         folder_str = os.path.expanduser(str(folder or "").strip())
         if not folder_str or not os.path.isdir(folder_str):
             return {"success": False, "error": "Folder not found"}
+        if not isinstance(pattern, str):
+            return {
+                "success": False,
+                "error": "The folder pattern must be text.",
+                "error_code": "invalid_pattern",
+            }
+        try:
+            levels = parse_folder_pattern(pattern) if pattern.strip() else None
+        except FolderPatternError as e:
+            return {"success": False, "error": str(e), "error_code": "invalid_pattern"}
+        root = scan_root(folder_str)
         try:
             known: set[str] = set()
             folded: dict[str, list[str]] = {}
@@ -1285,18 +1308,27 @@ class LibraryMixin(ApiBase):
 
             def copy_in_library(game_folder: str, exe_path: str) -> bool:
                 # An earlier import copied this folder: the library game has
-                # the same launch file in a folder of the same name.
+                # the same launch file where a copy would be.
                 launch_file = exe_in_folder(exe_path, game_folder)
-                name = os.path.basename(game_folder)
-                return bool(launch_file) and any(
-                    in_library(
-                        os.path.join(os.path.expanduser(path), name, launch_file)
-                    )
+                if not launch_file:
+                    return False
+                targets = [
+                    import_copy_target(game_folder, root, os.path.expanduser(path))
                     for path in library_folders
+                ]
+                return any(
+                    in_library(os.path.join(target, launch_file))
+                    for target in targets
+                    if target
                 )
 
+            scan = (
+                scan_games_by_pattern(folder_str, levels)
+                if levels
+                else PatternScan(scan_games_folder(folder_str))
+            )
             games: list[dict[str, object]] = []
-            for game in scan_games_folder(folder_str):
+            for game in scan.games:
                 known_game = in_library(game["exe_path"])
                 games.append(
                     {
@@ -1308,7 +1340,12 @@ class LibraryMixin(ApiBase):
                 )
         except (OSError, ValueError) as e:
             return {"success": False, "error": str(e) or "Could not scan folder"}
-        return {"success": True, "games": games}
+        return {
+            "success": True,
+            "games": games,
+            "root": root,
+            "limit_reached": scan.limit_reached,
+        }
 
     def classify_manual_link(
         self, url: object = "", f95_url: object = "", lc_url: object = ""
@@ -2574,13 +2611,17 @@ class LibraryMixin(ApiBase):
         return ""
 
     def plan_import_copy(
-        self, folders: object = None, dest: object = ""
+        self, folders: object = None, dest: object = "", root: object = ""
     ) -> dict[str, object]:
-        """What the copy of up to 100 scanned game folders needs, and what blocks it."""
+        """What the copy of up to 100 scanned game folders needs, and what blocks it.
+
+        `root` is the scanned folder. Each copy keeps its path below it, or
+        only its folder's name when `root` is empty.
+        """
         from core.archive_install import library_folder_status
         from core.game_files import plan_import_copy
 
-        if not isinstance(folders, list):
+        if not isinstance(folders, list) or not isinstance(root, str):
             return {"success": False, "error": "Choose the games to copy."}
         paths = [
             os.path.abspath(os.path.expanduser(path))
@@ -2598,7 +2639,9 @@ class LibraryMixin(ApiBase):
         if not destination:
             return {"success": False, "error": "Choose one of your library folders."}
         try:
-            planned = plan_import_copy(paths, destination)
+            planned = plan_import_copy(
+                paths, destination, root=os.path.expanduser(root.strip())
+            )
             status = library_folder_status(destination, False)
         except Exception as exc:
             return {"success": False, "error": str(exc) or "Could not check the copy."}
@@ -2609,25 +2652,30 @@ class LibraryMixin(ApiBase):
         }
 
     def start_game_copy(
-        self, items: object = None, dest: object = ""
+        self, items: object = None, dest: object = "", root: object = ""
     ) -> dict[str, object]:
         """Queue copies of imported games into a library folder.
 
         Each item is `{game_id, folder, exe_path}`, with the folder and the
         launch file of the scan. A game that starts another file (the import
-        joined the row to an installed game) is left out. Each job checks its
-        folder again.
+        joined the row to an installed game) is left out. `root` is the scanned
+        folder, as in `plan_import_copy()`. Each job checks its folder again.
         """
         from core.archive_install import library_folder_status
-        from core.game_files import MoveJob, game_starts_scanned_file
+        from core.game_files import (
+            MoveJob,
+            game_starts_scanned_file,
+            import_copy_target,
+        )
 
-        if not isinstance(items, list) or not items:
+        if not isinstance(items, list) or not items or not isinstance(root, str):
             return {"success": False, "error": "Choose the games to copy."}
         destination = self._import_copy_destination(dest)
         if not destination:
             return {"success": False, "error": "Choose one of your library folders."}
         if not library_folder_status(destination, False)["available"]:
             return {"success": False, "error": "The library folder is not available."}
+        scanned_folder = os.path.expanduser(root.strip())
         jobs: list[MoveJob] = []
         for raw in cast(list[object], items):
             item = cast(Mapping[str, object], raw) if isinstance(raw, Mapping) else None
@@ -2646,12 +2694,16 @@ class LibraryMixin(ApiBase):
                 game_id, os.path.expanduser(folder), os.path.expanduser(exe_path)
             ):
                 continue
+            source = os.path.abspath(os.path.expanduser(folder))
+            target = import_copy_target(source, scanned_folder, destination)
+            if not target:
+                return {"success": False, "error": "Choose the games to copy."}
             jobs.append(
                 MoveJob(
                     game_id=game_id,
-                    dest_parent=destination,
+                    dest_parent=os.path.dirname(target),
                     keep_source=True,
-                    source_root=os.path.abspath(os.path.expanduser(folder)),
+                    source_root=source,
                 )
             )
         return {"success": True, "queued": self._game_moves.enqueue(jobs)}

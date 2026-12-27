@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
+import os
 
 import pytest
 
@@ -729,6 +730,65 @@ def test_scan_knows_a_copy_only_by_folder_name_and_launch_file(tmp_path):
         "Same": (False, True),
     }
     assert copies(library) == {"Other": (True, False), "Same": (True, False)}
+
+
+def test_scan_with_a_pattern_knows_library_games_and_copies(tmp_path):
+    library, source = tmp_path / "Library", tmp_path / "old"
+    copied = os.path.join("Dev", "Quest", "0.8", "Game.exe")
+    known = os.path.join("Dev", "Tale", "1.0", "Game.exe")
+    # The same version folder and launch file as the copied game.
+    other = os.path.join("Studio", "Once", "0.8", "Game.exe")
+    for path in (library / copied, source / copied, source / known, source / other):
+        path.parent.mkdir(parents=True)
+        path.touch()
+    api = Api()
+    update_setting("library_folders", json.dumps([str(library)]))
+    update_setting("library_folder", str(library))
+    add_game("Quest", str(library / copied))
+    add_game("Tale", str(source / known))
+
+    result = api.scan_games_folder(str(source), " {creator}/{title}/{version} ")
+
+    assert result["root"] == str(source)
+    assert {
+        game["title"]: (game["in_library"], game["copy_in_library"])
+        for game in result["games"]
+    } == {"Quest": (False, True), "Tale": (True, False), "Once": (False, False)}
+
+
+def test_pattern_fields_are_only_sent_with_a_pattern(tmp_path):
+    (tmp_path / "Dev" / "Quest").mkdir(parents=True)
+    (tmp_path / "Dev" / "Quest" / "Quest.exe").touch()
+    api = Api()
+    fields = {"developer", "fits_pattern", "match_folder", "older_version"}
+    for pattern in ("", "  "):
+        (game,) = api.scan_games_folder(str(tmp_path), pattern)["games"]
+        assert not fields & set(game)
+    (game,) = api.scan_games_folder(str(tmp_path), "{creator}/{title}")["games"]
+    assert fields <= set(game)
+
+
+def test_a_developer_from_a_folder_is_kept_when_a_site_is_linked(tmp_path):
+    from core.database import get_game
+    from core.sources.resolve import apply_choice_detailed
+
+    api = Api()
+    stored = {}
+    for developer in ("Studio_ One", ""):
+        exe = tmp_path / (developer or "none") / "Game.exe"
+        exe.parent.mkdir()
+        exe.touch()
+        added = api.add_game(
+            title=f"Game {developer}",
+            exe_path=str(exe),
+            developer=developer,
+            fetch_metadata=False,
+        )
+        row = get_game(added["id"])
+        assert row is not None and row["developer"] == developer
+        updates, _accepted = apply_choice_detailed(row, {"developer": "Studio: One"})
+        stored[developer] = updates.get("developer", row["developer"])
+    assert stored == {"Studio_ One": "Studio_ One", "": "Studio: One"}
 
 
 def test_a_launch_file_outside_the_folder_is_no_copy(tmp_path, monkeypatch):

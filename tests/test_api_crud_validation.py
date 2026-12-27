@@ -255,6 +255,17 @@ def test_scan_in_library_handles_tilde(api, tmp_path, monkeypatch):
     assert result["games"][0]["in_library"] is True
 
 
+@pytest.mark.parametrize("pattern", [None, 5, ["{title}"], "{creator}", "{x}/{title}"])
+def test_scan_refuses_a_wrong_folder_pattern(api, tmp_path, pattern):
+    (tmp_path / "Quest").mkdir()
+    (tmp_path / "Quest" / "Quest.exe").touch()
+    result = api.scan_games_folder(str(tmp_path), pattern)
+    assert result["success"] is False
+    assert result["error_code"] == "invalid_pattern"
+    assert result["error"]
+    assert "games" not in result
+
+
 def test_metadata_pending_uses_lock(api):
     assert hasattr(api, "_metadata_lock")
     # get_games must not raise while a background discard happens.

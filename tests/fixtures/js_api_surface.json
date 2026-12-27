@@ -813,7 +813,8 @@
   ],
   "plan_import_copy": [
     "folders",
-    "dest"
+    "dest",
+    "root"
   ],
   "plan_save_backup_move": [
     "folder"
@@ -1004,7 +1005,8 @@
     "data"
   ],
   "scan_games_folder": [
-    "folder"
+    "folder",
+    "pattern"
   ],
   "scan_unity_decensor": [
     "game_id",
@@ -1209,7 +1211,8 @@
   ],
   "start_game_copy": [
     "items",
-    "dest"
+    "dest",
+    "root"
   ],
   "start_game_move": [
     "game_ids",
