@@ -626,10 +626,18 @@ def _zone_times(record: dict[str, object]) -> dict[str, object]:
     return record
 
 
+# True beside a blank `cover_image_path` when the game has no cover link at all.
+# Without the key (an older wLib, or a cover that only its computer can show)
+# a blank link is unknown and never clears one. Older wLib ignores the key.
+COVER_CLEARED_KEY = "cover_image_cleared"
+
+
 def _portable_metadata(game: Mapping[str, object]) -> dict[str, object]:
     from core.artwork import temporary_artwork_url
 
     metadata = _pick_fields(game, METADATA_FIELDS)
+    if not _coerce_text(metadata.get("cover_image_path")).strip():
+        metadata[COVER_CLEARED_KEY] = True
     if temporary_artwork_url(metadata.get("cover_image_path")):
         metadata["cover_image_path"] = ""
     images = metadata.get("screenshots")
@@ -3208,6 +3216,25 @@ def _prune_held_attachments() -> None:
     prune_held_attachments(keep)
 
 
+def _clears_cover_link(
+    cursor: sqlite3.Cursor, game_id: int, imported_game: Mapping[str, object]
+) -> bool:
+    """True when the other computer has no cover link and this one has only a link.
+
+    A cover path of this computer stays: the file never says anything about it.
+    """
+    metadata = _game_section(imported_game, SECTION_METADATA)
+    if metadata.get(COVER_CLEARED_KEY) is not True:
+        return False
+    row = cast(
+        tuple[object] | None,
+        cursor.execute(
+            "SELECT cover_image_path FROM games WHERE id = ?", (game_id,)
+        ).fetchone(),
+    )
+    return row is not None and str(row[0] or "").startswith(("https://", "http://"))
+
+
 def _changed_commands(
     cursor: sqlite3.Cursor, game_id: int | None, fields: Mapping[str, object]
 ) -> int:
@@ -3501,7 +3528,14 @@ def apply_library_backup(
                     if combine_play:
                         for field in database.PLAY_TOTAL_FIELDS:
                             _ = fields.pop(field, None)
-                    if sync and not fields.get("cover_image_path"):
+                    if (
+                        sync
+                        and not fields.get("cover_image_path")
+                        and not (
+                            mirror
+                            and _clears_cover_link(cursor, local_id, imported_game)
+                        )
+                    ):
                         _ = fields.pop("cover_image_path", None)
                     if fields.get("display_server") == "default":
                         # An inherited setting cannot erase an explicit local choice.

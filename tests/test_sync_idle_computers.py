@@ -125,3 +125,14 @@ def test_no_sync_change_leaves_a_missing_time_missing(pair):
         with database.no_sync_change(conn):
             _ = conn.execute("UPDATE games SET developer = 'Someone'")
     assert database.get_setting("sync_local_modified_at") is None
+
+
+def test_a_cover_link_that_the_user_cleared_is_not_filled_again(pair):
+    a, b, path = pair
+    _ = rounds(a, b, path)
+    assert b.game("Alpha")["cover_image_path"] == "https://f95/cover.jpg"
+    a.use()
+    database.update_game(1, {"cover_image_path": ""})
+    _ = rounds(a, b, path)
+    assert a.game("Alpha")["cover_image_path"] == ""
+    assert b.game("Alpha")["cover_image_path"] == ""
