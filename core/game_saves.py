@@ -254,6 +254,38 @@ def _renpy_children(base: str, title_clean: str, game_name: str) -> list[str]:
     return matched
 
 
+def _is_own_folder(folder: str, title: str, game_name: str) -> bool:
+    """True when a matched folder is this game's, not one with a longer name.
+
+    A match only needs the title somewhere in the name, so "College Kings" also
+    finds CollegeKings2-123. Such a folder is listed, but never used by itself.
+    After the title or the executable's name only save words and a version may
+    follow; one number alone ("My Game 2") names a sequel.
+    """
+    name = re.sub(r"-\d+$", "", os.path.basename(folder))
+    tokens = _name_tokens(name)
+    game_key = "".join(_name_tokens(game_name))
+    if game_key in _GENERIC_EXE_STEMS:
+        game_key = ""
+    for key in filter(None, ("".join(_name_tokens(title)), game_key)):
+        for start in range(len(tokens)):
+            joined = ""
+            for end, token in enumerate(tokens[start:], start + 1):
+                joined += token
+                if joined == key and _is_save_or_version(tokens[end:]):
+                    return True
+    # A title in another script has no words above.
+    plain = title.casefold().replace(" ", "")
+    return bool(plain) and name.casefold().replace(" ", "") == plain
+
+
+def _is_save_or_version(words: list[str]) -> bool:
+    versions = [word for word in words if word not in _SAVE_WORDS]
+    if not all(re.fullmatch(r"v?\d+", word) for word in versions):
+        return False
+    return len(versions) != 1 or versions[0].startswith("v")
+
+
 def _joins_whole_words(key: str, tokens: list[str]) -> bool:
     """True when whole words in a row spell `key` ("mygame" in my, game, 0, 5)."""
     for start in range(len(tokens)):
@@ -388,7 +420,8 @@ def detect_save_locations(
     """Searches common save locations for a game.
 
     The executable's own folder is reported with `eligible: False`: it only
-    qualifies as a lead (loose save files), never as an automatic target.
+    qualifies as a lead (loose save files), never as an automatic target. So is
+    a folder whose name says more than the game's (`_is_own_folder()`).
     """
     if windows is None:
         windows = is_windows()
@@ -434,8 +467,8 @@ def detect_save_locations(
     game_name = os.path.splitext(os.path.basename(exe_path))[0] if exe_path else ""
     title_clean = title.strip() if title else game_name
 
-    def add(path: str, kind: str, description: str) -> None:
-        eligible = not (game_dir and _same_path(path, game_dir))
+    def add(path: str, kind: str, description: str, *, own: bool = True) -> None:
+        eligible = own and not (game_dir and _same_path(path, game_dir))
         results.append(
             {
                 "path": path,
@@ -485,6 +518,7 @@ def detect_save_locations(
                 candidate,
                 "Ren'Py",
                 f"Ren'Py native save folder: {candidate}",
+                own=_is_own_folder(candidate, title_clean, game_name),
             )
 
     if windows:
@@ -538,6 +572,7 @@ def detect_save_locations(
                                     child,
                                     f"Windows ({label})",
                                     f"{label}/{entry}/{os.path.basename(child)}",
+                                    own=_is_own_folder(child, title, game_name),
                                 )
                             continue
                         if entry.casefold() == "my games":
@@ -636,6 +671,7 @@ def detect_save_locations(
                                     child,
                                     "Ren'Py",
                                     f"Ren'Py save folder in Wine prefix: {child}",
+                                    own=_is_own_folder(child, title_clean, game_name),
                                 )
                             continue
                         if label in _NESTED_SAVE_ROOTS:
@@ -650,6 +686,7 @@ def detect_save_locations(
                                         child,
                                         f"Wine Prefix ({label})",
                                         f"{label}/{entry}/{os.path.basename(child)}",
+                                        own=_is_own_folder(child, title, game_name),
                                     )
                                 continue
                             if entry.casefold() == "my games":

@@ -935,6 +935,62 @@ def test_renpy_exe_name_matches_versioned_and_split_folder_names(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("title", "exe", "folder", "used"),
+    [
+        ("College Kings", "CollegeKings.sh", "CollegeKings-1624520830", True),
+        ("College Kings", "CollegeKings.sh", "CollegeKings2-1646219130", False),
+        ("College Kings", "Game.exe", "College_Kings_2-1646219130", False),
+        ("College Kings 2", "CollegeKings2.sh", "CollegeKings2-1646219130", True),
+        ("Harem", "Harem.sh", "HaremHotel-1528229391", False),
+        ("Being a DIK", "game.exe", "BeingADIK-1538167000", True),
+        ("Summer's Gone", "game.exe", "summersgone-1", True),
+        ("My Game", "MyGame.sh", "MyGame-0.5-1234", True),
+        ("My Game", "MyGame.sh", "MyGame-v2-1234", True),
+        ("My Game", "MyGame.sh", "MyGame-saves", True),
+        ("Eternum", "game.exe", "CaribdisEternum-1", True),
+        ("夏の日", "game.exe", "夏の日-12", True),
+        ("夏の日", "game.exe", "夏の日2-12", False),
+    ],
+)
+def test_a_longer_renpy_folder_name_is_listed_but_not_used(
+    tmp_path, title, exe, folder, used
+):
+    home = tmp_path / "home"
+    saves = home / ".renpy" / folder
+    _write(saves / "1-1-LT1.save")
+    found = detect_save_locations(
+        f"/games/x/{exe}", title, windows=False, _profile_home=str(home)
+    )
+    assert [r["path"] for r in found] == [str(saves)]
+    assert resolve_effective_folder("", found) == (str(saves) if used else "")
+
+
+def test_the_saves_of_a_sequel_do_not_stop_the_automatic_choice(tmp_path):
+    prefix = tmp_path / "prefix"
+    appdata = prefix / "drive_c" / "users" / "steamuser" / "AppData"
+    for parent in (
+        tmp_path / "home" / ".renpy",
+        appdata / "Roaming" / "RenPy",
+        appdata / "LocalLow" / "Dev",
+    ):
+        for name in ("CollegeKings", "College_Kings_2"):
+            _write(parent / name / "save.dat")
+        found = detect_save_locations(
+            "/games/ck/ck.exe",
+            "College Kings",
+            custom_prefix=str(prefix),
+            windows=False,
+            _profile_home=str(tmp_path / "home"),
+        )
+        assert {os.path.basename(r["path"]) for r in found} == {
+            "CollegeKings",
+            "College_Kings_2",
+        }
+        assert resolve_effective_folder("", found) == str(parent / "CollegeKings")
+        shutil.rmtree(parent)
+
+
+@pytest.mark.parametrize(
     ("entry", "expected"),
     [
         ("CaribdisEternum", True),
