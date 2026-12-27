@@ -60,7 +60,7 @@ VN_FIELDS = ",".join(
         "description,rating,votecount,devstatus",
         # enrich-vndb-metadata: names, platforms, length, relations, artwork.
         "aliases,titles.lang,titles.title,titles.latin,titles.official,titles.main",
-        "platforms,length,length_minutes,length_votes",
+        "languages,platforms,length,length_minutes,length_votes",
         "relations.id,relations.relation,relations.relation_official",
         *(f"image.{name}" for name in _IMAGE_FIELDS[1:]),
         *(f"screenshots.{name}" for name in _IMAGE_FIELDS),
@@ -336,6 +336,9 @@ def _work_fields(item: dict[str, object]) -> dict[str, object]:
     return {
         "aliases": _strings(item.get("aliases")),
         "titles": _titles(item.get("titles")),
+        # The languages VNDB lists the VN as available in (no machine
+        # translations), next to the original language `olang`.
+        "languages": _strings(item.get("languages")),
         "platforms": _strings(item.get("platforms")),
         # VNDB's 1 (very short) to 5 (very long) category, its fallback.
         "length": length if length is not None and 1 <= length <= 5 else None,
