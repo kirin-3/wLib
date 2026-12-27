@@ -697,6 +697,20 @@ class DownloadManager:
         except OSError:
             return False
 
+    def delete_job_files(self, job_id: str, *, directory: Path) -> None:
+        """Delete the finished files of a removed download in several files."""
+        prefix = job_file_prefix(job_id)
+        try:
+            paths = [
+                path
+                for path in directory.iterdir()
+                if path.name.startswith(prefix) and path.suffix != ".part"
+            ]
+        except OSError:
+            return
+        for path in paths:
+            _ = self.delete_archive(str(path), directory=directory)
+
     def cleanup(
         self,
         keep_parts: Iterable[str] = (),

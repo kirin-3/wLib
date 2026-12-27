@@ -33,6 +33,7 @@ from core.downloads.queue import (
     WorkerState,
     is_mod_job,
 )
+from core.downloads.hosts import dlsite
 from core.downloads.manager import (
     RESUMABLE_HOSTS,
     STALE_ARCHIVE_SECONDS,
@@ -522,6 +523,9 @@ class HostWorker:
 
     def remove(self, job: QueueJob, *, keep_partial: bool = False) -> None:
         root = self._root(job)
+        if self._host(job) == dlsite.HOST:
+            # The files carry the ID of this job: no other job can continue them.
+            keep_partial = False
         snapshot = self._manager.snapshot(job.id) or {}
         part = str(snapshot.get("part_name") or job.source.get("part_file") or "")
         archive = str(snapshot.get("archive_path") or "")
@@ -544,6 +548,8 @@ class HostWorker:
             and roots.is_available(root)
         ):
             _ = delete_part(part, directory=root)
+        if job.state != READY and roots.is_available(root):
+            self._manager.delete_job_files(job.id, directory=root)
         if job.state == READY and archive and roots.is_available(root):
             _ = self._manager.delete_archive(archive, directory=root)
             for name in _saved_part_names(job):
