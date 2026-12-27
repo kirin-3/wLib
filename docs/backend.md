@@ -137,6 +137,22 @@ Index format 10 adds the dates for "New games": `games.added_at` is the oldest
 the newest `first_seen` of all listings read, also of turned-off sites, or `""`
 when the catalog has no dates. A date that is not in the builder's format counts
 as none.
+Index format 11 adds the languages: `games.languages` (`|English|Japanese|`, or
+`""` when no listing names a known one) is the union over the group's enabled
+listings, and the table `languages` (`name`, `count`) counts the games of each.
+`core/discover_languages.py` turns every spelling into a name of its fixed list
+`LANGUAGES`; it is pure, and a change to its tables needs a higher
+`INDEX_FORMAT`. `names_of()` finds names and exact aliases as whole words, reads
+notes in brackets only when the rest names no language, and leaves out a name
+beside a word for voices ("Japanese audio"). `from_code()` reads VNDB's codes.
+The sources: `languages` and `language` of the F95 and LC thread details (the
+list, checked against the line of the post, which also says what is only voices;
+the line alone when the list has no known name), `dlsite_works.languages`,
+`ryuu_posts.language`, `steam_apps.languages` (interface or subtitles, never only
+audio), `language` and `title_languages` of `animesharing_threads`, and
+`vndb_vns.languages`, or `olang` while the catalog has no available languages of
+that visual novel. itch.io gives none. A column that a catalog does not have
+gives no language.
 `Api.discover_index` (`DiscoverIndex`) builds it first in
 `_on_catalog_installed`, on the catalog thread, when the file is missing, has an
 older layout (`meta.format`), was built from another snapshot
@@ -159,14 +175,17 @@ catalog is off or the index is not built.
   dates, built_at}`. `dates` is false while the index is not ready and when the
   catalog has no first-seen dates.
 - `get_discover_filters()` returns the tag list (`key`, `name`, `count`), the
-  engines and the statuses with game counts.
+  engines and the statuses with game counts, `languages` (`name`, `count`, the
+  most common first) and `unknown_language_count`.
 - `search_discover(params)` validates the query with `parse_query` (unknown
   values are dropped; `tag_match` accepts `"all"` (default) or `"any"`, where
   `"any"` builds one `OR` clause over `include_tags` while `exclude_tags` stay
   required exclusions; `developers` holds whole names, compared by
   `developer_key` with every developer name of the group's enabled listings in
   the index table `developers`, so a name in a title or a longer similar name
-  does not match; pages hold at most 120 games) and returns `{games, total,
+  does not match; `languages` holds names of `discover_languages.LANGUAGES`, and a
+  game with any of them matches; `unknown_language` adds the games without a known
+  language, and does nothing without `languages`; pages hold at most 120 games) and returns `{games, total,
   hidden_total, next_offset}`. Each query reads the library identities (F95 and LC thread
   IDs, `game_links`) and joins them with `entry_ids`. A store link can mark a
   card only if the library game and the card's own group members have no

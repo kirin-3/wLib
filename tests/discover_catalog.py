@@ -18,6 +18,38 @@ SHARED_ITCH_LINK_SQL = """
     INSERT INTO f95_thread_details (thread_id, fetched_at, status, external_ids)
     VALUES (200, '2026-01-01', 'ok', '{"itch": [{"id": "dev/game-a"}]}');
 """
+# A language for every site. `lc:400`, `f95:200` and `itch:dev/pack` stay
+# without one; `vndb:v88` has only its original language.
+LANGUAGES_SQL = f"""
+    UPDATE f95_thread_details SET languages = '["Eng", "Japanese"]',
+      language = 'Eng (MTL), Japanese (Voice)' WHERE thread_id = 100;
+    INSERT INTO lc_thread_details (thread_id, fetched_at, status, languages, language)
+      VALUES (300, '2026-01-01', 'ok', '["Deutsch"]', 'Deutsch');
+    UPDATE dlsite_works SET languages = '["Japanese", "Chinese (Simplified)"]'
+      WHERE product_id = 'RJ01234567';
+    UPDATE vndb_vns SET olang = 'ja', languages = '["ja", "en", "zh-Hant"]'
+      WHERE vn_id = 'v77';
+    UPDATE vndb_vns SET olang = 'ko' WHERE vn_id = 'v88';
+    UPDATE ryuu_posts SET language = 'English, Japanese (Official)' WHERE post_id = 5;
+    INSERT INTO steam_apps (app_id, title, url, languages, first_seen, last_seen) VALUES
+      (900, 'Steam Game', 'https://store.steampowered.com/app/900/',
+       '[{{"language": "English", "interface": true, "audio": false, "subtitles": false}},
+         {{"language": "Japanese", "interface": false, "audio": true, "subtitles": false}},
+         {{"language": "Spanish - Latin America", "interface": false, "audio": false, "subtitles": true}}]',
+       {SEEN});
+    INSERT INTO itch_games (id, title, url, first_seen, last_seen) VALUES
+      ('dev/pack', 'Itch Game', 'https://dev.itch.io/pack', {SEEN});
+    INSERT INTO animesharing_threads (thread_id, raw_title, title, language,
+      title_languages, url, first_seen, last_seen) VALUES
+      (700, 'Shared', 'Shared', 'Other', '["Korean", "English"]',
+       'https://www.anime-sharing.com/threads/700/', {SEEN}),
+      (701, 'Upload', 'Upload', 'Japanese', '[]',
+       'https://www.anime-sharing.com/threads/701/', {SEEN});
+    INSERT INTO game_groups (src, id, group_key) VALUES
+      ('steam', '900', 'steam:900'), ('itch', 'dev/pack', 'itch:dev/pack'),
+      ('animesharing', '700', 'animesharing:700'),
+      ('animesharing', '701', 'animesharing:701');
+"""
 
 
 def make_catalog(tmp_path: Path, *, groups: bool = True) -> Path:
