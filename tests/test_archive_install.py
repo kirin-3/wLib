@@ -3244,6 +3244,57 @@ def test_offers_wait_for_every_part(tmp_path, monkeypatch):
     assert [o["archive_path"] for o in offers] == [str(first)]
 
 
+@pytest.mark.parametrize(
+    ("first", "loading", "rest"),
+    [
+        ("Eternum-0.8.part1.rar", "", ["Eternum-0.8.part2.rar"]),
+        ("Eternum-0.8.part1.rar", "Eternum-0.8.part2.rar", ["Eternum-0.8.part2.rar"]),
+        ("Eternum-0.8.7z.001", "", ["Eternum-0.8.7z.002"]),
+        ("Eternum-0.8.7z.001", "Eternum-0.8.7z.002", ["Eternum-0.8.7z.002"]),
+        ("Eternum-0.8.rar", "Eternum-0.8.r00", ["Eternum-0.8.r00"]),
+        ("Eternum-0.8.zip", "Eternum-0.8.z01", ["Eternum-0.8.z01"]),
+        # Another archive that still loads says nothing about these.
+        ("Eternum-0.8.zip", "Other-1.0.z01", None),
+        ("Eternum-0.8.rar", "Eternum-0.7.r00", None),
+    ],
+)
+def test_first_part_is_offered_when_the_rest_is_there(
+    tmp_path, monkeypatch, first, loading, rest
+):
+    from core.archive_install import find_download_offers
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    db.update_setting("downloads_folder", str(downloads))
+    db.update_setting("download_detection_enabled", "true")
+    game_id = db.add_game("Eternum", "/games/Eternum/0.7/Eternum.exe", version="0.7")
+    db.update_game(int(game_id), {"latest_version": "0.8"})
+
+    def put(name, size):
+        path = downloads / name
+        path.write_bytes(b"x" * size)
+        old = time.time() - 60
+        os.utime(path, (old, old))
+        return path
+
+    archive = put(first, 100)
+    # Single game files wait for the archive that is on its way.
+    put("Eternum-0.8.exe", 100)
+    if loading:
+        put(f"{loading}.crdownload", 10)
+
+    offers = find_download_offers()
+    assert [o["archive_path"] for o in offers] == ([] if rest else [str(archive)])
+
+    if loading:
+        (downloads / f"{loading}.crdownload").unlink()
+    for name in rest or []:
+        put(name, 40)
+    offers = find_download_offers()
+    assert [o["archive_path"] for o in offers] == [str(archive)]
+
+
 SPLIT_7Z_LISTING = """
 7-Zip 26.05 (x64)
 

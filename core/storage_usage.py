@@ -1986,11 +1986,15 @@ class StorageScanService:
 
     # --- Game change notifications & single-game recount (Tasks 3.4, 3.5) ---
 
-    def game_changed(self, game_id: int, kind: ChangeKind) -> bool:
+    def game_changed(
+        self, game_id: int, kind: ChangeKind, removed_versions: Collection[int] = ()
+    ) -> bool:
         """React to install, update, move, uninstall or removal of `game_id`.
 
         Install, update, move and uninstall mark the row changed (uninstall also
         drops the deleted game folder from the sizes). Removal drops the row.
+        `removed_versions` are launch targets whose folders are deleted: they
+        leave the row's list and its sizes.
         Returns True if a background single-game recount was started.
         """
         if kind == "remove":
@@ -2017,6 +2021,9 @@ class StorageScanService:
                 row["changed"] = True
                 if kind == "uninstall":
                     self._apply_game_uninstall(report, row)
+                    recalculate_category_percents(report)
+                elif removed_versions:
+                    self._apply_versions_removed(report, row, removed_versions)
                     recalculate_category_percents(report)
                 save_report(report, self._data_dir())
             if kind == "uninstall":
@@ -2077,6 +2084,28 @@ class StorageScanService:
         row["total_bytes"] = (
             parts["saves"] + parts["player"] + parts["sandbox"] + parts["prefix"]
         )
+
+    @classmethod
+    def _apply_versions_removed(
+        cls,
+        report: StorageReport,
+        row: GameStorageReport,
+        removed: Collection[int],
+    ) -> None:
+        versions = row.get("versions", [])
+        kept = [item for item in versions if item["target_id"] not in removed]
+        freed = sum(item["bytes"] for item in versions if item not in kept)
+        if kept:
+            row["versions"] = kept
+        else:
+            _ = row.pop("versions", None)
+        parts = row["parts"]
+        freed = min(freed, parts["game"])
+        parts["game"] -= freed
+        row["total_bytes"] = max(0, row["total_bytes"] - freed)
+        # A folder that another game still shares stays on disk.
+        if not row["shared_with_ids"]:
+            cls._adjust_category(report, "games", -freed)
 
     @classmethod
     def _apply_game_removal(
@@ -2257,8 +2286,13 @@ def notify_storage_game_starting(owner: object) -> None:
         service.on_game_starting()
 
 
-def notify_storage_game_changed(owner: object, game_id: int, kind: ChangeKind) -> None:
+def notify_storage_game_changed(
+    owner: object,
+    game_id: int,
+    kind: ChangeKind,
+    removed_versions: Collection[int] = (),
+) -> None:
     """Forward a game change event to `owner._storage` when present."""
     service = getattr(owner, "_storage", None)
     if isinstance(service, StorageScanService):
-        _ = service.game_changed(game_id, kind)
+        _ = service.game_changed(game_id, kind, removed_versions)

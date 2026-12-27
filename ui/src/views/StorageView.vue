@@ -25,9 +25,10 @@ import StorageCategoryBreakdown from "../components/storage/StorageCategoryBreak
 import StorageCleanupSection from "../components/storage/StorageCleanupSection.vue";
 import StorageGamesList from "../components/storage/StorageGamesList.vue";
 import UninstallDialog from "../components/UninstallDialog.vue";
+import { useEventListener } from "../composables/useEventListener";
 import { gamesStore } from "../composables/useGamesStore";
 import { confirmAction } from "../utils/confirm";
-import { scheduleUninstall } from "../utils/pendingUninstalls";
+import { isPendingVersionUninstall, scheduleUninstall } from "../utils/pendingUninstalls";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { notify, notifyError } from "../utils/toast";
 import {
@@ -51,6 +52,7 @@ import {
   storageWineProton,
   visibleStorageActions,
   visibleStorageCategories,
+  withoutVersions,
 } from "../utils/storage";
 
 const state = ref<StorageStateResponse | null>(null);
@@ -69,6 +71,15 @@ let pollTimer: number | null = null;
 let unmounted = false;
 
 const report = computed(() => state.value?.report ?? null);
+// A version leaves the list at once, while its uninstall still offers Undo.
+const reportGames = computed(() =>
+  Object.fromEntries(
+    Object.entries(report.value?.games ?? {}).map(([key, row]) => [
+      key,
+      withoutVersions(row, (targetId) => isPendingVersionUninstall(row.game_id, targetId)),
+    ]),
+  ),
+);
 const capabilities = ref<PlatformCapabilities | null>(null);
 // Unknown (or unreadable) capabilities count as "no Wine/Proton": rows that
 // hold data still show, empty Wine/Proton rows wait until the platform is known.
@@ -412,12 +423,15 @@ async function handleUninstallGame(row: StorageGameRow, targetId?: number) {
 function confirmUninstall(targets: GameRecord[], options: UninstallOptions) {
   scheduleUninstall(targets, options);
   window.setTimeout(() => {
-    void fetchState().then(() => {
-      const game = targets[0];
-      if (game) restoreGameFocus({ game_id: game.id });
-    });
+    const game = targets[0];
+    if (game && !unmounted) restoreGameFocus({ game_id: game.id });
   }, 600);
 }
+
+// An uninstall or update that ended has changed the report.
+useEventListener(window, "wlib-refresh-library", () => {
+  if (report.value) void fetchState();
+});
 
 onMounted(() => {
   onWebviewReady(() => {
@@ -652,7 +666,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
         />
 
         <StorageGamesList
-          :games="report.games"
+          :games="reportGames"
           :busy="isTaskRunning"
           @open-folder="handleOpenGameFolder"
           @uninstall="handleUninstallGame"

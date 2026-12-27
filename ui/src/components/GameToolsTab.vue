@@ -19,6 +19,7 @@ import {
   consoleHint,
   formatToolBytes,
   formatToolProgress,
+  isToolDownload,
   getDecryptState,
   getExtractState,
   getResumableToolAction,
@@ -433,7 +434,7 @@ const decensorProgressText = computed(() =>
   decensorProgress(busy.value, progress.value?.done ?? 0, progress.value?.total ?? 0, progress.value?.current ?? ""),
 );
 const decensorPercent = computed(() =>
-  busy.value === "decensor_scan" || (progress.value?.current ?? "").startsWith("Downloading") ? toolProgressPercent(progressInput.value) : 0,
+  busy.value === "decensor_scan" || isToolDownload(progress.value?.current ?? "") ? toolProgressPercent(progressInput.value) : 0,
 );
 const repoLabel = (url: string): string => url.replace(/^https:\/\/github\.com\//, "");
 

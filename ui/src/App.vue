@@ -68,7 +68,7 @@ import { dismissToast, followPageVisibility, notify, notifyError, notifyUndo, ru
 import { dataFolderToast, rememberDataFolderFailure } from "./utils/dataFolder";
 import { backupMoveToast, backupMoveView, type SaveBackupMoveEnd } from "./utils/saveBackupFolder";
 import { isPendingRemoval, pendingRemovalIds } from "./utils/pendingRemovals";
-import { pendingUninstalls } from "./utils/pendingUninstalls";
+import { pendingUninstallCount } from "./utils/pendingUninstalls";
 import { hasAvailableUpdate } from "./utils/libraryGames";
 import { changedInfoOfFinishedRefresh, libraryRefreshAfterPoll, shouldScanDownloadsAfterCheck } from "./utils/updateCheck";
 import { waitForStartupGate } from "./utils/startupGate";
@@ -525,7 +525,7 @@ const pageFacts = (): PageFacts => ({
   dialogs: modalStack.length,
   questions: confirmQueue.length,
   toasts: toasts.filter((toast) => !toastComesBack(toast)).length,
-  pendingUndo: pendingRemovalIds.size + pendingUninstalls.size,
+  pendingUndo: pendingRemovalIds.size + pendingUninstallCount(),
   busy: isUiBusy(),
   calls: api.pendingCalls,
   ...registeredFacts(document),

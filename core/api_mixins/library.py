@@ -2714,6 +2714,7 @@ class LibraryMixin(ApiBase):
                             else "remove"
                             if removed_from_lib
                             else "uninstall",
+                            removed_versions=(target,) if target else (),
                         )
                     except Exception as exc:
                         print(

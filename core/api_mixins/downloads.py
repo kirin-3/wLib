@@ -1479,6 +1479,7 @@ class DownloadsMixin(ApiBase):
         guard: dict[str, object] = {"removable": False, "reason": ""}
         if old_folder:
             from core.archive_install import other_game_paths
+            from core.install_prefixes import own_wine_prefixes
 
             downloads_folder = str(get_setting_fn("downloads_folder") or "")
             guard = can_remove_old_folder(
@@ -1488,6 +1489,7 @@ class DownloadsMixin(ApiBase):
                 downloads_folder,
                 other_game_paths(int(game_id) if game_id is not None else None),
                 old_exe,
+                own_wine_prefixes(old_game),
             )
 
         if downloaded_by_wlib:
@@ -2088,8 +2090,12 @@ class DownloadsMixin(ApiBase):
             from core.storage_usage import notify_storage_game_changed
 
             try:
+                pruned = cast(list[dict[str, object]], result.get("pruned_versions"))
                 notify_storage_game_changed(
-                    self, installed_id, "update" if game_id is not None else "install"
+                    self,
+                    installed_id,
+                    "update" if game_id is not None else "install",
+                    removed_versions=[int(str(item["id"])) for item in pruned or []],
                 )
             except Exception as exc:
                 print(

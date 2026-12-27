@@ -54,6 +54,8 @@ const sharedRows = computed(() => sharedMatchRows(selectedGames.value, matchStat
 const selected = ref(new Set<string>());
 const scanned = ref(false);
 const scanning = ref(false);
+// The list shows, and the titles are still looked up: a game added now would have no links.
+const matching = computed(() => scanned.value && scanning.value);
 const importing = ref(false);
 let scanToken = 0;
 // What happens to the files. A copy can take hundreds of GB, so each import starts at "keep".
@@ -280,7 +282,7 @@ const toggleIdentity = (exePath: string, key: string) => {
 };
 
 const importSelected = async () => {
-  if (!selectedGames.value.length || importing.value || copyProblem.value) return;
+  if (!selectedGames.value.length || matching.value || importing.value || copyProblem.value) return;
   importing.value = true;
   // The rows and the choice can still change while the games are added.
   const chosen = selectedGames.value;
@@ -575,7 +577,7 @@ const importSelected = async () => {
         </button>
         <button
           @click="importSelected"
-          :disabled="!selectedGames.length || importing || !!copyProblem"
+          :disabled="!selectedGames.length || matching || importing || !!copyProblem"
           :title="copyProblem || undefined"
           class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
@@ -583,6 +585,8 @@ const importSelected = async () => {
           {{
             importing
               ? "Adding…"
+              : matching && selectedGames.length
+                ? "Looking up titles…"
               : selectedGames.length
                 ? `Add ${selectedGames.length} game${selectedGames.length === 1 ? "" : "s"}`
                 : "Add games"

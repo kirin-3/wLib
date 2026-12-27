@@ -14,7 +14,7 @@ import {
   type RecipePreviewPiece,
 } from "../services/api";
 import { previewCounts, targetLabel, targetText } from "../utils/gameMods";
-import { launchOptionText, launchOptionUsable } from "../utils/recipes";
+import { launchOptionText, launchOptionTicked, launchOptionUsable } from "../utils/recipes";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { formatBytes } from "../utils/gameFiles";
 
@@ -59,7 +59,7 @@ const askRoot = computed(() => !props.result?.clear && !notDropIn.value);
 const modFolders = computed(() => props.result?.mod_folders ?? [""]);
 const gameFolders = computed(() => props.result?.game_folders ?? [""]);
 const launchTicked = ref<Record<string, boolean>>(
-  Object.fromEntries((props.recipe?.launch ?? []).map((option) => [option.key, launchOptionUsable(option)])),
+  Object.fromEntries((props.recipe?.launch ?? []).map((option) => [option.key, launchOptionTicked(option)])),
 );
 const canAdd = computed(
   () => !notDropIn.value && !props.adding && !loading.value && Boolean(preview.value?.files) && Boolean(name.value.trim()),

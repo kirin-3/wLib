@@ -76,14 +76,21 @@ export function launchOptionText(option: RecipeLaunchOption): string {
   if (option.key === "run_japanese_locale") {
     return option.value ? "Run with the Japanese locale" : "Run without the Japanese locale";
   }
-  return option.exists
-    ? `Default executable: ${option.value}`
-    : `Default executable: ${option.value} (not in the game folder, so it is not changed)`;
+  const text = `Default executable: ${option.value}`;
+  if (!option.exists) return `${text} (not in the game folder, so it is not changed)`;
+  const folder = option.value.split("/").slice(0, -1).join("/");
+  return folder ? `${text} (the Mods tab then shows the mods of ${folder}, and no longer these)` : text;
 }
 
 /** Launch options a user can tick; a missing executable cannot be. */
 export function launchOptionUsable(option: RecipeLaunchOption): boolean {
   return option.key !== "launch_target" || option.exists;
+}
+
+/** Ticked at first. An executable in a subfolder hides the recipe's mods from the
+ *  Mods tab, which follows the executable's folder, so the user has to choose it. */
+export function launchOptionTicked(option: RecipeLaunchOption): boolean {
+  return launchOptionUsable(option) && (option.key !== "launch_target" || !option.value.includes("/"));
 }
 
 export function fileName(path: string): string {

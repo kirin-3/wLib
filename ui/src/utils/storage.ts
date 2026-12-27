@@ -217,6 +217,19 @@ const PART_LABELS: readonly [keyof StorageGameRow["parts"], string][] = [
 export const otherVersionBytes = (row: StorageGameRow): number =>
   row.versions?.reduce((sum, version) => sum + version.bytes, 0) ?? 0;
 
+/** The row without the versions that `isRemoved` names, in the list and in the sizes. */
+export function withoutVersions(row: StorageGameRow, isRemoved: (targetId: number) => boolean): StorageGameRow {
+  const kept = row.versions?.filter((version) => !isRemoved(version.target_id)) ?? [];
+  if (kept.length === (row.versions?.length ?? 0)) return row;
+  const freed = otherVersionBytes(row) - otherVersionBytes({ ...row, versions: kept });
+  return {
+    ...row,
+    versions: kept,
+    parts: { ...row.parts, game: row.parts.game - freed },
+    total_bytes: row.total_bytes - freed,
+  };
+}
+
 export function gameRowParts(row: StorageGameRow): StoragePartItem[] {
   const items: StoragePartItem[] = [];
   for (const [key, label] of PART_LABELS) {

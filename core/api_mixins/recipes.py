@@ -262,7 +262,9 @@ class RecipesMixin(ModsMixin):
         if step == "preview":
             return self._preview_recipe(coerced_id, root, row, recipe, payload)
         if step == "apply":
-            return self._apply_recipe_now(coerced_id, root, row, recipe, payload)
+            return self._apply_recipe_now(
+                coerced_id, root, row, recipe, payload, self._coerce_db_id(target_id)
+            )
         return {"success": False, "error": "Unknown recipe step."}
 
     def get_recipe_apply_status(
@@ -350,7 +352,9 @@ class RecipesMixin(ModsMixin):
         row: Mapping[str, object],
         recipe: object,
         payload: Mapping[str, object],
+        version_id: int | None,
     ) -> dict[str, object]:
+        """`version_id` is the installed version the recipe is for; None is the default."""
         from core import database
         from core.recipe_apply import apply_staged_recipe
         from core.recipes import Recipe
@@ -393,9 +397,16 @@ class RecipesMixin(ModsMixin):
                 target = os.path.join(root, *typed.launch.launch_target.split("/"))
                 if os.path.isfile(target):
                     fields["exe_path"] = target
+            saved = sorted(fields)
+            if version_id is not None and "exe_path" in fields:
+                # The game goes on starting its default version.
+                _ = database.update_game_launch_target(
+                    version_id, {"exe_path": fields.pop("exe_path")}
+                )
             if fields:
                 _ = database.update_game(game_id, fields)
+            if saved:
                 self._notify_card_copies_ready()
-            return {"success": True, "mod_ids": added, "launch_saved": sorted(fields)}
+            return {"success": True, "mod_ids": added, "launch_saved": saved}
 
         return self._start_mod_job(game_id, "recipe_apply", work)
