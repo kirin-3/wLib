@@ -819,6 +819,30 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         _ = self.wfile.write(data)
 
+    def _serve_user_screenshot(self, address: str) -> None:
+        """A file the user added to a game, by its exact random name.
+
+        A name never gets other content, so the page may keep it for long.
+        There is no listing (core/user_screenshots.py checks both parts)."""
+        from core.game_covers import COVER_TYPES
+        from core.user_screenshots import served_file
+
+        path = served_file(address)
+        try:
+            if path is None:
+                raise FileNotFoundError
+            data = path.read_bytes()
+        except OSError:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", COVER_TYPES[path.suffix[1:]])
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        self.end_headers()
+        _ = self.wfile.write(data)
+
     def _serve_artwork(self, key: str) -> None:
         """A store image by the key a bridge answer handed out.
 
@@ -887,6 +911,12 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")
             self.end_headers()
             _ = self.wfile.write(data)
+            return
+
+        if _urlparse(self.path).path.startswith("/user-screenshots/"):
+            self._serve_user_screenshot(
+                _urlparse(self.path).path.removeprefix("/user-screenshots/")
+            )
             return
 
         if _urlparse(self.path).path.startswith("/artwork/"):

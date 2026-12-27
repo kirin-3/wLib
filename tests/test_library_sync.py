@@ -3316,3 +3316,35 @@ def test_the_seen_date_syncs_between_data_directories(tmp_path, monkeypatch):
         a.run()
         assert database.get_setting("sync_last_device") == name
         assert read() == day_3
+
+
+def test_a_sync_from_another_device_keeps_added_screenshot_files(tmp_path, monkeypatch):
+    """A pull brings the other device's links; the files stay between them."""
+    from core.library_backup import apply_library_backup, build_sync_backup
+    from core.user_screenshots import add_images, arrange, own_items
+
+    a, b, c = (f"https://img.example/{letter}.png" for letter in "abc")
+    home = database.DB_PATH
+    database.init_db()
+    game_id = database.add_game("Own", "")
+    assert game_id is not None
+    database.update_game(game_id, {"user_screenshots": [a, b]})
+    first = build_sync_backup("2026-12-16T10:00:00Z", "device-a")
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "other.db"))
+    database.init_db()
+    _ = apply_library_backup(first, {"sections": ["metadata", "user_state"]}, sync=True)
+    [other] = database.get_all_games()
+    database.update_game(int(str(other["id"])), {"user_screenshots": [c, b, a]})
+    second = build_sync_backup("2026-12-17T10:00:00Z", "device-b")
+
+    monkeypatch.setattr(database, "DB_PATH", home)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    [item] = add_images(game_id, [("shot", png)]).added
+    arrange(game_id, [a, item, b], ())
+    _ = apply_library_backup(
+        second, {"sections": ["metadata", "user_state"]}, mirror=True, sync=True
+    )
+    stored = database.get_own_screenshots(game_id)
+    assert stored is not None
+    assert [own.item_id for own in own_items(game_id, *stored)] == [c, item, b, a]

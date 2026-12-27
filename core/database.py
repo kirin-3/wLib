@@ -371,6 +371,9 @@ def normalize_match_rejections(value: object) -> list[str]:
     return cleaned[-MATCH_REJECTIONS_MAX:]
 
 
+# Device-local, like the files it names: written only by change_own_screenshots().
+USER_SCREENSHOT_FILES_COLUMN = "user_screenshot_files"
+
 SYNC_GAME_COLUMNS = (
     "block_network",
     "html_player",
@@ -2949,6 +2952,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("translation_status", "TEXT NOT NULL DEFAULT ''"),
         ("development_status", "TEXT NOT NULL DEFAULT ''"),
         ("user_screenshots", "TEXT NOT NULL DEFAULT '[]'"),
+        # Places of the user's added screenshot files between those links
+        # (core/user_screenshots.py). Device-local: never exported or synced.
+        (USER_SCREENSHOT_FILES_COLUMN, "TEXT NOT NULL DEFAULT '[]'"),
         # Portable user-managed web bookmarks (core/personal_bookmarks.py).
         ("personal_bookmarks", "TEXT NOT NULL DEFAULT '[]'"),
         # Portable per-game and per-field metadata locks (core/metadata_locks.py).
@@ -5070,6 +5076,60 @@ def set_game_local_cover(
 
 def clear_game_local_cover(game_id: int) -> str:
     return set_game_local_cover(game_id, None)
+
+
+def get_own_screenshots(game_id: int) -> tuple[str, str] | None:
+    """The stored own links and file places of a game, or None without the game."""
+    with closing(get_connection()) as conn:
+        row = cast(
+            tuple[object, object] | None,
+            conn.execute(
+                f"SELECT user_screenshots, {USER_SCREENSHOT_FILES_COLUMN} FROM games WHERE id = ?",
+                (game_id,),
+            ).fetchone(),
+        )
+    return None if row is None else (str(row[0] or "[]"), str(row[1] or "[]"))
+
+
+def change_own_screenshots(
+    game_id: int, change: Callable[[str, str], tuple[str, str]]
+) -> bool:
+    """Rewrite the own links and file places of a game in one transaction.
+
+    `change` gets and returns both stored texts; what it raises rolls back.
+    The links column is written only when it changed, so moving a file alone
+    never counts as a library change for sync. False without the game.
+    """
+    with closing(get_connection()) as conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = cast(
+                tuple[object, object] | None,
+                conn.execute(
+                    f"SELECT user_screenshots, {USER_SCREENSHOT_FILES_COLUMN} FROM games WHERE id = ?",
+                    (game_id,),
+                ).fetchone(),
+            )
+            if row is None:
+                conn.rollback()
+                return False
+            old_links, old_places = str(row[0] or "[]"), str(row[1] or "[]")
+            links, places = change(old_links, old_places)
+            if links != old_links:
+                _ = conn.execute(
+                    "UPDATE games SET user_screenshots = ? WHERE id = ?",
+                    (links, game_id),
+                )
+            if places != old_places:
+                _ = conn.execute(
+                    f"UPDATE games SET {USER_SCREENSHOT_FILES_COLUMN} = ? WHERE id = ?",
+                    (places, game_id),
+                )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+    return True
 
 
 def get_cover_cache_work() -> list[dict[str, object]]:

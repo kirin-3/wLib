@@ -6,6 +6,7 @@ from io import BytesIO
 from email.message import Message
 import os
 import socket
+import sys
 import json
 import threading
 import time
@@ -2271,3 +2272,87 @@ def test_the_server_sleeps_until_a_request_and_still_stops_at_once():
     assert not thread.is_alive()
     assert time.monotonic() - started < 3
     server.server_close()
+
+
+@pytest.fixture
+def own_screenshot():
+    from core import database
+    from core.user_screenshots import add_images, list_files, screenshots_folder
+
+    database.init_db()
+    game_id = database.add_game("Own", "")
+    assert game_id is not None
+    data = b"\x89PNG\r\n\x1a\nimage"
+    assert add_images(game_id, [("shot", data)]).added
+    [name] = list_files(game_id)
+    return game_id, name, data, screenshots_folder(game_id)
+
+
+def test_user_screenshot_route(own_screenshot):
+    game_id, name, data, folder = own_screenshot
+    thumb = name[:32] + ".thumb.webp"
+    (folder / thumb).write_bytes(b"small")
+    for asked, content, kind in ((name, data, "png"), (thumb, b"small", "webp")):
+        handler = _make_extension_handler(
+            f"/user-screenshots/{game_id}/{asked}",
+            headers={"Origin": "https://untrusted.example"},
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_once_with(200)
+        headers = dict(call.args for call in handler.send_header.call_args_list)
+        assert headers["Content-Type"] == "image/" + kind
+        assert headers["X-Content-Type-Options"] == "nosniff"
+        assert "immutable" in headers["Cache-Control"]
+        assert "Access-Control-Allow-Origin" not in headers
+        assert handler.wfile.getvalue() == content
+
+
+def test_user_screenshot_route_serves_nothing_else(own_screenshot):
+    game_id, name, _data, folder = own_screenshot
+    (folder / "notes.txt").write_text("private")
+    (folder.parent / "guide.txt").write_text("private")
+    for path in (
+        "",
+        f"{game_id}",
+        f"{game_id}/",
+        f"{game_id}/{'b' * 32}.png",
+        f"{game_id + 1}/{name}",
+        f"0{game_id}/{name}",
+        f"held/{name}",
+        f"{game_id}/notes.txt",
+        f"{game_id}/../guide.txt",
+        f"{game_id}/../../../wlib.db",
+        f"{game_id}/%2e%2e/guide.txt",
+        f"{game_id}%2f{name}",
+        f"{game_id}/screenshots/{name}",
+        f"{game_id}/{name}%00",
+        f"{game_id}/{name}/",
+        "../wlib.db",
+    ):
+        handler = _make_extension_handler("/user-screenshots/" + path)
+        handler.send_error = MagicMock()
+        handler.do_GET()
+        handler.send_error.assert_called_once_with(404)
+        assert handler.wfile.getvalue() == b""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need rights on Windows")
+def test_user_screenshot_route_follows_no_link_out_of_the_folder(
+    own_screenshot, tmp_path
+):
+    game_id, name, data, folder = own_screenshot
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(data)
+    linked = "c" * 32 + ".png"
+    (folder / linked).symlink_to(secret)
+    moved = tmp_path / "moved"
+    paths = [linked]
+    for asked in (*paths, name):
+        if asked == name:
+            # The whole folder replaced by a link.
+            folder.rename(moved)
+            folder.symlink_to(moved, target_is_directory=True)
+        handler = _make_extension_handler(f"/user-screenshots/{game_id}/{asked}")
+        handler.send_error = MagicMock()
+        handler.do_GET()
+        handler.send_error.assert_called_once_with(404)

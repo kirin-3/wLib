@@ -80,6 +80,7 @@ import { runningGameIds, refreshRunningGames } from "../composables/useRunningGa
 import { onScopeDispose, ref, shallowRef, useTemplateRef, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { openModalCount, takeDropFor, useLibraryDropHost } from "../composables/useNativeDrop";
+import { showDroppedScreenshots } from "../composables/useOwnScreenshots";
 import { DROP_MESSAGES, type DropSurface } from "../utils/nativeDrop";
 import { gamesStore } from "../composables/useGamesStore";
 import {
@@ -151,7 +152,7 @@ import {
   IconPuzzle,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
-import type { AddGameExtra, CatalogMatchSelection, CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
+import type { AddGameExtra, CatalogMatchSelection, CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, OwnScreenshotsResponse, PersonalBookmark, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
 import OwnershipReviewDialog from "../components/modals/OwnershipReviewDialog.vue";
 import { useOnboarding } from "../composables/useOnboarding";
@@ -3993,6 +3994,11 @@ useLibraryDropHost({
   handle: async (route, detail) => {
     const result = await takeDropFor(detail, route);
     if (!result) return;
+    if (result.kind === "screenshots") {
+      // Several images on an open game: the bridge added them to that game.
+      if (route.gameId !== undefined) showDroppedScreenshots(route.gameId, result as OwnScreenshotsResponse);
+      return;
+    }
     const path = result.path || "";
     const cover = result.kind === "image" && result.stage_id && result.preview_url
       ? { stageId: result.stage_id, previewUrl: result.preview_url, name: result.name || "" }

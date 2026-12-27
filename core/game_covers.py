@@ -126,6 +126,11 @@ def _open_image_source(path: str | Path) -> BinaryIO:
     return os.fdopen(fd, "rb")
 
 
+def open_image_source(path: str | Path) -> BinaryIO:
+    """A regular file to read an image from (also for core/user_screenshots.py)."""
+    return _open_image_source(path)
+
+
 def read_cover_preview(path: str) -> tuple[bytes, int]:
     """Read a single regular file snapshot for staging and confirmed copies."""
     with _open_image_source(path) as stream:
@@ -142,7 +147,11 @@ def validate_cover_file(path: str | Path) -> str:
         return extension
 
 
-def _store_cover(source: BinaryIO, folder: Path, stem: str = "") -> str:
+def store_image(source: BinaryIO, folder: Path, stem: str = "") -> str:
+    """Check an image and store it in ``folder`` under a random name (or ``stem``).
+
+    The one place for the type check, the 20 MiB limit and the atomic write of
+    covers and of the user's own screenshots (core/user_screenshots.py)."""
     make_data_folder(database.DATA_DIR)
     folder.mkdir(parents=True, exist_ok=True)
     temp_name: str | None = None
@@ -177,7 +186,7 @@ def delete_cover_file(name: object) -> None:
 def set_cover(game_id: int, path: str | bytes) -> str:
     if isinstance(path, bytes):
         with io.BytesIO(path) as source:
-            name = _store_cover(source, covers_dir())
+            name = store_image(source, covers_dir())
     else:
         name = copy_cover_file(path)
     try:
@@ -195,7 +204,7 @@ def clear_cover(game_id: int) -> None:
 
 def copy_cover_file(path: str | Path) -> str:
     with _open_image_source(path) as source:
-        return _store_cover(source, covers_dir())
+        return store_image(source, covers_dir())
 
 
 def cache_covers_dir() -> Path:
@@ -220,7 +229,7 @@ def cached_cover_file(
 
 def store_cached_cover(data: bytes) -> str:
     with io.BytesIO(data) as source:
-        return _store_cover(source, cache_covers_dir())
+        return store_image(source, cache_covers_dir())
 
 
 def delete_cached_cover(name: object) -> None:
@@ -250,9 +259,7 @@ def store_lc_copy(key: str, data: bytes) -> Path:
     if not LC_KEY_RE.fullmatch(key):
         raise ValueError("Invalid LewdCorner image key")
     with io.BytesIO(data) as source:
-        return cache_covers_dir() / _store_cover(
-            source, cache_covers_dir(), f"lc-{key}"
-        )
+        return cache_covers_dir() / store_image(source, cache_covers_dir(), f"lc-{key}")
 
 
 def fetch_lc_image(url: str, *, background: bool) -> bytes:

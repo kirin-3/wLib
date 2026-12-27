@@ -198,3 +198,56 @@ def test_text_attachments_and_collision(tmp_path, data_dir):
         source.write_bytes(content)
         assert add_attachment(9, source)["name"] == name
     assert add_attachment(9, tmp_path / "guide.md")["name"] == "guide (2).md"
+
+
+def _own_shot(game_id, number=1):
+    from core.user_screenshots import add_images, list_files
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + bytes([number]) * 64
+    before = set(list_files(game_id))
+    assert add_images(game_id, [("shot.png", png)]).refused == []
+    [name] = set(list_files(game_id)) - before
+    return name
+
+
+def test_added_screenshots_go_with_the_attachments_of_a_removed_game(data_dir):
+    from core.database import add_game, init_db
+    from core.game_attachments import prune_orphan_attachments
+    from core.user_screenshots import list_files
+
+    init_db()
+    gone, orphan, kept = (add_game(title, "") for title in ("A", "B", "C"))
+    for game_id in (gone, orphan, kept):
+        _own_shot(game_id)
+    remove_game_attachments(gone)
+    prune_orphan_attachments([kept])
+    assert (list_files(gone), list_files(orphan)) == ([], [])
+    assert len(list_files(kept)) == 1
+
+
+def test_held_screenshots_come_back_into_a_game_that_has_some(data_dir):
+    from core.database import add_game, init_db
+    from core.game_attachments import (
+        held_attachments_dir,
+        hold_game_attachments,
+        reclaim_held_attachments,
+    )
+    from core.user_screenshots import list_files
+
+    init_db()
+    uid = "ab" * 16
+    old, new = add_game("Old", ""), add_game("New", "")
+    first, second = _own_shot(old, 1), _own_shot(old, 2)
+    assert hold_game_attachments(old, uid) is True
+    assert list_files(old) == []
+    third = _own_shot(new, 3)
+    reclaim_held_attachments(new, uid)
+    assert set(list_files(new)) == {first, second, third}
+    assert os.listdir(attachments_dir(new)) == ["screenshots"]
+    assert not os.path.exists(os.path.join(held_attachments_dir(), uid))
+    # The same when a hold finds files that were held before.
+    assert hold_game_attachments(new, uid) is True
+    fourth = _own_shot(old, 4)
+    assert hold_game_attachments(old, uid) is True
+    reclaim_held_attachments(new, uid)
+    assert set(list_files(new)) == {first, second, third, fourth}

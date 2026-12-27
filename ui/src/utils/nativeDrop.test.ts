@@ -32,14 +32,21 @@ test("the library takes game files, folders and archives", () => {
   assert.deepEqual(routeDrop(detail(archive), library), { use: "library" });
 });
 
-test("an image without a game points to the cover picker", () => {
-  assert.deepEqual(routeDrop(detail(image), { kind: "library" }), { reject: DROP_MESSAGES.coverTarget });
-  assert.match(DROP_MESSAGES.coverTarget, /Choose image file/);
+test("images without a game point to the game and its pickers", () => {
+  for (const drop of [detail(image), detail(image, image)]) {
+    assert.deepEqual(routeDrop(drop, { kind: "library" }), { reject: DROP_MESSAGES.imageTarget });
+  }
+  assert.deepEqual(routeDrop(detail(image, image), { kind: "add_game", hasFile: false }), { reject: DROP_MESSAGES.imageTarget });
+  assert.match(DROP_MESSAGES.imageTarget, /Choose image file/);
+  assert.match(DROP_MESSAGES.imageTarget, /Add beside Screenshots/);
 });
 
 test("a cover goes to the game in the open editor only", () => {
   assert.deepEqual(routeDrop(detail(image), { kind: "game_editor", gameId: 7 }), { use: "cover", gameId: 7 });
   assert.deepEqual(routeDrop(detail(game), { kind: "game_editor", gameId: 7 }), { reject: DROP_MESSAGES.editorWrong });
+  // Several images go to the same place; the bridge adds them as screenshots.
+  assert.deepEqual(routeDrop(detail(image, image, image), { kind: "game_editor", gameId: 7 }), { use: "cover", gameId: 7 });
+  assert.deepEqual(routeDrop(detail(image, archive), { kind: "game_editor", gameId: 7 }), { reject: DROP_MESSAGES.mixed });
 });
 
 test("Add game keeps a file it already has", () => {

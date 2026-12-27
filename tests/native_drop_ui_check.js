@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Desktop drop UI check (support-game-drag-and-drop): mock native drops route
-// to Add game, Import folder, Install from archive and the game editor's cover;
+// to Add game, Import folder, Install from archive and the game editor's cover
+// or screenshots;
 // refused drops keep drafts; nothing launches, imports, installs or writes a
 // cover before the user confirms; pickers stay; a browser file drop never
 // navigates. Runs in dark and light themes, at 150% scale and in TV mode.
@@ -9,7 +10,7 @@
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const url = page.url();
-  const keys = ['wlib-mock-games', 'wlib-mock-settings', 'wlib-theme', 'wlib-library-view-state', 'wlib-add-game-draft', 'wlib-tv-mode', 'wlib-interface-scale'];
+  const keys = ['wlib-mock-games', 'wlib-mock-settings', 'wlib-theme', 'wlib-library-view-state', 'wlib-add-game-draft', 'wlib-tv-mode', 'wlib-interface-scale', 'wlib-mock-own-screenshots'];
   const old = await page.evaluate(ks => ks.map(k => localStorage.getItem(k)), keys);
   const calls = [];
   const onConsole = msg => {
@@ -24,7 +25,7 @@ async page => {
     await page.evaluate(() => document.querySelectorAll('.toast button[aria-label="Dismiss notification"]').forEach(b => b.click()));
     await page.locator('.toast').first().waitFor({ state: 'detached' }).catch(() => undefined);
   };
-  const writes = ['launch_game', 'add_game', 'import_games', 'install_archive', 'set_game_cover_file', 'choose_game_cover'];
+  const writes = ['launch_game', 'add_game', 'import_games', 'install_archive', 'set_game_cover_file', 'choose_game_cover', 'add_dropped_screenshot'];
   const noWrites = (step) => {
     const done = calls.filter(c => writes.includes(c));
     check(done.length === 0, `${step}: unexpected calls ${done.join(', ')}`);
@@ -41,6 +42,7 @@ async page => {
       ]));
       localStorage.removeItem('wlib-library-view-state');
       localStorage.removeItem('wlib-add-game-draft');
+      localStorage.removeItem('wlib-mock-own-screenshots');
     }, profile);
     await page.goto(new URL('/#/', url).toString());
     await page.reload();
@@ -142,6 +144,10 @@ async page => {
       // 7. Refused on Library: an image without a game, a mixed drop, a remote link.
       await drop([{ path: '/drop/cover.png', kind: 'image' }]);
       await toast('Choose image file').waitFor();
+      await dismissToasts();
+      // Several images need an open game: Library has none.
+      await drop([{ path: '/drop/a.png', kind: 'image' }, { path: '/drop/b.png', kind: 'image' }]);
+      await toast('open the game and drop them there').waitFor();
       await drop([{ path: '/drop/Games', kind: 'folder' }, { path: '/drop/Game.zip', kind: 'archive' }]);
       await toast('Drop one type of item at a time').waitFor();
       await drop([{ path: '/drop/Game.exe', kind: 'game' }], 1);
@@ -188,6 +194,34 @@ async page => {
       games = await page.evaluate(() => JSON.parse(localStorage.getItem('wlib-mock-games')));
       check(!!games.find(g => g.id === 1).cover_local_url, 'cover not written after Use');
       check(!games.find(g => g.id === 2).cover_local_url, 'other game changed');
+
+      // 9b. "Add to screenshots" adds the same image to the gallery instead.
+      const shots = detail.locator('[data-own-item]');
+      check(await shots.count() === 0, 'game already has own screenshots');
+      await drop([{ path: '/drop/first shot.png', kind: 'image' }]);
+      await detail.getByTestId('detail-dropped-cover-screenshot').click();
+      await detail.getByTestId('detail-dropped-cover-bar').waitFor({ state: 'hidden' });
+      await shots.first().waitFor();
+      check(await shots.count() === 1, 'the dropped image is not a screenshot');
+      check(!calls.includes('add_game_screenshot') && calls.includes('add_dropped_screenshot'), 'wrong call for the dropped image');
+      check(await page.evaluate(() => !!document.activeElement?.closest('[aria-labelledby="game-detail-title"]')), 'focus left the editor after Add to screenshots');
+      // Several images become screenshots at once; a refused one is named.
+      await dismissToasts();
+      await drop([
+        { path: '/drop/a.png', kind: 'image' },
+        { path: '/drop/notes.png', kind: 'image', refuse: 'The file is not an image wLib can use.' },
+        { path: '/drop/b.png', kind: 'image' },
+      ]);
+      await toast('2 screenshots added').waitFor();
+      await toast('notes.png').waitFor();
+      check(await shots.count() === 3, `expected 3 own screenshots, found ${await shots.count()}`);
+      check(await detail.getByTestId('detail-dropped-cover-bar').count() === 0, 'several images opened the cover preview');
+      await dismissToasts();
+      // Images with another item are refused as a whole.
+      await drop([{ path: '/drop/c.png', kind: 'image' }, { path: '/drop/Game.exe', kind: 'game' }]);
+      await toast('Drop one type of item at a time').waitFor();
+      check(await shots.count() === 3, 'a mixed drop added a screenshot');
+      await dismissToasts();
       // A staged cover is dropped when the editor closes.
       await drop([{ path: '/drop/third.png', kind: 'image' }]);
       await detail.getByTestId('detail-dropped-cover-bar').waitFor();

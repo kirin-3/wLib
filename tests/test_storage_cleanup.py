@@ -731,6 +731,13 @@ def test_cover_cache_action_deletes_library_and_discover_lc_copies(
     os.utime(discover, (two_days, two_days))
     local_cover = data_dir / "covers" / "0123456789abcdef0123456789abcdef.png"
     _ = local_cover.write_bytes(png)
+    own_files = [
+        data_dir / "attachments" / "1" / "screenshots" / f"{'a' * 32}.png",
+        data_dir / "attachments" / "1" / "guide.pdf",
+    ]
+    for path in own_files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_bytes(png)
 
     service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [library_url])
 
@@ -747,6 +754,7 @@ def test_cover_cache_action_deletes_library_and_discover_lc_copies(
     assert result["success"] is True
     assert not library.exists() and not discover.exists()
     assert local_cover.is_file()
+    assert all(path.is_file() for path in own_files)
     assert service._lc_other_bytes == 0
     assert service.status()["bytes"] == 0
 

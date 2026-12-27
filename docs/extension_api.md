@@ -25,7 +25,7 @@ An extension `Origin` alone is not trusted: every installed browser extension ha
 - **Storage:** allowed tokens are stored as SHA-256 hashes in `<data dir>/extension-pairing.json` (mode 0600). The file is device-local and is never exported or synced. A refusal lasts until wLib restarts.
 - **Gated:** `/api/add`, `/api/wishlist`, `/api/thread-links`, `/api/page-marks`, `/api/bridge`, and `/api/open` with a `url` or `id`. These answer HTTP 403 with `error_code` `pairing_required`, `pairing_denied`, or `extension_outdated` (no token, or the old `1` value).
 - **`/api/check`** always answers HTTP 200. For an unpaired caller it returns `exists: false`, the `error` and `error_code` above, and the version fields, without a library lookup. This lets an old Chromium extension see the new `extension_version` and reload itself.
-- **Not gated:** a bare `GET /api/open` (it only shows the window; a second wLib instance sends it), `/covers/`, the OAuth callbacks, and the runner endpoints (they use `X-wLib-Runner`).
+- **Not gated:** a bare `GET /api/open` (it only shows the window; a second wLib instance sends it), `/covers/`, `/user-screenshots/`, the OAuth callbacks, and the runner endpoints (they use `X-wLib-Runner`).
 - **Removal:** the Extension page lists allowed extensions. Removing one deletes its hash and closes its bridge sockets. At most 16 extensions stay allowed: allowing another drops the oldest, and its bridge sockets close the same way.
 - **Dev mode:** the Vite origin needs no token.
 - **App bridge methods:** `get_extension_pairing()`, `resolve_extension_pairing(request_id, allow)`, `revoke_extension_pairing(pairing_id)`.
@@ -40,6 +40,8 @@ Because of that restriction, the extension does not call `GET /api/check` direct
 **`GET /covers/cache/<name>`** serves a cached remote cover from `<data dir>/covers/cache/`. It shares the same random-name regex, content type mapping, nosniff protection, and private immutable cache header as `/covers/<name>`.
 
 **`GET /covers/cards/<name>`** serves generated still and animated WebP card copies from `<data dir>/covers/cards/`. Names are restricted to a source's 32-hex stem followed by `.still.webp` or `.anim.webp`; there is no listing. These responses use the same Host check and cache and nosniff headers as the other cover routes.
+
+**`GET /user-screenshots/<game id>/<name>`** serves a screenshot that the user added, from `<data dir>/attachments/<game id>/screenshots/`. The game id is a plain positive number, and the name is a random 32-hex name with an image extension as above, or the same stem followed by `.thumb.webp` for the small copy. Any other name, a missing file, a link that leaves the folder and a folder address receive 404. It uses the Host check and the cache and nosniff headers of the cover routes. No listing endpoint exists.
 
 ### 1. Check if Game Exists 
 **`GET /api/check?url={page_url}&id={source:id}`**

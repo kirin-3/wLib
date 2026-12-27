@@ -8,7 +8,7 @@ import json
 import os
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing
 from typing import TYPE_CHECKING, Literal, cast, overload
 
@@ -70,6 +70,7 @@ from core.manual_details import (
     ManualDetailError,
     decode_user_screenshots,
     screenshot_provider_for_url,
+    validate_user_screenshots,
 )
 from core.metadata_locks import (
     LOCKED_FIELDS_COLUMN,
@@ -90,6 +91,10 @@ from core.store_links import StoreLink, coerce_store_links
 
 
 _MAX_COPY_PLAN_FOLDERS = 100
+_IMAGE_FILE_TYPES = (
+    "Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)",
+    "All files (*.*)",
+)
 
 
 class _SiteLinkError(ValueError):
@@ -726,7 +731,7 @@ class LibraryMixin(ApiBase):
     def get_game_screenshots(self, game_id: int) -> dict[str, object]:
         """The gallery the game details show, with credits and content classes.
 
-        Personal links come first. The game's gallery choice picks and joins
+        The user's own files and links come first, in their one order. The game's gallery choice picks and joins
         the source galleries (a locked gallery shows its saved list). Site
         permissions and this device's content switches apply before any
         address is handed out: a hidden image is never requested. Store
@@ -802,6 +807,51 @@ class LibraryMixin(ApiBase):
                 preview.append({**addresses, "content": content})
         return preview
 
+    def _own_screenshot_entries(
+        self, game: Mapping[str, object], off: Collection[str]
+    ) -> tuple[list[dict[str, object]], set[str]]:
+        """The user's own files and links in their order, each with the `item`
+        id that arrange and remove take, and every own link, shown or not."""
+        from core import user_screenshots as own
+
+        entries: list[dict[str, object]] = []
+        links: set[str] = set()
+        game_id = int(str(game["id"]))
+        for item in own.own_items(
+            game_id,
+            game.get("user_screenshots"),
+            game.get(own.USER_SCREENSHOT_FILES_COLUMN),
+        ):
+            if item.is_file:
+                # Without the server on port 8183 files cannot show, like covers.
+                addresses = (
+                    own.file_addresses(game_id, item.value)
+                    if self.library_sync.server_available
+                    else None
+                )
+            else:
+                links.add(item.value)
+                provider = screenshot_provider_for_url(
+                    item.value
+                ) or store_host_provider(item.value)
+                addresses = (
+                    None
+                    if provider and provider in off
+                    else self._screenshot_addresses(item.value, "", personal=True)
+                )
+            if addresses is not None:
+                entries.append(
+                    {
+                        "source": "personal",
+                        "credits": [],
+                        "content": "",
+                        "personal": True,
+                        "item": item.item_id,
+                        **addresses,
+                    }
+                )
+        return entries, links
+
     def _get_game_screenshots_snapshot(
         self, game: Mapping[str, object]
     ) -> dict[str, object]:
@@ -843,20 +893,9 @@ class LibraryMixin(ApiBase):
             gallery = merge_images((site, available.get(site, [])) for site in picked)
             gallery = classify_urls(gallery, known)
         filters = content_filter()
-        user_urls = decode_user_screenshots(game.get("user_screenshots"))
-        images: list[GalleryImage] = [
-            {
-                "url": url,
-                "credits": [],
-                "provider": "",
-                "listing_id": "",
-                "role": "",
-                "content": "",
-                "personal": True,
-            }
-            for url in user_urls
-        ]
-        seen_urls = set(user_urls)
+        # The user's own list comes first and no content switch applies to it.
+        screenshots, seen_urls = self._own_screenshot_entries(game, off)
+        images: list[GalleryImage] = []
         hidden = 0
         for image in gallery:
             if image["url"] in seen_urls:
@@ -866,7 +905,6 @@ class LibraryMixin(ApiBase):
                 hidden += 1
                 continue
             images.append(image)
-        screenshots: list[dict[str, object]] = []
         for image in images:
             url = image["url"]
             provider = screenshot_provider_for_url(url) or store_host_provider(url)
@@ -926,6 +964,149 @@ class LibraryMixin(ApiBase):
             and not any(not item["personal"] for item in screenshots),
         }
 
+    def _own_screenshots_answer(
+        self, game_id: int, *, changed: bool, **extra: object
+    ) -> dict[str, object]:
+        """The new gallery after a change of the own screenshots."""
+        result = self.get_game_screenshots(game_id)
+        if result.get("success"):
+            result.update(
+                added=[],
+                refused=[],
+                changed_game_ids=[game_id] if changed else [],
+            )
+            result.update(extra)
+        return result
+
+    def _change_own_screenshots(
+        self, game_id: object, change: Callable[[int], dict[str, object]]
+    ) -> dict[str, object]:
+        """Run one change for a checked game id; failures come back in words."""
+        import sqlite3
+
+        from core.user_screenshots import OwnScreenshotError
+
+        coerced_id = self._coerce_db_id(game_id)
+        if coerced_id is None or database.get_own_screenshots(coerced_id) is None:
+            return {
+                "success": False,
+                "error": "Game was not found",
+                "error_code": "game_not_found",
+            }
+        try:
+            return change(coerced_id)
+        except OwnScreenshotError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) else ""
+            return {
+                "success": False,
+                "error": reason or str(exc) or "Could not change the screenshots.",
+            }
+
+    def _add_own_screenshots(
+        self, game_id: int, sources: Sequence[tuple[str, str | bytes]]
+    ) -> dict[str, object]:
+        from core.user_screenshots import add_images
+
+        result = add_images(game_id, sources)
+        return self._own_screenshots_answer(
+            game_id,
+            changed=bool(result.added),
+            added=result.added,
+            refused=result.refused,
+        )
+
+    def choose_game_screenshots(self, game_id: object = None) -> dict[str, object]:
+        """Pick image files and copy them to the game's own screenshots."""
+
+        def change(gid: int) -> dict[str, object]:
+            selected = self._pick_image_paths()
+            if not selected:
+                return {"success": True, "cancelled": True, "changed_game_ids": []}
+            return self._add_own_screenshots(
+                gid, [(os.path.basename(path), path) for path in selected]
+            )
+
+        return self._change_own_screenshots(game_id, change)
+
+    def add_game_screenshot(
+        self, game_id: object = None, data: object = ""
+    ) -> dict[str, object]:
+        """Add one pasted image, sent as base64."""
+        from core.user_screenshots import decode_pasted_image
+
+        def change(gid: int) -> dict[str, object]:
+            name = "Pasted image"
+            try:
+                image = decode_pasted_image(data)
+            except ValueError as exc:
+                refused = {"name": name, "reason": str(exc), "code": "failed"}
+                return self._own_screenshots_answer(
+                    gid, changed=False, refused=[refused]
+                )
+            return self._add_own_screenshots(gid, [(name, image)])
+
+        return self._change_own_screenshots(game_id, change)
+
+    def arrange_game_screenshots(
+        self, game_id: object = None, items: object = None
+    ) -> dict[str, object]:
+        """Put the visible own screenshots in the order of their `item` ids.
+
+        An own link that a turned-off site hides keeps its slot in the list."""
+        from core import user_screenshots as own
+
+        if not isinstance(items, list) or not all(
+            isinstance(item, str) for item in cast(list[object], items)
+        ):
+            return {"success": False, "error": "Screenshots must be a list of ids"}
+        order = cast(list[str], items)
+
+        def change(gid: int) -> dict[str, object]:
+            shown = self.get_game_screenshots(gid)
+            visible = {
+                str(entry["item"])
+                for entry in cast(list[dict[str, object]], shown.get("screenshots", []))
+                if "item" in entry
+            }
+            stored = database.get_own_screenshots(gid) or ("[]", "[]")
+            hidden = {item.item_id for item in own.own_items(gid, *stored)} - visible
+            own.arrange(gid, order, hidden)
+            return self._own_screenshots_answer(gid, changed=True)
+
+        return self._change_own_screenshots(game_id, change)
+
+    def remove_game_screenshot(
+        self, game_id: object = None, item: object = ""
+    ) -> dict[str, object]:
+        """Remove one own file or link. `position` is the place it had, for Undo."""
+        from core.user_screenshots import remove
+
+        if not isinstance(item, str) or not item:
+            return {"success": False, "error": "Choose a screenshot to remove."}
+
+        def change(gid: int) -> dict[str, object]:
+            position = remove(gid, item)
+            return self._own_screenshots_answer(gid, changed=True, position=position)
+
+        return self._change_own_screenshots(game_id, change)
+
+    def restore_game_screenshot(
+        self, game_id: object = None, url: object = "", position: object = 0
+    ) -> dict[str, object]:
+        """Undo of a removed link: this one link goes back to its old place."""
+        from core.user_screenshots import restore_link
+
+        if not isinstance(url, str) or type(position) is not int:
+            return {"success": False, "error": "This link cannot be restored."}
+
+        def change(gid: int) -> dict[str, object]:
+            restore_link(gid, url, position)
+            return self._own_screenshots_answer(gid, changed=True)
+
+        return self._change_own_screenshots(game_id, change)
+
     def _add_local_cover_url(
         self, game: dict[str, object], folders: CoverFolders | None = None
     ) -> None:
@@ -934,6 +1115,8 @@ class LibraryMixin(ApiBase):
         from core.game_covers import cached_cover_file, cover_file
 
         folders = folders or resolve_cover_folders()
+        # Only get_game_screenshots shows added files; the list needs no places.
+        _ = game.pop(database.USER_SCREENSHOT_FILES_COLUMN, None)
         cached_url = game.pop("cover_cache_url", None)
         name = game.pop("cover_cache", None)
         serving = self.library_sync.server_available
@@ -1023,12 +1206,16 @@ class LibraryMixin(ApiBase):
             if sys.platform.startswith("linux")
             else self._browse_qt_dialog
         )
-        return picker(
-            "file",
-            file_types=(
-                "Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)",
-                "All files (*.*)",
-            ),
+        return picker("file", file_types=_IMAGE_FILE_TYPES)
+
+    def _pick_image_paths(self) -> list[str]:
+        """The picker for several images, in the order the picker gives them."""
+        if sys.platform.startswith("linux"):
+            return self._browse_linux_dialog(
+                "file", file_types=_IMAGE_FILE_TYPES, multiple=True
+            )
+        return self._browse_qt_dialog(
+            "file", file_types=_IMAGE_FILE_TYPES, multiple=True
         )
 
     def choose_game_cover(self, game_id: object = None) -> dict[str, object]:
@@ -2812,6 +2999,24 @@ class LibraryMixin(ApiBase):
                 "error": "Game was not found",
                 "error_code": "game_not_found",
             }
+
+        if updated_fields.get("user_screenshots") is not None:
+            # Added files count too, but an edit that adds no link always passes.
+            from core import user_screenshots as own
+
+            try:
+                new_links = validate_user_screenshots(
+                    updated_fields["user_screenshots"]
+                )
+            except ManualDetailError as exc:
+                return {"success": False, "error": str(exc), "error_code": exc.code}
+            old_links = decode_user_screenshots(stored.get("user_screenshots"))
+            if own.links_exceed_limit(coerced_id, len(old_links), len(new_links)):
+                return {
+                    "success": False,
+                    "error": own.LIMIT_MESSAGE,
+                    "error_code": "invalid_user_screenshots",
+                }
 
         # A user's tag edit is recorded apart from the source lists.
         updated_fields.update(user_tag_edit_fields(stored, updated_fields))

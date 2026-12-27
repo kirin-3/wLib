@@ -128,6 +128,8 @@ export async function takeDropFor(detail: NativeDropDetail, route: DropUse) {
     notify(result?.error || "wLib could not use the dropped item.", "error");
     return null;
   }
+  // Several images went to the game they were dropped on, whatever shows now.
+  if (result.kind === "screenshots") return result;
   if (!route.current()) {
     if (result.stage_id) void api.discardDroppedCover(result.stage_id).catch(() => undefined);
     notify("The drop target changed. Drop the item again.", "error");
