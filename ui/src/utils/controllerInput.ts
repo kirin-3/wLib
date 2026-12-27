@@ -5,8 +5,9 @@ type Pad = Pick<Gamepad, "mapping" | "buttons" | "axes">;
 export type RepeatState = Record<string, number>;
 const buttons = ["activate", "back", "play", "search", "prevTab", "nextTab", "pageUp", "pageDown", "menu", "menu"] as const;
 const directions: Direction[] = ["up", "down", "left", "right"];
-export function readController(pads: readonly (Pad | null)[], focused: boolean, now: number, previous: RepeatState): { actions: ControllerAction[]; state: RepeatState } {
+export function readController(pads: readonly (Pad | null)[], focused: boolean, now: number, previous: RepeatState): { actions: ControllerAction[]; state: RepeatState; pressedPad: number | undefined } {
   const actions: ControllerAction[] = [], state: RepeatState = {};
+  let pressedPad: number | undefined;
   pads.forEach((pad, index) => {
     if (!pad || pad.mapping !== "standard") return;
     const fire = (key: string, active: boolean, action: ControllerAction, repeat: boolean) => {
@@ -16,7 +17,8 @@ export function readController(pads: readonly (Pad | null)[], focused: boolean, 
       if (!focused) { state[id] = Infinity; return; }
       if (next === undefined) { actions.push(action); state[id] = now + 400; }
       else if (repeat && now >= next) { actions.push(action); state[id] = now + 90; }
-      else state[id] = next;
+      else { state[id] = next; return; }
+      pressedPad = index;
     };
     buttons.forEach((type, i) => fire(`b${i}`, !!pad.buttons[i]?.pressed, { type }, false));
     const x = pad.axes[0] ?? 0, y = pad.axes[1] ?? 0;
@@ -25,7 +27,7 @@ export function readController(pads: readonly (Pad | null)[], focused: boolean, 
     const sx = pad.axes[2] ?? 0, sy = pad.axes[3] ?? 0;
     if (focused && (Math.abs(sx) > 0.15 || Math.abs(sy) > 0.15)) actions.push({ type: "scroll", x: sx, y: sy });
   });
-  return { actions, state };
+  return { actions, state, pressedPad };
 }
 const TEXT_FIELD = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, [contenteditable]:not([contenteditable="false"])';
 const SINGLE_LINE_FIELD = 'input:not([type="number"]):not([type="range"])';
@@ -46,7 +48,7 @@ export function actionForKey(event: KeyboardEvent): ControllerAction | null {
   return event.key === "Escape" ? { type: "back" } : null;
 }
 export const CONTROLLER_SETTLE_MS = 500;
-export function startControllerInput(dispatch: (action: ControllerAction) => void) {
+export function startControllerInput(dispatch: (action: ControllerAction) => void, onPress?: (id?: string) => void) {
   let frame = 0, state: RepeatState = {};
   let listening = false, settleUntil = 0;
   let focused = false;
@@ -59,6 +61,7 @@ export function startControllerInput(dispatch: (action: ControllerAction) => voi
     // samples can lag, and a button still held from a game must not fire.
     const result = readController(pads, focused && now >= settleUntil, now, state);
     state = result.state;
+    if (result.pressedPad !== undefined) onPress?.(pads[result.pressedPad]?.id);
     result.actions.forEach(dispatch);
     if (listening && (pads.some(Boolean) || now < settleUntil)) frame = requestAnimationFrame(poll);
   };

@@ -41,6 +41,7 @@ import { loadingSummary, sitesSummary as sitesSummaryOf } from "../utils/setting
 import { setNetworkPolicy } from "../composables/useSitesOff";
 import { saveStatsEnabled, setStatsEnabled, statsEnabled, turnStatsOff } from "../composables/useStatsEnabled";
 import { effectiveSourcesOff } from "../utils/networkPolicy";
+import { buttonPreference, buttonStyle, setButtonPreference } from "../utils/controllerButtons";
 import { gamingMode, setTvPreference, tvModeActive, tvPreference } from "../utils/tvMode";
 import { folderSpaceText } from "../utils/installArchive";
 import { DEFAULT_FOLDER_PATTERN, folderPatternError, folderPatternExample } from "../utils/folderPattern";
@@ -4409,6 +4410,20 @@ onScopeDispose(keepValue({
           <template #help>Larger controls for a TV or Steam Deck. While on, it uses 150% in place of Interface scale.<span v-if="tvPreference === 'auto'" class="block mt-0.5" data-testid="tv-mode-state">{{ gamingMode ? 'On now: Steam Gaming Mode is running.' : 'Off now. Auto turns it on in Steam Gaming Mode.' }}</span></template>
           <select id="tv-mode" data-saves-itself class="settings-input" :value="tvPreference" @change="setTvPreference(($event.target as HTMLSelectElement).value)">
             <option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option>
+          </select>
+        </SettingRow>
+
+        <SettingRow data-settings-row="appearance-static-7" data-keywords="controller gamepad joystick button hints xbox playstation ps4 ps5 dualsense dualshock steam input" data-settings-bound v-show="settingsRowVisible('appearance-static-7')"
+          label="Controller buttons" control-id="controller-buttons">
+          <template #help>
+            Choose the buttons shown in hints. This keeps the same controls.
+            <span v-if="buttonPreference === 'auto'" class="block mt-0.5">
+              Auto follows the last controller you used. Showing {{ buttonStyle === 'playstation' ? 'PlayStation' : 'Xbox' }} buttons now.
+              If Steam Input reports your controller as an Xbox controller, choose PlayStation.
+            </span>
+          </template>
+          <select id="controller-buttons" data-saves-itself class="settings-input" :value="buttonPreference" @change="setButtonPreference(($event.target as HTMLSelectElement).value)">
+            <option value="auto">Auto</option><option value="xbox">Xbox</option><option value="playstation">PlayStation</option>
           </select>
         </SettingRow>
 

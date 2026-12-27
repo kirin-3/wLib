@@ -73,7 +73,8 @@ test("listens for gamepads only while focused and ignores controls held across f
   const runFrames = () => { const due = [...frames.values()]; frames.clear(); due.forEach(fn => fn()); };
   const actions: string[] = [];
   try {
-    const input = startControllerInput(action => actions.push(action.type));
+    const calls: (string | undefined)[] = [];
+    const input = startControllerInput(action => { actions.push(action.type); calls.push(action.type); }, id => calls.push(id));
     assert.equal(frames.size, 1, "starts a short settle poll on startup");
     now = CONTROLLER_SETTLE_MS; runFrames();
     assert.equal(frames.size, 0, "no pads: polling stops after settling");
@@ -84,9 +85,11 @@ test("listens for gamepads only while focused and ignores controls held across f
     focused = true; now = 1000; win.dispatchEvent(new Event("focus"));
     runFrames(); now = 1000 + CONTROLLER_SETTLE_MS; runFrames();
     assert.deepEqual(actions, [], "a button held while focus returns does not fire");
+    assert.deepEqual(calls, []);
     pads = [pad()]; now += 16; runFrames();
     pads = [pad([0])]; now += 16; runFrames();
     assert.deepEqual(actions, ["activate"]);
+    assert.deepEqual(calls, [undefined, "activate"]);
     input.setPresence(false);
     assert.equal(frames.size, 0, "no controller: cancels the active frame");
     win.dispatchEvent(new Event("gamepadconnected"));
@@ -95,9 +98,10 @@ test("listens for gamepads only while focused and ignores controls held across f
     input.setPresence(true);
     assert.equal(frames.size, 1, "hot-plug resumes listening while focused");
     runFrames();
-    pads = [pad([12])];
+    pads = [Object.assign(pad([12]), { id: "DualSense" })];
     runFrames();
     assert.deepEqual(actions, ["activate", "move"], "the first D-pad press after hot-plug moves focus");
+    assert.deepEqual(calls.slice(-2), ["DualSense", "move"]);
     focused = false; win.dispatchEvent(new Event("blur"));
     input.setPresence(true);
     win.dispatchEvent(new Event("gamepadconnected"));
@@ -108,4 +112,13 @@ test("listens for gamepads only while focused and ignores controls held across f
   } finally {
     for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(g, key, descriptor); else delete g[key]; }
   }
+});
+
+test("only a fired button or direction identifies the last pad", () => {
+  const drift = pad([], [0, 0, 0.3, 0]);
+  assert.equal(readController([pad([2])], true, 0, {}).pressedPad, 0);
+  assert.equal(readController([pad([12]), pad([], [1, 0])], true, 0, {}).pressedPad, 1);
+  assert.equal(readController([pad([12]), drift], true, 0, {}).pressedPad, 0);
+  assert.equal(readController([drift], true, 0, {}).pressedPad, undefined);
+  assert.equal(readController([pad([2])], false, 0, {}).pressedPad, undefined);
 });

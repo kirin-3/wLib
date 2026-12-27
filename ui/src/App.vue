@@ -11,6 +11,7 @@ import { gamingMode, tvModeActive } from "./utils/tvMode";
 import AppLogo from "./components/AppLogo.vue";
 import ControllerHints from "./components/ControllerHints.vue";
 import ControllerSelect from "./components/ControllerSelect.vue";
+import { noteController } from "./utils/controllerButtons";
 import { startControllerInput } from "./utils/controllerInput";
 import { onWindowActivated, startPoller, type Poller } from "./utils/polling";
 import { collectPageState, commitTypedField, forgetViewState, registeredFacts, resumePage, startPageReports, watchFields, type PageFacts } from "./utils/pageResume";
@@ -150,7 +151,7 @@ onMounted(() => {
     setInputModality("controller");
     dispatchController(action, () => router.back());
     window.dispatchEvent(new Event("wlib-controller-action"));
-  });
+  }, noteController);
   window.addEventListener("wlib-controller-presence", handleControllerPresence);
 });
 onUnmounted(() => {

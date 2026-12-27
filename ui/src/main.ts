@@ -5,6 +5,7 @@ import "./style.css";
 import App from "./App.vue";
 import router from "./router";
 import { api, onWebviewReady } from "./services/api";
+import { loadControllerButtons } from "./utils/controllerButtons";
 import { loadTvMode } from "./utils/tvMode";
 import { loadAccentPreference } from "./utils/accentPreference";
 import { loadMotionPreference } from "./utils/motionPreference";
@@ -34,6 +35,7 @@ loadAccentPreference();
 loadTextSizePreference();
 loadInterfaceScale();
 loadTvMode();
+loadControllerButtons();
 
 const app = createApp(App);
 app.config.errorHandler = (error, instance, info) => {
