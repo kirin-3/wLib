@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from core import game_saves
+from core.database import init_db
 from core.game_saves import (
     INFO_NOTE_SUFFIX,
     BackupReason,
@@ -1363,3 +1364,41 @@ def test_a_failed_backup_removes_only_its_own_partial(tmp_path, monkeypatch):
         os.utime(other, (1_600_000_000, 1_600_000_000))
     _ = backup_saves(str(saves), str(root), 7, None, now=NOW)
     assert not any(other.exists() for other in others)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Wine prefixes")
+@pytest.mark.parametrize(
+    ("args", "mode", "custom", "found"),
+    [
+        ("WINEPREFIX={other} %command%", "auto", "", "other"),
+        ("WINEPREFIX={other} %command% -x", "wine_proton", "{own}", "other"),
+        ("LANG=ja WINEPREFIX={other} wine %command%", "custom", "", "other"),
+        ("-x", "auto", "{own}", "own"),
+        # These arguments go to the game.
+        ("WINEPREFIX={other}", "auto", "{own}", "own"),
+        # A native launch has no prefix.
+        ("WINEPREFIX={other} %command%", "native", "", ""),
+    ],
+)
+def test_saves_are_searched_in_the_prefix_of_the_launch(
+    tmp_path, monkeypatch, args, mode, custom, found
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    init_db()
+    prefixes = {name: str(tmp_path / f"my {name}") for name in ("own", "other")}
+    saves = {}
+    for name, prefix in prefixes.items():
+        saves[name] = os.path.join(
+            prefix, "drive_c", "users", "me", "AppData", "Roaming", "Harbor Tale"
+        )
+        os.makedirs(saves[name])
+    quoted = {name: f"'{prefix}'" for name, prefix in prefixes.items()}
+    game = {
+        "title": "Harbor Tale",
+        "exe_path": str(tmp_path / "Game" / "Game.exe"),
+        "launch_mode": mode,
+        "command_line_args": args.format(**quoted),
+        "custom_prefix": custom.format(**prefixes),
+    }
+    effective, _detected = game_saves.resolve_game_saves_folder(game, 1)
+    assert effective == saves.get(found, "")

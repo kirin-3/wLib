@@ -32,7 +32,7 @@ from core.host_platform import (
     is_windows,
     windows_known_folder,
 )
-from core.launcher import proton_compat_data_path
+from core.launcher import launch_env_overrides, proton_compat_data_path
 from core.save_backup_folder import (
     MSG_UNAVAILABLE,
     game_backup_dir as game_backup_dir,
@@ -771,6 +771,10 @@ def resolve_game_saves_folder(
     from core.web_launch import resolve_web_player
 
     native = normalize_launch_mode(game.get("launch_mode")) == "native"
+    # Like the launcher, a WINEPREFIX= in the launch arguments wins.
+    launch_prefix = launch_env_overrides(
+        game.get("command_line_args"), game.get("launch_mode")
+    ).get("WINEPREFIX", "")
     uses_player = (
         resolve_web_player(
             game.get("exe_path"),
@@ -783,7 +787,7 @@ def resolve_game_saves_folder(
     locations = detect_save_locations(
         str(game.get("exe_path") or ""),
         str(game.get("title") or ""),
-        "" if native else str(game.get("custom_prefix") or ""),
+        "" if native else launch_prefix or str(game.get("custom_prefix") or ""),
         "" if native else str(game.get("proton_version") or ""),
         windows=is_windows(),
         game_id=game_id,
