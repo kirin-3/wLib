@@ -16,9 +16,11 @@ from contextlib import suppress
 from typing import TYPE_CHECKING, cast
 
 from core.api_mixins.base import ApiBase
+from core.database import F95_FULL_VERSION_COLUMN
 
 if TYPE_CHECKING:
     from core.downloads.queue import QueueJob
+    from core.game_mods import ModState
 
 ModWork = Callable[[threading.Event, Callable[[int, int], None]], dict[str, object]]
 
@@ -49,6 +51,15 @@ def _options(value: object) -> Mapping[str, object]:
         for key, item in cast(dict[object, object], value).items()
         if isinstance(key, str)
     }
+
+
+def _shown_state(state: ModState, row: Mapping[str, object]) -> ModState:
+    """`state` as the interface gets it, for the game or version `row`."""
+    from core.game_mods import follow_renamed_version
+
+    return follow_renamed_version(
+        state, row.get("version"), row.get(F95_FULL_VERSION_COLUMN)
+    )
 
 
 class ModsMixin(ApiBase):
@@ -166,7 +177,7 @@ class ModsMixin(ApiBase):
             _ = self._mod_jobs.pop(game_id, None)
 
     def _mod_state_payload(
-        self, game_id: int, root: str, folder_version: str = ""
+        self, game_id: int, root: str, row: Mapping[str, object]
     ) -> dict[str, object]:
         from core.game_mods import (
             mods_payload,
@@ -175,7 +186,8 @@ class ModsMixin(ApiBase):
             restore_warnings,
         )
 
-        state = read_state(root)
+        folder_version = str(row.get("version") or "").strip()
+        state = _shown_state(read_state(root), row)
         return {
             "success": True,
             "game_id": game_id,
@@ -197,7 +209,6 @@ class ModsMixin(ApiBase):
         if isinstance(found, str):
             return {"success": False, "error": found}
         coerced_id, root, row = found
-        folder_version = str(row.get("version") or "").strip()
         with self._status_lock:
             job = self._mod_jobs.get(coerced_id)
             status = dict(job) if job is not None else None
@@ -228,7 +239,7 @@ class ModsMixin(ApiBase):
                     discard_all_staged(root, keep=staged)
                 finally:
                     self._release_mod_slot(coerced_id)
-            payload = self._mod_state_payload(coerced_id, root, folder_version)
+            payload = self._mod_state_payload(coerced_id, root, row)
         except ModError as exc:
             return self._mod_error(exc)
         payload["status"] = status or self.get_game_mod_status(
@@ -479,7 +490,7 @@ class ModsMixin(ApiBase):
         found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
-        coerced_id, root, _row = found
+        coerced_id, root, row = found
         staged = self._staged_for(coerced_id, staged_id)
         if staged is None or staged[1] != root:
             return {
@@ -532,7 +543,7 @@ class ModsMixin(ApiBase):
                 except Exception as exc:
                     # The mod stays in the list, turned off.
                     result = {**self._mod_error(exc), "mod_id": mod.id, "added": True}
-            result["mods"] = mods_payload(read_state(root))
+            result["mods"] = mods_payload(_shown_state(read_state(root), row))
             return result
 
         return self._start_mod_job(coerced_id, "add", work, needs_closed_game=enable)
@@ -602,7 +613,7 @@ class ModsMixin(ApiBase):
         found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
-        coerced_id, root, _row = found
+        coerced_id, root, row = found
         if not isinstance(mod_id, str) or not isinstance(enabled, bool):
             return {"success": False, "error": "The mod change is not valid."}
 
@@ -610,7 +621,7 @@ class ModsMixin(ApiBase):
             _cancel: threading.Event, _progress: Callable[[int, int], None]
         ) -> dict[str, object]:
             state = set_enabled(root, coerced_id, mod_id, enabled)
-            return {"success": True, "mods": mods_payload(state)}
+            return {"success": True, "mods": mods_payload(_shown_state(state, row))}
 
         return self._start_mod_job(coerced_id, "enable" if enabled else "disable", work)
 
@@ -622,7 +633,7 @@ class ModsMixin(ApiBase):
         found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
-        coerced_id, root, _row = found
+        coerced_id, root, row = found
         if not isinstance(order, list) or not all(
             isinstance(item, str) for item in cast(list[object], order)
         ):
@@ -633,7 +644,7 @@ class ModsMixin(ApiBase):
             _cancel: threading.Event, _progress: Callable[[int, int], None]
         ) -> dict[str, object]:
             state = set_order(root, coerced_id, ids)
-            return {"success": True, "mods": mods_payload(state)}
+            return {"success": True, "mods": mods_payload(_shown_state(state, row))}
 
         return self._start_mod_job(coerced_id, "order", work)
 
@@ -679,7 +690,7 @@ class ModsMixin(ApiBase):
         found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
-        coerced_id, root, _row = found
+        coerced_id, root, row = found
         if not isinstance(mod_id, str):
             return {"success": False, "error": "The mod change is not valid."}
 
@@ -687,7 +698,7 @@ class ModsMixin(ApiBase):
             _cancel: threading.Event, _progress: Callable[[int, int], None]
         ) -> dict[str, object]:
             state = remove_mod(root, coerced_id, mod_id)
-            return {"success": True, "mods": mods_payload(state)}
+            return {"success": True, "mods": mods_payload(_shown_state(state, row))}
 
         return self._start_mod_job(coerced_id, "remove", work)
 
@@ -720,7 +731,9 @@ class ModsMixin(ApiBase):
         if not isinstance(confirmed, bool):
             return {"success": False, "error": "The mod change is not valid."}
         try:
-            warnings = restore_warnings(read_state(root), folder_version)
+            warnings = restore_warnings(
+                _shown_state(read_state(root), row), folder_version
+            )
         except ModError as exc:
             return self._mod_error(exc)
         if warnings and not confirmed:
@@ -736,7 +749,7 @@ class ModsMixin(ApiBase):
             _cancel: threading.Event, _progress: Callable[[int, int], None]
         ) -> dict[str, object]:
             state = restore_after_update(root, coerced_id)
-            return {"success": True, "mods": mods_payload(state)}
+            return {"success": True, "mods": mods_payload(_shown_state(state, row))}
 
         return self._start_mod_job(coerced_id, "restore", work)
 
