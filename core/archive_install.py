@@ -6221,6 +6221,22 @@ def _same_set(candidate: str, part_name: str) -> bool:
     return False
 
 
+def _more_parts_expected(name: str, in_progress: set[str]) -> bool:
+    """Whether a lowercase archive name without other parts is only a first part.
+
+    `.part1.rar` and `.7z.001` say so. A `.rar` or `.zip` does not, but its
+    `.r00` or `.z01` still downloads when it is one.
+    """
+    if _SPLIT_RE.match(name) or _RAR_PART_RE.match(name):
+        return True
+    base, suffix = os.path.splitext(name)
+    pattern = {".rar": _RAR_OLD_RE, ".zip": _ZIP_SPAN_RE}.get(suffix)
+    if pattern is None:
+        return False
+    loading = (pattern.match(candidate) for candidate in in_progress)
+    return any(match and match.group("base") == base for match in loading)
+
+
 @dataclass(frozen=True)
 class DownloadArchive:
     name: str
@@ -6330,7 +6346,7 @@ def read_download_folder(*, now: float | None = None) -> DownloadFolderReading:
                     info.st_size,
                     info.st_mtime,
                     incomplete_parts=volumes is None
-                    and bool(_SPLIT_RE.match(lower) or _RAR_PART_RE.match(lower)),
+                    and _more_parts_expected(lower, in_progress),
                 )
             )
     return DownloadFolderReading(
@@ -6414,6 +6430,7 @@ def match_download_offers(
         hidden = (
             archive.key in dismissals
             or placeholder
+            or archive.incomplete_parts
             or os.path.normcase(os.path.abspath(archive.path)) in owned
         )
         stem = archive_stem(archive.name)
