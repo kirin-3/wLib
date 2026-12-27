@@ -206,26 +206,44 @@ def held_cover_uids() -> list[str]:
     return list(_held_covers())
 
 
+def _drop_cover_file(name: object) -> None:
+    """Delete a cover; one that another program has open on Windows stays."""
+    try:
+        delete_cover_file(name)
+    except OSError as exc:
+        print(f"[wLib] Failed to delete the cover of a removed game: {exc}")
+
+
 def hold_cover_file(name: object, sync_uid: str) -> None:
-    """Keep the cover of a removed game; without a uid or a file it is deleted."""
+    """Keep the cover of a removed game; without a uid or a file it is deleted.
+
+    Never raises for a file problem: the covers of other games must go on.
+    """
     path = cover_path(name)
     if path is None:
         return
     held = f"{sync_uid}{path.suffix}"
     if not COVER_NAME_RE.fullmatch(held):
-        delete_cover_file(name)
+        _drop_cover_file(name)
         return
     folder = held_covers_dir()
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for extension in COVER_TYPES:
             (folder / f"{sync_uid}.{extension}").unlink(missing_ok=True)
-        os.replace(path, folder / held)
+        try:
+            os.replace(path, folder / held)
+        except PermissionError:
+            # Windows moves no file that another program has open, but it can
+            # usually be read.
+            with open_image_source(path) as source:
+                _ = store_image(source, folder, sync_uid)
+            _drop_cover_file(name)
     except FileNotFoundError:
         return
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"[wLib] Failed to keep the cover of a removed game: {exc}")
-        delete_cover_file(name)
+        _drop_cover_file(name)
 
 
 def take_held_covers(games: Iterable[Mapping[str, object]]) -> None:
@@ -239,8 +257,14 @@ def take_held_covers(games: Iterable[Mapping[str, object]]) -> None:
             continue
         name = f"{uuid4().hex}{path.suffix}"
         try:
-            os.replace(path, covers_dir() / name)
-        except OSError as exc:
+            try:
+                os.replace(path, covers_dir() / name)
+            except PermissionError:
+                # Open in another program on Windows: the held file stays and
+                # goes with the library copies.
+                with open_image_source(path) as source:
+                    name = store_image(source, covers_dir())
+        except (OSError, ValueError) as exc:
             print(f"[wLib] Failed to give a game its cover back: {exc}")
             continue
         try:
