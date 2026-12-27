@@ -33,7 +33,6 @@ MESSAGE_MS = 10_000
 # Windows drops the message when its icon goes too early.
 MESSAGE_ICON_SECONDS = 30.0
 ICON_SIZES = (16, 20, 22, 24, 32, 44, 48, 64)
-OUTLINE_COLOR = "#f1eef6"
 
 OPEN = "open"
 RELEASE = "release"
@@ -190,40 +189,24 @@ def _label(text: str) -> str:
     return text.replace("&", "&&")
 
 
-def outlined_icon(path: str) -> QIcon | None:
-    """The app icon with a light outline. The icon is nearly black, so without
-    one it cannot be seen on a dark taskbar. GUI thread only."""
-    from PyQt6.QtCore import QPoint, Qt
-    from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
+def tray_icon(path: str) -> QIcon | None:
+    """The icon in every size that a panel can ask for. GUI thread only."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QIcon, QPixmap
 
     source = QPixmap(path)
     if source.isNull():
         return None
     icon = QIcon()
     for size in ICON_SIZES:
-        width = max(1, round(size / 16))
-        image = source.scaled(
-            size - 2 * width,
-            size - 2 * width,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+        icon.addPixmap(
+            source.scaled(
+                size,
+                size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         )
-        light = QPixmap(image)
-        painter = QPainter(light)
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-        painter.fillRect(light.rect(), QColor(OUTLINE_COLOR))
-        _ = painter.end()
-        result = QPixmap(size, size)
-        result.fill(Qt.GlobalColor.transparent)
-        painter = QPainter(result)
-        left = (size - image.width()) // 2
-        top = (size - image.height()) // 2
-        for x in range(-width, width + 1):
-            for y in range(-width, width + 1):
-                painter.drawPixmap(QPoint(left + x, top + y), light)
-        painter.drawPixmap(QPoint(left, top), image)
-        _ = painter.end()
-        icon.addPixmap(result)
     return icon
 
 
@@ -304,7 +287,7 @@ class TrayIcon:
         self._apply(self._state)
 
     def _load_icon(self, kind: type[QIcon]) -> QIcon:
-        return outlined_icon(self._icon_path) or kind(self._icon_path)
+        return tray_icon(self._icon_path) or kind(self._icon_path)
 
     def _fill(self, menu: QMenu) -> None:
         from PyQt6.QtWidgets import QMenu

@@ -976,7 +976,12 @@ def test_packaged_smoke_does_not_create_logs(tmp_path, monkeypatch):
         "import_module",
         lambda name: MagicMock() if name.startswith("PyQt6.") else import_module(name),
     )
-    for relative in ("ui/dist/index.html", "extension/manifest.json", "wlib.png"):
+    for relative in (
+        "ui/dist/index.html",
+        "extension/manifest.json",
+        "wlib.png",
+        "wlib-tray.png",
+    ):
         asset = tmp_path / relative
         asset.parent.mkdir(parents=True, exist_ok=True)
         asset.write_text("fixture")

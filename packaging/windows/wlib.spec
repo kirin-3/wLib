@@ -18,6 +18,7 @@ datas = [
     (str(project_root / "ui" / "dist"), "ui/dist"),
     (str(extension_root), "extension"),
     (str(project_root / "wlib.png"), "."),
+    (str(project_root / "wlib-tray.png"), "."),
 ]
 datas += collect_data_files("certifi")
 

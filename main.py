@@ -1793,6 +1793,7 @@ def run_packaged_smoke_test() -> int:
             os.path.join(bundle_root, "ui", "dist", "index.html"),
             os.path.join(bundle_root, "extension", "manifest.json"),
             os.path.join(bundle_root, "wlib.png"),
+            os.path.join(bundle_root, "wlib-tray.png"),
         )
         missing_assets = [path for path in required_assets if not os.path.isfile(path)]
         if missing_assets:
@@ -2208,7 +2209,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             window,
             destroy=cast(_DestroyableWindow, cast(object, window)).destroy,
             hide=hidden_window.hide,
-            icon_path=icon_path,
+            icon_path=os.path.join(script_dir, "wlib-tray.png"),
             gaming_mode=steam_env.gaming_mode,
             start_hidden=hidden,
             session_end=lambda: finish_with_session(api),

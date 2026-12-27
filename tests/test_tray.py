@@ -302,9 +302,9 @@ def test_the_end_of_the_app_removes_an_icon_with_a_message(background, icon):
 def test_the_icon_can_be_seen_on_a_dark_and_a_light_panel(widgets_app):
     from pathlib import Path
 
-    from core.tray import ICON_SIZES, outlined_icon
+    from core.tray import ICON_SIZES, tray_icon
 
-    icon = outlined_icon(str(Path(__file__).parent.parent / "wlib.png"))
+    icon = tray_icon(str(Path(__file__).parent.parent / "wlib-tray.png"))
     assert [size.width() for size in icon.availableSizes()] == list(ICON_SIZES)
     image = icon.pixmap(22, 22).toImage()
     solid = [
@@ -313,9 +313,10 @@ def test_the_icon_can_be_seen_on_a_dark_and_a_light_panel(widgets_app):
         for y in range(image.height())
         if (color := image.pixelColor(x, y)).alpha() > 200
     ]
-    assert sum(value > 200 for value in solid) > len(solid) / 5
-    assert sum(value < 90 for value in solid) > len(solid) / 5
-    assert outlined_icon("/missing.png") is None
+    # The tile is neither dark nor light, and it fills most of the square.
+    assert len(solid) > 0.9 * image.width() * image.height()
+    assert sum(90 < value < 200 for value in solid) > len(solid) / 2
+    assert tray_icon("/missing.png") is None
 
 
 def test_a_message_shows_the_icon_only_as_long_as_needed(icon, monkeypatch):

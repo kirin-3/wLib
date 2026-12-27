@@ -28,6 +28,22 @@ def test_windows_resource_and_build_inputs_exist():
     assert (WINDOWS_PACKAGING / "wlib.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
 
 
+def test_the_icon_files_belong_together():
+    """scripts/make_icons.py makes them all; the tray one goes into both builds."""
+    small = (REPOSITORY_ROOT / "packaging" / "icon-small.svg").read_bytes()
+    assert (REPOSITORY_ROOT / "extension" / "icon.svg").read_bytes() == small
+    header = (WINDOWS_PACKAGING / "wlib.ico").read_bytes()
+    count = int.from_bytes(header[4:6], "little")
+    sizes = [header[6 + 16 * index] or 256 for index in range(count)]
+    assert sizes == [16, 20, 24, 32, 40, 48, 64, 128, 256]
+    for build in (
+        WINDOWS_PACKAGING / "wlib.spec",
+        REPOSITORY_ROOT / "scripts" / "build.sh",
+        REPOSITORY_ROOT / "nix" / "package.nix",
+    ):
+        assert "wlib-tray.png" in build.read_text(encoding="utf-8"), build
+
+
 def test_pyinstaller_spec_contains_required_windows_payload():
     spec = (WINDOWS_PACKAGING / "wlib.spec").read_text(encoding="utf-8")
 

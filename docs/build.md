@@ -37,6 +37,19 @@ The built-in web game player runs Flash with Ruffle's self-hosted web build.
 - `scripts/build.sh` bundles all of `ui/dist`, so AppImage, tar.gz, Flatpak, Windows and AUR builds ship `ui/dist/ruffle/` without extra steps. The player serves it at `wlib-game://ruffle/`.
 - To update Ruffle, run `cd ui && npm install --save-dev --save-exact @ruffle-rs/ruffle@<version>`, rebuild, and check one AS2 and one AS3 `.swf` in the player. Ruffle is dual-licensed MIT and Apache-2.0; both license files stay in the bundle.
 
+## App icons
+
+Two drawings are the source: `icon.svg`, and `packaging/icon-small.svg` for 32 pixels and less (a larger mark without its thin lines). `python3 scripts/make_icons.py` (needs `rsvg-convert`) makes the other files:
+
+| File | Used by |
+|---|---|
+| `icon.svg`, `wlib.png` | The Linux app menu and taskbar, the app window, Steam |
+| `wlib-tray.png` | The tray (`core/tray.py` scales it) |
+| `packaging/windows/wlib.ico` | `wLib.exe`, the Start menu and Installed apps |
+| `extension/icon.svg`, `icon-48.png`, `icon-128.png` | The box on the forums, the browser toolbar, the extension stores |
+
+After a change, raise `version` in `extension/manifest.json` too. The icon does not follow the accent or the style of the app. `ui/public/icon.svg` and `icon-dark.svg` are the older logo of the Classic sidebar: the script leaves them alone.
+
 ## Release version check
 
 The release workflow's first job runs `scripts/check-release-version.py <tag>` on tag pushes. It fails when the tag is not `v` + `APP_VERSION` from `core/app_version.py`, or when `extension/manifest.json` has the version the previous release tag shipped (AMO signs each version once). Manual dry runs skip it.

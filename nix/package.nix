@@ -104,6 +104,7 @@ stdenv.mkDerivation {
       ../packaging/wlib-launcher
       ../wlib.desktop
       ../wlib.png
+      ../wlib-tray.png
       ../icon.svg
       ../LICENSE
     ];
@@ -128,7 +129,7 @@ stdenv.mkDerivation {
 
     app=$out/share/wlib
     mkdir -p $app/ui
-    cp -r main.py core extension wlib.png icon.svg LICENSE $app/
+    cp -r main.py core extension wlib.png wlib-tray.png icon.svg LICENSE $app/
     cp -r ${frontend} $app/ui/dist
     install -m755 packaging/wlib-launcher $app/wlib
     ${pythonEnv.interpreter} -m compileall -q $app/main.py $app/core
