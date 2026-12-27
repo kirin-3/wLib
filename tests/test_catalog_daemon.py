@@ -6,9 +6,10 @@ from itertools import pairwise
 
 from catalog_fakes import FakeClock, FakeTransport, json_response
 from catalog_server import runner
+from catalog_server.__main__ import main
 from catalog_server.config import SNAPSHOTS_TO_KEEP
 from catalog_server.daemon import Daemon, Watchdog, slot_after, slot_at_or_before
-from catalog_server.net import Pacer
+from catalog_server.net import Pacer, Response
 from catalog_server.store import CatalogStore, StateStore
 from catalog_server.tag_map import TagMapResult
 from test_catalog_publish import MemoryStorage
@@ -502,3 +503,32 @@ def test_a_background_pause_delays_both_lanes_until_it_ends(tmp_path):
     assert source.fresh_calls == 1
     assert daemon._fresh_due["f95_threads"] >= START + 24 * HOUR
     assert daemon._background_due["f95_threads"] >= START + 24 * HOUR
+
+
+def test_an_answer_a_step_cannot_use_is_saved(tmp_path, capsys):
+    class Unreadable:
+        name = "lc_plus"
+
+        def incremental(self, ctx):
+            ctx.pacer.request(self.name, "https://lewdcorner.com/forums/1/")
+            raise ValueError("no list on the page")
+
+        def sweep_due(self, ctx):
+            return False
+
+        def sweep_step(self, ctx):
+            return True
+
+        def reset_sweep(self, ctx):
+            pass
+
+    transport = FakeTransport()
+    transport.route("lewdcorner.com", Response(200, b"<p>Under maintenance</p>", {}))
+    daemon, _, _ = _daemon(tmp_path, [Unreadable()], transport=transport)
+    daemon._step("lc_plus", "fresh")
+    assert main(["--data-dir", str(tmp_path), "errors", "lc_plus"]) == 0
+    (saved,) = json.loads(capsys.readouterr().out)
+    assert saved["reason"] == "ValueError: no list on the page"
+    assert (saved["status"], saved["text"]) == (200, "Under maintenance")
+    assert main(["--data-dir", str(tmp_path), "errors", "dlsite"]) == 0
+    assert json.loads(capsys.readouterr().out) == []

@@ -446,6 +446,19 @@ CREATE TABLE IF NOT EXISTS request_log (
     lane TEXT NOT NULL DEFAULT 'fresh'
 );
 CREATE INDEX IF NOT EXISTS request_log_site_at ON request_log (site, at);
+-- What a site answered when a request failed (never published), so the cause
+-- can be looked up later. `status` is NULL without an answer; `headers` is JSON.
+CREATE TABLE IF NOT EXISTS request_errors (
+    id INTEGER PRIMARY KEY,
+    site TEXT NOT NULL,
+    at REAL NOT NULL,
+    status INTEGER,
+    reason TEXT NOT NULL,
+    url TEXT NOT NULL,
+    headers TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS request_errors_site ON request_errors (site, id);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
     started_at TEXT NOT NULL,
@@ -1752,6 +1765,21 @@ class CatalogStore:
         return cursor.rowcount
 
 
+# Saved failed answers per site (`request_errors`).
+ERRORS_KEPT = 50
+
+
+@dataclass(frozen=True)
+class SavedError:
+    site: str
+    at: float
+    status: int | None
+    reason: str
+    url: str
+    headers: dict[str, str]
+    text: str
+
+
 class StateStore:
     def __init__(self, path: str) -> None:
         self.conn: sqlite3.Connection = sqlite3.connect(path)
@@ -2102,6 +2130,53 @@ class StateStore:
             _ = self.conn.execute(
                 "DELETE FROM request_log WHERE at < ?", (at - 90000.0,)
             )
+
+    def save_error(
+        self,
+        site: str,
+        at: float,
+        status: int | None,
+        reason: str,
+        url: str,
+        headers: Mapping[str, str],
+        text: str,
+    ) -> None:
+        """Store one failed answer; each site keeps its newest `ERRORS_KEPT`."""
+        with self.conn:
+            _ = self.conn.execute(
+                "INSERT INTO request_errors "
+                + "(site, at, status, reason, url, headers, text) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (site, at, status, reason, url, json.dumps(dict(headers)), text),
+            )
+            _ = self.conn.execute(
+                "DELETE FROM request_errors WHERE site = ? AND id NOT IN "
+                + "(SELECT id FROM request_errors WHERE site = ? ORDER BY id DESC LIMIT ?)",
+                (site, site, ERRORS_KEPT),
+            )
+
+    def errors(self, site: str | None = None, limit: int = 20) -> list[SavedError]:
+        """The newest saved errors, newest first."""
+        rows = cast(
+            list[tuple[str, float, int | None, str, str, str, str]],
+            self.conn.execute(
+                "SELECT site, at, status, reason, url, headers, text FROM request_errors "
+                + "WHERE ? IS NULL OR site = ? ORDER BY id DESC LIMIT ?",
+                (site, site, limit),
+            ).fetchall(),
+        )
+        return [
+            SavedError(
+                name,
+                at,
+                status,
+                reason,
+                url,
+                cast(dict[str, str], json.loads(headers)),
+                text,
+            )
+            for name, at, status, reason, url, headers, text in rows
+        ]
 
     def request_times(
         self, site: str, since: float, lane: str | None = None

@@ -15,13 +15,15 @@ from catalog_server.config import (
 )
 from catalog_server.net import (
     BudgetExhausted,
+    HttpStatusError,
     background_spacing,
     Pacer,
     RateLimited,
     Request,
+    Response,
     urllib_transport,
 )
-from catalog_server.store import StateStore
+from catalog_server.store import ERRORS_KEPT, StateStore
 
 
 def _ok_transport():
@@ -629,3 +631,67 @@ def test_free_at_for_several_requests(tmp_path):
     # Room for 4 more of the cap of 5 once the two oldest have left.
     assert pacer.free_at("dlsite", "background", 4) == times[1] + 3600
     assert pacer.free_at("dlsite", "background", 2) is None
+
+
+def _error_pacer(tmp_path, answer):
+    clock = FakeClock()
+    transport = FakeTransport()
+    transport.route(lambda request: True, answer)
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    return Pacer(state, transport, clock=clock, sleep=clock.sleep), state
+
+
+def test_a_failed_answer_is_saved_without_secrets(tmp_path):
+    key = "0123456789ABCDEF0123456789ABCDEF"
+    page = (
+        "<html><head><title>Denied</title><script>var token = 1;</script></head>"
+        + f"<body><!-- hidden --><p>Bad &amp; old key {key}</p></body></html>"
+    )
+    pacer, state = _error_pacer(
+        tmp_path,
+        Response(403, page.encode(), {"Server": "nginx", "Set-Cookie": "session=1"}),
+    )
+    with pytest.raises(HttpStatusError):
+        pacer.request("steam", f"https://api.steampowered.com/list?key={key}")
+    (saved,) = state.errors()
+    assert (saved.site, saved.status, saved.reason) == ("steam", 403, "HTTP 403")
+    assert saved.url == "https://api.steampowered.com/list"
+    assert saved.headers == {"server": "nginx"}
+    assert saved.text == "Denied Bad & old key [removed]"
+    # The same answer is not saved again when the step reports its error.
+    pacer.save_error("steam", "HttpStatusError")
+    assert len(state.errors()) == 1
+
+
+def test_connection_errors_are_saved(tmp_path):
+    def fail(request):
+        raise ConnectionError("timed out")
+
+    pacer, state = _error_pacer(tmp_path, fail)
+    with pytest.raises(ConnectionError):
+        pacer.request("vndb", "https://api.vndb.org/kana/vn")
+    saved = state.errors("vndb")
+    assert [(error.status, error.text) for error in saved] == [(None, "timed out")] * 3
+    assert saved[0].reason == "no answer, try 3 of 3"
+
+
+def test_expected_answers_and_the_quick_check_gate_are_not_saved(tmp_path):
+    pacer, state = _error_pacer(tmp_path, Response(404, b"gone", {}))
+    pacer.request("itch", "https://a.itch.io/b/data.json", ok_statuses={404})
+    assert state.errors() == []
+    gate = Response(403, b"Quick check", {}, "https://f95zone.to/quick-check/?x=1")
+    pacer, state = _error_pacer(tmp_path, gate)
+    with pytest.raises(HttpStatusError):
+        pacer.request("f95_threads", "https://f95zone.to/threads/1/")
+    assert state.errors() == []
+
+
+def test_each_source_keeps_its_newest_errors(tmp_path):
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    state.save_error("vndb", 0.0, 500, "HTTP 500", "", {}, "")
+    for number in range(ERRORS_KEPT + 5):
+        state.save_error("lc", float(number), 500, "HTTP 500", "", {}, str(number))
+    kept = state.errors("lc", limit=1000)
+    assert len(kept) == ERRORS_KEPT
+    assert kept[0].text == str(ERRORS_KEPT + 4)
+    assert len(state.errors("vndb")) == 1

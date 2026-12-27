@@ -28,7 +28,8 @@ separate `listing_previews` table, never to `animesharing_threads`. No
 preview image is ever requested by the builder.
 
 The builder does not solve or get around a Cloudflare challenge: a challenge
-page, 403, 429 or 503 pauses the source for 6 hours.
+page, 403 or 429 pauses the source for 6 hours. Any other 503 is an outage of
+the site: the step fails and the next hourly check tries again.
 
 The weekly sweep reads every list page (newest activity first). The fresh
 lane reads pages until it reaches threads whose last post is older than its
@@ -428,8 +429,8 @@ def _text(fragment: str) -> str:
 
 def is_challenge(response: Response) -> bool:
     """A Cloudflare challenge or a refusal (not the `challenge-platform`
-    script that normal pages carry)."""
-    if response.status in (403, 429, 503):
+    script that normal pages carry). A plain 503 is an outage, not a refusal."""
+    if response.status in (403, 429) or response.header("cf-mitigated") == "challenge":
         return True
     head = response.body[:65536]
     return b"<title>Just a moment...</title>" in head or b"cf-chl-" in head

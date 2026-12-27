@@ -9,7 +9,7 @@ import pytest
 
 from catalog_fakes import FakeTransport, make_context, rows
 from catalog_server.links import rebuild_links
-from catalog_server.net import RateLimited, Response
+from catalog_server.net import HttpStatusError, RateLimited, Response
 from catalog_server.runner import background_step, fresh_step
 from catalog_server.sources import STEPS, get_sources
 from catalog_server.sources.animesharing import (
@@ -285,6 +285,8 @@ def test_codes_are_written_to_links(tmp_path):
             {},
         ),
         Response(403, b"Forbidden", {}),
+        Response(503, b"<title>Just a moment...</title>", {}),
+        Response(503, b"", {"CF-Mitigated": "challenge"}),
     ],
 )
 def test_a_challenge_page_pauses_the_source(tmp_path, response):
@@ -309,7 +311,20 @@ def test_a_normal_page_with_the_challenge_script_is_not_a_challenge():
         {},
     )
     assert not is_challenge(page)
-    assert is_challenge(Response(503, b"", {}))
+
+
+def test_an_outage_does_not_pause_the_source(tmp_path):
+    transport = FakeTransport()
+    transport.route(
+        "anime-sharing.com", Response(503, b"<h1>Backend fetch failed</h1>", {})
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    with pytest.raises(HttpStatusError):
+        _sweep(AnimeSharingSource(), ctx)
+    assert not ctx.pacer.paused
+    saved = ctx.state.errors("animesharing")
+    assert [error.status for error in saved] == [503, 503, 503]
+    assert saved[0].text == "Backend fetch failed"
 
 
 def test_the_fresh_lane_stops_at_older_threads(tmp_path):

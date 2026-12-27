@@ -20,11 +20,10 @@ import logging
 import re
 from html.parser import HTMLParser
 from typing import override
-from urllib.parse import urlsplit
 
 from core.f95_rating import extract_f95_review_count
 
-from ..net import RateLimited, Response
+from ..net import RateLimited, is_quick_check
 from ..store import QUEUE_BACKFILL, QUEUE_CHANGED
 from .base import SourceContext
 from .forum_fields import (
@@ -133,11 +132,6 @@ class _PostText(HTMLParser):
             text = data.replace("​", "").replace("\xa0", " ")
             # Source line breaks are not post line breaks; <br> makes those.
             self.parts.append(re.sub(r"\s+", " ", text))
-
-
-def is_quick_check(response: Response) -> bool:
-    """True when F95 redirected the thread request to its /quick-check/ gate."""
-    return urlsplit(response.url).path.startswith("/quick-check")
 
 
 def first_post_html(page: str) -> str:

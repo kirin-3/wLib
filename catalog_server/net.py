@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Outgoing requests: one at a time per site, paced, with budgets kept in state.sqlite."""
 
+import html
 import json
 import logging
+import re
 import ssl
 import time
 from collections.abc import Callable, Collection, Generator, Mapping
@@ -11,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from http.client import HTTPException, HTTPResponse
 from typing import cast
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlsplit
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener, urlopen
 from urllib.request import Request as UrllibRequest
 
@@ -107,6 +110,40 @@ class HttpStatusError(Exception):
         location = "" if site == "itch" else f" for {loggable_url(url)}"
         super().__init__(f"{site}: HTTP {status}{location}")
         self.status: int = status
+
+
+def is_quick_check(response: Response) -> bool:
+    """True when F95 redirected the thread request to its /quick-check/ gate."""
+    return urlsplit(response.url).path.startswith("/quick-check")
+
+
+# What a saved error keeps: enough to tell an outage from a block.
+ERROR_BODY_BYTES = 65536
+ERROR_TEXT_CHARS = 2000
+# Headers that name who answered and why; never cookies.
+ERROR_HEADERS = (
+    "cf-mitigated",
+    "cf-ray",
+    "content-type",
+    "retry-after",
+    "server",
+    "via",
+    "x-cache",
+)
+_HIDDEN_HTML_RE = re.compile(
+    r"<(script|style)\b.*?(?:</\1\s*>|\Z)|<!--.*?(?:-->|\Z)", re.S | re.I
+)
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+
+
+def error_text(url: str, text: str) -> str:
+    """The readable part of an error answer, without the secrets of `url`."""
+    # An error page can repeat the request, and a query can hold the Steam key.
+    for _name, value in parse_qsl(urlsplit(url).query):
+        if len(value) >= 16:
+            text = text.replace(value, "[removed]")
+    text = _HTML_TAG_RE.sub(" ", _HIDDEN_HTML_RE.sub(" ", text))
+    return " ".join(html.unescape(text).split())[:ERROR_TEXT_CHARS]
 
 
 def urllib_transport(request: Request) -> Response:
@@ -207,6 +244,8 @@ class Pacer:
         # The lane of requests that do not name one; see `using_lane`.
         self.lane: str = LANE_FRESH
         self.sent: dict[str, int] = {}
+        # Each site's last answer (or connection error), until `save_error` takes it.
+        self._last: dict[str, tuple[str, Response | ConnectionError]] = {}
 
     def clock(self) -> float:
         return self._clock()
@@ -251,6 +290,39 @@ class Pacer:
         except Exception as exc:  # noqa: BLE001 - an alert must not stop the step
             # Only the type: the text could hold the webhook URL.
             log.warning("%s: the pause alert failed: %s", site, type(exc).__name__)
+
+    def save_error(self, site: str, reason: str) -> None:
+        """Keep what `site` last answered in state.sqlite, to look up later.
+
+        Does nothing when that answer is saved already, or when it is F95's
+        /quick-check/ gate, whose cause is known.
+        """
+        last = self._last.pop(site, None)
+        if last is None:
+            return
+        url, answer = last
+        status: int | None = None
+        headers: dict[str, str] = {}
+        if isinstance(answer, Response):
+            if is_quick_check(answer):
+                return
+            status = answer.status
+            for name in ERROR_HEADERS:
+                if (value := answer.header(name)) is not None:
+                    headers[name] = value
+            text = answer.text()
+        else:
+            text = str(answer)
+        self._state.save_error(
+            site,
+            self._clock(),
+            status,
+            reason,
+            # itch.io detail URLs identify individual games.
+            "" if site == "itch" else loggable_url(url),
+            headers,
+            error_text(url, text),
+        )
 
     def pause_end(self, site: str) -> float | None:
         """When `site` and the keys it follows are all out of their pause, or None."""
@@ -387,15 +459,18 @@ class Pacer:
             self._sleep(wait)
         if response.status in limits.pause_statuses:
             reason = f"refused (HTTP {response.status})"
+            self.save_error(site, reason)
             self.pause(site, reason)
             raise RateLimited(site, reason)
         if response.status == 429 or (
             is_rate_limited is not None and is_rate_limited(response)
         ):
             reason = f"rate limited (HTTP {response.status})"
+            self.save_error(site, reason)
             self.pause(site, reason)
             raise RateLimited(site, reason)
         if response.status >= 400 and response.status not in ok_statuses:
+            self.save_error(site, f"HTTP {response.status}")
             raise HttpStatusError(site, response.status, url)
         return response
 
@@ -410,7 +485,13 @@ class Pacer:
                 transport = self._transports.get(site, self._transport)
                 response = transport(replace(request, proxy=self._proxies.get(site)))
                 status = response.status
-            except ConnectionError:
+                self._last[site] = (
+                    request.url,
+                    replace(response, body=response.body[:ERROR_BODY_BYTES]),
+                )
+            except ConnectionError as exc:
+                self._last[site] = (request.url, exc)
+                self.save_error(site, f"no answer, try {attempt} of {RETRY_ATTEMPTS}")
                 if attempt >= RETRY_ATTEMPTS:
                     raise
                 self._sleep(RETRY_BACKOFF_SECONDS * attempt)
@@ -418,6 +499,11 @@ class Pacer:
             finally:
                 self._state.log_request(site, self._clock(), status, lane)
                 self.sent[site] = self.sent.get(site, 0) + 1
-            if response.status < 500 or attempt >= RETRY_ATTEMPTS:
+            if response.status < 500:
+                return response
+            self.save_error(
+                site, f"HTTP {response.status}, try {attempt} of {RETRY_ATTEMPTS}"
+            )
+            if attempt >= RETRY_ATTEMPTS:
                 return response
             self._sleep(RETRY_BACKOFF_SECONDS * attempt)

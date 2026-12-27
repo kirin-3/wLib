@@ -353,6 +353,8 @@ class Daemon:
         except Exception as exc:  # one failing source must not stop the others
             log.exception("%s: %s step failed", name, lane)
             status, detail = "error", f"{type(exc).__name__}: {exc}"
+            if self._pacer.sent.get(name, 0) > sent_before:
+                self._pacer.save_error(name, detail)
             self._delay(name, lane, self._clock() + ERROR_RETRY_SECONDS)
         finally:
             requests = self._pacer.sent.get(name, 0) - sent_before
