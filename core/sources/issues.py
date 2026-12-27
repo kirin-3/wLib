@@ -225,10 +225,14 @@ def observed_benefits(
 def _stored_gallery(game: Mapping[str, object]) -> bool:
     """The game has saved or personal screenshots, or a locked gallery."""
     from core.manual_details import decode_user_screenshots
+    from core.user_screenshots import USER_SCREENSHOT_FILES_COLUMN, decode_places
 
     if is_field_locked(game, "screenshots"):
         return True
     if decode_user_screenshots(game.get("user_screenshots")):
+        return True
+    # Added files, by their saved places: a library pass reads no folders.
+    if decode_places(game.get(USER_SCREENSHOT_FILES_COLUMN)):
         return True
     raw = game.get("screenshots")
     if isinstance(raw, list):

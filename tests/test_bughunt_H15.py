@@ -114,3 +114,26 @@ def test_held_attachments_go_once_no_snapshot_names_the_game(tmp_path):
 
     assert not os.path.exists(held)
     assert os.path.isdir(os.path.join(database.DATA_DIR, "attachments"))
+
+
+def test_snapshot_restore_brings_back_added_screenshots(tmp_path):
+    from core.user_screenshots import add_images, list_files, own_items
+
+    gone_id, keep_uid, gone_uid = _setup(tmp_path)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    assert len(add_images(gone_id, [("a", png), ("b", png)]).added) == 2
+    names = list_files(gone_id)
+    _pull_deletion(keep_uid)
+    assert list_files(gone_id) == []
+
+    path = sync_snapshot_path(list_sync_snapshots()[-1]["name"])
+    assert path is not None
+    _ = apply_library_backup(
+        load_library_backup(path),
+        {"sections": list(RESTORE_SECTIONS)},
+        mirror=True,
+        sync=True,
+    )
+    restored = next(game for game in get_all_games() if game["sync_uid"] == gone_uid)
+    items = own_items(int(str(restored["id"])), "[]", "[]")
+    assert [item.value for item in items] == names

@@ -21,7 +21,7 @@ import GameDownloadSources from "../GameDownloadSources.vue";
 import GameMetadataLocks from "../GameMetadataLocks.vue";
 import FieldLockMark from "../FieldLockMark.vue";
 import GameCoverPicker from "../GameCoverPicker.vue";
-import { contentLabel } from "../../utils/galleryChoice";
+import GameScreenshots from "../GameScreenshots.vue";
 import CoverBackdrop, { type LoadedCover } from "../CoverBackdrop.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { ref, shallowRef, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Component, type Ref } from "vue";
@@ -151,7 +151,7 @@ const updateDownloads = useUpdateDownloads();
 import { modalStack, rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import { focusAfterRemoval, focusIfLost } from "../../utils/removalFocus";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
-import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
+import { useOwnScreenshots } from "../../composables/useOwnScreenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
 import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isPartLaunchTarget, isVersionLaunchTarget, partVersionText, forgetTargetText, launchTargetDisplayLabel, launchTargetVersionBadge, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
@@ -640,7 +640,7 @@ const changeLocalCover = async (remove = false) => {
 const onCoverError = (event: Event) => {
   coverImageFailed.value = !gameCoverError(event, coverGame.value);
 };
-// A cover image dropped on this game: a preview only until "Use this cover".
+// One image dropped on this game: a preview only until "Use this cover" or "Add to screenshots".
 const droppedCover = ref<{ stageId: string; previewUrl: string; name: string; gameId: number } | null>(null);
 const droppedCoverError = ref("");
 const droppedCoverUse = useTemplateRef<HTMLButtonElement>("droppedCoverUse");
@@ -698,6 +698,21 @@ const applyDroppedCover = async () => {
   } finally {
     coverBusy.value = false;
   }
+};
+const addDroppedToScreenshots = () => {
+  const image = droppedCover.value;
+  // While another add runs the image stays here: the stage works only once.
+  if (!image || coverBusy.value || screenshotsBusy.value) return;
+  if (props.game?.id !== image.gameId) {
+    cancelDroppedCover();
+    return;
+  }
+  // The stage is spent either way.
+  const hadFocus = modalRef.value?.contains(document.activeElement) === true;
+  droppedCover.value = null;
+  droppedCoverError.value = "";
+  if (hadFocus) void nextTick(() => modalRef.value?.focus());
+  void ownScreenshots.addDropped(image.gameId, image.stageId);
 };
 const playStatus = ref<PlayStatus>(DEFAULT_PLAY_STATUS);
 const ownership = ref<GameOwnership>("owned");
@@ -759,18 +774,15 @@ const removingAttachment = ref<string | null>(null);
 let attachmentsRequestId = 0;
 const coverImageFailed = ref(false);
 const lightboxIndex = ref<number | null>(null);
-const failedScreenshots = ref<Set<string>>(new Set());
 const loadedScreenshots = ref<GameScreenshot[] | null>(null);
 // The whole last gallery answer: choice, sources, hidden count.
 const galleryResponse = ref<GameScreenshotsResponse | null>(null);
 const inCatalog = ref(false);
 // "unavailable": a store listing has screenshots only in optional catalog data.
 const optionalGalleryMissing = ref(false);
-const fullFallbacks = ref<Set<string>>(new Set());
 let screenshotsRequest = 0;
 // Only the bridge response has applied provider preferences and resolved
 // authenticated media. Never bind raw record URLs while waiting or on error.
-const gameScreenshots = computed(() => displayScreenshots(loadedScreenshots.value ?? []));
 const loadScreenshots = async () => {
   const id = props.game?.id;
   const request = ++screenshotsRequest;
@@ -778,8 +790,6 @@ const loadScreenshots = async () => {
   galleryResponse.value = null;
   inCatalog.value = false;
   optionalGalleryMissing.value = false;
-  fullFallbacks.value = new Set();
-  failedScreenshots.value = new Set();
   if (!isOpen.value || typeof id !== "number") return;
   try {
     const result = await api.getGameScreenshots(id);
@@ -799,14 +809,19 @@ const applyGallery = (result: GameScreenshotsResponse) => {
 const onGalleryChanged = (result: GameScreenshotsResponse) => {
   screenshotsRequest++;
   lightboxIndex.value = null;
-  failedScreenshots.value = new Set();
-  fullFallbacks.value = new Set();
   applyGallery(result);
 };
-const screenshotLabel = (image: GameScreenshot, index: number): string => {
-  const label = contentLabel(image.content);
-  return label ? `View screenshot ${index + 1} (${label.toLowerCase()})` : `View screenshot ${index + 1}`;
-};
+// The user's own files and links: a change shows at once, and the open strip stays as it is.
+const ownScreenshots = useOwnScreenshots({
+  gameId: () => props.game?.id,
+  isOpen: () => isOpen.value,
+  loaded: loadedScreenshots,
+  apply: (gallery) => {
+    screenshotsRequest++;
+    applyGallery(gallery);
+  },
+});
+const { shown: gameScreenshots, adding: addingScreenshots, busy: screenshotsBusy } = ownScreenshots;
 // Discard the previous listing's images when the source or package changes,
 // including while an image is open in the lightbox.
 const refreshGallery = () => {
@@ -1533,11 +1548,6 @@ const openLightboxAt = (index: number) => {
 };
 const closeLightbox = () => {
   lightboxIndex.value = null;
-};
-const markScreenshotFailed = (image: ScreenshotUrls) => {
-  if (image.thumb !== image.full && !fullFallbacks.value.has(image.full))
-    fullFallbacks.value = new Set([...fullFallbacks.value, image.full]);
-  else failedScreenshots.value = new Set([...failedScreenshots.value, image.full]);
 };
 const runJapaneseLocale = ref(false);
 const runWayland = ref(false);
@@ -2870,7 +2880,6 @@ watch(
         resetFieldSaves();
         savedQuickFields.value = quickFields();
         lightboxIndex.value = null;
-        failedScreenshots.value = new Set();
       } else {
         refreshUntouchedFields(g);
       }
@@ -4940,8 +4949,8 @@ const removeAttachment = async (name: string) => {
                 <span v-if="publisher" class="credit-publisher">Published by {{ publisher }}</span>
               </p>
             </div>
-            <div v-if="droppedCover" class="dropped-cover-bar" role="group" aria-label="Dropped cover" data-testid="detail-dropped-cover-bar">
-              <span class="min-w-0 truncate">New cover: {{ droppedCover.name }}</span>
+            <div v-if="droppedCover" class="dropped-cover-bar" role="group" aria-label="Dropped image" data-testid="detail-dropped-cover-bar">
+              <span class="min-w-0 truncate">Dropped image: {{ droppedCover.name }}</span>
               <button
                 ref="droppedCoverUse"
                 type="button"
@@ -4950,6 +4959,7 @@ const removeAttachment = async (name: string) => {
                 :disabled="coverBusy"
                 @click="applyDroppedCover"
               >Use this cover</button>
+              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-screenshot" :disabled="coverBusy || screenshotsBusy" @click="addDroppedToScreenshots">Add to screenshots</button>
               <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
             </div>
             <p v-else-if="droppedCoverError" role="alert" class="dropped-cover-bar" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
@@ -5184,55 +5194,43 @@ const removeAttachment = async (name: string) => {
             >{{ synopsisExpanded ? "Show less" : "Show more" }}</button>
           </section>
 
-          <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
-          <div v-if="game.f95_url || gameScreenshots.length || optionalGalleryMissing" data-testid="overview-screenshots">
-            <div class="overview-heading">
-              <h3 class="detail-group-heading">Screenshots</h3>
+          <!-- Every game can hold own screenshots; only thread games can load some. -->
+          <GameScreenshots
+            :images="gameScreenshots"
+            :loaded="loadedScreenshots !== null"
+            :adding="addingScreenshots"
+            @open="openLightboxAt($event + (hasCoverImage ? 1 : 0))"
+            @add="ownScreenshots.choose"
+            @move="ownScreenshots.move"
+            @remove="ownScreenshots.remove"
+          >
+            <template #heading>
               <FieldLockMark field="screenshots" :state="lockStateOf('screenshots')" data-info-path="locks" @show="showLocks" />
+            </template>
+            <template #link>
               <button type="button" class="overview-heading-link" data-info-path="gallery" @click="openInfoPath('gallery', $event)">Where screenshots come from</button>
-            </div>
-            <div v-if="gameScreenshots.length" class="screenshot-strip" role="group" aria-label="Game screenshots">
-              <button
-                v-for="(image, index) in gameScreenshots"
-                v-show="!failedScreenshots.has(image.full)"
-                :key="`${image.full}-${index}`"
-                type="button"
-                class="screenshot-thumb-button"
-                :aria-label="screenshotLabel(image, index)"
-                :data-content="image.content || undefined"
-                @click="openLightboxAt(index + (hasCoverImage ? 1 : 0))"
-              >
-                <img
-                  :src="fullFallbacks.has(image.full) ? image.full : image.thumb"
-                  :alt="`Screenshot ${index + 1}`"
-                  loading="lazy"
-                  class="screenshot-thumb"
-                  @error="markScreenshotFailed(image)"
-                />
-                <span v-if="contentLabel(image.content)" class="screenshot-content-badge" aria-hidden="true">
-                  {{ contentLabel(image.content) }}
-                </span>
-              </button>
-            </div>
-            <div v-else class="screenshot-empty">
-              <p v-if="galleryResponse?.restricted" class="text-xs" style="color: var(--text-muted)" data-gallery-restricted>
-                The screenshots of this game are hidden by the artwork content settings of this device (Settings → Sources).
-              </p>
-              <p v-else-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
-                Store screenshots (itch.io, Steam, DLsite, VNDB) come with optional catalog data. Turn it on in Settings, Game catalog.
-              </p>
-              <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
-              <button
-                v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
-                type="button"
-                class="ui-card-btn"
-                :disabled="updateCheckState.running"
-                @click="requestUpdateCheck"
-              >
-                {{ updateCheckState.running ? "Checking…" : "Check thread now" }}
-              </button>
-            </div>
-          </div>
+            </template>
+            <template #empty>
+              <div v-if="game.f95_url || optionalGalleryMissing" class="screenshot-empty">
+                <p v-if="galleryResponse?.restricted" class="text-xs" style="color: var(--text-muted)" data-gallery-restricted>
+                  The screenshots of this game are hidden by the artwork content settings of this device (Settings → Sources).
+                </p>
+                <p v-else-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
+                  Store screenshots (itch.io, Steam, DLsite, VNDB) come with optional catalog data. Turn it on in Settings, Game catalog.
+                </p>
+                <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
+                <button
+                  v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
+                  type="button"
+                  class="ui-card-btn"
+                  :disabled="updateCheckState.running"
+                  @click="requestUpdateCheck"
+                >
+                  {{ updateCheckState.running ? "Checking…" : "Check thread now" }}
+                </button>
+              </div>
+            </template>
+          </GameScreenshots>
 
           <div class="lock-scope" :class="{ 'lock-scope--editing': tagsEditing }" data-testid="overview-tags">
             <div class="overview-heading">
@@ -8608,56 +8606,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .game-cover-button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
-}
-
-.screenshot-strip {
-  display: flex;
-  gap: 0.5rem;
-  height: 6rem;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 0.25rem;
-}
-
-.screenshot-thumb-button {
-  position: relative;
-  flex: 0 0 auto;
-  height: 6rem;
-  border-radius: 0.5rem;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  background: var(--bg-inset);
-  padding: 0;
-  cursor: pointer;
-}
-
-.screenshot-content-badge {
-  position: absolute;
-  inset-inline-start: 0.25rem;
-  bottom: 0.25rem;
-  border-radius: 9999px;
-  padding: 0 0.375rem;
-  background: rgb(0 0 0 / 0.7);
-  color: #fff;
-  font-size: 0.75rem;
-  line-height: 1.125rem;
-  pointer-events: none;
-}
-
-.screenshot-thumb-button:hover {
-  border-color: var(--brand);
-}
-
-.screenshot-thumb-button:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
-.screenshot-thumb {
-  height: 6rem;
-  width: auto;
-  display: block;
-  object-fit: cover;
 }
 
 .screenshot-empty {

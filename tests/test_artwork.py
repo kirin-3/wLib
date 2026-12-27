@@ -886,3 +886,72 @@ def test_unknown_store_ratings_are_not_all_ages(policy):
     assert api.save_settings({"artwork_show_unclassified": False})["success"]
     assert not api.save_settings({"artwork_show_unclassified": "bad"})["success"]
     assert api.get_settings()["artwork_show_unclassified"] is False
+
+
+# The user's own files and links in the gallery (add-custom-screenshots)
+
+
+def _own_items(result: dict[str, object]) -> list[object]:
+    return [
+        shot.get("item")
+        for shot in result["screenshots"]  # pyright: ignore[reportGeneralTypeIssues]
+    ]
+
+
+def test_own_files_and_links_come_first_with_item_ids(gallery):
+    from core.user_screenshots import add_images
+
+    api = _api()
+    api.library_sync.server_available = True
+    game_id = int(str(gallery["game"]))
+    link = "https://mine.example/p.png"
+    database.update_game(game_id, {"user_screenshots": [link]})
+    [item] = add_images(game_id, [("shot", PNG)]).added
+    result = api.get_game_screenshots(game_id)
+    assert _own_items(result) == [link, item, None]
+    shots = result["screenshots"]
+    assert isinstance(shots, list)
+    assert shots[1]["full"] == (
+        f"http://127.0.0.1:8183/user-screenshots/{game_id}/{item[5:]}"
+    )
+    assert [shot["personal"] for shot in shots] == [True, True, False]
+
+    # A locked gallery, Local only, sites off and the content choices keep them.
+    assert api.update_game(game_id, {"locked_fields": ["screenshots"]})["success"]
+    assert _own_items(api.get_game_screenshots(game_id))[:2] == [link, item]
+    database.update_setting("local_only", "true")
+    assert item in _own_items(api.get_game_screenshots(game_id))
+    database.update_setting("local_only", "false")
+    database.update_setting(
+        "sources_off", json.dumps(["f95", "lc", "steam", "vndb", "itch", "dlsite"])
+    )
+    assert _own_items(api.get_game_screenshots(game_id)) == [link, item]
+    # Files need the server on port 8183, like local covers.
+    api.library_sync.server_available = False
+    assert _own_items(api.get_game_screenshots(game_id)) == [link]
+
+
+def test_own_files_outlive_a_refresh_and_an_unlinked_thread(gallery):
+    from core.user_screenshots import add_images
+
+    api = _api()
+    api.library_sync.server_available = True
+    game_id = int(str(gallery["game"]))
+    added = add_images(game_id, [(str(index), PNG) for index in range(3)]).added
+    gallery["f95"] = ["https://preview.f95zone.to/2026/2/new.png"]
+    assert _own_items(api.get_game_screenshots(game_id)) == [*added, None]
+    gallery["f95"] = []
+    assert api.update_game(game_id, {"f95_url": ""})["success"]
+    assert _own_items(api.get_game_screenshots(game_id))[:3] == added
+
+
+def test_a_game_without_a_thread_shows_its_own_files(gallery):
+    from core.user_screenshots import add_images
+
+    api = _api()
+    api.library_sync.server_available = True
+    bare = database.add_game("Bare", "")
+    assert bare is not None
+    assert api.get_game_screenshots(bare)["success"]
+    added = add_images(bare, [("shot", PNG)]).added
+    assert _own_items(api.get_game_screenshots(bare))[:1] == added

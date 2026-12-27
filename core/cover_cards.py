@@ -204,7 +204,7 @@ def webp_writer_available() -> bool:
         return False
 
 
-def _encode(image: QImage) -> bytes:
+def encode_webp(image: QImage) -> bytes:
     from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
     from PyQt6.QtGui import QImageWriter
 
@@ -219,7 +219,7 @@ def _encode(image: QImage) -> bytes:
     return data.data()
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
+def write_atomic(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp: str | None = None
     try:
@@ -277,7 +277,7 @@ def make_card_copies(source_path: str | Path) -> tuple[bool, bool]:
                 Qt.TransformationMode.SmoothTransformation,
             )
 
-        still = _encode(shrink(first))
+        still = encode_webp(shrink(first))
         animated: bytes | None = None
         if count <= MAX_FRAMES:
             delays = [_frame_delay(reader)]
@@ -289,7 +289,7 @@ def make_card_copies(source_path: str | Path) -> tuple[bool, bool]:
                     if image.isNull():
                         raise ValueError("frame could not be read")
                     delays.append(_frame_delay(reader))
-                    frames.append(_encode(shrink(image)))
+                    frames.append(encode_webp(shrink(image)))
                     total += len(frames[-1])
                     if total > MAX_OUTPUT_BYTES:
                         raise ValueError("animation too large")
@@ -307,10 +307,10 @@ def make_card_copies(source_path: str | Path) -> tuple[bool, bool]:
                 )
                 animated = None
         if animated is not None:
-            _write_atomic(anim_path, animated)
+            write_atomic(anim_path, animated)
         else:
             anim_path.unlink(missing_ok=True)
-        _write_atomic(still_path, still)
+        write_atomic(still_path, still)
         if not source.exists():  # replaced or deleted while we worked
             still_path.unlink(missing_ok=True)
             anim_path.unlink(missing_ok=True)

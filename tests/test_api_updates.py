@@ -6749,3 +6749,103 @@ def test_api_version_install_uses_preview_and_requires_name(tmp_path):
     assert result["destination"] == preview["destination"]
     assert list_game_launch_targets(game_id)[0]["version"] == ""
     assert exe.read_text() == "old"
+
+
+# Pickers that take several files (choose_game_screenshots)
+
+
+def _picker_backends(monkeypatch, api, **tools):
+    monkeypatch.setattr("shutil.which", tools.get)
+    monkeypatch.setattr(api, "_desktop_portal_available", lambda _env: True)
+    monkeypatch.setattr(api, "_build_host_open_env", lambda: {})
+    monkeypatch.setattr(api, "_coerce_browse_directory", lambda _path: "/home/tester")
+
+
+def test_linux_pickers_for_several_files(monkeypatch):
+    api = Api()
+    _picker_backends(monkeypatch, api, zenity="/bin/zenity", kdialog="/bin/kdialog")
+    types = ("Images (*.png;*.jpg)",)
+    several = api._build_linux_browse_backends("file", "", types, multiple=True)
+    assert [item["name"] for item in several] == ["portal", "zenity", "kdialog"]
+    for item in several[:2]:
+        assert "--multiple" in item["command"]
+        assert "--separator=\n" in item["command"]
+        assert item["command"][-1] == "--file-filter=Images | *.png *.jpg"
+    assert several[2]["command"] == [
+        "/bin/kdialog",
+        "--multiple",
+        "--separate-output",
+        "--getopenfilename",
+        "/home/tester",
+        "Images (*.png *.jpg)",
+    ]
+    for item in api._build_linux_browse_backends("file", "", types):
+        assert not any("multiple" in part for part in item["command"])
+
+
+@pytest.mark.parametrize("tool", ["zenity", "kdialog"])
+def test_several_picked_files_keep_their_names_and_order(monkeypatch, tool):
+    import subprocess
+
+    api = Api()
+    _picker_backends(monkeypatch, api, **{tool: "/bin/" + tool})
+    names = ["/p/b shot.png", "/p/a|b.png", "/p/line\u2028mark.png"]
+    answers = [(0, "\n".join(names) + "\n"), (0, names[0] + "\n"), (1, "")]
+
+    def run(command, **_kwargs):
+        code, stdout = answers.pop(0)
+        return subprocess.CompletedProcess(command, code, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(
+        api, "_browse_qt_dialog", lambda *_a, **_k: pytest.fail("not after an answer")
+    )
+    absolute = [os.path.abspath(name) for name in names]
+    assert api._browse_linux_dialog("file", multiple=True) == absolute
+    assert api._browse_linux_dialog("file", multiple=True) == absolute[:1]
+    assert api._browse_linux_dialog("file", multiple=True) == []
+
+
+def test_several_files_use_the_next_picker_after_a_failed_one(monkeypatch):
+    import subprocess
+
+    api = Api()
+    _picker_backends(monkeypatch, api, zenity="/bin/zenity", kdialog="/bin/kdialog")
+    used = []
+
+    def run(command, **_kwargs):
+        used.append(command[0])
+        failed = command[0] == "/bin/zenity"
+        return subprocess.CompletedProcess(
+            command, 5 if failed else 0, "" if failed else "/p/a.png\n/p/b.png\n", ""
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    picked = api._browse_linux_dialog("file", multiple=True)
+    assert picked == [os.path.abspath("/p/a.png"), os.path.abspath("/p/b.png")]
+    assert used == ["/bin/zenity", "/bin/zenity", "/bin/kdialog"]
+    # Without any picker program the Qt dialog answers.
+    _picker_backends(monkeypatch, api)
+    monkeypatch.setattr(api, "_browse_qt_dialog", lambda *_a, **k: ["/q.png"] * 2)
+    assert api._browse_linux_dialog("file", multiple=True) == ["/q.png"] * 2
+
+
+def test_the_qt_picker_takes_several_files_only_when_asked(monkeypatch):
+    api = Api()
+    asked = []
+
+    class Window:
+        answer = ("/p/a.png", "/p/b|c.png")
+
+        def create_file_dialog(self, _kind, **options):
+            asked.append(options["allow_multiple"])
+            return self.answer
+
+    api.window = Window()
+    several = [os.path.abspath(path) for path in Window.answer]
+    assert api._browse_qt_dialog("file", multiple=True) == several
+    assert api._browse_qt_dialog("file", file_types=("All files (*.*)",)) == several[0]
+    assert asked == [True, False]
+    Window.answer = None
+    assert api._browse_qt_dialog("file", multiple=True) == []
+    assert api._browse_qt_dialog("file") == ""

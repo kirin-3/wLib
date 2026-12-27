@@ -96,6 +96,7 @@ class PickerCommandResult(TypedDict):
     stderr: str
     returncode: int | None
     path: NotRequired[str]
+    paths: NotRequired[list[str]]
     error: NotRequired[str]
 
 

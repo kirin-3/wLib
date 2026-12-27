@@ -4,6 +4,10 @@
     "key",
     "selected"
   ],
+  "add_dropped_screenshot": [
+    "stage_id",
+    "game_id"
+  ],
   "add_game": [
     "title",
     "exe_path",
@@ -54,6 +58,10 @@
     "game_id",
     "fields"
   ],
+  "add_game_screenshot": [
+    "game_id",
+    "data"
+  ],
   "add_rpgm_plugin": [
     "game_id",
     "source",
@@ -103,6 +111,10 @@
     "target_id"
   ],
   "approve_match_review": [
+    "items"
+  ],
+  "arrange_game_screenshots": [
+    "game_id",
     "items"
   ],
   "attach_game_source": [
@@ -202,6 +214,9 @@
   ],
   "choose_draft_cover": [],
   "choose_game_cover": [
+    "game_id"
+  ],
+  "choose_game_screenshots": [
     "game_id"
   ],
   "classify_manual_link": [
@@ -867,6 +882,10 @@
     "mod_id",
     "target_id"
   ],
+  "remove_game_screenshot": [
+    "game_id",
+    "item"
+  ],
   "remove_nwjs_version": [
     "version"
   ],
@@ -955,6 +974,11 @@
   "restore_game_saves_backup": [
     "game_id",
     "backup_name"
+  ],
+  "restore_game_screenshot": [
+    "game_id",
+    "url",
+    "position"
   ],
   "restore_game_tag": [
     "game_id",

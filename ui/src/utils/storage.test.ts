@@ -240,6 +240,13 @@ test("sortedStorageCategories puts the largest first and keeps the order of ties
   assert.deepEqual(input.map((c) => c.id), ["games", "a", "proton", "b", "catalog"]);
 });
 
+test("the files the user added show on every platform and have no clean-up", () => {
+  const files: StorageCategoryReport = { id: "user_files", label: "Your covers, screenshots and attachments", bytes: 0, files: 0, percent: 0 };
+  assert.deepEqual(visibleStorageCategories([files], false), [files]);
+  const breakdown = readFileSync(resolve("src/components/storage/StorageCategoryBreakdown.vue"), "utf8");
+  assert.match(breakdown, /user_files: "game-data"/);
+});
+
 test("visibleStorageCategories and visibleStorageActions hide empty Wine and Proton parts without Wine", () => {
   const cat = (id: string, bytes: number): StorageCategoryReport => ({
     id,

@@ -67,6 +67,8 @@ MARKER_SUBDIRS = frozenset(
     {"bin", "bin64", "binaries", "win64", "win32", "x64", "x86", "x86_64", "lib"}
 )
 
+USER_FILES_LABEL = "Your covers, screenshots and attachments"
+
 CATEGORY_ORDER: tuple[tuple[str, str], ...] = (
     ("games", "Games"),
     ("download_archives", "Download archives"),
@@ -79,6 +81,7 @@ CATEGORY_ORDER: tuple[tuple[str, str], ...] = (
     ("sandboxes", "Sandboxes"),
     ("removed_game_data", "Data of removed games"),
     ("cover_cache", "Cover cache"),
+    ("user_files", USER_FILES_LABEL),
     ("other_caches", "Other caches"),
     ("catalog", "Catalog"),
     ("catalog_optional", "Optional catalog data"),
@@ -1472,6 +1475,21 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         folder = os.path.join(data_dir, "covers", sub)
         if os.path.isdir(folder) and not os.path.islink(folder):
             _ = add_unit("cover_cache", folder, "Cover cache")
+
+    # 8b. The user's own files, on Linux and Windows: local covers directly in
+    # `covers/` and all of `attachments/` (added screenshots and held files
+    # too). They may have no other copy, so no clean-up action takes them.
+    covers = os.path.join(data_dir, "covers")
+    if os.path.isdir(covers) and not os.path.islink(covers):
+        try:
+            for entry in sorted(os.scandir(covers), key=lambda e: e.name):
+                if entry.is_file(follow_symlinks=False):
+                    _ = add_unit("user_files", entry.path, USER_FILES_LABEL)
+        except OSError:
+            pass
+    attachments = os.path.join(data_dir, "attachments")
+    if os.path.isdir(attachments) and not os.path.islink(attachments):
+        _ = add_unit("user_files", attachments, USER_FILES_LABEL)
 
     # 9. Other caches (`bepinex-cache/`, `install-scratch/`, `webview/`).
     for name in ("bepinex-cache", "install-scratch", "webview"):

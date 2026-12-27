@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import stat
 import struct
@@ -1242,3 +1243,63 @@ def test_save_backups_are_counted_in_the_folder_that_is_in_use(tmp_path: Path):
     row, _saves = scan()
     assert not row.get("unavailable")
     assert cast(int, row["bytes"]) >= 49152
+
+
+def test_own_covers_screenshots_and_attachments_are_one_category(tmp_path: Path):
+    """Linux and Windows count the user's own files apart from the cover cache."""
+    from core.storage_usage import CATEGORY_ORDER, PlanInput, StorageScanService
+
+    data_dir = tmp_path / "data"
+    own = data_dir / "covers" / "0123456789abcdef0123456789abcdef.jpg"
+    cached = data_dir / "covers" / "cache" / "fedcba9876543210fedcba9876543210.jpg"
+    card = data_dir / "covers" / "cards" / "0123456789abcdef0123456789abcdef.still.webp"
+    attachments = data_dir / "attachments"
+    held = attachments / "held" / ("ab" * 16) / "screenshots" / "a.png"
+    own_files = [
+        own,
+        attachments / "1" / "guide.pdf",
+        attachments / "1" / "screenshots" / "b.png",
+        held,
+    ]
+    plan = PlanInput(
+        games=[],
+        library_folders=[],
+        pattern="",
+        wine_prefix_path="",
+        data_dir=str(data_dir),
+        picked_roots={},
+        home_dir=str(tmp_path / "Home"),
+    )
+    data_dir.mkdir()
+    service = StorageScanService(
+        load_plan_input=lambda: plan, data_dir=lambda: str(data_dir)
+    )
+
+    def categories():
+        assert service.start_scan()["success"] is True
+        assert service.wait_idle(timeout=5.0)
+        report = service.get_report()
+        assert report is not None
+        return {item["id"]: item for item in report["categories"]}
+
+    empty = categories()
+    assert empty["user_files"]["bytes"] == empty["user_files"]["files"] == 0
+    for path in (*own_files, cached, card):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_bytes(b"x" * 8192)
+    full = categories()
+    assert full["user_files"]["files"] == len(own_files)
+    assert full["user_files"]["label"] == "Your covers, screenshots and attachments"
+    assert full["user_files"]["bytes"] >= 4 * 8192
+    assert full["cover_cache"]["files"] == 2
+    order = [key for key, _label in CATEGORY_ORDER]
+    assert order.index("user_files") == order.index("cover_cache") + 1
+
+    # A report from before the category still loads, without it.
+    path = data_dir / "storage-report.json"
+    old = json.loads(path.read_text(encoding="utf-8"))
+    old["categories"] = [c for c in old["categories"] if c["id"] != "user_files"]
+    _ = path.write_text(json.dumps(old), encoding="utf-8")
+    loaded = StorageScanService(data_dir=lambda: str(data_dir)).get_report()
+    assert loaded is not None
+    assert "user_files" not in {item["id"] for item in loaded["categories"]}

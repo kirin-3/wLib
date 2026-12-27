@@ -578,3 +578,23 @@ def test_itch_gallery_counts_batch_the_package_read(issues_catalog, monkeypatch)
         ("itch", "a/game"): 1
     }
     assert calls == [("itch", ["a/game", "b/game"])]
+
+
+def test_added_screenshot_files_count_as_a_gallery_without_reading_folders(
+    issues_catalog, monkeypatch
+):
+    from core import user_screenshots
+
+    _f95_row(issues_catalog, screens=SIX_SCREENS)
+    game_id = _ryuu_game_turned_off(issues_catalog)
+    [row] = _report(database.get_all_games()).suggestions[game_id]
+    assert "gallery" in row.benefits
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    assert user_screenshots.add_images(game_id, [("shot", png)]).added
+
+    def no_folders(_game_id):
+        raise AssertionError("a library pass must not read folders")
+
+    monkeypatch.setattr(user_screenshots, "list_files", no_folders)
+    [row] = _report(database.get_all_games()).suggestions[game_id]
+    assert "gallery" not in row.benefits

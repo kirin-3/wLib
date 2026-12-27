@@ -9,10 +9,12 @@ single-use token. The page gets the token and name-only hints through the
 nonblocking UI event dispatcher (`core/ui_events.py`) as `wlib-native-drop`.
 
 The page then asks the bridge to use the token for one target (Library, Add
-game, Import folder, Install from archive or a cover). The bridge takes the
-token (a second use fails), checks the paths again and returns the one path
-the target may open, or stages a cover image that only an explicit apply
-writes. Nothing here launches, extracts, imports, moves or writes game files.
+game, Import folder, Install from archive or an open game's images). The bridge
+takes the token (a second use fails), checks the paths again and returns the one
+path the target may open, or stages an image that only an explicit apply writes,
+as the cover or as a screenshot. Several images dropped on an open game are
+copied to its screenshots at once (core/user_screenshots.py). Nothing here
+launches, extracts, imports, moves or writes game files.
 
 Only the main window gets the filter; the web game player is its own process
 and never imports this module. Qt is imported only inside the receiver class,
@@ -79,9 +81,10 @@ MULTIPLE_MESSAGE = "Drop one item at a time."
 MULTIPLE_FOLDERS_MESSAGE = (
     "Drop one folder at a time. Import folder finds every game inside it."
 )
-COVER_TARGET_MESSAGE = (
-    "To set a cover, open the game and drop the image there, "
-    "or use Choose image file… in its Info tab."
+IMAGE_TARGET_MESSAGE = (
+    "To use images, open the game and drop them there: one image as the cover "
+    "or a screenshot, several as screenshots. You can also use Choose image file… "
+    "in its Info tab, or Add beside Screenshots."
 )
 EDITOR_CHANGED_MESSAGE = (
     "The editor changed after the drop. Nothing was changed. Drop the image again."
@@ -202,10 +205,13 @@ def classify_path(path: str) -> str:
 
 @dataclass(frozen=True)
 class DropPlan:
-    """The one item a drop stands for, or why there is none."""
+    """The one item a drop stands for, or why there is none.
+
+    ``paths`` holds every image when several were dropped on an open game."""
 
     kind: str = ""
     path: str = ""
+    paths: tuple[str, ...] = ()
     error_code: str = ""
     error: str = ""
 
@@ -231,12 +237,13 @@ def _archive_set_first(paths: Sequence[str]) -> str:
     return ""
 
 
-def plan_drop(paths: Sequence[str]) -> DropPlan:
+def plan_drop(paths: Sequence[str], target: str = "") -> DropPlan:
     """Check the dropped paths and pick the one item they stand for.
 
     Several items count as one only when they are parts of one multi-part
-    archive. Anything else with more than one item is refused as a whole, so
-    no part of a mixed drop is used.
+    archive, or images for an open game (the target `cover`). Anything else
+    with more than one item is refused as a whole, so no part of a mixed drop
+    is used.
     """
     if not paths:
         return DropPlan(error_code="drop_not_local", error=NOT_LOCAL_MESSAGE)
@@ -261,6 +268,12 @@ def plan_drop(paths: Sequence[str]) -> DropPlan:
         first = _archive_set_first(paths)
         if first:
             return DropPlan(kind=KIND_ARCHIVE, path=first)
+    if kinds[0] == KIND_IMAGE:
+        if target == "cover":
+            return DropPlan(kind=KIND_IMAGE, path=paths[0], paths=tuple(paths))
+        return DropPlan(
+            error_code="drop_needs_cover_target", error=IMAGE_TARGET_MESSAGE
+        )
     message = MULTIPLE_FOLDERS_MESSAGE if kinds[0] == KIND_FOLDER else MULTIPLE_MESSAGE
     return DropPlan(error_code="drop_multiple", error=message)
 
@@ -284,7 +297,7 @@ def check_target(plan: DropPlan, target: str) -> DropPlan:
         return plan
     if plan.kind == KIND_IMAGE:
         return DropPlan(
-            error_code="drop_needs_cover_target", error=COVER_TARGET_MESSAGE
+            error_code="drop_needs_cover_target", error=IMAGE_TARGET_MESSAGE
         )
     wants = _TARGET_WANTS.get(target, "another item")
     return DropPlan(

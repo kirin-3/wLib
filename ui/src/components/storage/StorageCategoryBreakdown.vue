@@ -45,6 +45,7 @@ const CATEGORY_FAMILY: Record<string, ChartFamily> = {
   web_player: "game-data",
   sandboxes: "game-data",
   removed_game_data: "game-data",
+  user_files: "game-data",
   cover_cache: "app-data",
   other_caches: "app-data",
   catalog: "app-data",

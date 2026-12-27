@@ -115,6 +115,7 @@ import {
 } from "./tagPolicy";
 import { mockGameGallery, mockGetGameCoverCandidates, mockSetGameGalleryChoice, mockUndoGameGalleryChoice } from "./artwork";
 import { MockStorage } from "./storage";
+import { mockOwnEntries, respondMockOwnScreenshots } from "./ownScreenshots";
 import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
 import { MockUnityDecensor } from "./unityDecensor";
 import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
@@ -689,7 +690,9 @@ export class MockBackend {
       };
     }
 
-    const dropAnswer = respondMockNativeDrop(method, args);
+    const ownAnswer = respondMockOwnScreenshots(method, args, (id) => this._respond("get_game_screenshots", [id]) as GameScreenshotsResponse);
+    if (ownAnswer !== undefined) return ownAnswer;
+    const dropAnswer = respondMockNativeDrop(method, args, (id) => this._respond("get_game_screenshots", [id]) as GameScreenshotsResponse);
     if (dropAnswer !== undefined) return dropAnswer;
 
     switch (method) {
@@ -954,7 +957,7 @@ export class MockBackend {
         const optional = mockCatalogOptional(readMockSettings().catalog_enabled);
         return mockGameGallery(
           game,
-          personalUrls.map((url) => ({ ...mockScreenshotUrls(url), source: "personal" as const, credits: [], content: "" as const, personal: true })),
+          mockOwnEntries(game, allowed, mockScreenshotUrls),
           coreUrls.map(mockScreenshotUrls),
           {
             source: "library",

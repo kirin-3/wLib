@@ -7031,3 +7031,48 @@ def test_a_bad_own_launch_mode_in_a_backup_counts_as_none(bad):
     _modes_library("wine_proton", "native", "")
     apply_library_backup(_modes_backup(bad, bad))
     assert _own_modes() == ("", {"v0.8": ""})
+
+
+def _game_with_own_screenshots(links: list[str], count: int) -> tuple[int, list[str]]:
+    from core.user_screenshots import add_images
+
+    init_db()
+    game_id = add_game("Own", "/own.exe", f95_url="https://f95zone.to/threads/own.77/")
+    assert game_id is not None
+    _ = update_game(game_id, {"user_screenshots": links})
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    added = add_images(game_id, [(str(index), png) for index in range(count)]).added
+    return game_id, [item.removeprefix("file:") for item in added]
+
+
+def test_added_screenshot_files_leave_no_trace_in_backups_and_sync_files():
+    links = ["https://img.example/b.png", "https://img.example/a.png"]
+    _game, names = _game_with_own_screenshots(links, 2)
+    exports = [
+        build_library_backup({"sections": base_backup([])["selected_sections"]}),
+        build_sync_backup("2026-12-16T10:00:00Z", "device-a"),
+    ]
+    for payload in exports:
+        assert payload["games"][0]["metadata"]["user_screenshots"] == links
+        text = json.dumps(payload)
+        assert "user_screenshot_files" not in text
+        assert not any(name in text for name in names)
+
+
+def test_an_import_keeps_added_files_and_takes_the_order_of_the_links():
+    from core.database import get_own_screenshots
+    from core.user_screenshots import list_files, own_items
+
+    a, b = "https://img.example/a.png", "https://img.example/b.png"
+    game_id, [name] = _game_with_own_screenshots([a, b], 1)
+    payload = build_sync_backup("2026-12-16T10:00:00Z", "device-b")
+    payload["games"][0]["metadata"]["user_screenshots"] = [b, a]
+    # A file can never name places or files of this device.
+    payload["games"][0]["metadata"]["user_screenshot_files"] = []
+    for options in ({"mirror": True, "sync": True}, {}):
+        result = apply_library_backup(payload, {"sections": SYNC_SECTIONS}, **options)
+        assert result["updated"] == 1
+        stored = get_own_screenshots(game_id)
+        assert stored is not None
+        assert [item.value for item in own_items(game_id, *stored)] == [b, a, name]
+        assert list_files(game_id) == [name]
