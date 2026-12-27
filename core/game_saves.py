@@ -273,7 +273,9 @@ def _renpy_children(base: str, title_clean: str, game_name: str) -> list[str]:
     return matched
 
 
-def _is_own_folder(folder: str, title: str, game_name: str) -> bool:
+def _is_own_folder(
+    folder: str, title: str, game_name: str, *, renpy: bool = False
+) -> bool:
     """True when a matched folder is this game's, not one with a longer name.
 
     A match only needs the title somewhere in the name, so "College Kings" also
@@ -281,7 +283,10 @@ def _is_own_folder(folder: str, title: str, game_name: str) -> bool:
     After the title or the executable's name only save words and a version may
     follow; one number alone ("My Game 2") names a sequel.
     """
-    name = re.sub(r"-\d+$", "", os.path.basename(folder))
+    name = os.path.basename(folder)
+    if renpy:
+        # Ren'Py names the folder "<save_directory>-<number>".
+        name = re.sub(r"-\d+$", "", name)
     tokens = _name_tokens(name)
     game_key = "".join(_name_tokens(game_name))
     if game_key in _GENERIC_EXE_STEMS:
@@ -296,6 +301,27 @@ def _is_own_folder(folder: str, title: str, game_name: str) -> bool:
     # A title in another script has no words above.
     plain = title.casefold().replace(" ", "")
     return bool(plain) and name.casefold().replace(" ", "") == plain
+
+
+def _is_own_profile_folder(entry: str, title: str, game_name: str) -> bool:
+    """`_is_own_folder()` for a folder that `_name_matches_game()` found.
+
+    That one also takes a generic executable's name ("Game-Saves") and the
+    title's longer words alone ("Long Road Home" for "The Long Road Home").
+    """
+    if _is_own_folder(entry, title, game_name):
+        return True
+    tokens = _name_tokens(entry)
+    game_key = "".join(_name_tokens(game_name))
+    if game_key in _GENERIC_EXE_STEMS and tokens[0] == game_key:
+        return all(token in _SAVE_WORDS for token in tokens[1:])
+    title_tokens = _name_tokens(title)
+    needed = {t for t in title_tokens if len(t) >= 4 or t.isdigit()}
+    # Without its number, the folder is the one of the game before a sequel.
+    if not needed or not needed <= set(tokens):
+        return False
+    last = max(i for i, token in enumerate(tokens) if token in title_tokens)
+    return _is_save_or_version(tokens[last + 1 :])
 
 
 def _is_save_or_version(words: list[str]) -> bool:
@@ -440,7 +466,8 @@ def detect_save_locations(
 
     The executable's own folder is reported with `eligible: False`: it only
     qualifies as a lead (loose save files), never as an automatic target. So is
-    a folder whose name says more than the game's (`_is_own_folder()`).
+    a folder whose name says more than the game's (`_is_own_folder()`,
+    `_is_own_profile_folder()`).
     """
     if windows is None:
         windows = is_windows()
@@ -498,9 +525,10 @@ def detect_save_locations(
         )
 
     # ── 1. Check game directory for common save folders/files ──
-    infolder: list[str] = []
+    saves_in_game = False
     if game_dir and os.path.isdir(game_dir):
         infolder = infolder_save_dirs(game_dir)
+        saves_in_game = _is_rpg_maker_web_save(game_dir, infolder)
         for name in infolder:
             is_www = name == os.path.join("www", "save")
             add(
@@ -537,7 +565,7 @@ def detect_save_locations(
                 candidate,
                 "Ren'Py",
                 f"Ren'Py native save folder: {candidate}",
-                own=_is_own_folder(candidate, title_clean, game_name),
+                own=_is_own_folder(candidate, title_clean, game_name, renpy=True),
             )
 
     if windows:
@@ -598,10 +626,15 @@ def detect_save_locations(
                             # Never treat the shared container as one game's saves.
                             continue
                     if _name_matches_game(entry, title_clean, game_name):
-                        add(candidate, f"Windows ({label})", f"{label}/{entry}")
+                        add(
+                            candidate,
+                            f"Windows ({label})",
+                            f"{label}/{entry}",
+                            own=_is_own_profile_folder(entry, title_clean, game_name),
+                        )
             except PermissionError:
                 continue
-        return _choose_save_locations(results, infolder)
+        return _choose_save_locations(results, saves_in_game)
 
     for base in (
         os.path.join(profile_home, ".config"),
@@ -618,6 +651,7 @@ def detect_save_locations(
                             candidate,
                             "Linux Profile",
                             f"Linux save/config folder: {candidate}",
+                            own=_is_own_profile_folder(entry, title_clean, game_name),
                         )
         except OSError:
             continue
@@ -690,7 +724,9 @@ def detect_save_locations(
                                     child,
                                     "Ren'Py",
                                     f"Ren'Py save folder in Wine prefix: {child}",
-                                    own=_is_own_folder(child, title_clean, game_name),
+                                    own=_is_own_folder(
+                                        child, title_clean, game_name, renpy=True
+                                    ),
                                 )
                             continue
                         if label in _NESTED_SAVE_ROOTS:
@@ -715,11 +751,24 @@ def detect_save_locations(
                                 candidate,
                                 f"Wine Prefix ({label})",
                                 f"{label}/{entry}",
+                                own=_is_own_profile_folder(
+                                    entry, title_clean, game_name
+                                ),
                             )
                 except PermissionError:
                     continue
 
-    return _choose_save_locations(results, infolder)
+    return _choose_save_locations(results, saves_in_game)
+
+
+def _is_rpg_maker_web_save(game_dir: str, infolder: Collection[str]) -> bool:
+    """True when `infolder` has the saves folder of an RPG Maker MV or MZ game."""
+    if os.path.join("www", "save") in infolder:
+        return True
+    return any(name.casefold() == "save" for name in infolder) and any(
+        os.path.isfile(os.path.join(game_dir, "js", core))
+        for core in ("rmmz_core.js", "rpg_core.js")
+    )
 
 
 def _is_nwjs_profile(folder: str) -> bool:
@@ -730,15 +779,15 @@ def _is_nwjs_profile(folder: str) -> bool:
 
 
 def _choose_save_locations(
-    results: Sequence[SaveLocation], infolder: Collection[str]
+    results: Sequence[SaveLocation], saves_in_game: bool
 ) -> list[SaveLocation]:
     """The unique locations, without a second one that is no choice.
 
-    RPG Maker MV and MZ save in the game folder (`infolder`) and also leave a
-    browser profile named after the game: that one stays listed only.
+    RPG Maker MV and MZ save in the game folder (`saves_in_game`) and also leave
+    a browser profile named after the game: that one stays listed only.
     """
     unique = _dedupe(results)
-    if infolder:
+    if saves_in_game:
         for result in unique:
             if _is_nwjs_profile(result["path"]):
                 result["eligible"] = False

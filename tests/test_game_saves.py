@@ -1017,6 +1017,64 @@ def test_the_saves_of_a_sequel_do_not_stop_the_automatic_choice(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("title", "exe", "folder", "used"),
+    [
+        ("College Kings", "CollegeKings.exe", "College Kings", True),
+        ("College Kings", "CollegeKings.exe", "CollegeKings2", False),
+        ("College Kings", "Game.exe", "College Kings 2", False),
+        ("College Kings", "Game.exe", "CollegeKings-2", False),
+        ("College Kings", "Game.exe", "College Kings v2", True),
+        ("College Kings 2", "Game.exe", "CollegeKings2", True),
+        ("College Kings 2", "Game.exe", "College Kings", False),
+        ("The Long Road Home", "x.exe", "Long Road Home", True),
+        ("The Long Road Home", "x.exe", "Long Road Home 2", False),
+        ("Eternum", "x.exe", "CaribdisEternum", True),
+        ("Eternum", "x.exe", "Eternum 2", False),
+        ("Zq", "Game.exe", "Game-Saves", True),
+        ("Zq", "Story.exe", "Story-Saves", True),
+    ],
+)
+@pytest.mark.parametrize("place", ["config", "wine", "windows"])
+@pytest.mark.parametrize("label", ["Roaming", "Local", "LocalLow"])
+def test_a_longer_profile_folder_name_is_listed_but_not_used(
+    tmp_path, title, exe, folder, used, place, label
+):
+    home, prefix = tmp_path / "home", tmp_path / "prefix"
+    appdata = {
+        "config": home / ".config",
+        "wine": prefix / "drive_c" / "users" / "me" / "AppData" / label,
+        "windows": home / "AppData" / label,
+    }[place]
+    saves = appdata / folder
+    _write(saves / "save.dat")
+    found = detect_save_locations(
+        f"/games/x/{exe}",
+        title,
+        custom_prefix=str(prefix),
+        windows=place == "windows",
+        _profile_home=str(home),
+    )
+    assert [r["path"] for r in found] == [str(saves)]
+    assert resolve_effective_folder("", found) == (str(saves) if used else "")
+
+
+@pytest.mark.parametrize(
+    ("core", "used"), [("rmmz_core.js", True), ("rpg_core.js", True), ("", False)]
+)
+def test_only_an_rpg_maker_saves_folder_beats_the_browser_profile(tmp_path, core, used):
+    game, home = tmp_path / "game", tmp_path / "home"
+    _write(home / ".config" / "ForestTale" / "Default" / "Preferences", "{}")
+    (game / "save").mkdir(parents=True)
+    if core:
+        _write(game / "js" / core)
+    results = detect_save_locations(
+        str(game / "Game.exe"), "Forest Tale", windows=False, _profile_home=str(home)
+    )
+    # Another NW.js game can save in either one, so the user has to choose.
+    assert resolve_effective_folder("", results) == (str(game / "save") if used else "")
+
+
+@pytest.mark.parametrize(
     ("entry", "expected"),
     [
         ("CaribdisEternum", True),
