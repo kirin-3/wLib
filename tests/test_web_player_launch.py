@@ -375,6 +375,9 @@ def test_flatpak_sandboxed_uses_sub_sandbox_and_reports_early_exit(
     assert 5 not in Launcher()._running
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="simulates a Linux host; POSIX paths only"
+)
 @pytest.mark.parametrize("shown", [True, False])
 @pytest.mark.parametrize(
     "options", [{"sandbox_enabled": True}, {"block_network": True}]
