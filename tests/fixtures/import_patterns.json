@@ -1,0 +1,23 @@
+{
+  "readable": [
+    "{title}",
+    "{creator}/{title}/{version}",
+    "\\{creator}\\{title}\\",
+    " {engine} / {title} v{version} ",
+    "{title} [{version}] [{creator}]",
+    "{creator}/{title}/{title}-{version}",
+    "Games/Finished/{title}",
+    "a/b/c/d/e/{title}"
+  ],
+  "refused": {
+    "": "The pattern needs {title}.",
+    "{creator}/{version}": "The pattern needs {title}.",
+    "{title/version}": "The pattern needs {title}.",
+    "{developer}/{title}": "wLib does not know {developer}. Use only {creator}, {title}, {version} and {engine}.",
+    "{bad}/{Title}/{title}/{bad}": "wLib does not know {bad} and {Title}. Use only {creator}, {title}, {version} and {engine}.",
+    "{title}{version}": "Put text between {title} and {version}, so wLib can tell them apart.",
+    "{creator}/{version}{title}": "Put text between {version} and {title}, so wLib can tell them apart.",
+    "{title}/{title}/{title}": "Use {title} at most twice.",
+    "a/b/c/d/e/f/{title}": "The pattern can have at most 6 folder levels."
+  }
+}

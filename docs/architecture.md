@@ -114,7 +114,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Game details | `ownership.py` (owned, wishlisted, installed), `manual_details.py`, `thread_details.py`, `personal_bookmarks.py`, `series.py`, `f95_rating.py`, `game_attachments.py` |
 | Covers and artwork | `game_covers.py`, `cover_cards.py` (small copies of animated covers), `webp_anim.py`, `image_validation.py` (shared file type and size checks), `artwork.py` (content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `gallery_choice.py` |
 | Tags | `source_tags.py` and `api_mixins/tag_policy.py` (tag policy and edits), `f95_tags.py` (merge with the user's changes), `tag_keys.py` (compare spellings) |
-| Adding and finding games | `add_game_lookup.py` (the Add game input), `game_scan.py` (folder scan), `game_match.py` (match folder names), `match_selection.py`, `match_review.py` (background review of unlinked games) |
+| Adding and finding games | `add_game_lookup.py` (the Add game input), `game_scan.py` (folder scan), `folder_pattern.py` (folder pattern of an import), `game_match.py` (match folder names), `match_selection.py`, `match_review.py` (background review of unlinked games) |
 | Play data and Stats | `play_history.py` (history of removed games, combining two copies of play data), `play_stats.py` (the numbers and badges, pure) |
 
 ### Sources, catalog and Discover
