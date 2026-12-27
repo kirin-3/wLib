@@ -781,6 +781,18 @@ LIBRARY_FEATURES_GAMES: list[dict[str, Any]] = [
         "version": "1.0",
         "columns": {"engine": "RPGM", "launch_mode": "auto", "easyrpg_mode": "on"},
     },
+    {
+        "key": "rpg_maker_mv",
+        "title": "Compat RPG Maker MV",
+        "f95_url": "https://f95zone.to/threads/compat-mv.100105/",
+        "exe_path": "/games/mv/Game.exe",
+        "version": "1.0",
+        "columns": {
+            "engine": "RPGM",
+            "runner_scripts": "cheat_menu,save_slots",
+            "nwjs_version": "0.90.0",
+        },
+    },
 ]
 # The columns library-features adds; a tree that has them must keep them.
 LIBRARY_FEATURES_COLUMNS = (
@@ -789,6 +801,8 @@ LIBRARY_FEATURES_COLUMNS = (
     "pre_launch_command",
     "post_exit_command",
     "easyrpg_mode",
+    "runner_scripts",
+    "nwjs_version",
     "launch_mode",
 )
 LIBRARY_FEATURES_SETTINGS: dict[str, str] = {
@@ -821,6 +835,7 @@ LIBRARY_FEATURES_SETTINGS: dict[str, str] = {
     ),
     "pre_launch_command": "notify-send before",
     "post_exit_command": "notify-send after",
+    "rpgmaker_runner_scripts": "none",
 }
 
 

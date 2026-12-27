@@ -31,6 +31,8 @@ class _OptionalLaunchOptions(TypedDict, total=False):
     display_mode: DisplayMode
     display_mode_skip: str
     easyrpg_mode: str
+    runner_scripts: str
+    nwjs_version: str
 
 
 def _session_launch_version(
@@ -902,6 +904,10 @@ def launch_tracked(
             optional_options["html_player"] = str(stored_game["html_player"])
         if stored_game.get("easyrpg_mode"):
             optional_options["easyrpg_mode"] = str(stored_game["easyrpg_mode"])
+        if stored_game.get("runner_scripts"):
+            optional_options["runner_scripts"] = str(stored_game["runner_scripts"])
+        if stored_game.get("nwjs_version"):
+            optional_options["nwjs_version"] = str(stored_game["nwjs_version"])
         if gamescope_options is not None:
             optional_options["gamescope"] = gamescope_options
         if mode != "auto" or display_skip:

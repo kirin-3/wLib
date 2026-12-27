@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import threading
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -23,6 +24,7 @@ from pathlib import PurePosixPath
 from typing import Literal, TypedDict, cast
 
 from core import game_sandbox
+from core.host_jobs import check_cancel
 from core.host_platform import (
     RUNNER_INSTALL_CONFIG_REL as RUNNER_INSTALL_CONFIG_REL,
     get_data_subdir,
@@ -137,6 +139,15 @@ def runner_engine(game_dir: str) -> RunnerEngine:
     ):
         return "mkxpz"
     return ""
+
+
+def runner_files_dir() -> str:
+    """The runner's files (`packagefiles/`, `nwjs/`).
+
+    The runner always uses the ones of its install folder, also when wLib
+    starts a copy of its script from another place.
+    """
+    return os.path.join(runner_install_dir(), "nwjs", "nwjs")
 
 
 def _get_launcher_runner_status() -> dict[str, object]:
@@ -322,14 +333,14 @@ def runner_installability(
     }
 
 
-def _download_ssl_context() -> ssl.SSLContext:
+def download_ssl_context() -> ssl.SSLContext:
     cafile = (os.environ.get("SSL_CERT_FILE") or "").strip()
     if cafile and not os.path.isfile(cafile):
         cafile = ""
     return ssl.create_default_context(cafile=cafile or None)
 
 
-def _download_verified(
+def download_verified(
     url: str,
     expected_sha256: str,
     *,
@@ -337,14 +348,19 @@ def _download_verified(
     prefix: str,
     stage: str,
     progress: ProgressCallback | None = None,
+    cancel: threading.Event | None = None,
+    manual_url: str = RPGMAKER_LINUX_REPO_URL,
 ) -> str:
-    """Stream `url` to a temporary file in `dest_dir` and verify its SHA-256 before returning."""
+    """Stream `url` to a temporary file in `dest_dir` and verify its SHA-256 before returning.
+
+    A set `cancel` removes the file and raises `JobCancelled`.
+    """
     os.makedirs(dest_dir, exist_ok=True)
     archive_path = ""
     notify: ProgressCallback = progress or _noop_progress
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "wLib"})
-        context = _download_ssl_context()
+        context = download_ssl_context()
         digest = hashlib.sha256()
         with tempfile.NamedTemporaryFile(
             prefix=prefix, dir=dest_dir, delete=False
@@ -358,6 +374,8 @@ def _download_verified(
                 total = int(response.headers.get("Content-Length", "0") or 0)
                 done = 0
                 while chunk := response.read(_DOWNLOAD_CHUNK_SIZE):
+                    if cancel is not None:
+                        check_cancel(cancel)
                     done += len(chunk)
                     if done > _MAX_DOWNLOAD_BYTES:
                         raise ValueError("Downloaded archive exceeded the size limit.")
@@ -370,7 +388,7 @@ def _download_verified(
             raise ValueError(
                 "Downloaded archive failed SHA-256 hash mismatch check "
                 + f"(expected {expected_sha256[:16]}…, got {actual[:16]}…). "
-                + f"Install manually from {RPGMAKER_LINUX_REPO_URL}."
+                + f"Install manually from {manual_url}."
             )
         return archive_path
     except Exception:
@@ -421,7 +439,7 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
     archive_path = ""
     scratch_dir = ""
     try:
-        archive_path = _download_verified(
+        archive_path = download_verified(
             RUNNER_TARBALL_URL_X86_64,
             RUNNER_TARBALL_SHA256_X86_64,
             dest_dir=get_data_subdir("downloads"),
@@ -516,7 +534,7 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
     partial_dir = ""
     backup_dir = ""
     try:
-        archive_path = _download_verified(
+        archive_path = download_verified(
             MKXPZ_ZIP_URL_X86_64,
             MKXPZ_ZIP_SHA256_X86_64,
             dest_dir=get_data_subdir("downloads"),

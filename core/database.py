@@ -100,7 +100,14 @@ from core.store_links import (
     link_match_allowed as link_match_allowed,
     normalize_store_links,
 )
-from core import display_server, gamescope, lewdcorner, play_history
+from core import (
+    display_server,
+    gamescope,
+    lewdcorner,
+    nwjs_versions,
+    play_history,
+    runner_scripts,
+)
 from core.iso_times import (
     local_now_iso as local_now_iso,
     with_local_offset as with_local_offset,
@@ -287,6 +294,10 @@ GENERAL_SETTINGS_KEYS = (
     # (core/discover_seen.py), a UTC time; blank: never set. wLib 2.0.0 and
     # older ignore it and leave it in the database.
     DISCOVER_SEEN_UNTIL_SETTING,
+    # Default scripts of the RPG Maker Linux runner (core/runner_scripts.py):
+    # ids with commas or "none"; blank: never set. wLib 2.0.0 and older ignore
+    # it and leave it in the database.
+    runner_scripts.SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library
@@ -2923,6 +2934,12 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # launch mode: wLib 1.1.0 resets unknown launch modes. Exported in
         # launch_config, not synced.
         ("easyrpg_mode", "TEXT NOT NULL DEFAULT ''"),
+        # RPG Maker Linux runner, MV and MZ games: the scripts that load at the
+        # start (core/runner_scripts.py; '' follows the default, 'none' loads
+        # nothing) and the NW.js version (core/nwjs_versions.py; '' is the
+        # newest installed one). Exported in launch_config, not synced.
+        ("runner_scripts", "TEXT NOT NULL DEFAULT ''"),
+        ("nwjs_version", "TEXT NOT NULL DEFAULT ''"),
         # Independent ownership classification: '' (legacy unset), 'owned',
         # 'wishlist', or 'unknown'. Exported and synced in user_state.
         ("ownership", "TEXT NOT NULL DEFAULT ''"),
@@ -5427,6 +5444,27 @@ def normalize_easyrpg_mode(value: object) -> str:
     return text if text in ("on", "off") else ""
 
 
+def count_nwjs_version_games() -> dict[str, int]:
+    """How many games chose each NW.js version."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[str, int]],
+            conn.execute(
+                "SELECT nwjs_version, COUNT(*) FROM games "
+                + "WHERE nwjs_version != '' GROUP BY nwjs_version"
+            ).fetchall(),
+        )
+        return {str(version): int(count) for version, count in rows}
+
+
+def clear_nwjs_version(version: str) -> int:
+    """Set the games that chose `version` back to the default."""
+    with closing(get_connection()) as conn, conn:
+        return conn.execute(
+            "UPDATE games SET nwjs_version = '' WHERE nwjs_version = ?", (version,)
+        ).rowcount
+
+
 def _decode_baseline_dict(raw: object) -> dict[str, object]:
     if isinstance(raw, str) and raw.strip():
         try:
@@ -5804,6 +5842,8 @@ def update_game(
         "series",
         "series_order",
         "easyrpg_mode",
+        "runner_scripts",
+        "nwjs_version",
         *(LAUNCH_COMMAND_COLUMNS if allow_launch_commands else ()),
     }
     # Only allow known columns
@@ -6022,6 +6062,15 @@ def update_game(
         safe_fields["easyrpg_mode"] = normalize_easyrpg_mode(
             safe_fields["easyrpg_mode"]
         )
+    if "runner_scripts" in safe_fields:
+        safe_fields["runner_scripts"] = runner_scripts.normalize_scripts(
+            safe_fields["runner_scripts"]
+        )
+    if "nwjs_version" in safe_fields:
+        nwjs_version = nwjs_versions.normalize_version(safe_fields["nwjs_version"])
+        if nwjs_version is None:
+            raise ValueError("The NW.js version is not a version number like 0.90.0")
+        safe_fields["nwjs_version"] = nwjs_version
     if "series" in safe_fields:
         safe_fields["series"] = normalize_series_name(safe_fields["series"])
     if "series_order" in safe_fields:

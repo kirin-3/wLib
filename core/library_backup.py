@@ -36,7 +36,9 @@ from core import (
     display_server,
     gamescope,
     lewdcorner,
+    nwjs_versions,
     play_history,
+    runner_scripts,
     source_tags,
 )
 from core.database import (
@@ -243,6 +245,9 @@ USER_STATE_FIELDS = (
 LAUNCH_CONFIG_FIELDS = (
     "command_line_args",
     "easyrpg_mode",
+    # wLib 2.0.0 and older ignore both keys (they read fixed lists).
+    "runner_scripts",
+    "nwjs_version",
     "gamemode",
     "mangohud",
     "gamescope",
@@ -1899,6 +1904,11 @@ def _normalize_game_field(field: str, value: object) -> object:
         return normalize_launch_mode(value)
     if field == "easyrpg_mode":
         return database.normalize_easyrpg_mode(value)
+    if field == "runner_scripts":
+        return runner_scripts.normalize_scripts(value)
+    if field == "nwjs_version":
+        # None: not a version number, so the import keeps the local choice.
+        return nwjs_versions.normalize_version(value)
     if field == "collections":
         return _collections_json_text(value)
     if field == "series":
@@ -2071,12 +2081,16 @@ def _import_fields_for_game(
                 parse_f95_rating_text_count(fields.get("rating")) if has_f95 else None
             )
     if SECTION_LAUNCH_CONFIG in sections:
-        fields.update(
-            _normalized_fields(
-                _game_section(imported_game, SECTION_LAUNCH_CONFIG),
-                LAUNCH_CONFIG_FIELDS,
-            )
-        )
+        launch_config = _game_section(imported_game, SECTION_LAUNCH_CONFIG)
+        fields.update(_normalized_fields(launch_config, LAUNCH_CONFIG_FIELDS))
+        if fields.get("nwjs_version", "") is None:
+            _ = fields.pop("nwjs_version")
+        if (
+            _coerce_text(launch_config.get("runner_scripts")).strip()
+            and not fields["runner_scripts"]
+        ):
+            # Only names a newer wLib knows: keep the local choice.
+            _ = fields.pop("runner_scripts")
         override = fields.get("save_path_override")
         if isinstance(override, str) and override.strip():
             # Same rules as set_game_save_folder; an unusable path keeps the local value.
@@ -2461,6 +2475,8 @@ def _coerce_setting_value(key: str, raw: object) -> str:
     ``collections`` etc.), and booleans must use the strings the app reads
     (``str(True)`` is "True", and the notification toggle wants "on"/"off").
     """
+    if key == runner_scripts.SETTING:
+        return runner_scripts.normalize_scripts(raw)
     if isinstance(raw, (list, dict)):
         return json.dumps(raw, ensure_ascii=False)
     if key in COMMAND_FIELDS:
@@ -2743,6 +2759,9 @@ def _import_setting_groups(
             if key == SOURCES_OFF_SETTING and not blank:
                 # Unknown provider ids (from a newer wLib) are dropped.
                 value = json.dumps(normalize_sources_off(value))
+            if key == runner_scripts.SETTING and not blank and not value:
+                # Only names a newer wLib knows: no choice to take over.
+                continue
             if key == FIELD_ORDER_SETTING:
                 # Only an explicit empty object resets the order. Blank,
                 # malformed or wholly unknown preferences carry no intent.

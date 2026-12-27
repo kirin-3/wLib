@@ -128,6 +128,7 @@ import {
   mockStartAppUpdate,
 } from "./appUpdate";
 import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
+import { respondMockRunnerOptions } from "./runnerOptions";
 import { mockInstallsRun, respondMockRuntimeInstall } from "./runtimeInstalls";
 import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
 import { colorKey } from "../../utils/colorKey.ts";
@@ -765,6 +766,14 @@ export class MockBackend {
       case "install_easyrpg":
       case "get_easyrpg_install_status":
         return respondMockEasyrpg(method);
+      case "get_rpgmaker_runner_options":
+      case "get_nwjs_versions":
+      case "get_nwjs_downloads":
+      case "download_nwjs_version":
+      case "get_nwjs_download_status":
+      case "cancel_nwjs_download":
+      case "remove_nwjs_version":
+        return respondMockRunnerOptions(method, args);
       case "allow_launch_commands":
       case "clear_launch_commands":
         return respondMockLaunchCommands(method, args);

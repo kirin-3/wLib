@@ -258,6 +258,12 @@
        "rpgmaker_linux_runner_path"
       ]
      },
+     "rpgmaker-runner-scripts": {
+      "scope": "synced",
+      "keys": [
+       "rpgmaker_runner_scripts"
+      ]
+     },
      "renpy-static-0": {
       "scope": "device",
       "keys": [

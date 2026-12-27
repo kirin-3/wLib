@@ -630,6 +630,10 @@ class ApiBase:
 
         # One EasyRPG Player install at a time (core/easyrpg.py).
         self._easyrpg_install_job: EasyRpgInstaller = hide_from_js(EasyRpgInstaller())
+        from core.nwjs_downloads import NwjsDownloader
+
+        # One NW.js version for the RPG Maker runner at a time.
+        self._nwjs_download: NwjsDownloader = hide_from_js(NwjsDownloader())
         self._rpgm_runner_install_status: dict[str, object] = {
             "running": False,
             "target": "",
@@ -3570,6 +3574,8 @@ class ApiBase:
                 return bool(self._archive_install_status.get("running"))
 
         def rpgm_runner_preparing() -> bool:
+            if self._nwjs_download.running():
+                return True
             with self._status_lock:
                 return bool(self._rpgm_runner_install_status.get("running"))
 

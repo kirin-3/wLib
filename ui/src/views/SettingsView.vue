@@ -128,6 +128,7 @@ import PathText from "../components/PathText.vue";
 import CompanionToolsSettings from "../components/CompanionToolsSettings.vue";
 import LaunchCommandSettings from "../components/settings/LaunchCommandSettings.vue";
 import EasyRpgSettings from "../components/settings/EasyRpgSettings.vue";
+import RunnerScriptsSetting from "../components/settings/RunnerScriptsSetting.vue";
 import AutoSaveBackupSettings from "../components/settings/AutoSaveBackupSettings.vue";
 import SaveBackupFolderSetting from "../components/settings/SaveBackupFolderSetting.vue";
 import DataFolderSetting from "../components/settings/DataFolderSetting.vue";
@@ -3676,6 +3677,10 @@ onScopeDispose(keepValue({
 
             </div>
           </SettingRow>
+
+          <RunnerScriptsSetting v-if="platformCapabilities.rpgmaker_linux" data-settings-row="rpgmaker-runner-scripts" data-settings-bound
+            data-keywords="rpg maker rpgm mv mz cheat menu message skip text hooker clipboard save slots f10" v-show="settingsRowVisible('rpgmaker-runner-scripts')"
+            :available="rpgmakerLinuxRunnerAvailable" />
 
           <!-- Wine installers (Linux only) -->
           <div data-settings-row="tools-static-0" data-keywords="rpg maker rpgm winetricks" data-settings-bound v-show="settingsRowVisible('tools-static-0')" v-if="supportsLinuxRuntimes" class="space-y-5">

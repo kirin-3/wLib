@@ -32,7 +32,14 @@ from core.api_mixins.base import ApiBase
 from core.app_close import CHOICES, CLOSE_BEHAVIOR_SETTING, normalize_choice
 from core.download_notifications import DOWNLOAD_NOTIFICATIONS_SETTING
 from core.keep_awake import KEEP_AWAKE_SETTING
-from core import display_server, lewdcorner, play_history, render_mode, source_tags
+from core import (
+    display_server,
+    lewdcorner,
+    play_history,
+    render_mode,
+    runner_scripts,
+    source_tags,
+)
 from core.play_history import STATS_SETTING
 from core.source_choices import (
     ALL_POLICY_SETTINGS,
@@ -240,6 +247,10 @@ class SettingsMixin(ApiBase):
                 ),
                 "gamemode_enabled": get_setting_fn("gamemode_enabled") == "true",
                 "mangohud_enabled": get_setting_fn("mangohud_enabled") == "true",
+                # Blank until the user chose something, then ids or "none".
+                runner_scripts.SETTING: runner_scripts.normalize_scripts(
+                    get_setting_fn(runner_scripts.SETTING)
+                ),
                 **self._gamescope_settings_payload(get_setting_fn),
                 display_server.GAME_DISPLAY_SERVER_SETTING: display_server.normalize_setting_value(
                     get_setting_fn(display_server.GAME_DISPLAY_SERVER_SETTING)
@@ -707,6 +718,18 @@ class SettingsMixin(ApiBase):
                     "error": "Device override sources must be a list of sites",
                 }
             sources_off_override = normalize_sources_off(override_items)
+        default_scripts: str | None = None
+        if runner_scripts.SETTING in settings_map:
+            raw_scripts = settings_map[runner_scripts.SETTING]
+            default_scripts = runner_scripts.normalize_scripts(raw_scripts)
+            if not isinstance(raw_scripts, str) or (
+                raw_scripts.strip() and not default_scripts
+            ):
+                return {
+                    "success": False,
+                    "field": runner_scripts.SETTING,
+                    "error": "Unknown RPG Maker script",
+                }
         close_choice: str | None = None
         if CLOSE_BEHAVIOR_SETTING in settings_map:
             raw_choice = settings_map[CLOSE_BEHAVIOR_SETTING]
@@ -1241,6 +1264,12 @@ class SettingsMixin(ApiBase):
                 pending[display_key] = display_value
             if new_game_collection is not None:
                 pending[NEW_GAME_COLLECTION_SETTING] = new_game_collection
+            if default_scripts is not None:
+                # "none" is a choice; a blank value never replaces another
+                # device's default in a backup or sync file.
+                pending[runner_scripts.SETTING] = (
+                    default_scripts or runner_scripts.NO_SCRIPTS
+                )
             if close_choice is not None:
                 pending[CLOSE_BEHAVIOR_SETTING] = close_choice
             if KEEP_AWAKE_SETTING in settings_map:

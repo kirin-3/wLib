@@ -161,6 +161,7 @@
     "game_id",
     "target_id"
   ],
+  "cancel_nwjs_download": [],
   "cancel_proton_download": [],
   "cancel_runtime_install": [
     "job"
@@ -324,6 +325,10 @@
     "target_id"
   ],
   "download_cheat_engine": [],
+  "download_nwjs_version": [
+    "version",
+    "game_id"
+  ],
   "download_proton_ge": [],
   "download_umu": [],
   "export_library_backup": [
@@ -514,6 +519,9 @@
     "target_id"
   ],
   "get_move_status": [],
+  "get_nwjs_download_status": [],
+  "get_nwjs_downloads": [],
+  "get_nwjs_versions": [],
   "get_onboarding_state": [],
   "get_ownership_review": [],
   "get_performance_tool_hints": [],
@@ -540,6 +548,9 @@
     "target_id"
   ],
   "get_rpgmaker_runner_install_status": [],
+  "get_rpgmaker_runner_options": [
+    "request"
+  ],
   "get_running_games": [],
   "get_sandbox_install_info": [],
   "get_sandbox_install_status": [],
@@ -855,6 +866,9 @@
     "game_id",
     "mod_id",
     "target_id"
+  ],
+  "remove_nwjs_version": [
+    "version"
   ],
   "remove_rpgm_plugin": [
     "game_id",

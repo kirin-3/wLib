@@ -161,7 +161,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Start and track a game | `launcher.py` (command and process), `game_launch.py` (tracked launch and play sessions), `game_run_lock.py`, `launch_commands.py` (before and after), `nwjs_compat.py`, `wine_process_names.py` |
 | Sandbox | `game_sandbox.py` |
 | Wine and Proton (Linux) | `umu.py`, `umu_launch_wrapper.py`, `host_jobs.py` (installers that can be cancelled), `api_mixins/runtimes.py`, `api_mixins/rpgm_runtime.py` |
-| Other runners | `rpgmaker_runner.py` (Linux), `easyrpg.py`, `locale_emulator.py` (Windows) |
+| Other runners | `rpgmaker_runner.py`, `runner_scripts.py`, `nwjs_versions.py` and `nwjs_downloads.py` (Linux), `easyrpg.py`, `locale_emulator.py` (Windows) |
 | Display (Linux) | `gamescope.py`, `game_native_size.py`, `display_server.py` |
 | Built-in web player | `web_launch.py`, `web_player.py`, `web_variables.py`, `web_variables_pane.py`, `web_video.py`, `api_mixins/web_media.py` |
 | Steam (Linux) | `steam_env.py`, `steam_shortcuts.py`, `steam_sync.py` (keeps the shortcuts up to date), `steam_script.py` (what a shortcut starts), `steam_runner.py` |
@@ -236,6 +236,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Game mods: mod list, mod files and replaced game files (device-local, never exported or synced) | `<game folder>/.wlib-mods/` (folder of the default executable) | `<game folder>\.wlib-mods\` |
 | List of the files that came with an install: path, size and date (`core/added_files.py`; device-local, never exported or synced) | `<install folder>/.wlib-files.json` | `<install folder>\.wlib-files.json` |
 | EasyRPG Player copy that wLib installed, one folder per pinned version (device-local download cache) | `~/.local/share/wLib/easyrpg/<version>/easyrpg-player` | `%LOCALAPPDATA%\wLib\easyrpg\<version>\Player.exe` |
+| Loader for the scripts of the RPG Maker Linux runner: `loader.js` and `package.json`, written again when they change (device-local). NW.js versions are in the runner's own folder: `<runner>/nwjs/nwjs/nwjs/` | `~/.local/share/wLib/runner-scripts/` | Unavailable (Linux only) |
 | Install recipes, one `<recipe id>.json` each (device-local, never exported or synced) | `~/.local/share/wLib/recipes/` | `%LOCALAPPDATA%\wLib\recipes\` |
 | RPG Maker plugin shelf (`shelf.json` and `files/<sha256>.js`) and per-game added plugin records (device-local, never exported or synced) | `~/.local/share/wLib/rpgm-plugins/` | `%LOCALAPPDATA%\wLib\rpgm-plugins\` |
 | Mod changes in progress, for recovery at start (device-local, never exported or synced) | `~/.local/share/wLib/mod-changes.json` | `%LOCALAPPDATA%\wLib\mod-changes.json` |
