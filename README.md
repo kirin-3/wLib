@@ -48,7 +48,7 @@
     <td width="50%" valign="top">
       <a href="https://github.com/kirin-3/wLib/wiki/Discover"><img src="docs/readme/tile-discover.webp" width="100%" alt="Game covers with ratings on the Discover page"></a><br>
       <strong>Find your next game</strong><br>
-      Browse more than 111,000 games from eight sites. A game listed on several sites gets one card.
+      Browse about 110,000 games from eight sites. A game listed on several sites gets one card.
     </td>
     <td width="50%" valign="top">
       <a href="https://github.com/kirin-3/wLib/wiki/Updates"><img src="docs/readme/tile-updates.webp" width="100%" alt="Three games with a new version on the Updates page"></a><br>
@@ -96,7 +96,7 @@
 <details>
 <summary>Full feature comparison</summary>
 
-Based on the December 2026 comparison for wLib 2.0.0.
+Based on the December 2026 comparison for wLib 2.1.0.
 
 | | wLib | XLibrary | Atlas | F95Checker | F95zone Library |
 |---|---|---|---|---|---|
@@ -163,7 +163,7 @@ Open a section for the details, or read the [user guide](https://github.com/kiri
 <details>
 <summary><strong>Library: import, collections, filters and notes</strong></summary>
 
-Choose **Import a folder of games** in an empty library. wLib reads each folder to suggest a title, version and engine. If you have the game catalog, wLib also looks for matches offline. Review the suggestions before importing.
+Choose **Import a folder of games** in an empty library. wLib reads each folder to suggest a title, version and engine. If you have the game catalog, wLib also looks for matches offline. Review the suggestions before importing. If your folders are sorted by developer or version, a **Folder pattern** tells wLib how to read them. wLib can also copy the games into your library folder.
 
 For a single game, open **Add game** and type a title, choose a file or paste a link. You can also drop a game file, folder or archive on the window. A title is enough to save a game. Add the files later from the game's details.
 
@@ -174,13 +174,15 @@ Already tracking games elsewhere? [Import your library](https://github.com/kirin
 - **Smart collections** turn a filter into a tab that updates itself. Try one for installed RPG Maker games you haven’t started, then use **Random** to pick one from that tab.
 - **Unplayed update** finds games where the installed version differs from the one you last played. Open the **Journal** to see when you played each version and for how long.
 - **Bulk actions** let you tag a whole series, change launch settings or back up saves for several games at once. You can undo most edits with **Ctrl+Z**.
+- **[Stats](https://github.com/kirin-3/wLib/wiki/Stats)** shows your playtime, most played games, tags and records for a month, a year or all time. wLib works it out on your computer and sends it to nobody.
 
 **Library views, filters and personal notes**
 
 - Switch between grid, list, compact and banner views. Choose a card size and whether animated covers play on hover, always or never.
 - Combine up to four filter groups with **OR**. Include or exclude tags, match any or all of them, and sort by recent activity or a rating weighted by review count.
-- Group games by series and put them in play order. Add custom statuses, colored tags, Markdown notes and PDF or text attachments.
-- Choose a light or dark theme, set an accent color, scale the interface from 80% to 150% and adjust text size separately.
+- Click a tag, developer or engine to find similar games in your library or in Discover.
+- Group games by series and put them in play order. Add custom statuses, colored tags, your own screenshots, Markdown notes and PDF or text attachments.
+- Choose the **New** or **Classic** look with a light or dark theme, set an accent color, scale the interface from 80% to 150% and adjust text size separately.
 
 [Library guide](https://github.com/kirin-3/wLib/wiki/Using-the-Library) · Screenshots: [grid](docs/screenshots/library.png), [list](docs/screenshots/library-list.png), [compact](docs/screenshots/library-compact.png), [banner](docs/screenshots/library-banner.png), [play journal](docs/screenshots/game-journal.png), [appearance settings](docs/screenshots/settings-appearance.png)
 
@@ -191,17 +193,17 @@ Already tracking games elsewhere? [Import your library](https://github.com/kirin
 
 Choose a default executable for **Play** and keep alternate launch options for the same game. You can [set up each game](https://github.com/kirin-3/wLib/wiki/Launching-Games) separately, including commands to run before it starts and after it closes.
 
-- **Linux** runs native builds, Windows games through Wine or Proton via umu-launcher, and RPG Maker games through a dedicated Linux runner or EasyRPG Player.
+- **Linux** runs native builds, Windows games through Wine or Proton via umu-launcher, and RPG Maker games through a dedicated Linux runner or EasyRPG Player. Each version of a game can have its own runtime mode.
 - **Windows** runs games directly, supports Java games and can use Locale Emulator for Japanese titles.
 - **Steam Deck** switches to TV mode in Gaming Mode. Navigate the whole app with a controller and use Steam’s on-screen keyboard. On Linux, [add games to Steam](https://github.com/kirin-3/wLib/wiki/Steam-and-Steam-Deck) and keep your wLib settings and playtime tracking.
 
-**Sandboxing** uses bubblewrap on Linux and Sandboxie-Plus on Windows. If you enable it for a game and the sandbox can’t start, wLib refuses to launch that game. You can also block internet access per game.
+**Sandboxing** uses bubblewrap on Linux and Sandboxie-Plus on Windows. If you enable it for a game and the sandbox can’t start, wLib refuses to launch that game. You can also block internet access for one game or for every new game.
 
 **Proton-GE, Winetricks, gamescope and the built-in HTML and Flash player**
 
-On Linux, download Proton-GE, give a game its own Wine prefix and install missing runtimes, fonts or RPG Maker RTPs. You can also set a Japanese locale, launch custom tools and use Cheat Engine with Wine or Proton. Open Winecfg or Winetricks, choose X11 or Wayland, or set up GameMode, MangoHud and gamescope. wLib applies fixes for common RPG Maker and NW.js black screens automatically.
+On Linux, download Proton-GE, give a game its own Wine prefix and install missing runtimes, fonts or RPG Maker RTPs. You can also set a Japanese locale, launch custom tools and use Cheat Engine with Wine or Proton. Open Winecfg or Winetricks, choose X11 or Wayland, or set up GameMode, MangoHud and gamescope. wLib applies fixes for common RPG Maker and NW.js black screens automatically. For RPG Maker MV and MZ, the Linux runner can load a cheat menu, message skip and other scripts without changing the game files.
 
-On both platforms, the built-in player keeps separate saves for each HTML or Flash game and records playtime. Flash runs through Ruffle. wLib can use ffmpeg to convert videos that the player can’t play.
+On both platforms, the built-in player keeps separate saves for each HTML or Flash game and records playtime. In Twine games made with SugarCube, you can change variables while you play. Flash runs through Ruffle. wLib can use ffmpeg to convert videos that the player can’t play.
 
 [Launch guide](https://github.com/kirin-3/wLib/wiki/Launching-Games) · Screenshots: [launch settings](docs/screenshots/game-launch.png), [TV mode](docs/screenshots/tv-mode.png)
 
@@ -210,12 +212,13 @@ On both platforms, the built-in player keeps separate saves for each HTML or Fla
 <details>
 <summary><strong>Updates and downloads: file hosts, torrents, archives and game versions</strong></summary>
 
-For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on demand or on a schedule. Click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Downloads#download-an-update). Skip a release if you’d rather wait for the next one.
+For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on demand or on a schedule. Between checks, wLib also finds updates in the game catalog. Read a game’s changelog first if you like, then click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Downloads#download-an-update). Skip a release if you’d rather wait for the next one.
 
 - **Downloads** puts file hosts, RPDL torrents and files you’re getting through your browser in one queue. Reorder downloads, cap their speed or pause them while you play or run on battery.
-- **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
-- **[Game versions](https://github.com/kirin-3/wLib/wiki/Game-Versions)** let you keep the old version when you update, or install a second build next to it. Both stay under one library card, and wLib backs up your saves before you switch.
-- **After an update**, wLib moves your saves across and keeps your mods switched off. It shows which mods replace files the update changed so you can review them before turning them back on.
+- **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. Games that are a single file work too. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
+- **[Game versions](https://github.com/kirin-3/wLib/wiki/Game-Versions)** let you keep the old version until you’ve tried the new one, or install a second build next to it. One game can also hold several seasons or episodes. All of them stay under one library card, and wLib backs up your saves before you switch.
+- **After an update**, wLib moves your saves across and keeps your mods switched off. It shows which mods replace files the update changed so you can review them before turning them back on. Translations and patches that you copied into the game folder by hand become a mod too.
+- **Close the window** while something runs, and wLib can finish the work in the background. It can also stay in the system tray and start when you log in.
 
 **File hosts, RPDL torrents and DLsite purchases**
 
@@ -232,14 +235,14 @@ Sign in to **DLsite** on its own page to import your purchases and download them
 <details>
 <summary><strong>Saves, mods and engine tools</strong></summary>
 
-Keep a copy of your saves before trying a different ending. When you restore a backup or import saves from another folder, wLib backs up your current saves first, then merges the files.
+Keep a copy of your saves before trying a different ending, or let wLib back them up each time you close a game. When you restore a backup or import saves from another folder, wLib backs up your current saves first, then merges the files.
 
 Add [mods and patches](https://github.com/kirin-3/wLib/wiki/Game-Mods) from folders, archives or thread downloads. Reorder mods that replace the same file, switch them off to restore the original files, or share an **install recipe** with file names and checksums.
 
 | Engine | [Built-in tools](https://github.com/kirin-3/wLib/wiki/Saves-and-Game-Tools) |
 | --- | --- |
 | Ren’Py | Toggle the developer console or Universal Ren’Py Mod and extract `.rpa` archives. |
-| RPG Maker MV and MZ | Edit saves, decrypt assets and manage plugins. MZ also checks dependencies and load order. |
+| RPG Maker MV and MZ | Edit saves, decrypt assets, and add or manage plugins. MZ also checks dependencies and load order. |
 | RPG Maker XP, VX and VX Ace | Extract RGSS archives and edit gold, items, actors, switches and variables. |
 | Unity | Manage BepInEx 5 or 6 with a backup. For Windows games, try the experimental Decensor tool. |
 
@@ -261,7 +264,9 @@ Screenshots: [sync settings](docs/screenshots/sync.png)
 <details>
 <summary><strong>Discover and wishlist</strong></summary>
 
-[Discover](https://github.com/kirin-3/wLib/wiki/Discover) combines listings from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. A game listed on several sites gets one card. Search by original title or developer, filter by tags, engine and rating, or hide games already in your library. Open a card to preview screenshots.
+[Discover](https://github.com/kirin-3/wLib/wiki/Discover) combines listings from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. A game listed on several sites gets one card. Search by original title or developer, filter by tags, engine, language and rating, or hide games already in your library. Open a card to preview screenshots.
+
+Sort by **For you** to see games that fit the ones you have, or open **New games** to see what the catalog added since your last visit. Save searches you use often, and hide the games, developers and tags you never want to see.
 
 Waiting for a game to be completed? Put it on your **Wishlist** and wLib can notify you when its developer marks it **Completed**. You can also track abandoned or on-hold threads, choose which site supplies a game’s details and turn off sites you don’t use.
 
@@ -272,13 +277,13 @@ Waiting for a game to be completed? Put it on your **Wishlist** and wLib can not
 
 [Storage](https://github.com/kirin-3/wLib/wiki/Storage) shows how much room each game takes, including save backups, torrent data and Wine prefixes on Linux. Preview cleanup suggestions for old archives, caches and leftover files before confirming anything.
 
-Move games to another drive and wLib updates their paths. Uninstalling a game keeps it in your library as **Owned**, with your notes and playtime intact, unless you also choose to remove the entry.
+Move games to another drive and wLib updates their paths. You can also move wLib’s own data folder. Uninstalling a game keeps it in your library as **Owned**, with your notes and playtime intact, unless you also choose to remove the entry.
 
 </details>
 
 ## Browser extension
 
-The extension is optional. Add a game to your library or wishlist straight from an F95Zone or LewdCorner thread, or from a DLsite, VNDB, Ryuugames or Steam page, in Chrome, Firefox, Brave or Edge. You can also import your F95Zone **Watched** and **Bookmarked** lists. The extension uses your browser’s sign-in to read thread links for downloads.
+The extension is optional. Add a game to your library or wishlist straight from an F95Zone or LewdCorner thread, or from a DLsite, VNDB, Ryuugames or Steam page, in Chrome, Firefox, Brave or Edge. You can also import your F95Zone **Watched** and **Bookmarked** lists. The extension uses your browser’s sign-in to read thread links for downloads. On both forums, links to your games get a small icon and tags show your wLib colors.
 
 In wLib, go to **Extension → Open Extension Folder**. [Install the extension for your browser](https://github.com/kirin-3/wLib/wiki/Browser-Extension) and approve the connection in wLib. Keep the app running while you use it.
 
@@ -293,7 +298,7 @@ The **What’s new** page shows release notes. You can [update wLib](https://git
 <details>
 <summary>Build from source on Linux or Windows</summary>
 
-You need Python 3.12, Node.js 22.12 or newer, and Git.
+You need Python 3.12 or newer, Node.js 22.12 or newer, and Git.
 
 **Linux**
 
