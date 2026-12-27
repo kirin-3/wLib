@@ -54,8 +54,9 @@ async (page) => {
   const storedLinks = (id) => page.evaluate((id) => JSON.parse(localStorage.getItem("wlib-mock-games")).find((game) => game.id === id).user_screenshots ?? [], id);
   const storedFiles = (id) => page.evaluate((id) => Object.keys(JSON.parse(localStorage.getItem("wlib-mock-own-screenshots") || "{}")[id]?.files ?? {}).length, id);
   const clearToasts = async () => {
+    // Click in the page: a toast can time out between finding and clicking it.
     for (let index = 0; index < 8 && await page.locator(".toast").count(); index++) {
-      await page.locator(".toast").first().getByRole("button", { name: /dismiss|close/i }).click();
+      await page.evaluate(() => document.querySelectorAll('.toast button[aria-label="Dismiss notification"]').forEach((button) => button.click()));
       await page.waitForTimeout(30);
     }
   };

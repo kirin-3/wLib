@@ -72,6 +72,15 @@ export function reportAdded(added: number, refused: readonly RefusedScreenshot[]
   notify(text, failed ? "error" : "success");
 }
 
+/** Show "Adding…" on a game while the bridge copies several dropped images. */
+export async function whileAddingDropped<T>(gameId: number, work: () => Promise<T>): Promise<T> {
+  // Another add runs: it shows its own state, and the backend does them in turn.
+  if (addingTo.value !== null) return work();
+  addingTo.value = gameId;
+  try { return await work(); }
+  finally { addingTo.value = null; }
+}
+
 /** Several images dropped on an open game: the bridge added them already. */
 export function showDroppedScreenshots(gameId: number, result: OwnScreenshotsResponse): void {
   if (result.screenshots) changed.value = { gameId, gallery: result };
@@ -257,6 +266,8 @@ export function useOwnScreenshots(options: {
   return {
     shown,
     adding: computed(() => addingTo.value !== null && addingTo.value === options.gameId()),
+    /** An add runs, for this game or another one: a new one has to wait. */
+    busy: computed(() => addingTo.value !== null),
     choose,
     addDropped,
     move,

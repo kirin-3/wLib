@@ -731,10 +731,11 @@ class LibraryMixin(ApiBase):
     def get_game_screenshots(self, game_id: int) -> dict[str, object]:
         """The gallery the game details show, with credits and content classes.
 
-        The user's own files and links come first, in their one order. The game's gallery choice picks and joins
-        the source galleries (a locked gallery shows its saved list). Site
-        permissions and this device's content switches apply before any
-        address is handed out: a hidden image is never requested. Store
+        The user's own files and links come first, in their one order. The
+        game's gallery choice picks and joins the source galleries (a locked
+        gallery shows its saved list). Site permissions and this device's
+        content switches apply before any address is handed out: a hidden
+        image is never requested. Store
         images get a 127.0.0.1:8183/artwork/ address that checks every
         request and redirect. Local data only.
         """

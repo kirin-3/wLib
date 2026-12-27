@@ -701,7 +701,8 @@ const applyDroppedCover = async () => {
 };
 const addDroppedToScreenshots = () => {
   const image = droppedCover.value;
-  if (!image || coverBusy.value) return;
+  // While another add runs the image stays here: the stage works only once.
+  if (!image || coverBusy.value || screenshotsBusy.value) return;
   if (props.game?.id !== image.gameId) {
     cancelDroppedCover();
     return;
@@ -820,7 +821,7 @@ const ownScreenshots = useOwnScreenshots({
     applyGallery(gallery);
   },
 });
-const { shown: gameScreenshots, adding: addingScreenshots } = ownScreenshots;
+const { shown: gameScreenshots, adding: addingScreenshots, busy: screenshotsBusy } = ownScreenshots;
 // Discard the previous listing's images when the source or package changes,
 // including while an image is open in the lightbox.
 const refreshGallery = () => {
@@ -4958,7 +4959,7 @@ const removeAttachment = async (name: string) => {
                 :disabled="coverBusy"
                 @click="applyDroppedCover"
               >Use this cover</button>
-              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-screenshot" :disabled="coverBusy" @click="addDroppedToScreenshots">Add to screenshots</button>
+              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-screenshot" :disabled="coverBusy || screenshotsBusy" @click="addDroppedToScreenshots">Add to screenshots</button>
               <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
             </div>
             <p v-else-if="droppedCoverError" role="alert" class="dropped-cover-bar" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>

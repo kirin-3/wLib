@@ -10,7 +10,7 @@
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const url = page.url();
-  const keys = ['wlib-mock-games', 'wlib-mock-settings', 'wlib-theme', 'wlib-library-view-state', 'wlib-add-game-draft', 'wlib-tv-mode', 'wlib-interface-scale', 'wlib-mock-own-screenshots'];
+  const keys = ['wlib-mock-games', 'wlib-mock-settings', 'wlib-theme', 'wlib-library-view-state', 'wlib-add-game-draft', 'wlib-tv-mode', 'wlib-interface-scale', 'wlib-mock-own-screenshots', 'wlib-mock-screenshot-delay'];
   const old = await page.evaluate(ks => ks.map(k => localStorage.getItem(k)), keys);
   const calls = [];
   const onConsole = msg => {
@@ -221,6 +221,24 @@ async page => {
       await drop([{ path: '/drop/c.png', kind: 'image' }, { path: '/drop/Game.exe', kind: 'game' }]);
       await toast('Drop one type of item at a time').waitFor();
       check(await shots.count() === 3, 'a mixed drop added a screenshot');
+      await dismissToasts();
+      // Several slow images show "Adding…". One image dropped meanwhile waits in the bar and is not lost.
+      await page.evaluate(() => localStorage.setItem('wlib-mock-screenshot-delay', '900'));
+      await drop([{ path: '/drop/d.png', kind: 'image' }, { path: '/drop/e.png', kind: 'image' }]);
+      await detail.getByTestId('screenshots-add').filter({ hasText: 'Adding…' }).waitFor({ timeout: 800 });
+      await toast('2 screenshots added').waitFor();
+      check(await shots.count() === 5, `expected 5 own screenshots, found ${await shots.count()}`);
+      await drop([{ path: '/drop/f.png', kind: 'image' }]);
+      const toShots = detail.getByTestId('detail-dropped-cover-screenshot');
+      await toShots.waitFor();
+      await page.evaluate(() => localStorage.setItem('wlib-mock-choose-screenshots', JSON.stringify([{ name: 'g.png', url: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }])));
+      await detail.getByTestId('screenshots-add').click();
+      check(await toShots.isDisabled(), 'Add to screenshots works while another add runs');
+      await page.waitForFunction(() => document.querySelectorAll('[data-own-item]').length === 6);
+      await page.waitForFunction(() => document.querySelector('[data-testid="detail-dropped-cover-screenshot"]')?.disabled === false);
+      await page.evaluate(() => { localStorage.removeItem('wlib-mock-screenshot-delay'); localStorage.removeItem('wlib-mock-choose-screenshots'); });
+      await toShots.click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-own-item]').length === 7);
       await dismissToasts();
       // A staged cover is dropped when the editor closes.
       await drop([{ path: '/drop/third.png', kind: 'image' }]);

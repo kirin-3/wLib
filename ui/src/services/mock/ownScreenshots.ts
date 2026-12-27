@@ -112,6 +112,12 @@ const METHODS = new Set([
   "restore_game_screenshot",
 ]);
 
+/** Answer after `wlib-mock-screenshot-delay`, or at once without it. */
+export function mockScreenshotDelay(work: () => unknown): unknown {
+  const delay = Number(localStorage.getItem("wlib-mock-screenshot-delay") || 0);
+  return delay ? new Promise((resolve) => setTimeout(() => resolve(work()), delay)) : work();
+}
+
 /** The mock answer of an own-screenshot method, or undefined for other methods. */
 export function respondMockOwnScreenshots(
   method: string,
@@ -124,17 +130,13 @@ export function respondMockOwnScreenshots(
   if (!game) return { success: false, mock: true, error: "Game was not found", error_code: "game_not_found" };
   const answer = (extra: Record<string, unknown>) =>
     ({ ...gallery(gameId), mock: true, added: [], refused: [], changed_game_ids: [gameId], ...extra });
-  const later = (work: () => unknown): unknown => {
-    const delay = Number(localStorage.getItem("wlib-mock-screenshot-delay") || 0);
-    return delay ? new Promise((resolve) => setTimeout(() => resolve(work()), delay)) : work();
-  };
   const fails = localStorage.getItem("wlib-mock-screenshot-fail");
   const items = mergedItems(game);
   switch (method) {
     case "choose_game_screenshots": {
       const picked = JSON.parse(localStorage.getItem("wlib-mock-choose-screenshots") || "[]") as MockPickedImage[];
       if (!picked.length) return { success: true, mock: true, cancelled: true, changed_game_ids: [] };
-      return later(() => {
+      return mockScreenshotDelay(() => {
         const result = mockAddScreenshots(gameId, picked);
         return answer({ ...result });
       });
@@ -142,7 +144,7 @@ export function respondMockOwnScreenshots(
     case "add_game_screenshot": {
       const data = String(args[1] || "");
       const type = data.startsWith("iVBOR") ? "image/png" : data.startsWith("R0lGOD") ? "image/gif" : "";
-      return later(() => {
+      return mockScreenshotDelay(() => {
         const result = mockAddScreenshots(gameId, [type
           ? { name: "Pasted image", url: `data:${type};base64,${data}` }
           : { name: "Pasted image", refuse: "The file is not a supported image (JPEG, PNG, WebP, GIF or AVIF)." }]);

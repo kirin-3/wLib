@@ -80,7 +80,7 @@ import { runningGameIds, refreshRunningGames } from "../composables/useRunningGa
 import { onScopeDispose, ref, shallowRef, useTemplateRef, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { openModalCount, takeDropFor, useLibraryDropHost } from "../composables/useNativeDrop";
-import { showDroppedScreenshots } from "../composables/useOwnScreenshots";
+import { showDroppedScreenshots, whileAddingDropped } from "../composables/useOwnScreenshots";
 import { DROP_MESSAGES, type DropSurface } from "../utils/nativeDrop";
 import { gamesStore } from "../composables/useGamesStore";
 import {
@@ -3992,7 +3992,9 @@ const librarySurface = (): DropSurface => {
 useLibraryDropHost({
   surface: librarySurface,
   handle: async (route, detail) => {
-    const result = await takeDropFor(detail, route);
+    const result = route.use === "cover" && route.gameId !== undefined && (detail.count ?? 0) > 1
+      ? await whileAddingDropped(route.gameId, () => takeDropFor(detail, route))
+      : await takeDropFor(detail, route);
     if (!result) return;
     if (result.kind === "screenshots") {
       // Several images on an open game: the bridge added them to that game.

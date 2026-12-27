@@ -8,7 +8,7 @@
 import { DROP_MESSAGES, NATIVE_DROP_EVENT, isSingleGameFile, planDropItems, type NativeDropKind, type NativeDropTarget } from "../../utils/nativeDrop.ts";
 import type { GameScreenshotsResponse } from "../api";
 import { readMockGames } from "./games";
-import { mockAddScreenshots } from "./ownScreenshots";
+import { mockAddScreenshots, mockScreenshotDelay } from "./ownScreenshots";
 
 export interface MockDropItem {
   path: string;
@@ -113,10 +113,12 @@ export function respondMockNativeDrop(
         return failure("drop_wrong_target", "wLib cannot install this file type. Choose an archive (.zip, .7z, .rar or tar) or a single game file (.exe, .swf, .jar, .AppImage, .html or .htm).");
       }
       if (plan.kind === "image" && items.length > 1 && gameId !== null) {
-        const result = mockAddScreenshots(gameId, items.map((item) => ({
-          name: baseName(item.path), url: item.preview || MOCK_COVER, ...(item.refuse ? { refuse: item.refuse } : {}),
-        })));
-        return { ...gallery(gameId), mock: true, kind: "screenshots", changed_game_ids: [gameId], ...result };
+        return mockScreenshotDelay(() => {
+          const result = mockAddScreenshots(gameId, items.map((item) => ({
+            name: baseName(item.path), url: item.preview || MOCK_COVER, ...(item.refuse ? { refuse: item.refuse } : {}),
+          })));
+          return { ...gallery(gameId), mock: true, kind: "screenshots", changed_game_ids: [gameId], ...result };
+        });
       }
       if (plan.kind !== "image") {
         return { success: true, mock: true, kind: plan.kind, path: first.path, name: baseName(first.path) };
