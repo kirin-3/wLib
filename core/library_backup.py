@@ -2121,7 +2121,9 @@ def _insert_game(
     fields: Mapping[str, object],
     *,
     apply_block_network_default: bool = False,
+    game_id: int | None = None,
 ) -> int:
+    """Add a game; `game_id` is the number it had here before, if it had one."""
     insert_fields = dict(fields)
     if (
         "f95_latest_version" not in fields
@@ -2161,9 +2163,12 @@ def _insert_game(
         insert_fields["block_network"] = resolved_network
 
     columns = [field for field in IMPORTABLE_GAME_FIELDS if field in insert_fields]
+    values = tuple(insert_fields[field] for field in columns)
+    if game_id is not None:
+        columns = ["id", *columns]
+        values = (game_id, *values)
     placeholders = ", ".join("?" for _ in columns)
     column_sql = ", ".join(columns)
-    values = tuple(insert_fields[field] for field in columns)
 
     _ = cursor.execute(
         f"INSERT INTO games ({column_sql}) VALUES ({placeholders})",
@@ -3568,6 +3573,11 @@ def apply_library_backup(
                         cursor,
                         fields,
                         apply_block_network_default=apply_block_network_default,
+                        # Its save backups, sandbox and web player data are
+                        # still in the folders with its old number.
+                        game_id=database.take_game_number(
+                            cursor, valid_uid(imported_game.get("uid"))
+                        ),
                     )
                     if changed_commands:
                         commands_to_review += changed_commands
@@ -3739,6 +3749,9 @@ def apply_library_backup(
                             str(cast(object, row["cover_local"]) or "")
                         )
                         deleted_uids[game_id] = str(cast(object, row["sync_uid"]) or "")
+                        database.keep_game_number(
+                            cursor, deleted_uids[game_id], game_id
+                        )
                     if play_mode != "replace":
                         # After the settings: a file that turns Stats off
                         # already counts for its own removals.

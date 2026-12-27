@@ -2595,6 +2595,16 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             at TEXT NOT NULL DEFAULT ''
         )
     """)
+    # The number (games.id) that a game had before a sync or a restored library
+    # copy removed it. Save backups, sandboxes and web player data are kept by
+    # that number. Device-local: never exported or synced, watched by no sync
+    # trigger; older wLib ignores it.
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS removed_game_numbers (
+            uid TEXT PRIMARY KEY,
+            game_id INTEGER NOT NULL
+        )
+    """)
     # Device-local version install and lifecycle history. Additive, never
     # exported or synced, and watched by no sync trigger; older wLib ignores it.
     _ = cursor.execute("""
@@ -4861,6 +4871,32 @@ def delete_game(game_id: int) -> None:
         play_history.retire(cursor, game_id)
         _ = cursor.execute("DELETE FROM games WHERE id = ?", (game_id,))
         conn.commit()
+
+
+def keep_game_number(cursor: sqlite3.Cursor, uid: str, game_id: int) -> None:
+    """Remember the number of a game that a sync or a restored copy removes."""
+    if uid:
+        _ = cursor.execute(
+            "INSERT INTO removed_game_numbers (uid, game_id) VALUES (?, ?) "
+            + "ON CONFLICT(uid) DO UPDATE SET game_id = excluded.game_id",
+            (uid, game_id),
+        )
+
+
+def take_game_number(cursor: sqlite3.Cursor, uid: str) -> int | None:
+    """The number the game with this identity had here, if it is still free."""
+    if not uid:
+        return None
+    row = cast(
+        tuple[int] | None,
+        cursor.execute(
+            "SELECT game_id FROM removed_game_numbers WHERE uid = ? "
+            + "AND NOT EXISTS (SELECT 1 FROM games WHERE id = game_id OR sync_uid = uid)",
+            (uid,),
+        ).fetchone(),
+    )
+    _ = cursor.execute("DELETE FROM removed_game_numbers WHERE uid = ?", (uid,))
+    return None if row is None else int(row[0])
 
 
 def forget_removed_game(uid: str) -> bool:

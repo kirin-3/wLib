@@ -381,6 +381,15 @@ Play history of games that left the library (`core/play_history.py`; the operati
 
 All three have sync triggers, and they travel with the user-state section of backups and sync (`play_history`, see **JSON Migration Backups**). No library query reads them, so a removed game shows in no list and gets no update check. Older wLib versions ignore the tables.
 
+### Table: `removed_game_numbers`
+
+The number (`games.id`) of each game that a sync or a restored library copy removed, by its `sync_uid`. Save backups, sandboxes and web player data are kept in folders with that number, so `apply_library_backup()` gives it back when a game with the same `uid` is created again (`database.keep_game_number()`, `take_game_number()`). Numbers are never used twice (`AUTOINCREMENT`), so the old one is free. Device-local: not exported, not synced, watched by no sync trigger. Older wLib ignores the table.
+
+| Column | Type | Description |
+|---|---|---|
+| `uid` | `TEXT PRIMARY KEY` | The `sync_uid` the game had. |
+| `game_id` | `INTEGER` | The number it had. The row goes when the game gets it back. |
+
 ### Table: `game_version_events`
 
 Device-local install and version lifecycle history for each game, shown alongside sessions in the Journal tab. Created additively by `_migrate_schema()` with `CREATE TABLE IF NOT EXISTS` and indexed on `(game_id, at)` (`idx_game_version_events_game_at`). Deleting a game cascades to its rows; uninstalling a game while keeping it in the library keeps its rows. Never exported, synced, or watched by sync triggers; older wLib versions ignore it. Writers record events after their main database step commits, and a failed event write is logged and never fails the action.
