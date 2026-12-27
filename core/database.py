@@ -7533,6 +7533,27 @@ def get_setting(key: str) -> str | None:
     return read_while_unchanged(("setting", key), read)
 
 
+@contextmanager
+def no_sync_change(conn: sqlite3.Connection) -> Generator[None]:
+    """Writes in this block are no change of the user, so sync uploads nothing.
+
+    For values that wLib works out itself from the sites of a game: every
+    computer has its own sites, catalog and page reads, so two computers that
+    upload them would take turns forever. The caller owns the transaction, which
+    must hold the write lock (`BEGIN IMMEDIATE`), so an edit is never hidden.
+    """
+    key = "sync_local_modified_at"
+    row = cast(
+        tuple[object] | None,
+        conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone(),
+    )
+    yield
+    if row is None:
+        _ = conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    else:
+        _ = conn.execute("UPDATE settings SET value = ? WHERE key = ?", (row[0], key))
+
+
 def update_setting(key: str, value: str) -> None:
     update_settings({key: value})
 

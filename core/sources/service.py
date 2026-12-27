@@ -7,7 +7,7 @@ import json
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast, final
@@ -265,6 +265,7 @@ def resolve_games(
     batch_size: int = BATCH_SIZE,
     force_fields: Mapping[int, frozenset[str]] | None = None,
     snapshot_previous: bool = False,
+    background: bool = False,
 ) -> ResolveResult:
     """Resolve shared metadata fields for the requested games (or all games).
 
@@ -274,6 +275,9 @@ def resolve_games(
     removed identities) is checked again inside the transaction: a source
     that stopped being eligible meanwhile gives no value. Never sends any
     network request.
+
+    A `background` pass follows something other than the user's action on these
+    games (a sync, a new catalog), so its values are no change to upload.
     """
     result = ResolveResult()
     target_ids = _load_target_ids(game_ids)
@@ -567,10 +571,11 @@ def resolve_games(
                     result.previous_by_game[gid] = previous
 
                 assignments = ", ".join(f"{col} = ?" for col in updates)
-                _ = conn.execute(
-                    f"UPDATE games SET {assignments} WHERE id = ?",
-                    (*updates.values(), gid),
-                )
+                with database.no_sync_change(conn) if background else nullcontext():
+                    _ = conn.execute(
+                        f"UPDATE games SET {assignments} WHERE id = ?",
+                        (*updates.values(), gid),
+                    )
                 result.changed_ids.append(gid)
                 if set(updates) - {BASELINE_COLUMN} - _HIDDEN_TAG_COLUMNS:
                     result.visible_changed_ids.append(gid)
@@ -852,7 +857,9 @@ class SourceResolveService:
                     if target_db_path and database.DB_PATH != target_db_path:
                         continue
                     if run_all or batch_ids:
-                        result = resolve_games(batch_ids, batch_size=self._batch_size)
+                        result = resolve_games(
+                            batch_ids, batch_size=self._batch_size, background=True
+                        )
                         if result.visible_changed_ids and self._on_change is not None:
                             try:
                                 self._on_change(result.visible_changed_ids)
