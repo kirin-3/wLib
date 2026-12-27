@@ -697,7 +697,8 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 .card-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  /* The version has another font than the facts: centered, the two sit at different heights. */
+  align-items: baseline;
   column-gap: 0.8rem;
   row-gap: 0.15rem;
   overflow: hidden;
@@ -723,11 +724,14 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 }
 .card-fact {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0.2rem;
   color: var(--text-primary);
   font-weight: 600;
   white-space: nowrap;
+}
+.card-fact > svg {
+  align-self: center;
 }
 /* The version is always the first fact, so it has no dot. It is right-to-left text: a dot would land on its last characters. */
 .card-version::before {
