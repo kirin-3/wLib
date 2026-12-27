@@ -47,7 +47,7 @@ const limit = computed(() => props.queue.settings.download_limit_kib);
 <style scoped>
 .summary {
   padding: 0.85rem 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-surface);
   border: 1px solid var(--border);
 }

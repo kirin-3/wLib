@@ -71,7 +71,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
   gap: 0.75rem;
   padding: 0.375rem 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
   color: var(--text-primary);
   text-align: left;
@@ -93,7 +93,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
   width: 2.5rem;
   height: 2.5rem;
   overflow: hidden;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
 }
 .series-title {
   display: flex;
@@ -114,7 +114,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
   margin-inline-end: 0.25rem;
   padding: 0.2rem 0.55rem;
   border: 1px solid color-mix(in srgb, var(--brand) 55%, transparent);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--brand) 14%, var(--bg-surface));
   color: var(--text-primary);
   font-size: 0.75rem;

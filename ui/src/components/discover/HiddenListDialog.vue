@@ -298,7 +298,7 @@ async function hideRow(row: HiddenRow): Promise<void> {
   flex-shrink: 0;
   width: 2.375rem;
   height: 2.375rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
 }
 .hidden-tabs {

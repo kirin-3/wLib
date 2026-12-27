@@ -201,7 +201,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.125rem 0.375rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -216,14 +216,14 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
    fell to about 3.5:1. At 88% the yellow keeps 9:1 and white 13:1 on any cover. */
 .discover-marker[data-state="wishlisted"],
 .discover-rating {
-  background: rgb(15 15 20 / 0.88);
+  background: var(--cover-badge-bg);
   border: 1px solid var(--overlay-border);
 }
 .discover-marker[data-state="wishlisted"] {
   color: var(--overlay-control-text);
 }
 .discover-rating {
-  color: #facc15;
+  color: var(--cover-rating);
   font-variant-numeric: tabular-nums;
 }
 /* A hidden game while "Show hidden" is on: only the cover is dimmed, so every
@@ -239,9 +239,9 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   gap: 0.25rem;
   max-width: calc(100% - 1rem);
   border: 1px solid var(--overlay-border);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.125rem 0.375rem;
-  background: rgb(15 15 20 / 0.88);
+  background: var(--cover-badge-bg);
   color: var(--overlay-control-text);
   font-size: 0.75rem;
   font-weight: 700;
@@ -298,7 +298,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.15rem 0.4rem;
   background: var(--bg-raised);
   color: var(--text-secondary);

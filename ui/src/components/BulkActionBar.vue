@@ -446,11 +446,11 @@ const sitesOff = useSitesOff();
   width: 15rem; max-width: calc(var(--app-vw) - 16px); max-height: min(calc(var(--app-vh) * 0.6), calc(var(--app-vh) - 16px)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px; padding: 0.4rem;
   background: var(--bg-surface); color: var(--text-primary);
-  border: 1px solid var(--border-hover); border-radius: 0.625rem; box-shadow: var(--shadow-modal);
+  border: 1px solid var(--border-hover); border-radius: var(--radius-chip); box-shadow: var(--shadow-modal);
 }
 .bulk-menu-panel [role="menuitem"] {
   flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-  width: 100%; min-height: 2.25rem; padding: 0.45rem 0.5rem; border-radius: 0.25rem; text-align: left; font-size: 0.8125rem;
+  width: 100%; min-height: 2.25rem; padding: 0.45rem 0.5rem; border-radius: var(--radius-sm); text-align: left; font-size: 0.8125rem;
   background: transparent; color: inherit;
 }
 .bulk-menu-panel [role="menuitem"]:hover:not([aria-disabled="true"]) { background: var(--bg-raised); }
@@ -465,7 +465,7 @@ const sitesOff = useSitesOff();
 .bulk-menu-panel hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 .bulk-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; color: var(--text-muted); padding: 0.25rem 0.5rem; }
 .bulk-field input, .bulk-field select {
-  width: 100%; min-height: 2.25rem; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 0.25rem;
+  width: 100%; min-height: 2.25rem; background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius-sm);
   padding: 0.4rem 0.5rem; color: var(--text-primary); font-size: 0.8125rem;
 }
 .bulk-field input:focus-visible, .bulk-field select:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }

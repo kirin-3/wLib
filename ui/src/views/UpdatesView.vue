@@ -1218,11 +1218,11 @@ usePageResume("updates", () => {
             :aria-valuenow="status.checked"
             :aria-valuetext="`${status.checked} of ${status.total} games checked`"
             data-testid="update-check-progress"
-            class="h-2 rounded-full overflow-hidden"
+            class="h-2 rounded-(--radius-full) overflow-hidden"
             style="background: var(--bg-raised)"
           >
             <div
-              class="check-progress-fill h-full rounded-full"
+              class="check-progress-fill h-full rounded-(--radius-full)"
               :style="{ width: progress + '%' }"
             ></div>
           </div>
@@ -1265,7 +1265,7 @@ usePageResume("updates", () => {
         "
       >
         <div
-          class="absolute top-0 right-0 w-64 h-64 rounded-full blur-3xl -mr-20 -mt-20 pointer-events-none"
+          class="absolute top-0 right-0 w-64 h-64 rounded-(--radius-full) blur-3xl -mr-20 -mt-20 pointer-events-none"
           style="background: var(--brand-glow)"
         ></div>
 
@@ -1346,14 +1346,14 @@ usePageResume("updates", () => {
             </p>
             <div
               v-if="appUpdateView.progressPercent !== null"
-              class="app-update-bar h-2 rounded-full overflow-hidden"
+              class="app-update-bar h-2 rounded-(--radius-full) overflow-hidden"
               role="progressbar"
               aria-label="Update download"
               :aria-valuenow="appUpdateView.progressPercent"
               aria-valuemin="0"
               aria-valuemax="100"
             >
-              <div class="h-full rounded-full" :style="{ width: `${appUpdateView.progressPercent}%`, background: 'var(--brand)' }"></div>
+              <div class="h-full rounded-(--radius-full)" :style="{ width: `${appUpdateView.progressPercent}%`, background: 'var(--brand)' }"></div>
             </div>
           </div>
           <p v-if="appUpdateView.message" class="text-sm" style="color: var(--text-secondary)" data-testid="app-update-message">

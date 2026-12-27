@@ -83,7 +83,7 @@ const previewChips = [
 .welcome-logo-wrap {
   width: 6.25rem;
   height: 6.25rem;
-  border-radius: 1rem;
+  border-radius: var(--radius-2xl);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -155,7 +155,7 @@ const previewChips = [
   align-items: center;
   gap: 0.4rem;
   padding: 0.375rem 0.75rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-raised);
   border: 1px solid var(--border);
   font-size: 0.8125rem;

@@ -145,7 +145,7 @@ const applyRecipe = () => {
                 <p class="text-xs" style="color: var(--text-muted)">{{ piece.file_name }} · {{ targetText(piece.target) }}</p>
                 <p v-for="line in previewCounts(piece)" :key="line" style="color: var(--text-primary)">{{ line }}</p>
                 <p style="color: var(--text-muted)">{{ formatBytes(piece.size) }}</p>
-                <p v-if="piece.case_duplicates.length || piece.compiled_warnings.length" class="mod-warning rounded p-2 text-xs mt-1">
+                <p v-if="piece.case_duplicates.length || piece.compiled_warnings.length" class="mod-warning rounded-sm p-2 text-xs mt-1">
                   {{ piece.case_duplicates.length ? `${piece.case_duplicates.length} files differ only in letter case. ` : "" }}{{ piece.compiled_warnings.length ? `${piece.compiled_warnings.length} compiled Ren'Py files have a script in the game.` : "" }}
                 </p>
               </li>

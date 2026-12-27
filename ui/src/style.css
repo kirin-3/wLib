@@ -115,6 +115,56 @@ html { zoom: var(--ui-scale, 1); }
   --overlay-control-text: #ffffff;
   --overlay-control-hover-text: #0f0f14;
 
+  /* Corner sizes. The Tailwind rounded-* classes read the same names (--radius-sm to --radius-2xl). */
+  --radius-chip: 0.625rem;
+  --radius-full: 9999px;
+
+  /* Text. --font-data is for versions, keys and raw values. */
+  --font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-data: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --text-weight: 400;
+  --page-heading-size: 1.875rem;
+  --page-heading-line: 2.25rem;
+  --page-heading-weight: 700;
+  --page-heading-tracking: -0.025em;
+
+  /* A choice that is on: collection tab, filter pill, segmented control, pressed toolbar button. */
+  --selected-bg: var(--brand-glow);
+  --selected-border: var(--brand-mark);
+  --selected-text: var(--text-primary);
+  --selected-mark: var(--brand);
+  /* The current page or section in a navigation list. */
+  --nav-active-bg: var(--brand-glow);
+  --nav-active-text: var(--brand-text);
+  --nav-active-weight: 600;
+
+  /* The secondary button. --button-weight, --button-hover-border and --button-hover-text are optional: without
+     them a button keeps its own weight, edge and text color. */
+  --button-bg: var(--bg-overlay);
+  --button-border: var(--border-hover);
+  --button-border-width: 1px;
+  --button-text: var(--text-primary);
+  --button-hover-bg: var(--border-hover);
+
+  --focus-ring: var(--brand-glow);
+  --shadow-hover: 0 4px 20px var(--brand-glow);
+  --shadow-marker: 0 2px 6px rgba(0, 0, 0, 0.35);
+
+  /* What stands on cover art. The same in light and dark theme. */
+  --cover-frame-shadow: 0 0 0 1px var(--border), var(--shadow-card);
+  --cover-hover-shadow: 0 0 0 1px var(--brand), var(--shadow-hover);
+  --cover-hover-shift: -2px;
+  --cover-tag-inset: 0.5rem;
+  --cover-tag-padding: 0.2rem 0.45rem 0.2rem 0.3rem;
+  --cover-tag-shape: none;
+  --cover-control-bg: rgba(17, 24, 39, 0.62);
+  --cover-control-hover-bg: rgba(17, 24, 39, 0.78);
+  --cover-control-border: rgba(255, 255, 255, 0.28);
+  --cover-control-hover-border: rgba(255, 255, 255, 0.42);
+  --cover-control-text: #f8fafc;
+  --cover-badge-bg: rgb(15 15 20 / 0.88);
+  --cover-rating: #facc15;
+
   --motion-fast: 150ms;
   --motion-base: 180ms;
   --motion-slow: 200ms;
@@ -332,7 +382,7 @@ html { zoom: var(--ui-scale, 1); }
 }
 
 /* ========== ACCENT PRESETS ========== */
-/* Magenta is the default (no attribute). A preset only sets --brand / --on-brand;
+/* The default accent of the style in use (New: pink, Classic: magenta) sets no attribute. A preset only sets --brand / --on-brand;
    glow, shadow and border tokens derive from --brand in the theme blocks above. */
 :root {
   accent-color: var(--brand);
@@ -342,6 +392,10 @@ html { zoom: var(--ui-scale, 1); }
   --brand-deep: color-mix(in oklab, var(--brand) 45%, black);
 }
 
+:root[data-accent="pink"] { --brand: #ff4f93; --on-brand: #17101c; }
+:root.light[data-accent="pink"] { --brand: #c01a5e; --on-brand: #ffffff; }
+:root[data-accent="magenta"] { --brand: #d152d1; --on-brand: #0f0f14; }
+:root.light[data-accent="magenta"] { --brand: #b93ab9; --on-brand: #ffffff; }
 :root[data-accent="violet"] { --brand: #a78bfa; --on-brand: #0f0f14; }
 :root.light[data-accent="violet"] { --brand: #7c3aed; --on-brand: #ffffff; }
 :root[data-accent="blue"] { --brand: #60a5fa; --on-brand: #0f0f14; }
@@ -363,7 +417,8 @@ html { zoom: var(--ui-scale, 1); }
 body {
   margin: 0;
   min-height: var(--app-vh);
-  font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
+  font-weight: var(--text-weight);
   background-color: var(--bg-base);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
@@ -455,7 +510,7 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
 
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -498,7 +553,7 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
   width: 2.75rem;
   height: 1.5rem;
   border: 1px solid var(--toggle-off);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-inset);
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, opacity var(--motion-fast) ease;
 }
@@ -512,7 +567,7 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
   height: 1.125rem;
   /* The off knob gets the off color as its edge, so it shows on the light inset track. */
   border: 1px solid var(--toggle-off);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: #ffffff;
   transition: transform var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
@@ -587,6 +642,10 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  font-size: var(--page-heading-size);
+  font-weight: var(--page-heading-weight);
+  line-height: var(--page-heading-line);
+  letter-spacing: var(--page-heading-tracking);
 }
 
 .ui-page-heading-icon {
@@ -620,7 +679,7 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
   min-height: var(--detail-target, 2.25rem);
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -707,19 +766,19 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
 
 /* The card frame of the Library and Discover: the cover has the corners, the edge and the
    rings; the text stands under it on the page. Focus goes around the whole card. */
-.ui-cover-card { position: relative; border-radius: 0.75rem; color: var(--text-primary); }
+.ui-cover-card { position: relative; border-radius: var(--radius-xl); color: var(--text-primary); }
 .ui-cover-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; }
 .ui-cover-frame {
   position: relative;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   /* Its badges stay under the neighbors' open menus. */
   isolation: isolate;
-  box-shadow: 0 0 0 1px var(--border), var(--shadow-card);
+  box-shadow: var(--cover-frame-shadow);
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 .ui-cover-card:hover .ui-cover-frame {
-  box-shadow: 0 0 0 1px var(--brand), 0 4px 20px var(--brand-glow);
-  transform: translateY(-2px);
+  box-shadow: var(--cover-hover-shadow);
+  transform: translateY(var(--cover-hover-shift));
 }
 .ui-cover-card-text { padding: 0.625rem 0.125rem 0; }
 .motion-off .ui-cover-frame { transition: none; }
@@ -742,27 +801,28 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
   align-items: center;
   justify-content: center;
   gap: 0.375rem;
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
+  color: var(--button-text);
   padding: 0.5rem 1rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: var(--button-weight, 600);
   line-height: 1rem;
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, filter var(--motion-fast) ease;
 }
-.ui-card-btn:hover:not(:disabled) { background: var(--border-hover); }
+.ui-card-btn:hover:not(:disabled) { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
 /* 36px targets in game details, 44px on coarse pointers and in TV mode, also in child components. */
 .detail-modal :is(.ui-card-btn:not(.ui-card-btn--link), .settings-input:not(textarea)) { min-height: var(--detail-target, 2.25rem); }
-.ui-card-btn--primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.ui-card-btn--primary { --button-hover-border: var(--brand); --button-hover-text: var(--on-brand); background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .ui-card-btn--primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.08); }
 /* --play: starts, updates or downloads the game. The fixed green, never the accent. */
-.ui-card-btn--play { background: var(--play); border-color: var(--play); color: var(--on-play); }
+.ui-card-btn--play { --button-hover-border: var(--play); --button-hover-text: var(--on-play); background: var(--play); border-color: var(--play); color: var(--on-play); }
 .ui-card-btn--play:hover:not(:disabled) { background: var(--play); filter: brightness(1.15); }
-.ui-card-btn--danger { background: transparent; border-color: var(--danger-border); color: var(--danger-text); }
+.ui-card-btn--danger { --button-hover-border: var(--danger-border); --button-hover-text: var(--danger-text); background: transparent; border-color: var(--danger-border); color: var(--danger-text); }
 .ui-card-btn--danger:hover:not(:disabled) { background: var(--danger-bg); }
 .ui-card-btn--link {
+  --button-hover-border: transparent;
   background: transparent;
   border-color: transparent;
   /* Accent text: --brand-text keeps 4.5:1 on every surface for every accent preset. */
@@ -832,7 +892,7 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
   min-width: 0;
   background: var(--bg-raised);
   border: 1px solid var(--border-control);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.5rem 0.875rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
@@ -908,7 +968,7 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
   line-height: 1rem;
   font-weight: 500;
   color: var(--text-secondary);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 .settings-disclosure > summary:hover { color: var(--text-primary); }
 .settings-disclosure > summary:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
@@ -945,7 +1005,7 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
   line-height: 1;
   padding: 0.3rem 0.55rem;
   border: 1px dashed var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -1031,7 +1091,7 @@ button.collection-chip {
   align-items: flex-start;
   gap: 0.6rem;
   padding: 0.7rem 0.85rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   font-size: 0.8125rem;
   background: var(--bg-raised);
   border: 1px solid var(--border);
@@ -1046,7 +1106,7 @@ button.collection-chip {
   width: 2rem;
   height: 2rem;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border);
   background: var(--bg-overlay);
   color: var(--text-muted);
@@ -1080,7 +1140,7 @@ button.collection-chip {
 }
 
 .ui-status-chip {
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   border: 1px solid var(--ui-status-border, var(--border));
   background: var(--ui-status-bg, var(--bg-raised));
   color: var(--ui-status-text, var(--text-secondary));
@@ -1191,7 +1251,7 @@ button.collection-chip {
   height: 1.5rem;
   margin: 0;
   border: 1px solid var(--toggle-off);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-inset);
   position: relative;
   cursor: pointer;
@@ -1205,7 +1265,7 @@ button.collection-chip {
   top: 1px;
   left: 1px;
   border: 1px solid var(--toggle-off);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: #ffffff;
   transition: transform var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
@@ -1227,7 +1287,7 @@ input[type="radio"]:not(.sr-only) {
   width: 1.125rem;
   height: 1.125rem;
   border: 1px solid var(--border-control);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--bg-raised);
   vertical-align: middle;
   cursor: pointer;
@@ -1352,12 +1412,12 @@ html[data-input="controller"] .app-shell, html.tv-mode .app-shell { padding-bott
   overflow-wrap: anywhere;
 }
 .release-notes-md a:hover { filter: brightness(1.2); }
-.release-notes-md a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 0.25rem; }
+.release-notes-md a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: var(--radius-sm); }
 .release-notes-md code {
   background: var(--bg-raised);
   padding: 0.1rem 0.3rem;
-  border-radius: 0.25rem;
-  font-family: monospace;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-data);
   font-size: 0.85em;
   overflow-wrap: anywhere;
 }
@@ -1373,7 +1433,7 @@ html[data-input="controller"] .app-shell, html.tv-mode .app-shell { padding-bott
   overflow-y: auto;
   padding: 0.4rem;
   border: 1px solid var(--border-hover);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-surface);
   color: var(--text-primary);
   box-shadow: var(--shadow-modal);
@@ -1384,7 +1444,7 @@ html[data-input="controller"] .app-shell, html.tv-mode .app-shell { padding-bott
   width: 100%;
   min-height: 2.25rem;
   padding: 0.45rem 0.5rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   text-align: left;
   font-size: 0.8125rem;
 }

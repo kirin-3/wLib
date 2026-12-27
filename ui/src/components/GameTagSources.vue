@@ -300,7 +300,7 @@ const reset = () =>
 }
 .tag-sources-note {
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -353,7 +353,7 @@ const reset = () =>
   align-items: center;
   gap: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.375rem 0.75rem;
 }
 .tag-sources-row[data-status="gated"],
@@ -395,7 +395,7 @@ const reset = () =>
   align-items: center;
   gap: 0.375rem;
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-inset);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -421,7 +421,7 @@ const reset = () =>
   justify-content: center;
   min-height: var(--detail-target, 2.25rem);
   padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-secondary);
@@ -431,7 +431,7 @@ const reset = () =>
 }
 .ts-chip-btn {
   min-width: var(--detail-target, 2.25rem);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.875rem;
 }
 .ts-chip-btn:hover:not(:disabled) {

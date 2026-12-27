@@ -37,16 +37,16 @@ const earned = computed(() => views.value.filter((badge) => badge.earned).length
 
 <style scoped>
 .stats-badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; }
-.stats-badge { display: flex; gap: 0.75rem; min-width: 0; padding: 0.875rem; border: 1px dashed var(--border-hover); border-radius: 0.625rem; }
+.stats-badge { display: flex; gap: 0.75rem; min-width: 0; padding: 0.875rem; border: 1px dashed var(--border-hover); border-radius: var(--radius-chip); }
 .stats-badge--earned { border-style: solid; background: var(--bg-raised); }
-.stats-badge-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 2.5rem; height: 2.5rem; border: 1px dashed var(--border-control); border-radius: 9999px; color: var(--text-secondary); }
+.stats-badge-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 2.5rem; height: 2.5rem; border: 1px dashed var(--border-control); border-radius: var(--radius-full); color: var(--text-secondary); }
 .stats-badge--earned .stats-badge-icon { border: 0; background: var(--stats-bar); color: #fff; }
 .stats-badge-icon svg { width: 1.25rem; height: 1.25rem; }
 .stats-badge-text { flex: 1 1 auto; min-width: 0; }
 .stats-badge h4 { color: var(--text-primary); font-size: 0.875rem; font-weight: 600; line-height: 1.25rem; }
 .stats-badge-state { color: var(--text-primary); font-size: 0.75rem; line-height: 1.125rem; }
 .stats-badge-rule { margin-top: 0.25rem; color: var(--text-secondary); font-size: 0.75rem; line-height: 1.125rem; text-wrap: pretty; }
-.stats-badge-track { display: block; height: 0.25rem; margin-block: 0.375rem; border-radius: 0.25rem; background: var(--stats-0); overflow: hidden; }
+.stats-badge-track { display: block; height: 0.25rem; margin-block: 0.375rem; border-radius: var(--radius-sm); background: var(--stats-0); overflow: hidden; }
 .stats-badge--earned .stats-badge-track { background: var(--bg-overlay); }
 .stats-badge-track span { display: block; height: 100%; background: var(--stats-bar); }
 @media (forced-colors: active) { .stats-badge-track span { background: Highlight; forced-color-adjust: none; } }

@@ -1,0 +1,162 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The New style (utils/stylePreference.ts), after the wlib.app website: ink, cream and one strong accent, hard edges,
+   heavy Overpass. It only gives the variables of style.css other values. A look that needs more than a value goes
+   under "Shapes" at the end.
+
+   Each selector is as weak as :root on purpose (:where adds no weight), so an accent preset, or a user's own CSS with
+   a plain :root { --name: value } after these files, still wins.
+
+   Colors have one job each: cream (light theme: ink) = selected or pointed at, --brand = the brand, the main action and
+   counts, green = play and update. */
+
+:root:where([data-style="ink"]) {
+  --brand: #ff4f93;
+  --on-brand: #17101c;
+  --brand-deep: #e2307a;
+
+  --bg-base: #0e0a11;
+  --bg-surface: #17101c;
+  --bg-raised: #211828;
+  --bg-overlay: #2a1e32;
+  --bg-inset: #0b080d;
+
+  --border: #2a1e32;
+  --border-hover: #5b4a64;
+  --border-control: #857291;
+
+  --text-primary: #fff4e4;
+  --text-secondary: #c9bccf;
+  --text-muted: #a493ae;
+  --text-placeholder: #a899b2;
+  --text-inverse: #17101c;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c9bccf' stroke-width='2.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
+
+  --scrollbar-track: #0e0a11;
+  --scrollbar-thumb: #5b4a64;
+  --surface-hover: rgba(255, 244, 228, 0.07);
+  --play: #4ade80;
+  --on-play: #17101c;
+  --toggle-active: #3a8559;
+  --toggle-off: #857291;
+
+  /* Playtime, as in style.css but in the pink of this style: 2.3:1 or more on surface, 1.7:1 or more between steps. */
+  --stats-0: #2a1e32;
+  --stats-1: #952a5c;
+  --stats-2: #d13b7b;
+  --stats-3: #ff84b3;
+  --stats-4: #ffd9e7;
+  --stats-ink-low: #ffffff;
+  --stats-ink-high: #17101c;
+
+  --selected-bg: #fff4e4;
+  --selected-text: #17101c;
+  --button-hover-bg: #fff4e4;
+  --button-hover-border: #fff4e4;
+  --button-hover-text: #17101c;
+}
+
+.light:where([data-style="ink"]) {
+  --brand: #c01a5e;
+  --on-brand: #ffffff;
+  --brand-deep: #a01350;
+
+  --bg-base: #fbeedb;
+  --bg-surface: #fffaf3;
+  --bg-raised: #f7ecdc;
+  --bg-overlay: #efe0cb;
+  --bg-inset: #f3e5d1;
+
+  --border: #e8d8c1;
+  --border-hover: #c4ae98;
+  --border-control: #8a7668;
+
+  --text-primary: #17101c;
+  --text-secondary: #4d3f55;
+  --text-muted: #675870;
+  --text-placeholder: #5f5168;
+  --text-inverse: #fff4e4;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234d3f55' stroke-width='2.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
+
+  --scrollbar-track: #fbeedb;
+  --scrollbar-thumb: #c4ae98;
+  --surface-hover: rgba(23, 16, 28, 0.06);
+  --play: #2b7a52;
+  --on-play: #ffffff;
+  --toggle-active: #2f855a;
+  --toggle-off: #7d6b5f;
+
+  --stats-0: #efe0cb;
+  --stats-1: #ec8fb5;
+  --stats-2: #d84f87;
+  --stats-3: #a01c55;
+  --stats-4: #5c0b2e;
+  --stats-ink-low: #17101c;
+  --stats-ink-high: #ffffff;
+
+  --selected-bg: #17101c;
+  --selected-text: #fff4e4;
+  --button-hover-bg: #17101c;
+  --button-hover-border: #17101c;
+  --button-hover-text: #fff4e4;
+}
+
+/* The same in light and dark theme. */
+:root:where([data-style="ink"]) {
+  /* A unit is needed: calc(var(--radius-xl) - 1px) is not valid with a plain 0. */
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-chip: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-full: 0px;
+
+  --font-ui: 'Overpass Variable', 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  --text-weight: 500;
+  /* Overpass is narrower than Inter: this gives the same number of characters in a line. */
+  --help-measure: 54ch;
+  --page-heading-size: 2.25rem;
+  --page-heading-weight: 900;
+  --page-heading-tracking: -0.03em;
+
+  --selected-border: var(--selected-bg);
+  /* The accent on the selected fill: mixed with the text there, so a light accent is still seen on cream. */
+  --selected-mark: color-mix(in oklab, var(--brand) 62%, var(--selected-text));
+  /* The quieter switch on Stats, which has its own look in Classic. */
+  --segment-selected-bg: var(--selected-bg);
+  --segment-selected-text: var(--selected-text);
+  --segment-selected-border: var(--selected-border);
+  --nav-active-bg: var(--selected-bg);
+  --nav-active-text: var(--selected-text);
+  --nav-active-weight: 800;
+
+  --button-bg: transparent;
+  --button-border-width: 2px;
+  --button-weight: 700;
+
+  --focus-ring: var(--brand);
+  /* Not "none": these stand in lists with other shadows. */
+  --shadow-card: 0 0 #0000;
+  --shadow-brand: 0 0 #0000;
+  --shadow-hover: 0 0 #0000;
+  --shadow-marker: 0 0 #0000;
+
+  --cover-frame-shadow: 0 0 #0000;
+  --cover-hover-shadow: 0 0 0 3px var(--text-primary);
+  --cover-hover-shift: 0px;
+  --cover-tag-inset: 0px;
+  --cover-tag-padding: 0.35rem 0.875rem 0.35rem 0.5rem;
+  --cover-tag-shape: polygon(0 0, 100% 0, calc(100% - 0.5rem) 100%, 0 100%);
+  --cover-control-bg: #17101c;
+  --cover-control-hover-bg: #3a2a45;
+  --cover-control-border: transparent;
+  --cover-control-hover-border: transparent;
+  --cover-badge-bg: #17101c;
+}
+
+/* ---------- Shapes ---------- */
+
+/* The heading is heavy enough to stand alone. */
+:where([data-style="ink"]) .ui-page-heading-icon {
+  display: none;
+}

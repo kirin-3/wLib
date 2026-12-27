@@ -233,7 +233,7 @@ const keepAsWishlist = () => {
   justify-content: center;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--brand-glow);
   color: var(--brand-text);
 }
@@ -257,7 +257,7 @@ const keepAsWishlist = () => {
   display: inline-flex;
   align-items: center;
   padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.75rem;
   line-height: 1.25;
   background: var(--bg-surface);

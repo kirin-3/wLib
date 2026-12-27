@@ -74,7 +74,7 @@ const move = async (site: Site, index: number, button: "top" | "up" | "down") =>
   gap: 0.375rem 0.75rem;
   padding: 0.375rem 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-inset);
 }
 .source-order-rank {

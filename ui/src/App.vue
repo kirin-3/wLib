@@ -1128,7 +1128,7 @@ onUnmounted(() => {
             >
             <span
               v-if="availableUpdateCount"
-              class="nav-count rounded-full px-1.5 min-w-5 text-center font-bold"
+              class="nav-count rounded-(--radius-full) px-1.5 min-w-5 text-center font-bold"
               :class="navCollapsed ? 'absolute -top-1 -right-1' : 'ml-auto'"
               style="background: var(--brand); color: var(--on-brand)"
               aria-hidden="true"
@@ -1136,7 +1136,7 @@ onUnmounted(() => {
             >
             <span
               v-if="sourceHealthPending"
-              class="rounded-full w-2 h-2"
+              class="rounded-(--radius-full) w-2 h-2"
               :class="navCollapsed ? 'absolute top-1 left-1' : availableUpdateCount ? '' : 'ml-auto'"
               style="background: #ef4444"
               aria-hidden="true"
@@ -1163,7 +1163,7 @@ onUnmounted(() => {
             >
             <span
               v-if="updateDownloads.badge.value.count"
-              class="nav-count rounded-full px-1.5 min-w-5 text-center font-bold"
+              class="nav-count rounded-(--radius-full) px-1.5 min-w-5 text-center font-bold"
               :class="navCollapsed ? 'absolute -top-1 -right-1' : 'ml-auto'"
               style="background: var(--brand); color: var(--on-brand)"
               aria-hidden="true"
@@ -1172,7 +1172,7 @@ onUnmounted(() => {
             >
             <span
               v-if="updateDownloads.badge.value.warning"
-              class="rounded-full w-2 h-2"
+              class="rounded-(--radius-full) w-2 h-2"
               :class="navCollapsed ? 'absolute top-1 left-1' : updateDownloads.badge.value.count ? '' : 'ml-auto'"
               style="background: #ef4444"
               aria-hidden="true"
@@ -1259,7 +1259,7 @@ onUnmounted(() => {
             >
             <span
               v-if="syncAttention"
-              class="rounded-full w-2 h-2"
+              class="rounded-(--radius-full) w-2 h-2"
               :class="navCollapsed ? 'absolute top-1 right-1' : 'ml-auto'"
               style="background: #ef4444"
               aria-label="Sync needs attention"
@@ -1555,9 +1555,9 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 .nav-active {
-  background: var(--brand-glow) !important;
-  color: var(--brand-text) !important;
-  font-weight: 600;
+  background: var(--nav-active-bg) !important;
+  color: var(--nav-active-text) !important;
+  font-weight: var(--nav-active-weight);
 }
 
 .app-version { color: var(--text-secondary); word-break: break-all; }

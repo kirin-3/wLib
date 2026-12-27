@@ -356,7 +356,7 @@ const onLocalOnly = (event: Event) => {
 .step-card {
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   padding: 1rem 1.125rem;
 }
 
@@ -401,7 +401,7 @@ const onLocalOnly = (event: Event) => {
 .explain-card {
   background: var(--bg-inset);
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   padding: 0.75rem 0.875rem;
 }
 

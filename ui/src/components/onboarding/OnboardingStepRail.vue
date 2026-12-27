@@ -151,14 +151,14 @@ const progressPercent = computed(() => {
   bottom: 1.125rem;
   width: 2px;
   background: var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   pointer-events: none;
 }
 
 .rail-track-fill {
   width: 100%;
   background: var(--brand);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   transition: height 220ms ease-out;
 }
 
@@ -178,7 +178,7 @@ const progressPercent = computed(() => {
   align-items: center;
   gap: 0.75rem;
   padding: 0.375rem 0.625rem 0.375rem 0.25rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   min-width: 0;
 }
 
@@ -191,7 +191,7 @@ const progressPercent = computed(() => {
   z-index: 1;
   width: 1.75rem;
   height: 1.75rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -213,7 +213,7 @@ const progressPercent = computed(() => {
   background: var(--bg-surface);
   border-color: var(--brand);
   color: var(--brand-text);
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .rail-label {
@@ -276,7 +276,7 @@ const progressPercent = computed(() => {
 
 .rail-segment {
   height: 0.3125rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--border);
 }
 
@@ -286,6 +286,6 @@ const progressPercent = computed(() => {
 }
 
 .rail-segment--current {
-  box-shadow: 0 0 0 2px var(--brand-glow);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
 </style>

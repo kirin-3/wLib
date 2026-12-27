@@ -818,7 +818,7 @@ const retryLoad = () => {
   justify-content: center;
   width: 2.375rem;
   height: 2.375rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--bg-raised);
   color: var(--text-muted);
@@ -831,7 +831,7 @@ const retryLoad = () => {
   min-height: 2.375rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
   color: var(--text-primary);
   font-size: 0.75rem;
@@ -989,7 +989,7 @@ const retryLoad = () => {
   color: var(--danger-text);
 }
 .discover-factline-version {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
 }
 .discover-factline-updated {
@@ -1139,7 +1139,7 @@ const retryLoad = () => {
   min-height: 2rem;
   margin: 0.25rem 0 0 -0.5rem;
   padding: 0.25rem 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-weight: 600;
@@ -1157,7 +1157,7 @@ const retryLoad = () => {
   align-items: center;
   gap: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.15rem 0.45rem;
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -1183,7 +1183,7 @@ const retryLoad = () => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--brand-deep);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.05rem 0.35rem;
   background: var(--brand-glow);
   /* The accent alone on its own tint is under 4.5:1 in the light theme; a
@@ -1222,7 +1222,7 @@ const retryLoad = () => {
   /* A taller target without a taller row. */
   margin-block: -0.125rem;
   padding-block: 0.125rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   text-align: start;
   overflow-wrap: anywhere;
   text-decoration: underline;
@@ -1251,7 +1251,7 @@ const retryLoad = () => {
   flex: 0 0 auto;
   width: calc(6rem * 16 / 9);
   height: 6rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border);
   background: linear-gradient(135deg, var(--bg-raised), var(--bg-inset));
@@ -1285,7 +1285,7 @@ const retryLoad = () => {
 }
 .discover-tag {
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   padding: 0.15rem 0.55rem;
   background: var(--bg-raised);
   color: var(--text-secondary);

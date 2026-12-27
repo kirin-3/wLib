@@ -196,7 +196,7 @@ useControllerActions(dialog, {
   flex-shrink: 0;
   width: 2.375rem;
   height: 2.375rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
 }
 .taste-search {
@@ -245,7 +245,7 @@ useControllerActions(dialog, {
   gap: 0.5rem;
   padding: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
 }
 .taste-tile[data-choice="boost"] {
@@ -282,7 +282,7 @@ useControllerActions(dialog, {
 .taste-bar {
   height: 0.375rem;
   overflow: hidden;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-inset);
 }
 .taste-bar--none {
@@ -307,7 +307,7 @@ useControllerActions(dialog, {
   min-height: 2rem;
   padding: 0.25rem 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -316,9 +316,9 @@ useControllerActions(dialog, {
   color: var(--text-primary);
 }
 .taste-btn[aria-pressed="true"] {
-  background: var(--brand-glow);
-  border-color: var(--brand-mark);
-  color: var(--text-primary);
+  background: var(--selected-bg);
+  border-color: var(--selected-border);
+  color: var(--selected-text);
   font-weight: 700;
 }
 .taste-btn:focus-visible,

@@ -530,7 +530,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
       </div>
       <!-- The share of folders done, not of bytes: a large game folder can hold the bar still for a while. -->
       <div
-        class="h-2 w-full rounded-full overflow-hidden"
+        class="h-2 w-full rounded-(--radius-full) overflow-hidden"
         style="background: var(--bg-inset)"
         role="progressbar"
         aria-label="Scan progress"
@@ -539,7 +539,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
         :aria-valuenow="hasProgress ? progressPercent : undefined"
       >
         <div
-          class="h-full rounded-full transition-all duration-200"
+          class="h-full rounded-(--radius-full) transition-all duration-200"
           :style="{ width: `${progressPercent}%`, backgroundColor: 'var(--brand)' }"
         ></div>
       </div>
@@ -788,7 +788,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
 }
 .storage-summary:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .storage-secondary-btn {
   background: var(--bg-raised);
@@ -819,6 +819,6 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
 .storage-secondary-btn:focus-visible,
 .storage-stop-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 </style>

@@ -129,9 +129,9 @@ const onUpdateClick = (event: MouseEvent) => {
             aria-hidden="true"
           ><IconCheck v-if="selected" class="w-3 h-3" stroke-width="3" /></span>
           <span v-if="gameCoverSrc(game)" class="cover-thumb w-8 h-8 shrink-0">
-            <CoverImage :game="game" img-class="w-8 h-8 rounded object-cover" />
+            <CoverImage :game="game" img-class="w-8 h-8 rounded-sm object-cover" />
           </span>
-          <CoverPlaceholder v-else :title="game.title" class="w-8 h-8 rounded shrink-0" />
+          <CoverPlaceholder v-else :title="game.title" class="w-8 h-8 rounded-sm shrink-0" />
           <button
             @click.stop="emit('activate', game, $event)"
             class="row-title-btn truncate text-left font-semibold"
@@ -304,7 +304,7 @@ const onUpdateClick = (event: MouseEvent) => {
   gap: 0.2rem;
   background: var(--brand);
   color: var(--on-brand);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.15rem 0.35rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -317,7 +317,7 @@ const onUpdateClick = (event: MouseEvent) => {
   width: 1.25rem;
   height: 1.25rem;
   border: 2px solid var(--brand);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--brand);
   color: var(--on-brand);
 }
@@ -336,7 +336,7 @@ const onUpdateClick = (event: MouseEvent) => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.15rem 0.35rem;
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -485,7 +485,7 @@ button:focus-visible {
   border: 1px solid var(--border-hover);
   background: var(--bg-raised);
   color: var(--text-primary);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.875rem;
   line-height: 1;
   text-align: center;
@@ -518,7 +518,7 @@ button:focus-visible {
   padding: 0.45rem 0;
   margin: -0.45rem 0;
   border: 0;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: transparent;
   cursor: pointer;
   text-align: left;
@@ -538,7 +538,7 @@ button:focus-visible {
   align-items: center;
   gap: 0.25rem;
   padding: 0.15rem 0.4rem 0.15rem 0.25rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--success-text);
   color: var(--text-inverse);
   font-size: 0.75rem;
@@ -585,7 +585,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   max-width: 4rem;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
   font-weight: 600;
 }
 .update-marker-status {
@@ -597,7 +597,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 .unplayed-label {
   display: inline-block;
   padding: 2px 6px;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--bg-raised);
   color: var(--text-primary);
   font-size: 0.75rem;
@@ -627,6 +627,6 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 }
 .row-move { display: flex; align-items: center; gap: 0.5rem; }
 .row-move-label { font-size: 0.75rem; font-weight: 600; color: var(--brand); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.row-move-track { flex: 1; max-width: 8rem; height: 0.25rem; border-radius: 9999px; background: var(--bg-inset); overflow: hidden; }
+.row-move-track { flex: 1; max-width: 8rem; height: 0.25rem; border-radius: var(--radius-full); background: var(--bg-inset); overflow: hidden; }
 .row-move-fill { display: block; height: 100%; background: var(--brand); transition: width 0.4s ease; }
 </style>

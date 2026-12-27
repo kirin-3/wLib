@@ -879,30 +879,30 @@ const slotLabel = computed(() => {
 
 <style scoped>
 .editor-modal { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
-.editor-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.375rem 0.75rem; color: var(--text-primary); font-size: 0.875rem; }
-.editor-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-glow); }
+.editor-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.375rem 0.75rem; color: var(--text-primary); font-size: 0.875rem; }
+.editor-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--focus-ring); }
 .editor-input:disabled { opacity: 0.5; }
-.editor-btn { display: inline-flex; align-items: center; justify-content: center; background: var(--bg-overlay); border: 1px solid var(--border-hover); color: var(--text-primary); padding: 0.375rem 0.875rem; border-radius: 0.5rem; font-size: 0.875rem; font-weight: 500; }
-.editor-btn:hover:not(:disabled) { background: var(--border-hover); }
+.editor-btn { display: inline-flex; align-items: center; justify-content: center; background: var(--button-bg); border: var(--button-border-width) solid var(--button-border); color: var(--button-text); padding: 0.375rem 0.875rem; border-radius: var(--radius-lg); font-size: 0.875rem; font-weight: var(--button-weight, 500); }
+.editor-btn:hover:not(:disabled) { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
 .editor-btn:disabled { opacity: 0.5; }
-.editor-primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.editor-primary { --button-hover-border: var(--brand); --button-hover-text: var(--on-brand); background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .editor-primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.1); }
-.editor-tab { position: relative; padding: 0.375rem 0.875rem; border-radius: 0.5rem 0.5rem 0 0; font-size: 0.8125rem; color: var(--text-secondary); background: transparent; border: 0; border-bottom: 2px solid transparent; }
+.editor-tab { position: relative; padding: 0.375rem 0.875rem; border-radius: var(--radius-lg) var(--radius-lg) 0 0; font-size: 0.8125rem; color: var(--text-secondary); background: transparent; border: 0; border-bottom: 2px solid transparent; }
 .editor-tab-active { color: var(--brand-text); border-bottom-color: var(--brand-mark); }
 .editor-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.editor-card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.75rem; }
+.editor-card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 0.75rem; }
 .editor-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--text-secondary); }
 .editor-error { color: var(--danger-text); font-size: 0.75rem; overflow-wrap: anywhere; }
 .editor-row-error { flex-basis: 100%; text-align: end; }
 .editor-input[aria-invalid="true"] { border-color: var(--danger-text); }
 .editor-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px var(--danger-bg); }
 /* Sits over the tab's top-right corner, outside the label, so a badge that comes or goes never changes the tab width. */
-.editor-tab-badge { position: absolute; top: -0.125rem; inset-inline-end: 0; transform: translateX(50%); display: inline-flex; align-items: center; justify-content: center; min-width: 1.125rem; height: 1.125rem; padding: 0 0.3rem; border-radius: 9999px; background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-text); font-size: 0.6875rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; vertical-align: 0.0625rem; }
-.editor-fix { display: inline-flex; align-items: center; gap: 0.25rem; background: none; border: 0; padding: 0; font-size: 0.75rem; font-weight: 600; color: var(--danger-text); border-radius: 0.25rem; cursor: pointer; text-align: start; }
+.editor-tab-badge { position: absolute; top: -0.125rem; inset-inline-end: 0; transform: translateX(50%); display: inline-flex; align-items: center; justify-content: center; min-width: 1.125rem; height: 1.125rem; padding: 0 0.3rem; border-radius: var(--radius-full); background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-text); font-size: 0.6875rem; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; vertical-align: 0.0625rem; }
+.editor-fix { display: inline-flex; align-items: center; gap: 0.25rem; background: none; border: 0; padding: 0; font-size: 0.75rem; font-weight: 600; color: var(--danger-text); border-radius: var(--radius-sm); cursor: pointer; text-align: start; }
 .editor-fix:hover { text-decoration: underline; }
 .editor-fix:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .editor-dirty { color: var(--brand); font-weight: 600; }
-.editor-pick-list { border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg-inset); }
+.editor-pick-list { border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-inset); }
 .editor-pick-list > li + li { border-top: 1px solid var(--border); }
 .editor-pick { display: flex; align-items: center; gap: 0.5rem; width: 100%; text-align: left; background: transparent; padding: 0.4rem 0.75rem; font-size: 0.8125rem; color: var(--text-primary); cursor: pointer; }
 .editor-pick:hover { background: var(--bg-overlay); }
@@ -913,7 +913,7 @@ const slotLabel = computed(() => {
 .editor-close { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; color: var(--text-muted); }
 .editor-close:hover { color: var(--text-primary); background: var(--surface-hover); }
 .editor-close:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.editor-badge { font-size: 0.75rem; padding: 0 0.375rem; border-radius: 9999px; background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border); }
+.editor-badge { font-size: 0.75rem; padding: 0 0.375rem; border-radius: var(--radius-full); background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border); }
 .editor-link { color: var(--brand); background: none; border: 0; text-decoration: underline; font-size: 0.75rem; }
 .editor-btn-sm { padding: 0.25rem 0.625rem; font-size: 0.75rem; }
 .editor-btn:focus-visible, .editor-review:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
@@ -929,14 +929,14 @@ const slotLabel = computed(() => {
 .editor-change-before { color: var(--text-muted); }
 .editor-change-after { color: var(--text-primary); font-weight: 600; }
 .editor-change-arrow { color: var(--text-muted); flex-shrink: 0; }
-.editor-review { display: inline-flex; align-items: center; gap: 0.25rem; background: none; border: 0; padding: 0; font-size: 0.75rem; font-weight: 600; color: var(--brand); border-radius: 0.25rem; cursor: pointer; }
+.editor-review { display: inline-flex; align-items: center; gap: 0.25rem; background: none; border: 0; padding: 0; font-size: 0.75rem; font-weight: 600; color: var(--brand); border-radius: var(--radius-sm); cursor: pointer; }
 .editor-review:hover { text-decoration: underline; }
 .editor-review-icon { transition: transform 0.15s ease-out; }
 .editor-review-icon-open { transform: rotate(180deg); }
 .editor-running { color: var(--warning-text); font-weight: 600; }
-.editor-saved { display: flex; align-items: flex-start; gap: 0.625rem; flex-wrap: wrap; margin: 0.75rem 1.5rem 0; padding: 0.625rem 0.75rem; border-radius: 0.5rem; background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-text); }
+.editor-saved { display: flex; align-items: flex-start; gap: 0.625rem; flex-wrap: wrap; margin: 0.75rem 1.5rem 0; padding: 0.625rem 0.75rem; border-radius: var(--radius-lg); background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-text); }
 .editor-saved-text { flex: 1 1 12rem; }
 .editor-saved-detail { color: var(--text-secondary); }
-.editor-backup-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-primary); overflow-wrap: anywhere; }
+.editor-backup-name { font-family: var(--font-data); color: var(--text-primary); overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .editor-review-icon { transition: none; } }
 </style>

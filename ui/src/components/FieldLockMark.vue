@@ -43,7 +43,7 @@ const emit = defineEmits<{ show: [field: LockableField, event: Event] }>();
   height: 1.5rem;
   /* It adds no height to the line of its label. */
   margin-block: -0.25rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--brand-text);
 }
 /* The full target size without a taller label row. */

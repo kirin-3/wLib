@@ -186,8 +186,10 @@ async (mainPage) => {
     return [...document.querySelectorAll("#appearance .motion-toggle")].map((track) => {
       const on = track.querySelectorAll('[aria-pressed="true"]'), style = getComputedStyle(on[0]), back = getComputedStyle(track).backgroundColor;
       const fill = paint(back, style.backgroundColor), edge = paint(back, style.backgroundColor, style.borderTopColor);
+      // New style: the edge has the color of the fill, so the choice is one solid shape on the track.
+      const solid = contrast(edge, fill) < 1.01;
       return { one: on.length === 1, check: on[0].querySelectorAll("svg").length === 1 && track.querySelectorAll("svg").length === 1, dashed: style.borderTopStyle === "dashed",
-        edge: Math.min(contrast(edge, paint(back)), contrast(edge, fill)), text: contrast(paint(style.color), fill) };
+        edge: Math.min(contrast(edge, paint(back)), solid ? Infinity : contrast(edge, fill)), text: contrast(paint(style.color), fill) };
     });
   });
 
@@ -290,12 +292,16 @@ async (mainPage) => {
     step = "the chosen option";
     for (const theme of ["dark", "light"]) {
       await open({ theme, settings: {} });
-      for (const accent of ["magenta", "violet", "blue", "cyan", "rose", "orange", "#000000", "#ffffff", "#24242e", "#ffff00", "#00ff00", "#0000ff"]) {
-        await page.evaluate(async (accent) => { const url = "/src/utils/accentPreference.ts"; (await import(url)).previewAccentPreference(accent); }, accent);
-        for (const option of await chosen()) check(option.one && option.check && option.edge >= 3 && option.text >= 4.5, `${theme} ${accent}: ${JSON.stringify(option)}`);
+      for (const style of ["classic", "ink"]) for (const accent of ["pink", "magenta", "violet", "blue", "cyan", "rose", "orange", "#000000", "#ffffff", "#24242e", "#ffff00", "#00ff00", "#0000ff"]) {
+        await page.evaluate(async ([style, accent]) => {
+          const [look, color] = ["/src/utils/stylePreference.ts", "/src/utils/accentPreference.ts"];
+          (await import(look)).setStylePreference(style);
+          (await import(color)).previewAccentPreference(accent);
+        }, [style, accent]);
+        for (const option of await chosen()) check(option.one && option.check && option.edge >= 3 && option.text >= 4.5, `${style} ${theme} ${accent}: ${JSON.stringify(option)}`);
       }
       // Motion is off, so Animate covers is disabled: a dashed edge, and the check stays.
-      check((await chosen()).map((option) => option.dashed).join() === "false,false,true", `${theme}: the disabled choice`);
+      check((await chosen()).map((option) => option.dashed).join() === "false,false,false,true", `${theme}: the disabled choice`);
       const ring = await page.locator("#appearance .motion-option[aria-pressed=true]").first().evaluate((button) => { button.focus({ focusVisible: true }); const style = getComputedStyle(button); return `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset}`; });
       check(ring === "solid 2px 2px", `${theme}: the focus ring is ${ring}`);
     }

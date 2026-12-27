@@ -46,10 +46,10 @@ const step = (target: ShownPeriod | null) => { if (target) emit("step", target);
 
 <style scoped>
 .stats-period { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; min-height: 2.5rem; }
-.stats-kinds { display: inline-flex; padding: 0.1875rem; gap: 0.125rem; border: 1px solid var(--border); border-radius: 0.625rem; background: var(--bg-inset); }
-.stats-kind { padding: 0.375rem 0.875rem; border-radius: 0.375rem; color: var(--text-secondary); font-size: 0.875rem; font-weight: 500; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
+.stats-kinds { display: inline-flex; padding: 0.1875rem; gap: 0.125rem; border: 1px solid var(--border); border-radius: var(--radius-chip); background: var(--bg-inset); }
+.stats-kind { padding: 0.375rem 0.875rem; border-radius: var(--radius-md); color: var(--text-secondary); font-size: 0.875rem; font-weight: 500; transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease; }
 .stats-kind:hover { color: var(--text-primary); }
-.stats-kind[aria-checked="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border-control); }
+.stats-kind[aria-checked="true"] { background: var(--segment-selected-bg, var(--bg-surface)); color: var(--segment-selected-text, var(--text-primary)); font-weight: 600; box-shadow: inset 0 0 0 1px var(--segment-selected-border, var(--border-control)); }
 .stats-steps { display: inline-flex; align-items: center; gap: 0.5rem; }
 .stats-step { padding-inline: 0.5rem; }
 /* The longest month name fits, so the buttons do not move from month to month. */

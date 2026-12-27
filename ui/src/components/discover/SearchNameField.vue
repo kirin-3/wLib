@@ -81,7 +81,7 @@ onMounted(() => {
   min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--border-control);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
   color: var(--text-primary);
   font-size: 0.8125rem;
@@ -102,7 +102,7 @@ onMounted(() => {
   min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 0.8125rem;

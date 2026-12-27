@@ -187,7 +187,7 @@ usePageResume("whats-new");
 
 <style scoped>
 .review-link { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
-.review-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 0.25rem; }
+.review-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 .release-entry {
   background: var(--bg-surface);
@@ -201,7 +201,7 @@ usePageResume("whats-new");
   align-items: center;
   gap: 0.25rem;
   padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25rem;

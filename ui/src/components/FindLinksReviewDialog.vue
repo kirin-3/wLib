@@ -513,7 +513,7 @@ const submit = () => {
   justify-content: center;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-raised);
   border: 1px solid var(--border);
   color: var(--brand);
@@ -542,7 +542,7 @@ const submit = () => {
   display: inline-flex;
   align-items: center;
   padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.4;
@@ -568,7 +568,7 @@ const submit = () => {
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.35rem 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   cursor: pointer;
 }
 .review-option:hover:not(.review-option--disabled) {
@@ -598,7 +598,7 @@ const submit = () => {
 
 .review-row-action {
   padding: 0.2rem 0.55rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.75rem;
   font-weight: 600;
   border: 1px solid var(--border);

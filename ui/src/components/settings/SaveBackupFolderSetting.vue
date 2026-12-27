@@ -220,12 +220,12 @@ usePageHold(() => (status.value && draft.value !== folder.value ? "a backup fold
 .backup-move-track {
   height: 0.375rem;
   overflow: hidden;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-inset);
 }
 .backup-move-bar {
   height: 100%;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--brand);
   transition: width 0.2s;
 }

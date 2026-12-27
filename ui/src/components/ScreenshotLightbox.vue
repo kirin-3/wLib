@@ -208,7 +208,7 @@ const fittedStyle = computed(() => {
 .screenshot-lightbox-image {
   display: block;
   object-fit: contain;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: #000;
   opacity: 1;
   transition: opacity 0.15s ease;
@@ -221,7 +221,7 @@ const fittedStyle = computed(() => {
   min-width: 16rem;
   min-height: 10rem;
   padding: 2rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: #1a1a1a;
   color: #ffffff;
   font-size: 0.875rem;
@@ -241,7 +241,7 @@ const fittedStyle = computed(() => {
   justify-content: center;
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
   font-size: 1.5rem;

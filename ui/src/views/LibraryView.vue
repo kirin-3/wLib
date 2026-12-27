@@ -5265,12 +5265,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               :aria-describedby="seriesError ? 'library-series-error' : undefined"
               @keydown.escape.prevent="cancelSeriesRename"
             />
-            <button type="submit" class="ui-icon-btn p-1 rounded" title="Save name" aria-label="Save series name">
+            <button type="submit" class="ui-icon-btn p-1 rounded-sm" title="Save name" aria-label="Save series name">
               <IconCheck class="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               type="button"
-              class="ui-icon-btn p-1 rounded"
+              class="ui-icon-btn p-1 rounded-sm"
               title="Cancel rename"
               aria-label="Cancel rename"
               @click="cancelSeriesRename"
@@ -5549,12 +5549,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 class="library-search-input rounded-lg px-2 py-1 text-sm w-36"
                 @keydown.escape.prevent="cancelCollectionRename"
               />
-              <button type="submit" class="ui-icon-btn p-1 rounded" title="Save name" aria-label="Save collection name">
+              <button type="submit" class="ui-icon-btn p-1 rounded-sm" title="Save name" aria-label="Save collection name">
                 <IconCheck class="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                class="ui-icon-btn p-1 rounded"
+                class="ui-icon-btn p-1 rounded-sm"
                 title="Cancel rename"
                 aria-label="Cancel rename"
                 @click="cancelCollectionRename"
@@ -5619,12 +5619,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 class="library-search-input rounded-lg px-2 py-1 text-sm w-36"
                 @keydown.escape.prevent="cancelCollectionRename"
               />
-              <button type="submit" class="ui-icon-btn p-1 rounded" title="Save name" aria-label="Save smart collection name">
+              <button type="submit" class="ui-icon-btn p-1 rounded-sm" title="Save name" aria-label="Save smart collection name">
                 <IconCheck class="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                class="ui-icon-btn p-1 rounded"
+                class="ui-icon-btn p-1 rounded-sm"
                 title="Cancel rename"
                 aria-label="Cancel rename"
                 @click="cancelCollectionRename"
@@ -5688,7 +5688,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             />
             <button
               type="submit"
-              class="ui-icon-btn p-1 rounded"
+              class="ui-icon-btn p-1 rounded-sm"
               :title="createCollectionKind === 'smart' ? 'Create smart collection' : 'Create collection'"
               :aria-label="createCollectionKind === 'smart' ? 'Create smart collection' : 'Create collection'"
             >
@@ -5696,7 +5696,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             </button>
             <button
               type="button"
-              class="ui-icon-btn p-1 rounded"
+              class="ui-icon-btn p-1 rounded-sm"
               title="Cancel"
               aria-label="Cancel new collection"
               @click="cancelInlineCollectionCreate"
@@ -5754,7 +5754,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             type="button"
             aria-label="Clear search field"
             title="Clear search field"
-            class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded"
+            class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm"
             @click="clearSearch"
           >
             <IconX class="w-4 h-4" aria-hidden="true" />
@@ -5776,7 +5776,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             <span class="library-toolbar-label">Filters</span>
             <span
               v-if="activeFilterCount > 0"
-              class="library-toolbar-badge absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-full px-1 text-xs font-bold flex items-center justify-center"
+              class="library-toolbar-badge absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-(--radius-full) px-1 text-xs font-bold flex items-center justify-center"
               style="background: var(--brand); color: var(--on-brand)"
               aria-hidden="true"
             >
@@ -6059,7 +6059,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           <span
             v-for="chip in unit.chips"
             :key="`smart:${chip.key}`"
-            class="filter-chip filter-chip--locked px-3 py-1 rounded-full text-xs"
+            class="filter-chip filter-chip--locked px-3 py-1 rounded-(--radius-full) text-xs"
             :class="{ 'filter-chip--excluded': chip.excluded }"
             title="Rule from this smart collection. Choose Edit rules to change it."
           >
@@ -6088,7 +6088,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             v-for="chip in activeChipUnits[0]!.chips"
             :key="chip.key"
             type="button"
-            class="filter-chip ui-action-btn px-3 py-1 rounded-full text-xs"
+            class="filter-chip ui-action-btn px-3 py-1 rounded-(--radius-full) text-xs"
             :class="{ 'filter-chip--excluded': chip.excluded }"
             :aria-label="`Remove filter ${chip.label}`"
             @click="removeFilterChip(chip)"
@@ -6135,7 +6135,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                   v-for="chip in unit.chips"
                   :key="chip.key"
                   type="button"
-                  class="filter-chip ui-action-btn px-3 py-1 rounded-full text-xs"
+                  class="filter-chip ui-action-btn px-3 py-1 rounded-(--radius-full) text-xs"
                   :class="{ 'filter-chip--excluded': chip.excluded }"
                   :aria-label="`Remove filter ${chip.label} from group ${unit.groupNumber}`"
                   @click.stop="removeFilterChip(chip)"
@@ -6665,7 +6665,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               <label
                 v-for="name in userCollections"
                 :key="name"
-                class="context-collection-item flex items-center gap-2 px-2 py-1.5 text-xs cursor-pointer rounded ui-hover-surface"
+                class="context-collection-item flex items-center gap-2 px-2 py-1.5 text-xs cursor-pointer rounded-sm ui-hover-surface"
                 :style="
                   gameInCollection(contextMenu.game, name)
                     ? 'color: var(--text-primary)'
@@ -6676,7 +6676,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                   type="checkbox"
                   :checked="gameInCollection(contextMenu.game, name)"
                   @change="toggleGameCollection(contextMenu.game, name)"
-                  class="rounded"
+                  class="rounded-sm"
                 />
                 <span class="truncate">{{ name }}</span>
               </label>
@@ -6692,11 +6692,11 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 type="text"
                 aria-label="New collection name"
                 placeholder="New collection"
-                class="library-search-input min-w-0 flex-1 rounded px-1.5 py-1 text-xs"
+                class="library-search-input min-w-0 flex-1 rounded-sm px-1.5 py-1 text-xs"
               />
               <button
                 type="submit"
-                class="context-collection-add rounded px-2 py-1 text-xs font-semibold border"
+                class="context-collection-add rounded-sm px-2 py-1 text-xs font-semibold border"
                 style="color: var(--text-secondary); border-color: var(--border)"
               >
                 Add
@@ -6982,7 +6982,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   gap: 0.3rem;
   flex-shrink: 0;
   padding: 0.15rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border-hover);
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -7009,9 +7009,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 .library-skeleton { background: var(--bg-surface); border: 1px solid var(--border); animation: skeleton-pulse 1.5s ease-in-out infinite alternate; }
 /* The shape of a grid card: the cover, the title, the developer line and one line of facts. */
 .library-skeleton--grid { background: none; border: 0; }
-.library-toolbar-skeleton { height: 2.375rem; border-radius: 0.5rem; background: var(--bg-surface); }
-.library-skeleton-cover { aspect-ratio: 16/9; border-radius: 0.75rem; background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border); }
-.library-skeleton-line { width: 70%; border-radius: 0.25rem; background: var(--bg-surface); background-clip: content-box; padding-block: 0.125rem; box-sizing: border-box; height: 1.5rem; }
+.library-toolbar-skeleton { height: 2.375rem; border-radius: var(--radius-lg); background: var(--bg-surface); }
+.library-skeleton-cover { aspect-ratio: 16/9; border-radius: var(--radius-xl); background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border); }
+.library-skeleton-line { width: 70%; border-radius: var(--radius-sm); background: var(--bg-surface); background-clip: content-box; padding-block: 0.125rem; box-sizing: border-box; height: 1.5rem; }
 .library-skeleton-line--byline { width: 50%; height: 1.25rem; margin-bottom: 0.125rem; }
 .library-skeleton-line--facts { width: 60%; height: 1rem; }
 .library-skeleton--compact { aspect-ratio: 16/9; }
@@ -7036,7 +7036,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 .collection-count {
   background: var(--brand);
   color: var(--on-brand);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   padding: 0.15rem 0.35rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -7057,7 +7057,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 2.25rem;
   padding: 0.35rem 0.75rem;
   border: 1px solid transparent;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.875rem;
   font-weight: 500;
   white-space: nowrap;
@@ -7069,9 +7069,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   color: var(--text-secondary);
 }
 .collection-tab[aria-selected="true"] {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .collection-tab:not([aria-selected="true"]):hover {
   background: var(--bg-overlay);
@@ -7098,10 +7098,10 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 2.25rem;
   margin-left: -1px;
   padding: 0.35rem;
-  border: 1px solid var(--brand-mark);
-  border-radius: 0 0.5rem 0.5rem 0;
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border: 1px solid var(--selected-border);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  background: var(--selected-bg);
+  color: var(--selected-text);
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .collection-tab-more:hover {
@@ -7134,7 +7134,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   justify-content: space-between;
   gap: 0.5rem 1rem;
   padding: 0.6rem 0.85rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   border: 1px solid color-mix(in srgb, var(--brand) 42%, var(--border));
   background: color-mix(in srgb, var(--brand) 8%, var(--bg-surface));
   box-shadow: var(--shadow-card);
@@ -7162,7 +7162,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   justify-content: center;
   min-height: 2.25rem;
   padding: 0.35rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -7218,7 +7218,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   gap: 0.25rem 0.75rem;
   max-width: min(26rem, var(--app-vw) - 1rem);
   padding: 0.625rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-overlay);
   box-shadow: var(--shadow-modal);
   color: var(--text-secondary);
@@ -7226,7 +7226,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 }
 .library-version-tip bdi {
   color: var(--text-primary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
   overflow-wrap: anywhere;
 }
 .library-table-spacer td {
@@ -7243,7 +7243,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 14rem;
   container-type: inline-size;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-surface);
   box-shadow: var(--shadow-card);
 }
@@ -7377,7 +7377,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 2.25rem;
   padding: 0.25rem 0.4rem;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   color: var(--text-primary);
   font-size: 0.75rem;
@@ -7453,7 +7453,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   place-items: center;
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
 }
 
@@ -7491,7 +7491,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   height: 2rem;
   padding: 0 0.45rem;
   border: 1px solid var(--border-control);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -7505,9 +7505,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 }
 .filters-group-btn--selected,
 .filters-group-btn--selected:hover {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
   font-weight: 700;
 }
 .filters-group-btn:focus-visible,
@@ -7521,7 +7521,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   flex-shrink: 0;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
 }
 .filters-group-delete:hover {
@@ -7535,12 +7535,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   flex-shrink: 0;
   padding: 2px;
   border: 1px solid var(--border-control);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-raised);
 }
 .filter-match-option {
   padding: 0.15rem 0.375rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -7554,9 +7554,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 }
 .filter-match-option--active,
 .filter-match-option--active:hover {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .filter-match-option:focus-visible {
   outline: 2px solid var(--brand);
@@ -7604,7 +7604,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   gap: 0.5rem;
   margin-top: 0.5rem;
   padding: 0.625rem 1.125rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   border: 1px solid var(--brand);
   background: var(--brand);
   color: var(--on-brand);
@@ -7621,7 +7621,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   width: 100%;
   margin-top: 1rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-surface);
   overflow: hidden;
   text-align: left;
@@ -7687,7 +7687,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 2.25rem;
   margin-top: 0.5rem;
   padding: 0.25rem 0.5rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.875rem;
   color: var(--text-secondary);
   text-decoration: underline;
@@ -7727,7 +7727,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   padding: 0.375rem 0.75rem;
   background: var(--bg-surface);
   border: 1px solid var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 500;
@@ -7765,7 +7765,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 .filter-preset-btn {
   min-height: 2.25rem;
   border: 1px solid transparent;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
 }
 .filter-preset-btn:hover {
@@ -7780,7 +7780,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 .filter-or-btn {
   min-height: 2.25rem;
   border: 1px dashed var(--border-control);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   color: var(--text-primary);
 }
@@ -7807,7 +7807,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   max-width: 100%;
   padding: 0.25rem 0.375rem;
   border: 1px dashed var(--border-control);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-surface);
   cursor: pointer;
 }
@@ -7824,16 +7824,16 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 1.75rem;
   padding: 0 0.35rem;
   border: 1px solid var(--border-control);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: 0.75rem;
   font-weight: 700;
 }
 .filter-group-unit-tag--selected {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .filter-group-unit-tag:focus-visible,
 .filter-group-empty-btn:focus-visible {
@@ -7846,7 +7846,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   gap: 0.3rem;
   min-height: 2rem;
   padding: 0.2rem 0.5rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: 0.75rem;
   font-weight: 600;
@@ -7895,7 +7895,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-height: 2.25rem;
   padding: 0.375rem 0.75rem;
   border: 1px solid var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 0.75rem;
@@ -7914,7 +7914,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   gap: 0.5rem;
   padding: 0.625rem 0.75rem;
   border: 1px dashed var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -7958,7 +7958,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   min-width: 0;
   min-height: 2.25rem;
   padding: 0.25rem 0.25rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 700;
@@ -8001,7 +8001,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   flex-shrink: 0;
   min-height: 2.25rem;
   padding: 0.125rem 0.25rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: 0.75rem;
   font-weight: 500;
@@ -8022,7 +8022,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 }
 .filter-clear--all {
   padding: 0.25rem 0.625rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
 }
 .filter-clear--all:hover {
   background: var(--danger-bg);
@@ -8140,7 +8140,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   padding: 0.375rem 0.75rem;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 500;
@@ -8155,9 +8155,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   border-color: var(--border-hover);
 }
 .library-toolbar-btn[aria-pressed="true"] {
-  background: var(--brand-glow);
-  border-color: var(--brand-mark);
-  color: var(--text-primary);
+  background: var(--selected-bg);
+  border-color: var(--selected-border);
+  color: var(--selected-text);
 }
 .library-toolbar-badge {
   font-variant-numeric: tabular-nums;

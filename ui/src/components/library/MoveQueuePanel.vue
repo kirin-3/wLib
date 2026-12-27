@@ -40,7 +40,7 @@ const waitingCount = computed(() => props.status?.waiting.length ?? 0);
 
 <style scoped>
 .move-panel { background: var(--bg-surface); border: 1px solid var(--border-hover); box-shadow: var(--shadow-card); }
-.move-track { height: 0.375rem; border-radius: 9999px; background: var(--bg-inset); overflow: hidden; }
+.move-track { height: 0.375rem; border-radius: var(--radius-full); background: var(--bg-inset); overflow: hidden; }
 .move-fill { height: 100%; background: var(--brand); transition: width 0.4s ease; }
 .move-btn { color: var(--text-primary); border: 1px solid var(--border); }
 /* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */

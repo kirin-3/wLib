@@ -222,7 +222,7 @@ function onClean(action: StorageCleanupAction) {
   align-items: center;
   gap: 0.3rem;
   padding: 0.125rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--border);
   font-size: 0.75rem;
   line-height: 1.25rem;
@@ -291,6 +291,6 @@ function onClean(action: StorageCleanupAction) {
 }
 .cleanup-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 </style>

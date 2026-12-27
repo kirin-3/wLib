@@ -152,8 +152,8 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 </template>
 
 <style scoped>
-.umu-log { max-height: 12rem; overflow: auto; white-space: pre-wrap; word-break: break-word; margin-top: .25rem; padding: .5rem; border-radius: .375rem; border: 1px solid var(--border); background: var(--bg-inset); color: var(--text-secondary); }
-.umu-bar { position: relative; height: .35rem; border-radius: 9999px; background: var(--bg-overlay); overflow: hidden; }
+.umu-log { max-height: 12rem; overflow: auto; white-space: pre-wrap; word-break: break-word; margin-top: .25rem; padding: .5rem; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg-inset); color: var(--text-secondary); }
+.umu-bar { position: relative; height: .35rem; border-radius: var(--radius-full); background: var(--bg-overlay); overflow: hidden; }
 .umu-bar-fill { height: 100%; border-radius: inherit; background: var(--brand); transition: width var(--motion-base) ease; }
 .umu-bar-fill.indeterminate { width: 35%; animation: umu-slide 1.2s ease-in-out infinite; }
 @keyframes umu-slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }

@@ -391,7 +391,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
                   <span class="truncate font-mono" :title="entry.name">{{ entry.name }}</span>
                   <span
                     v-if="entry.added"
-                    class="text-xs px-1.5 py-0.5 rounded shrink-0"
+                    class="text-xs px-1.5 py-0.5 rounded-sm shrink-0"
                     style="background: var(--bg-overlay); color: var(--text-secondary)"
                   >
                     Added
@@ -457,14 +457,14 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
 .plugins-card {
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 1rem;
 }
 
 .plugins-offer {
   background: var(--bg-inset);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.65rem 0.75rem;
 }
 
@@ -472,7 +472,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
   max-height: 24rem;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
 }
 
 .plugins-row {
@@ -498,7 +498,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
 }
 
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
   color: var(--text-secondary);
 }

@@ -261,13 +261,13 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
   min-width: 2.25rem; min-height: 2.375rem; padding: .5rem .75rem; white-space: nowrap;
-  border: 1px solid var(--border-hover); border-radius: .5rem;
-  background: var(--bg-overlay); color: var(--text-primary);
-  font-size: .75rem; font-weight: 500;
+  border: var(--button-border-width) solid var(--button-border); border-radius: var(--radius-lg);
+  background: var(--button-bg); color: var(--button-text);
+  font-size: .75rem; font-weight: var(--button-weight, 500);
   transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
-.menu-button-trigger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--border-hover); }
-.menu-button--open .menu-button-toggle { background: var(--border-hover); }
+.menu-button-trigger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
+.menu-button--open .menu-button-toggle { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
 /* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
 .menu-button-trigger:disabled, .menu-button-trigger[aria-disabled="true"] {
   background: var(--bg-raised);
@@ -284,7 +284,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button-panel {
   position: absolute; z-index: 40; top: calc(100% + .3rem);
   min-width: 100%; width: max-content; max-width: min(22rem, calc(var(--app-vw) - 16px)); max-height: 20rem; overflow-y: auto;
-  padding: .375rem; border: 1px solid var(--border); border-radius: .625rem;
+  padding: .375rem; border: 1px solid var(--border); border-radius: var(--radius-chip);
   background: var(--bg-surface); box-shadow: var(--shadow-modal);
 }
 .menu-button-panel--start { left: 0; }
@@ -300,7 +300,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 }
 .menu-button-item {
   display: flex; align-items: center; gap: .5rem; width: 100%;
-  min-height: 2.25rem; padding: .5rem; border-radius: 0.25rem; text-align: left;
+  min-height: 2.25rem; padding: .5rem; border-radius: var(--radius-sm); text-align: left;
   color: var(--text-primary); font-size: .8125rem;
 }
 .menu-button-item:hover:not(:disabled), .menu-button-item:focus-visible { background: var(--bg-overlay); }

@@ -250,6 +250,6 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 
 <style scoped>
 .command { background: var(--bg-inset); border: 1px solid var(--border); color: var(--text-primary); }
-.command-copy { flex-shrink: 0; border-radius: 0.375rem; color: var(--text-muted); }
+.command-copy { flex-shrink: 0; border-radius: var(--radius-md); color: var(--text-muted); }
 .command-copy:hover { color: var(--text-primary); background: var(--bg-overlay); }
 </style>

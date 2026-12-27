@@ -164,7 +164,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
 }
 .cover-picker-note {
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -182,7 +182,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
   display: flex;
   gap: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.5rem;
 }
 .cover-picker-item[data-chosen="true"] {
@@ -195,7 +195,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
   justify-content: center;
   height: 7rem;
   overflow: hidden;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 .cover-picker-image {
@@ -221,7 +221,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
   display: inline-block;
   margin-inline-start: 0.375rem;
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   padding: 0 0.375rem;
   color: var(--text-secondary);
   font-size: 0.75rem;

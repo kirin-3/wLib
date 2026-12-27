@@ -84,7 +84,7 @@ watch(current, async (request) => {
   width: 2.5rem;
   height: 2.5rem;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--brand-glow);
   color: var(--brand);
 }

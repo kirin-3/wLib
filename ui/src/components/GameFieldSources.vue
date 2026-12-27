@@ -292,7 +292,7 @@ const toggleCompare = (row: FieldExplanation) => {
 }
 .field-sources-row {
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.5rem 0.75rem;
 }
 .field-sources-head,
@@ -307,7 +307,7 @@ const toggleCompare = (row: FieldExplanation) => {
 }
 .field-sources-candidate {
   background: var(--bg-inset);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   padding: 0.5rem;
 }
 .field-sources-label {
@@ -326,7 +326,7 @@ const toggleCompare = (row: FieldExplanation) => {
   width: 4rem;
   height: 5.5rem;
   overflow: hidden;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--bg-raised);
   color: var(--text-muted);
   font-size: 0.75rem;

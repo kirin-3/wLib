@@ -237,7 +237,7 @@ onBeforeUnmount(stopPolling);
 .dlsite-panel { display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem; }
 .dlsite-note {
   display: flex; gap: 0.6rem; align-items: flex-start;
-  padding: 0.75rem 0.9rem; border-radius: 0.625rem;
+  padding: 0.75rem 0.9rem; border-radius: var(--radius-chip);
   background: var(--bg-inset); border: 1px solid var(--border);
   font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary);
 }
@@ -251,7 +251,7 @@ onBeforeUnmount(stopPolling);
 .dlsite-group { display: flex; flex-direction: column; gap: 0.35rem; }
 .dlsite-group-title { font-size: 0.875rem; font-weight: 600; color: var(--text-primary); display: flex; gap: 0.4rem; align-items: center; }
 .dlsite-count { font-size: 0.75rem; color: var(--text-muted); font-weight: 500; }
-.dlsite-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 0.5rem; max-height: 18rem; overflow-y: auto; }
+.dlsite-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); max-height: 18rem; overflow-y: auto; }
 .dlsite-row + .dlsite-row { border-top: 1px solid var(--border); }
 .dlsite-row-label { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.5rem 0.75rem; cursor: pointer; }
 .dlsite-row-label input:disabled { cursor: not-allowed; }

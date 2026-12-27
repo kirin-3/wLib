@@ -409,15 +409,15 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
   align-items: center;
   gap: 0.4rem;
   padding: 0.45rem 0.9rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.875rem;
-  font-weight: 500;
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
+  font-weight: var(--button-weight, 500);
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
+  color: var(--button-text);
 }
-.tool-btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
-.tool-btn:hover:not(:disabled) { background: var(--border-hover); }
+.tool-btn.primary { --button-hover-border: var(--brand); --button-hover-text: var(--on-brand); background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.tool-btn:hover:not(:disabled) { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
 .tool-btn.primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.1); }
 .tool-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .tool-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
@@ -426,7 +426,7 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
   align-items: flex-start;
   gap: 0.6rem;
   padding: 0.75rem 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   font-size: 0.875rem;
   color: var(--warning-text);
   background: var(--tag-yellow-bg);
@@ -435,13 +435,13 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
 .empty {
   text-align: center;
   padding: 3rem 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   border: 1px dashed var(--border-hover);
 }
 /* One card per section; its rows are flat. */
 .section-rows {
   padding: 0.25rem 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-surface);
   border: 1px solid var(--border);
 }

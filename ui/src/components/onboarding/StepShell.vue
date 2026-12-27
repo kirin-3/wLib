@@ -45,7 +45,7 @@ const props = defineProps<{
 .step-icon-tile {
   width: 3rem;
   height: 3rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--brand-glow);
   color: var(--brand-text);
   display: flex;

@@ -193,15 +193,15 @@ const endDrag = () => {
   align-items: center;
   min-height: var(--detail-target);
   padding: 0.25rem 0.75rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-primary);
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
+  font-weight: var(--button-weight, 500);
+  color: var(--button-text);
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
-.shots-btn:hover:not([aria-disabled="true"]) { background: var(--border-hover); }
+.shots-btn:hover:not([aria-disabled="true"]) { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
 .shots-btn[aria-disabled="true"] { cursor: progress; color: var(--text-secondary); }
 
 .screenshot-strip {
@@ -221,7 +221,7 @@ const endDrag = () => {
   position: relative;
   display: block;
   height: 6rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--bg-inset);
@@ -240,7 +240,7 @@ button.screenshot-thumb-button:hover { border-color: var(--brand); }
   position: absolute;
   inset-inline-start: 0.25rem;
   bottom: 0.25rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   padding: 0 0.375rem;
   background: rgb(0 0 0 / 0.7);
   color: #fff;
@@ -273,8 +273,8 @@ button.screenshot-thumb-button:hover { border-color: var(--brand); }
   color: var(--text-primary);
   border: 1px solid var(--border-hover);
 }
-.shot-action:first-child { border-radius: 0.375rem 0 0 0.375rem; }
-.shot-action:last-child { border-radius: 0 0.375rem 0.375rem 0; }
+.shot-action:first-child { border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.shot-action:last-child { border-radius: 0 var(--radius-md) var(--radius-md) 0; }
 .shot-action:not(:first-child) { border-left: 0; }
 .shot-action:hover:not(:disabled) { background: var(--border-hover); }
 .shot-action--remove { color: var(--danger-text); }

@@ -83,7 +83,7 @@ const emit = defineEmits<{
         style="color: var(--text-primary)"
       >
         <span
-          class="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded text-xs font-bold"
+          class="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded-sm text-xs font-bold"
           >Chrome / Chromium / Edge</span
         >
       </h4>
@@ -132,7 +132,7 @@ const emit = defineEmits<{
         style="color: var(--text-primary)"
       >
         <span
-          class="bg-orange-600/20 text-orange-400 px-2 py-0.5 rounded text-xs font-bold"
+          class="bg-orange-600/20 text-orange-400 px-2 py-0.5 rounded-sm text-xs font-bold"
           >Firefox</span
         >
       </h4>
@@ -190,7 +190,7 @@ const emit = defineEmits<{
   gap: 0.75rem;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   padding: 1rem;
 }
 
@@ -204,7 +204,7 @@ const emit = defineEmits<{
   display: inline-flex;
   align-items: center;
   padding: 0.2rem 0.55rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   font-weight: 700;
   border: 1px solid transparent;
@@ -243,7 +243,7 @@ const emit = defineEmits<{
   background: var(--bg-surface);
   border: 1px solid var(--border);
   padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   font-size: 0.75rem;
   color: var(--text-primary);
 }

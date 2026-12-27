@@ -190,7 +190,7 @@ usePageHold(() => (menu.value ? "the menu of a saved search is open" : ""));
   align-items: stretch;
   flex-shrink: 0;
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: 0.8125rem;
@@ -204,9 +204,9 @@ usePageHold(() => (menu.value ? "the menu of a saved search is open" : ""));
 }
 .saved-search--active,
 .saved-search--active:hover {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .saved-search-main {
   display: inline-flex;
@@ -214,7 +214,7 @@ usePageHold(() => (menu.value ? "the menu of a saved search is open" : ""));
   gap: 0.375rem;
   min-height: 2.25rem;
   padding: 0.25rem 0.875rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
 }
 .saved-search--active .saved-search-main {
   padding-inline-end: 0.5rem;
@@ -229,14 +229,14 @@ usePageHold(() => (menu.value ? "the menu of a saved search is open" : ""));
   width: 0.5rem;
   height: 0.5rem;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--brand);
 }
 .saved-search-more {
   display: grid;
   place-items: center;
   min-width: 2.25rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   color: var(--text-secondary);
 }
 .saved-search-more:hover {

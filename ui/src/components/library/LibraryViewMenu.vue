@@ -388,7 +388,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   padding: 0.375rem 0.75rem;
   white-space: nowrap;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 0.875rem;
@@ -459,7 +459,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   overflow-y: auto;
   padding: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-surface);
   box-shadow: var(--shadow-modal);
 }
@@ -497,7 +497,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   gap: 0.2rem;
   padding: 0.2rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-inset);
 }
 .view-menu-segment--layout {
@@ -517,7 +517,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   min-width: 2.25rem;
   min-height: 2.25rem;
   border: 1px solid transparent;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -534,9 +534,9 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   outline-offset: -1px;
 }
 .view-menu-seg-btn.is-selected {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
   font-weight: 600;
 }
 .view-menu-seg-btn--layout {
@@ -550,7 +550,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   flex-shrink: 0;
 }
 .view-menu-seg-btn--layout.is-selected .view-menu-seg-icon {
-  color: var(--brand);
+  color: var(--selected-mark);
 }
 .view-menu-seg-label {
   line-height: 1.1;
@@ -570,7 +570,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   flex-shrink: 0;
 }
 .view-menu-seg-btn--order.is-selected .view-menu-order-icon {
-  color: var(--brand);
+  color: var(--selected-mark);
 }
 .view-menu-sort-list {
   display: flex;
@@ -585,7 +585,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   min-height: 2.25rem;
   padding: 0.375rem 0.5rem;
   border: 1px solid transparent;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-primary);
   font-size: 0.8125rem;
@@ -602,7 +602,8 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   outline-offset: -1px;
 }
 .view-menu-sort-item.is-selected {
-  background: var(--brand-glow);
+  background: var(--selected-bg);
+  color: var(--selected-text);
   font-weight: 600;
 }
 .view-menu-check-slot {
@@ -616,7 +617,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .view-menu-check-icon {
   width: 1rem;
   height: 1rem;
-  color: var(--brand);
+  color: var(--selected-mark);
 }
 @media (pointer: coarse) {
   .view-menu-trigger {

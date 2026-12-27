@@ -480,7 +480,7 @@ async function copyArchivePassword() {
         <template v-else>
           <div v-if="archivePassword" class="flex items-center gap-2 flex-wrap text-sm" data-testid="archive-password-row">
             <span style="color: var(--text-secondary)">Archive password</span>
-            <code class="font-mono px-2 py-0.5 rounded select-all break-all" style="background: var(--bg-overlay); color: var(--text-primary)">{{ archivePassword }}</code>
+            <code class="font-mono px-2 py-0.5 rounded-sm select-all break-all" style="background: var(--bg-overlay); color: var(--text-primary)">{{ archivePassword }}</code>
             <button type="button" class="ui-card-btn modal-btn modal-btn-quiet modal-btn-small shrink-0" @click="copyArchivePassword">
               <IconCheck v-if="passwordCopied" class="w-4 h-4" aria-hidden="true" />
               <IconCopy v-else class="w-4 h-4" aria-hidden="true" />
@@ -782,7 +782,7 @@ html.tv-mode .picker-layer {
 /* Card, radio and chip styles are :deep so the build groups (UpdateBuildGroup.vue) share them. */
 :deep(.chip) {
   padding: 0.05rem 0.45rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   font-weight: 500;
   background: var(--bg-overlay);
@@ -806,7 +806,7 @@ html.tv-mode .picker-layer {
   align-items: center;
   gap: 0.75rem;
   padding: 0.6rem 0.75rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
   border: 1px solid var(--border);
   color: var(--text-primary);
@@ -867,7 +867,7 @@ html.tv-mode .picker-layer {
   display: flex;
   gap: 0.6rem;
   padding: 0.7rem 0.85rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   font-size: 0.875rem;
   background: var(--bg-raised);
   border: 1px solid var(--border);

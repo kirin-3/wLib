@@ -290,7 +290,7 @@ usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" 
 .stats-content--old { opacity: 0.55; }
 .stats-group { display: grid; gap: 0.75rem; }
 .stats-hint { max-width: 40rem; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.25rem; text-wrap: pretty; }
-.stats-message { padding: 1.5rem; border: 1px dashed var(--border-hover); border-radius: 0.75rem; }
+.stats-message { padding: 1.5rem; border: 1px dashed var(--border-hover); border-radius: var(--radius-xl); }
 .stats-message h3 { color: var(--text-primary); font-size: 1.125rem; font-weight: 600; }
 .stats-message p { margin-top: 0.25rem; color: var(--text-secondary); font-size: 0.875rem; }
 .stats-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1.5rem; }

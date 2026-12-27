@@ -128,7 +128,7 @@ const fields = computed(() => [
 .launch-commands-review {
   border: 1px solid var(--warning-border);
   background: var(--warning-bg);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.75rem;
 }
 </style>

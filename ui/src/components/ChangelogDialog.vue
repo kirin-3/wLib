@@ -309,7 +309,7 @@ const openThread = async () => {
   align-items: flex-start;
   gap: 0.625rem;
   padding: 0.875rem 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   font-size: 0.875rem;
   line-height: 1.5;
   background: var(--danger-bg);

@@ -113,7 +113,7 @@ function onOlderToggle(event: Event) {
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.625rem 0.75rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   font-size: 0.8125rem;
   line-height: 1.45;
   background: var(--warning-bg);
@@ -161,7 +161,7 @@ function onOlderToggle(event: Event) {
   cursor: pointer;
   user-select: none;
   list-style: none;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   padding: 0.125rem 0.25rem;
 }
 .changelog-older-summary::-webkit-details-marker {

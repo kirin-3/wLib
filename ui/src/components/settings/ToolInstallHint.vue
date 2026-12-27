@@ -41,7 +41,7 @@ const copy = async () => {
   <div class="rounded-lg p-3 space-y-2 text-xs" style="background: var(--bg-raised); border: 1px solid var(--border); color: var(--text-secondary)">
     <template v-if="hint?.command">
       <p>{{ hint.nixos ? `To install ${name}, add this to your NixOS system configuration:` : `Install ${name} with this command:` }}</p>
-      <code class="block break-all rounded px-2 py-1" style="background: var(--bg-inset); color: var(--text-primary)">{{ hint.command }}</code>
+      <code class="block break-all rounded-sm px-2 py-1" style="background: var(--bg-inset); color: var(--text-primary)">{{ hint.command }}</code>
     </template>
     <p v-else>Install {{ name }} from your distribution's packages.</p>
     <div class="flex flex-wrap items-center gap-2">

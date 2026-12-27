@@ -432,7 +432,7 @@ watch(
   max-height: 100%;
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  border-radius: 1rem;
+  border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
   outline: none;
@@ -452,7 +452,7 @@ watch(
   gap: 0.625rem;
   margin: 0 1.5rem 0.75rem;
   padding: 0.625rem 0.875rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   border: 1px solid var(--danger-border, var(--border-hover));
   background: var(--danger-bg, var(--bg-raised));
   color: var(--danger-text);
@@ -498,7 +498,7 @@ watch(
 .onboarding-panel--compact .onboarding-body :deep(.step-icon-tile) {
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
 }
 
 .onboarding-panel--compact .onboarding-body :deep(.step-icon-tile svg) {
@@ -519,7 +519,7 @@ watch(
 .onboarding-panel--compact .onboarding-body :deep(.welcome-logo-wrap) {
   width: 4.5rem;
   height: 4.5rem;
-  border-radius: 1rem;
+  border-radius: var(--radius-2xl);
   margin-bottom: 1rem;
 }
 

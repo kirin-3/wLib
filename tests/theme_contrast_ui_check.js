@@ -7,18 +7,21 @@ async (page) => {
   const keys = ["wlib-mock-games", "wlib-mock-settings", "wlib-mock-platform", "wlib-theme"];
   const previous = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   const failures = [];
-  const accents = ["", "violet", "blue", "cyan", "rose", "orange"];
+  const accents = ["", "pink", "magenta", "violet", "blue", "cyan", "rose", "orange"];
   const eachLook = async run => {
     // Colors are read at once, not in the middle of a transition.
     await page.evaluate(() => document.documentElement.classList.add("motion-off"));
-    for (const theme of ["light", "dark"]) {
-      for (const accent of accents) {
-        await page.evaluate(([theme, accent]) => {
-          document.documentElement.classList.toggle("light", theme === "light");
-          if (accent) document.documentElement.dataset.accent = accent;
-          else delete document.documentElement.dataset.accent;
-        }, [theme, accent]);
-        await run(`${theme} ${accent || "magenta"}`);
+    for (const style of ["classic", "ink"]) {
+      for (const theme of ["light", "dark"]) {
+        for (const accent of accents) {
+          await page.evaluate(([style, theme, accent]) => {
+            document.documentElement.dataset.style = style;
+            document.documentElement.classList.toggle("light", theme === "light");
+            if (accent) document.documentElement.dataset.accent = accent;
+            else delete document.documentElement.dataset.accent;
+          }, [style, theme, accent]);
+          await run(`${style} ${theme} ${accent || "default accent"}`);
+        }
       }
     }
     await page.evaluate(() => { delete document.documentElement.dataset.accent; });
@@ -28,6 +31,7 @@ async (page) => {
     return properties.map(property => style[property]).join(" ");
   }), { selectors, properties });
   // `edge` names a border side: its color is compared with the fill inside it and the surface around it.
+  // A choice whose edge has the color of its fill (New style) is one solid shape: only the surface around it counts.
   const measure = async (theme, selectors, { edge = "", minimum = 4.5 } = {}) => {
     const measured = await page.evaluate(({ selectors, edge }) => {
       const canvas = document.createElement("canvas");
@@ -72,7 +76,8 @@ async (page) => {
           if (!element.getClientRects().length || element.disabled) continue;
           const foreground = luminance(rgba(getComputedStyle(element)[edge ? `border${edge}Color` : "color"]));
           const contrast = behind => (Math.max(foreground, behind) + 0.05) / (Math.min(foreground, behind) + 0.05);
-          const ratio = Math.min(contrast(luminance(background(element))), edge ? contrast(luminance(background(element.parentElement))) : Infinity);
+          const inside = contrast(luminance(background(element)));
+          const ratio = Math.min(edge && inside < 1.01 ? Infinity : inside, edge ? contrast(luminance(background(element.parentElement))) : Infinity);
           results.push({ selector, text: element.textContent.trim().slice(0, 60), ratio: Math.round(ratio * 100) / 100 });
         }
       }
@@ -171,7 +176,7 @@ async (page) => {
       check(backup === strip[look], `${look}: the tabs of Import / Export (${backup}) and Game Detail (${strip[look]}) differ`);
     });
     check(failures.length === 0, "Contrast too low: " + JSON.stringify(failures));
-    return "PASS: badges, code, status text and selected items meet 4.5:1, and selected edges 3:1, for every accent in both themes";
+    return "PASS: badges, code, status text and selected items meet 4.5:1, and selected edges 3:1, for every accent in both styles and themes";
   } finally {
     await page.evaluate(previous => {
       delete window.pywebview;

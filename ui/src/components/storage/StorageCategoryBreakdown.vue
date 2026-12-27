@@ -154,7 +154,7 @@ const barColor = (id: string): string => {
         role="tooltip"
       >
         <span
-          class="inline-block w-2 h-2 rounded-full mr-1.5 align-middle"
+          class="inline-block w-2 h-2 rounded-(--radius-full) mr-1.5 align-middle"
           :style="{ backgroundColor: barColor(hoveredSegment.id) }"
         ></span>
         <span style="color: var(--text-primary)">{{ hoveredSegment.label }}</span>
@@ -164,7 +164,7 @@ const barColor = (id: string): string => {
       </div>
       <div
         ref="barEl"
-        class="storage-bar flex h-3 w-full overflow-hidden rounded-full"
+        class="storage-bar flex h-3 w-full overflow-hidden rounded-(--radius-full)"
         aria-hidden="true"
         @mouseleave="clearSegment"
       >
@@ -359,7 +359,7 @@ const barColor = (id: string): string => {
   min-height: 2.5rem;
   margin-inline: -0.5rem;
   padding: 0.25rem 0.5rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   transition: background-color 150ms;
 }
 .storage-other-toggle {
@@ -370,7 +370,7 @@ const barColor = (id: string): string => {
 }
 .storage-other-toggle:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 2px var(--brand-glow);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 .storage-other-list {
   padding-left: 1.25rem;
@@ -378,7 +378,7 @@ const barColor = (id: string): string => {
 .storage-dot {
   width: 0.625rem;
   height: 0.625rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   flex-shrink: 0;
   background: var(--dot-color);
 }
@@ -432,7 +432,7 @@ const barColor = (id: string): string => {
   width: 2rem;
   height: 2rem;
   flex-shrink: 0;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
 }
 .storage-icon-btn:hover {
@@ -441,7 +441,7 @@ const barColor = (id: string): string => {
 }
 .storage-icon-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 /* Phone-width room (container set by StorageView): fixed percent and size
    columns would take the label's place. The label gets the full first line;

@@ -95,6 +95,7 @@ import {
   type AccentPreference,
   type AccentPreset,
 } from "../utils/accentPreference";
+import { setStylePreference, STYLE_OPTIONS, stylePreference } from "../utils/stylePreference";
 import {
   isDarkTheme,
   setThemePreference,
@@ -1361,6 +1362,7 @@ const themeOptions: { value: ThemePreference; label: string }[] = [
 
 // Swatch colors mirror the preset values in style.css for each theme.
 const accentOptions: { value: AccentPreset; label: string; dark: string; light: string }[] = [
+  { value: "pink", label: "Pink", dark: "#ff4f93", light: "#c01a5e" },
   { value: "magenta", label: "Magenta", dark: "#d152d1", light: "#b93ab9" },
   { value: "violet", label: "Violet", dark: "#a78bfa", light: "#7c3aed" },
   { value: "blue", label: "Blue", dark: "#60a5fa", light: "#2563eb" },
@@ -1385,7 +1387,7 @@ const onAccentKey = (event: KeyboardEvent, index: number) => {
 
 const isCustomAccent = computed(() => accentPreference.value.startsWith("#"));
 // Keeps the picker's last color while a preset is selected.
-const customAccentColor = ref("#d152d1");
+const customAccentColor = ref("#ff4f93");
 watch(
   accentPreference,
   (value) => {
@@ -3509,9 +3511,9 @@ onScopeDispose(keepValue({
                   {{ formatSize(protonDownload.done) }}
                 </span>
               </div>
-              <div class="w-full rounded-full h-1.5 overflow-hidden" style="background: var(--bg-raised)">
+              <div class="w-full rounded-(--radius-full) h-1.5 overflow-hidden" style="background: var(--bg-raised)">
                 <div
-                  class="h-1.5 rounded-full transition-all duration-300"
+                  class="h-1.5 rounded-(--radius-full) transition-all duration-300"
                   :class="{ 'animate-pulse': !protonDownload.total }"
                   style="background: var(--brand)"
                   :style="{
@@ -3780,9 +3782,9 @@ onScopeDispose(keepValue({
                 </div>
               </div>
               <div v-if="installingDeps && depsProgress.total > 0" class="mt-3 ml-11">
-                <div class="w-full rounded-full h-1.5 overflow-hidden" style="background: var(--bg-surface)">
+                <div class="w-full rounded-(--radius-full) h-1.5 overflow-hidden" style="background: var(--bg-surface)">
                   <div
-                    class="h-1.5 rounded-full transition-all duration-500"
+                    class="h-1.5 rounded-(--radius-full) transition-all duration-500"
                     style="background: var(--brand)"
                     :style="{ width: (depsProgress.done / depsProgress.total) * 100 + '%' }"
                   ></div>
@@ -3839,9 +3841,9 @@ onScopeDispose(keepValue({
                 </div>
               </div>
               <div v-if="installingRtps && rtpProgress.total > 0" class="mt-3 ml-11">
-                <div class="w-full rounded-full h-1.5 overflow-hidden" style="background: var(--bg-surface)">
+                <div class="w-full rounded-(--radius-full) h-1.5 overflow-hidden" style="background: var(--bg-surface)">
                   <div
-                    class="h-1.5 rounded-full transition-all duration-500"
+                    class="h-1.5 rounded-(--radius-full) transition-all duration-500"
                     style="background: var(--brand)"
                     :style="{ width: (rtpProgress.done / rtpProgress.total) * 100 + '%' }"
                   ></div>
@@ -4336,6 +4338,22 @@ onScopeDispose(keepValue({
           <SettingsScopeMark :scope="sectionScope('appearance')" />
         </div>
 
+        <SettingRow data-settings-row="appearance-static-8" data-keywords="old new look design skin logo font retro" data-settings-bound v-show="settingsRowVisible('appearance-static-8')"
+          label="Style" help="Classic is the look wLib had before.">
+          <div class="motion-toggle">
+            <button
+              v-for="option in STYLE_OPTIONS"
+              :key="option.value"
+              type="button"
+              class="motion-option"
+              :aria-pressed="stylePreference === option.value"
+              @click="setStylePreference(option.value)"
+            >
+              <IconCheck v-if="stylePreference === option.value" class="motion-option-check" aria-hidden="true" />{{ option.label }}
+            </button>
+          </div>
+        </SettingRow>
+
         <SettingRow data-settings-row="appearance-static-0" data-keywords="dark light system mode" data-settings-bound v-show="settingsRowVisible('appearance-static-0')"
           label="Theme" help="System follows your desktop's light or dark setting.">
           <div class="motion-toggle">
@@ -4714,7 +4732,7 @@ onScopeDispose(keepValue({
 .settings-nav-item { color: var(--text-secondary); }
 .settings-nav-item:hover { color: var(--text-primary); background: var(--bg-raised); }
 /* The current section looks like the current page in the sidebar. */
-.settings-nav-active, .settings-nav-active:hover { color: var(--brand-text); background: var(--brand-glow); font-weight: 600; }
+.settings-nav-active, .settings-nav-active:hover { color: var(--nav-active-text); background: var(--nav-active-bg); font-weight: var(--nav-active-weight); }
 /* Narrow windows have no section list: search and the section menu stay at the top of the page. */
 .settings-narrow-bar {
   position: sticky;
@@ -4743,7 +4761,7 @@ onScopeDispose(keepValue({
   min-height: var(--settings-target);
   padding: 0.625rem 1.5rem;
 }
-.settings-pointers li:last-child .settings-pointer { padding-bottom: 1rem; border-radius: 0 0 0.75rem 0.75rem; }
+.settings-pointers li:last-child .settings-pointer { padding-bottom: 1rem; border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
 .settings-pointer:hover { background: var(--bg-raised); }
 .settings-pointer:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .settings-pointer-open {
@@ -4771,7 +4789,7 @@ onScopeDispose(keepValue({
   position: relative;
   width: var(--settings-target);
   height: var(--settings-target);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   border: 2px solid transparent;
   cursor: pointer;
   box-shadow: inset 0 0 0 1px var(--overlay-border);
@@ -4813,7 +4831,7 @@ onScopeDispose(keepValue({
   max-width: 100%;
   padding: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
 }
 .motion-option {
@@ -4825,7 +4843,7 @@ onScopeDispose(keepValue({
   gap: 0.25rem;
   padding: 0.375rem 0.75rem;
   border: 1px solid transparent;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1rem;
@@ -4836,9 +4854,9 @@ onScopeDispose(keepValue({
 .motion-option:hover:not(:disabled) { color: var(--text-primary); background: var(--surface-hover); }
 .motion-option[aria-pressed="true"],
 .motion-option[aria-pressed="true"]:hover:not(:disabled) {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .motion-option:disabled { color: var(--text-muted); cursor: not-allowed; }
 /* Disabled (DESIGN.md): a dashed edge and muted text; the check still shows the choice. */
@@ -4849,10 +4867,10 @@ onScopeDispose(keepValue({
 }
 
 kbd {
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
   padding: 0.1rem 0.4rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);
   color: var(--text-primary);
@@ -4893,7 +4911,7 @@ kbd {
   padding: 0.75rem 1.5rem;
   min-height: calc(var(--settings-target) + 1.5rem + 1px);
   border-bottom: 1px solid var(--border);
-  border-radius: calc(0.75rem - 1px) calc(0.75rem - 1px) 0 0;
+  border-radius: calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0;
   background: var(--bg-surface);
 }
 .settings-sections > section[id] h3.ui-section-heading {

@@ -157,7 +157,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
   position: absolute;
   inset-inline: 0;
   height: 3px;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--brand);
   pointer-events: none;
 }
@@ -166,7 +166,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
 .grip { color: var(--text-muted); }
 .chip {
   padding: 0.05rem 0.45rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   background: var(--bg-overlay);
   color: var(--text-secondary);
@@ -175,7 +175,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
 .bar {
   position: relative;
   height: 0.35rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-overlay);
   overflow: hidden;
 }
@@ -199,16 +199,16 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
   align-items: center;
   gap: 0.35rem;
   padding: 0.35rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.8125rem;
-  font-weight: 500;
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
+  font-weight: var(--button-weight, 500);
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
+  color: var(--button-text);
 }
 .row-btn.icon-only { padding: 0.35rem 0.45rem; }
-.row-btn.primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
-.row-btn:hover:not(:disabled) { background: var(--border-hover); }
+.row-btn.primary { --button-hover-border: var(--brand); --button-hover-text: var(--on-brand); background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.row-btn:hover:not(:disabled) { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
 .row-btn.primary:hover:not(:disabled) { filter: brightness(1.1); background: var(--brand); }
 .row-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .row-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }

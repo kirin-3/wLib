@@ -224,7 +224,7 @@ const onDrop = (event: DragEvent) => {
 /* A quiet accent edge: the switch already says "on", and a full accent border
    on every row read as a focus ring. */
 .mod-row--on { border-color: color-mix(in srgb, var(--brand) 45%, var(--border)); }
-.mod-row--drag { box-shadow: 0 0 0 2px var(--brand-glow); }
+.mod-row--drag { box-shadow: 0 0 0 2px var(--focus-ring); }
 .mod-grip {
   color: var(--text-muted);
   cursor: grab;
@@ -254,7 +254,7 @@ const onDrop = (event: DragEvent) => {
   min-height: var(--detail-target, 2.25rem);
   cursor: pointer;
 }
-.mod-summary { gap: 0.375rem; list-style: none; border-radius: 0.375rem; }
+.mod-summary { gap: 0.375rem; list-style: none; border-radius: var(--radius-md); }
 .mod-summary::-webkit-details-marker { display: none; }
 .mod-summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 /* The same chevron as the Integrations and Advanced disclosures. */
@@ -273,7 +273,7 @@ details[open] > .mod-summary .mod-summary-chevron { transform: none; }
   justify-content: center;
   width: var(--detail-target, 2.25rem);
   height: var(--detail-target, 2.25rem);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg-overlay);
   color: var(--text-secondary);
@@ -281,5 +281,5 @@ details[open] > .mod-summary .mod-summary-chevron { transform: none; }
 .mod-icon-btn:hover:not(:disabled) { color: var(--text-primary); background: var(--border-hover); }
 .mod-icon-btn:disabled { background: var(--bg-raised); color: var(--text-muted); outline: 1px dashed var(--border-hover); outline-offset: -1px; cursor: not-allowed; }
 .mod-icon-btn--danger:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-bg); }
-.mod-icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
+.mod-icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
 </style>

@@ -178,9 +178,9 @@ defineExpose({ moveDay });
 .stats-day-names, .stats-calendar--month .stats-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.25rem; }
 .stats-calendar--month .stats-row { margin-bottom: 0.25rem; }
 .stats-day-names { margin-bottom: 0.25rem; color: var(--text-secondary); font-size: 0.75rem; text-align: center; }
-.stats-calendar--month .stats-row > .stats-day { display: flex; align-items: center; justify-content: center; height: 2.5rem; border-radius: 0.375rem; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.stats-calendar--month .stats-row > .stats-day { display: flex; align-items: center; justify-content: center; height: 2.5rem; border-radius: var(--radius-md); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 
-.stats-day { display: block; border-radius: 0.25rem; color: var(--text-secondary); cursor: default; }
+.stats-day { display: block; border-radius: var(--radius-sm); color: var(--text-secondary); cursor: default; }
 .stats-day--0 { background: var(--stats-0); }
 .stats-day--1 { background: var(--stats-1); color: var(--stats-ink-low); }
 .stats-day--2 { background: var(--stats-2); color: var(--stats-ink-low); }
@@ -195,7 +195,7 @@ defineExpose({ moveDay });
 .stats-legend > span { display: inline-flex; align-items: center; gap: 0.375rem; }
 .stats-legend-key { width: 0.75rem; height: 0.75rem; }
 
-.stats-tip { position: absolute; z-index: 10; padding: 0.375rem 0.625rem; border: 1px solid var(--border-hover); border-radius: 0.5rem; background: var(--bg-overlay); box-shadow: var(--shadow-card); color: var(--text-secondary); font-size: 0.75rem; line-height: 1rem; white-space: nowrap; pointer-events: none; }
+.stats-tip { position: absolute; z-index: 10; padding: 0.375rem 0.625rem; border: 1px solid var(--border-hover); border-radius: var(--radius-lg); background: var(--bg-overlay); box-shadow: var(--shadow-card); color: var(--text-secondary); font-size: 0.75rem; line-height: 1rem; white-space: nowrap; pointer-events: none; }
 .stats-tip strong { color: var(--text-primary); }
 .stats-tip--start { transform: translate(-0.75rem, calc(-100% - 0.5rem)); }
 .stats-tip--center { transform: translate(-50%, calc(-100% - 0.5rem)); }

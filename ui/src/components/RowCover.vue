@@ -27,7 +27,7 @@ const cover = computed(() => (props.game && gameCoverSrc(props.game) ? props.gam
   width: 7rem;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-overlay);
 }
 .row-cover-fill { display: flex; width: 100%; height: 100%; }

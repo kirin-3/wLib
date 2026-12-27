@@ -157,7 +157,7 @@ function onMenuSelect(row: StorageGameRow, id: string) {
               <span
                 v-for="flag in gameRowFlags(row)"
                 :key="flag.kind"
-                class="storage-flag text-xs font-medium px-2 py-0.5 rounded-full"
+                class="storage-flag text-xs font-medium px-2 py-0.5 rounded-(--radius-full)"
                 :class="`storage-flag--${flag.tone}`"
                 :data-flag="flag.kind"
               >
@@ -165,7 +165,7 @@ function onMenuSelect(row: StorageGameRow, id: string) {
               </span>
               <span
                 v-if="row.picked"
-                class="storage-flag storage-flag--info text-xs font-medium px-2 py-0.5 rounded-full"
+                class="storage-flag storage-flag--info text-xs font-medium px-2 py-0.5 rounded-(--radius-full)"
               >
                 folder you picked
               </span>
@@ -342,18 +342,18 @@ function onMenuSelect(row: StorageGameRow, id: string) {
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 .storage-show-all:hover {
   text-decoration-thickness: 2px;
 }
 #storage-games-heading:focus-visible {
-  outline: 2px solid var(--brand-glow);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 4px;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 .storage-show-all:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 </style>

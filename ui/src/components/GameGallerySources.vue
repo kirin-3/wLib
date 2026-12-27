@@ -247,7 +247,7 @@ const showOnly = (row: GameGallerySource) =>
   height: 3.375rem;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: var(--bg-raised);
 }
 .gallery-sources-thumb:hover {
@@ -267,7 +267,7 @@ const showOnly = (row: GameGallerySource) =>
 }
 .gallery-sources-note {
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -316,7 +316,7 @@ const showOnly = (row: GameGallerySource) =>
   align-items: center;
   gap: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.375rem 0.75rem;
 }
 .gallery-sources-row[data-empty="true"] {

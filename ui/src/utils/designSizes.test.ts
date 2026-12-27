@@ -5,17 +5,18 @@ import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// The text sizes and corner sizes of the design system (DESIGN.md, "Typography" and "Shapes"). A new size
-// belongs in DESIGN.md first. Before that, use the nearest one here.
+// The text sizes of the design system (DESIGN.md, "Typography"). A new size belongs in DESIGN.md first. Before that,
+// use the nearest one here. Corners are variables ("Shapes"), so a style, or the user's own CSS, can change them.
 const TEXT_SIZES = [0.75, 0.8125, 0.875, 1, 1.125, 1.25, 1.5, 1.875];
 /** Only for a count in a small round badge. */
 const COUNT_BADGE_SIZE = 0.6875;
 const COUNT_BADGE = /count|editor-tab-badge/;
-const CORNERS = [0.25, 0.375, 0.5, 0.625, 0.75, 1];
-const ROUND = "9999px";
-/** Tailwind classes with a size that is not on the lists. */
+const CORNER = /50%|inherit|(?<![\d.])0(?![\d.])|calc\(var\(--radius-(?:sm|md|lg|chip|xl|2xl)\) - 1px\)|var\(--radius-(?:sm|md|lg|chip|xl|2xl|full)\)/g;
+/** A radio button stays round in every style: its shape says that one choice replaces the other. */
+const RADIO = /radio/;
+/** Tailwind classes with a size that is not on the lists, or with a fixed corner (use rounded-sm and rounded-(--radius-full)). */
 const TAILWIND_TEXT = /(?<![\w-])text-[4-9]xl(?![\w-])/g;
-const TAILWIND_CORNERS = /(?<![\w-])rounded(?:-(?:tl|tr|bl|br|t|b|l|r|s|e|ss|se|es|ee))?-(?:xs|3xl|4xl)(?![\w-])/g;
+const TAILWIND_CORNERS = /(?<![\w-])rounded(?:-(?:tl|tr|bl|br|t|b|l|r|s|e|ss|se|es|ee))?-(?:xs|3xl|4xl|full)(?![\w-])|(?<=class="[^"]*)(?<![\w-])rounded(?![\w-])/g;
 /** The initials on a cover grow with the cover, so they are art, not text. */
 const EXCEPTIONS = ["components/CoverPlaceholder.vue: clamp(0.75rem, 22cqmin, 3rem)"];
 
@@ -33,14 +34,16 @@ function styledFiles(dir: string): string[] {
 export function allowedValue(value: string, sizes: readonly number[]): boolean {
   const text = value.replace(/!important/g, "").trim();
   if (/^(inherit|initial|unset|var\(--[\w-]+\))$/.test(text)) return true;
-  // A border width inside calc() moves a corner inward; it is not a size of its own.
-  const lengths = text.replace(/^calc\((.+?) - 1px\)$/, "$1").split(/[\s/]+(?![^(]*\))/);
-  return lengths.every((part) => {
-    const length = part.replace(/^calc\((.+?) - 1px\)$/, "$1");
-    if (length === "0" || length === ROUND || length === "50%") return true;
+  return text.split(/[\s/]+(?![^(]*\))/).every((length) => {
+    if (length === "0") return true;
     const match = /^(\d*\.?\d+)(rem|em)$/.exec(length);
     return !!match && (match[2] === "em" || sizes.includes(Number(match[1])));
   });
+}
+
+/** True when each corner in a CSS value is a corner variable. */
+export function allowedCorner(value: string): boolean {
+  return value.replace(/!important/g, "").replace(CORNER, "").replace(/[\s/]/g, "") === "";
 }
 
 /** The selector of the rule that holds the character at `index`. */
@@ -66,9 +69,9 @@ function offenders(): string[] {
       if (!allowedValue(value, badge ? [...TEXT_SIZES, COUNT_BADGE_SIZE] : TEXT_SIZES)) add(match.index, value);
     }
     for (const match of source.matchAll(/(?<![\w-])border-(?:(?:top|bottom)-(?:left|right)-|(?:start|end)-(?:start|end)-)?radius:\s*([^;}"]+)/g))
-      if (!allowedValue(match[1]!, CORNERS)) add(match.index, match[1]!.trim());
+      if (!allowedCorner(match[1]!) && !RADIO.test(selectorAt(source, match.index))) add(match.index, match[1]!.trim());
     for (const match of source.matchAll(/(?<![\w-])(text|rounded(?:-[a-z]{1,2})?)-\[(?:length:)?([\d.][^\]]*)\]/g))
-      if (!allowedValue(match[2]!, match[1] === "text" ? TEXT_SIZES : CORNERS)) add(match.index, match[0]);
+      if (match[1] !== "text" || !allowedValue(match[2]!, TEXT_SIZES)) add(match.index, match[0]);
     for (const pattern of [TAILWIND_TEXT, TAILWIND_CORNERS])
       for (const match of source.matchAll(pattern)) add(match.index, match[0]);
   }
@@ -78,10 +81,13 @@ function offenders(): string[] {
 test("allowedValue takes listed, relative and empty sizes", () => {
   for (const value of ["0.75rem", ".75rem", "0.85em", "inherit", "var(--size)", "1rem !important"]) assert.ok(allowedValue(value, TEXT_SIZES), value);
   for (const value of ["0.7rem", "12px", "1.1rem", "calc(0.7rem - 1px)", "clamp(1rem, 2vw, 2rem)"]) assert.ok(!allowedValue(value, TEXT_SIZES), value);
-  for (const value of ["0 0 0.75rem 0.75rem", "9999px 0 0 9999px", "50%", "calc(0.75rem - 1px) calc(0.75rem - 1px) 0 0"]) assert.ok(allowedValue(value, CORNERS), value);
-  for (const value of ["0.3rem", "4px", "0 0.45rem"]) assert.ok(!allowedValue(value, CORNERS), value);
 });
 
-test("every text size and corner size is on the design lists", () => {
+test("allowedCorner takes corner variables only", () => {
+  for (const value of ["var(--radius-lg)", "0 0 var(--radius-xl) var(--radius-xl)", "var(--radius-full) 0 0 var(--radius-full)", "50%", "inherit", "calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0", "0 !important"]) assert.ok(allowedCorner(value), value);
+  for (const value of ["0.5rem", "4px", "9999px", "0 0.25rem", "var(--size)"]) assert.ok(!allowedCorner(value), value);
+});
+
+test("every text size is on the design list and every corner is a variable", () => {
   assert.deepEqual(offenders(), []);
 });

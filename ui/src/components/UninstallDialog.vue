@@ -161,13 +161,13 @@ const confirm = () => {
 
 <style scoped>
 .files-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
-.files-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 9999px; background: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--danger-border); }
+.files-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: var(--radius-full); background: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--danger-border); }
 .files-row { background: var(--bg-inset); border: 1px solid var(--border); }
 .files-path { color: var(--text-secondary); }
 .files-title { color: var(--text-primary); }
 .files-row--skipped { background: transparent; border-style: dashed; }
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
-.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }

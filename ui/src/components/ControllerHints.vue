@@ -35,6 +35,6 @@ useEventListener(window, CONTROLLER_HINTS_EVENT, update);
 </template>
 <style scoped>
 .controller-hints { position: fixed; z-index: 10000; bottom: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: .35rem 1rem; padding: .4rem .8rem; background: var(--bg-surface); color: var(--text-primary); border-top: 1px solid var(--border); font-size: .75rem; }
-kbd { display: inline-block; padding: .1rem .35rem; border-radius: 0.25rem; background: var(--bg-raised); border: 1px solid var(--border); font: inherit; font-weight: 700; }
+kbd { display: inline-block; padding: .1rem .35rem; border-radius: var(--radius-sm); background: var(--bg-raised); border: 1px solid var(--border); font: inherit; font-weight: 700; }
 svg { width: 1em; height: 1em; display: inline-block; vertical-align: -0.12em; }
 </style>

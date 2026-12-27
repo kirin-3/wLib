@@ -193,12 +193,12 @@ const remove = async (item: InstalledNwjsVersion) => {
 <style scoped>
 .nwjs-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
 .nwjs-heading { margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 600; color: var(--text-primary); }
-.nwjs-box { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.75rem; }
-.nwjs-list { border: 1px solid var(--border); border-radius: 0.5rem; }
+.nwjs-box { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.75rem; }
+.nwjs-list { border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .nwjs-list--scroll { max-height: 16rem; overflow-y: auto; }
 .nwjs-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.5rem 0.75rem; }
 .nwjs-row + .nwjs-row { border-top: 1px solid var(--border); }
-.nwjs-badge { margin-left: 0.5rem; padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
-.nwjs-track { height: 0.375rem; border-radius: 9999px; overflow: hidden; background: var(--bg-overlay); }
+.nwjs-badge { margin-left: 0.5rem; padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.nwjs-track { height: 0.375rem; border-radius: var(--radius-full); overflow: hidden; background: var(--bg-overlay); }
 .nwjs-bar { height: 100%; background: var(--brand); transition: width 0.2s; }
 </style>

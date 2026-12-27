@@ -269,7 +269,7 @@ const busyText = computed(() => {
               </p>
             </div>
             <span
-              class="text-xs px-1.5 py-0.5 rounded shrink-0"
+              class="text-xs px-1.5 py-0.5 rounded-sm shrink-0"
               style="background: var(--bg-surface); color: var(--text-muted); border: 1px solid var(--border)"
               >{{ entry.type }}</span
             >

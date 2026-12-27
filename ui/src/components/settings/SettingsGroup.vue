@@ -68,7 +68,7 @@ provide(settingsGroupTitle, toRef(props, "title"));
   gap: 0.125rem 0.5rem;
   width: 100%;
   text-align: left;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 .settings-group-toggle[aria-expanded="true"] { flex-wrap: nowrap; }
 .settings-group-toggle[aria-expanded="true"] > .settings-group-name { min-width: 0; }

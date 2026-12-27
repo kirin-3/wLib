@@ -1508,7 +1508,7 @@ watch(phase, (next, prev) => {
 </template>
 
 <style scoped>
-.install-progress { height: 0.375rem; border-radius: 9999px; background: var(--bg-inset); overflow: hidden; }
+.install-progress { height: 0.375rem; border-radius: var(--radius-full); background: var(--bg-inset); overflow: hidden; }
 .install-progress-bar { height: 100%; background: var(--brand); transition: width 0.3s ease; }
 .modal-content {
   background: var(--bg-surface);
@@ -1519,7 +1519,7 @@ watch(phase, (next, prev) => {
 .modal-input {
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.5rem 1rem;
   color: var(--text-primary);
 }
@@ -1529,7 +1529,7 @@ watch(phase, (next, prev) => {
 .modal-input:focus {
   outline: none;
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 .modal-input:disabled {
   opacity: 0.6;
@@ -1540,16 +1540,18 @@ watch(phase, (next, prev) => {
   align-items: center;
   justify-content: center;
   min-width: 4.5rem;
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
+  color: var(--button-text);
   padding: 0.5rem 1rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.875rem;
-  font-weight: 500;
+  font-weight: var(--button-weight, 500);
 }
 .modal-btn:hover:not(:disabled) {
-  background: var(--border-hover);
+  background: var(--button-hover-bg);
+  border-color: var(--button-hover-border, var(--button-border));
+  color: var(--button-hover-text, var(--button-text));
 }
 .modal-btn:disabled {
   opacity: 0.5;
@@ -1573,7 +1575,7 @@ watch(phase, (next, prev) => {
 .install-warning {
   display: flex;
   gap: 0.625rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.75rem 1rem;
   font-size: 0.875rem;
   background: var(--bg-inset);

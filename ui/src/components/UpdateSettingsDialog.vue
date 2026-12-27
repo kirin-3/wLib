@@ -107,7 +107,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
 .dialog-close { color: var(--text-secondary); }
 .freq-btn { background: var(--bg-surface); color: var(--text-muted); }
 /* The chosen option of a segmented control, as .motion-option in Settings. */
-.freq-btn--active { background: var(--brand-glow); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--brand-mark); }
+.freq-btn--active { background: var(--selected-bg); color: var(--selected-text); box-shadow: inset 0 0 0 1px var(--selected-border); }
 .freq-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .freq-btn:focus-visible, .dialog-close:focus-visible, .dialog-done:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 </style>

@@ -5250,7 +5250,7 @@ const removeAttachment = async (name: string) => {
               <span
                 v-for="tag in tags"
                 :key="tag"
-                class="tag-pill detail-tag-pill text-xs rounded-full flex items-center"
+                class="tag-pill detail-tag-pill text-xs rounded-(--radius-full) flex items-center"
                 :class="{ 'detail-tag-pill--editing': tagsEditing }"
                 @contextmenu="openLinkMenu($event, tagTarget(tag), TAG_MENU_ITEMS, tagNameButton($event))"
                 @keydown="onLinkKeydown($event, tagTarget(tag), TAG_MENU_ITEMS, tagNameButton($event))"
@@ -6625,7 +6625,7 @@ const removeAttachment = async (name: string) => {
                   <span
                     v-if="!ceInstalled"
                     id="detail-ce-missing"
-                    class="text-xs px-1.5 py-0.5 rounded font-semibold"
+                    class="text-xs px-1.5 py-0.5 rounded-sm font-semibold"
                     style="background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border)"
                   >
                     Not installed
@@ -7610,17 +7610,17 @@ const removeAttachment = async (name: string) => {
 .favorite-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.375rem; padding-inline: .5rem; color: var(--text-muted); }
 .favorite-toggle--on { color: var(--favorite); background: color-mix(in srgb, var(--favorite) 14%, var(--bg-surface)); }
 /* The tint lies on a solid fill: the menu stands on the cover backdrop. */
-.play-status-menu :deep(.menu-button-toggle) { border-color: var(--ui-status-border, var(--border)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-surface); color: var(--ui-status-text, var(--text-secondary)); font-weight: 600; }
+.play-status-menu :deep(.menu-button-toggle) { --button-hover-text: var(--ui-status-text, var(--text-secondary)); border-color: var(--ui-status-border, var(--border)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-surface); color: var(--ui-status-text, var(--text-secondary)); font-weight: 600; }
 .play-status-menu :deep(.menu-button-toggle:hover:not(:disabled)) { border-color: var(--ui-status-text, var(--border-hover)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-raised); }
 .header-popover-anchor { position: relative; }
-.header-popover { position: absolute; z-index: 30; top: calc(100% + .3rem); padding: .5rem; min-width: 14rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg-surface); box-shadow: 0 6px 20px #0003; }
+.header-popover { position: absolute; z-index: 30; top: calc(100% + .3rem); padding: .5rem; min-width: 14rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-surface); box-shadow: 0 6px 20px #0003; }
 .actions-popover { right: 0; }
 .header-popover--up { top: auto; bottom: calc(100% + .3rem); }
 /* A popover that opens upward covers the corner toolbar, not the other way round. */
 .detail-scroller--over { position: relative; z-index: 21; }
 .collection-popover { left: 0; display: flex; flex-direction: column; width: 17rem; }
 .collection-popover-list { min-height: 0; max-height: 13rem; overflow-y: auto; }
-.popover-item { display: block; width: 100%; text-align: left; padding: .5rem; border-radius: 0.25rem; color: var(--text-primary); }
+.popover-item { display: block; width: 100%; text-align: left; padding: .5rem; border-radius: var(--radius-sm); color: var(--text-primary); }
 .popover-item:hover, .popover-item:focus-visible { background: var(--bg-overlay); }
 .popover-item[aria-disabled="true"] { color: var(--text-muted); cursor: not-allowed; }
 .popover-item[aria-disabled="true"]:hover { background: transparent; }
@@ -7639,7 +7639,7 @@ const removeAttachment = async (name: string) => {
   min-height: var(--detail-target);
   padding: 0.25rem 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   font-size: 0.75rem;
   color: var(--text-secondary);
@@ -7711,7 +7711,7 @@ const removeAttachment = async (name: string) => {
   display: inline-flex;
   align-items: center;
   padding: 0.15rem 0.55rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
@@ -7772,7 +7772,7 @@ const removeAttachment = async (name: string) => {
   background-color: var(--bg-overlay);
 }
 .detail-toolbar .modal-close-btn { color: var(--text-secondary); }
-.game-actions .ownership-menu :deep(.menu-button-trigger) { border-color: var(--header-edge); }
+.game-actions .ownership-menu :deep(.menu-button-trigger) { --button-border: var(--header-edge); }
 .game-actions .play-status-menu :deep(.menu-button-toggle) { border-color: color-mix(in srgb, var(--ui-status-text, var(--header-edge)) 80%, var(--text-primary)); }
 .game-badges .header-collection { background: linear-gradient(var(--brand-glow), var(--brand-glow)), var(--bg-surface); }
 
@@ -7885,7 +7885,7 @@ const removeAttachment = async (name: string) => {
   min-width: 0;
   min-height: var(--detail-target);
   padding: 0.25rem 0.5rem 0.25rem 0.25rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-primary);
   text-align: left;
 }
@@ -7903,7 +7903,7 @@ const removeAttachment = async (name: string) => {
   height: 2.25rem;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 .compact-cover img {
@@ -8002,7 +8002,7 @@ const removeAttachment = async (name: string) => {
   /* A taller target without a taller line. */
   margin-block: -0.125rem;
   padding-block: 0.125rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   color: inherit;
   text-decoration: underline;
   text-decoration-color: var(--border-control);
@@ -8069,7 +8069,7 @@ const removeAttachment = async (name: string) => {
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-inset);
   color: var(--text-muted);
 }
@@ -8223,7 +8223,7 @@ const removeAttachment = async (name: string) => {
 /* Red text needs a solid fill on the cover backdrop. */
 p.dropped-cover-bar {
   padding: 0.375rem 0.625rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
@@ -8246,7 +8246,7 @@ p.dropped-cover-bar {
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
 }
 .version-change-new {
   font-weight: 600;
@@ -8273,7 +8273,7 @@ p.dropped-cover-bar {
   justify-content: center;
   width: 1.625rem;
   height: 1.625rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
 }
 /* The full target size without a taller badge row. */
@@ -8312,6 +8312,8 @@ p.dropped-cover-bar {
   color: var(--text-secondary);
 }
 .update-menu--primary :deep(.menu-button-trigger:not(:disabled, [aria-disabled="true"])) {
+  --button-hover-border: var(--play);
+  --button-hover-text: var(--on-play);
   background: var(--play);
   border-color: var(--play);
   color: var(--on-play);
@@ -8387,7 +8389,7 @@ p.dropped-cover-bar {
   width: 0.4375rem;
   height: 0.4375rem;
   margin-left: 0.375rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--warning-text);
   vertical-align: 0.125rem;
 }
@@ -8416,7 +8418,7 @@ p.dropped-cover-bar {
   gap: 0.25rem 0.5rem;
   cursor: pointer;
   list-style: none;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
 }
 
 .launch-advanced-summary::-webkit-details-marker {
@@ -8480,12 +8482,12 @@ p.dropped-cover-bar {
 .detail-tab:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
 }
 /* Controller focus (thicker ring) also stays inside the tab; TV mode gives the label room for it. */
 html[data-input="controller"] .detail-tab:focus {
   outline-offset: -4px;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   box-shadow: none !important;
 }
 /* Controller focus outside TV mode: the 3px ring needs room beside the label too.
@@ -8520,7 +8522,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   justify-content: center;
   width: var(--detail-target);
   height: var(--detail-target);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
 }
 .rating-star-icon {
   width: 1.25rem;
@@ -8556,11 +8558,11 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .detail-tag-pill .tag-name-button {
   min-height: var(--detail-target);
   padding: 0 0.75rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
 }
 .detail-tag-pill--editing .tag-name-button {
   padding-right: 0.125rem;
-  border-radius: 9999px 0 0 9999px;
+  border-radius: var(--radius-full) 0 0 var(--radius-full);
 }
 .tag-remove-button {
   display: inline-flex;
@@ -8568,7 +8570,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   justify-content: center;
   width: var(--detail-target);
   min-height: var(--detail-target);
-  border-radius: 0 9999px 9999px 0;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
   color: inherit;
   transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease;
 }
@@ -8614,7 +8616,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   gap: 0.75rem;
   height: 6rem;
   padding: 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--border);
   background: var(--bg-inset);
 }
@@ -8646,13 +8648,13 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   gap: 0.4rem;
   padding: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-surface);
 }
 
 .launch-target-card {
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
 }
 
@@ -8669,7 +8671,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
   padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--bg-raised);
 }
@@ -8709,7 +8711,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 #detail-sources-manage:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 4px;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
 }
 
 .source-observations {
@@ -8729,7 +8731,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   height: 3.25rem;
   flex-shrink: 0;
   object-fit: cover;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
 }
 
@@ -8745,7 +8747,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   display: inline-flex;
   align-items: center;
   padding: 0.15rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.01em;
@@ -8761,9 +8763,9 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   max-width: 14rem;
   min-height: var(--detail-target);
   padding: 0.25rem 0.5rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-data);
   color: var(--brand-text);
   background: transparent;
   border: 1px solid transparent;
@@ -8796,7 +8798,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   font-size: 0.75rem;
   font-weight: 500;
   padding: 0.1rem 0.45rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   color: var(--text-muted);
@@ -8815,7 +8817,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   display: inline-flex;
   align-items: center;
   padding: 0.2rem 0.55rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-primary);
@@ -8828,17 +8830,19 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   align-items: center;
   min-height: var(--detail-target);
   padding: 0.25rem 0.75rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-primary);
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
+  font-weight: var(--button-weight, 500);
+  color: var(--button-text);
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .source-action-btn:hover:not(:disabled) {
-  background: var(--border-hover);
+  background: var(--button-hover-bg);
+  border-color: var(--button-hover-border, var(--button-border));
+  color: var(--button-hover-text, var(--button-text));
 }
 
 .source-action-subtle {
@@ -8858,7 +8862,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 
 .ignored-sources-disclosure {
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--border);
   padding: 0.45rem 0.65rem;
   background: var(--bg-inset, var(--bg-surface));
@@ -8874,7 +8878,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
 }
 
 .ignored-sources-summary::-webkit-details-marker {
@@ -8906,7 +8910,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   gap: 0.25rem;
   min-height: var(--detail-target);
   padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-secondary);
@@ -8990,11 +8994,11 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .launch-target-version-badge {
   flex-shrink: 0;
   padding: 0.1rem 0.4rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-secondary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
   line-height: 1.3;
 }
@@ -9018,7 +9022,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
   color: var(--text-muted);
 }
@@ -9037,12 +9041,12 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .launch-target-action,
 .launch-target-order-btn,
 .launch-target-add-button {
-  background: var(--bg-overlay);
-  border: 1px solid var(--border-hover);
-  color: var(--text-primary);
-  border-radius: 0.5rem;
+  background: var(--button-bg);
+  border: var(--button-border-width) solid var(--button-border);
+  color: var(--button-text);
+  border-radius: var(--radius-lg);
   font-size: 0.75rem;
-  font-weight: 500;
+  font-weight: var(--button-weight, 500);
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
@@ -9079,12 +9083,15 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .launch-target-action:hover:not(:disabled),
 .launch-target-order-btn:hover:not(:disabled),
 .launch-target-add-button:hover:not(:disabled) {
-  background: var(--border-hover);
-  color: var(--text-primary);
+  background: var(--button-hover-bg);
+  border-color: var(--button-hover-border, var(--button-border));
+  color: var(--button-hover-text, var(--button-text));
 }
 
 /* Deletes a folder: the danger look of the shared buttons. */
 .launch-target-action--danger {
+  --button-hover-border: var(--danger-border);
+  --button-hover-text: var(--danger-text);
   background: transparent;
   border-color: var(--danger-border);
   color: var(--danger-text);
@@ -9125,7 +9132,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .update-trial-card {
   padding: 1rem 1.125rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-raised);
   display: flex;
   flex-direction: column;
@@ -9228,7 +9235,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .overview-heading-link {
   min-height: var(--detail-target);
   padding-inline: 0.25rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   font-size: 0.75rem;
   color: var(--text-secondary);
   text-decoration: underline;
@@ -9315,7 +9322,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
     margin-block: 0;
     padding: 0.375rem 1rem;
     border: 1px solid var(--border);
-    border-radius: 0.75rem;
+    border-radius: var(--radius-xl);
     background: var(--bg-raised);
   }
   .detail-facts > .detail-fact,
@@ -9423,7 +9430,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   min-height: 1.75rem;
   line-height: 1;
   gap: 0.35rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.3rem 0.55rem;
   font-size: 0.75rem;
   font-weight: 600;
@@ -9452,7 +9459,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .footer-action {
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   min-height: 2.375rem;
   padding: 0.5rem 0.75rem;
   font-size: 0.75rem;
@@ -9477,14 +9484,14 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   justify-content: center;
   width: 2.375rem;
   height: 2.375rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
 }
 
 .launch-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   min-height: 2.375rem;
   padding: 0.5rem 1rem;
   font-size: 0.875rem;
@@ -9512,7 +9519,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   color: var(--text-primary);
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   padding: 1rem 1.25rem;
   max-height: 24rem;
   overflow-y: auto;
@@ -9578,8 +9585,8 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-overlay);
   border: 1px solid var(--border);
   padding: 0.1rem 0.3rem;
-  border-radius: 0.25rem;
-  font-family: monospace;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-data);
   font-size: 0.85em;
   color: var(--text-primary);
 }
@@ -9588,7 +9595,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-inset);
   border: 1px solid var(--border);
   padding: 1rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   overflow-x: auto;
   margin: 0.75rem 0;
 }

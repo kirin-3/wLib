@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { createApp } from "vue";
 import "@fontsource-variable/inter";
+import "./fonts.css";
 import "./style.css";
+import "./styleInk.css";
 import App from "./App.vue";
 import router from "./router";
 import { api, onWebviewReady } from "./services/api";
@@ -13,6 +15,7 @@ import { startCoverAnimation } from "./utils/coverAnimation";
 import { startRunningGamesTracking, refreshRunningGames } from "./composables/useRunningGames";
 import { loadInterfaceScale } from "./utils/interfaceScalePreference";
 import { loadTextSizePreference } from "./utils/textSizePreference";
+import { loadStylePreference } from "./utils/stylePreference";
 import { loadThemePreference } from "./utils/themePreference";
 import { createUiErrorReporter } from "./utils/uiErrorReporter";
 
@@ -31,6 +34,7 @@ startCoverAnimation();
 // Before the bridge is ready the call would fall back to mock data.
 onWebviewReady(() => void refreshRunningGames(() => api.getRunningGames()));
 loadThemePreference();
+loadStylePreference();
 loadAccentPreference();
 loadTextSizePreference();
 loadInterfaceScale();

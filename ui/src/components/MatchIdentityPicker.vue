@@ -58,7 +58,7 @@ const items = computed(() =>
   gap: 0.35rem;
   max-width: 100%;
   padding: 0.1rem 0.45rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   border: 1px dashed var(--border-hover);
   background: transparent;
   color: var(--text-muted);

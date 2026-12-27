@@ -128,7 +128,7 @@ const details = () => {
 
 <style scoped>
 .random-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
-.random-cover { aspect-ratio: 16 / 9; border-radius: 0.75rem; overflow: hidden; background: var(--bg-inset); }
+.random-cover { aspect-ratio: 16 / 9; border-radius: var(--radius-xl); overflow: hidden; background: var(--bg-inset); }
 .random-cover-inner { width: 100%; height: 100%; animation: random-cover-in 220ms ease-out; }
 @keyframes random-cover-in {
   from { opacity: 0; transform: scale(0.97); }
@@ -144,5 +144,5 @@ const details = () => {
 .random-primary { background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand); }
 .random-primary:hover:not(:disabled) { filter: brightness(1.08); }
 .random-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.random-secondary:focus-visible, .random-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
+.random-secondary:focus-visible, .random-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
 </style>

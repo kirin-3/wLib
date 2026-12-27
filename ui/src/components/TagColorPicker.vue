@@ -85,10 +85,10 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tag-color-picker { position: fixed; z-index: 10000; width: min(22rem, calc(var(--app-vw) - 16px)); padding: 0.75rem; border: 1px solid var(--text-secondary); border-radius: 0.5rem; background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-modal); }
+.tag-color-picker { position: fixed; z-index: 10000; width: min(22rem, calc(var(--app-vw) - 16px)); padding: 0.75rem; border: 1px solid var(--text-secondary); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-modal); }
 .picker-label { font-size: 0.875rem; font-weight: 600; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
 .swatch-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
-.tag-swatch { min-height: 44px; border-radius: 0.375rem; font-size: 0.75rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.tag-swatch { min-height: 44px; border-radius: var(--radius-md); font-size: 0.75rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .selection-mark { height: 1rem; line-height: 1rem; font-weight: 700; }
 .no-color { grid-column: 1 / -1; flex-direction: row; gap: 0.5rem; color: var(--text-primary); background: var(--bg-raised); border: 1px solid var(--text-secondary); }
 </style>

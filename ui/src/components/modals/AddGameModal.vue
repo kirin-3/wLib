@@ -3001,7 +3001,7 @@ html.tv-mode .add-game-dialog {
   overflow-y: auto;
   padding: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
 }
 .add-game-suggestion {
@@ -3011,7 +3011,7 @@ html.tv-mode .add-game-dialog {
   gap: 0.125rem;
   width: 100%;
   padding: 0.5rem 0.625rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   text-align: left;
   color: var(--text-primary);
   font-size: 0.875rem;
@@ -3053,7 +3053,7 @@ html.tv-mode .add-game-dialog {
   max-width: 100%;
   padding: 0.125rem 0.25rem 0.125rem 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
   font-size: 0.75rem;
   color: var(--text-secondary);
@@ -3073,7 +3073,7 @@ html.tv-mode .add-game-dialog {
   gap: 0.5rem;
   padding: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-raised);
 }
 .add-game-paste-mode {
@@ -3128,7 +3128,7 @@ html.tv-mode .add-game-dialog {
   gap: 0.75rem;
   padding: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   background: var(--bg-raised);
 }
 .add-game-preview-cover {
@@ -3137,7 +3137,7 @@ html.tv-mode .add-game-dialog {
   aspect-ratio: 16 / 9;
   flex-shrink: 0;
   overflow: hidden;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-inset);
 }
 .add-game-preview-title {
@@ -3203,7 +3203,7 @@ html.tv-mode .add-game-dialog {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.5rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   text-align: left;
 }
 .add-game-disclosure:focus-visible {
@@ -3300,7 +3300,7 @@ html.tv-mode .add-game-dialog {
   margin-top: 0.5rem;
   padding: 0.625rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
   font-size: 0.75rem;
   line-height: 1.1rem;
@@ -3320,7 +3320,7 @@ html.tv-mode .add-game-dialog {
   margin-top: 0.5rem;
   padding: 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
 }
 
@@ -3330,7 +3330,7 @@ html.tv-mode .add-game-dialog {
   gap: 0.5rem;
   padding: 0.5rem 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 0.625rem;
+  border-radius: var(--radius-chip);
   background: var(--bg-raised);
 }
 

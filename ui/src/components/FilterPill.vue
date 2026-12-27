@@ -126,7 +126,7 @@ function onKeydown(event: KeyboardEvent): void {
   display: inline-flex;
   max-width: 100%;
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -139,15 +139,16 @@ function onKeydown(event: KeyboardEvent): void {
   color: var(--text-primary);
 }
 .filter-pill--include {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .filter-pill--include:hover {
-  border-color: var(--brand-mark);
+  border-color: var(--selected-border);
+  color: var(--selected-text);
 }
 .filter-pill--include .filter-pill-icon {
-  color: var(--brand);
+  color: var(--selected-mark);
 }
 /* A tag color fills the pill only once the tag is included. */
 .filter-pill--include[data-tag-color] {
@@ -223,7 +224,7 @@ function onKeydown(event: KeyboardEvent): void {
   width: 0.5rem;
   height: 0.5rem;
   flex-shrink: 0;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--tag-border);
 }
 /* The count is quieter than the label through a color token, not opacity,
@@ -254,7 +255,7 @@ function onKeydown(event: KeyboardEvent): void {
   width: 1.25rem;
   height: 1.25rem;
   border: 1px solid var(--border-hover);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-surface);
   color: var(--text-secondary);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.25);

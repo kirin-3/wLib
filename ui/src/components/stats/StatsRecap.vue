@@ -69,7 +69,7 @@ const before = computed(() => yearBeforeText(props.recap.seconds, props.recap.se
 </template>
 
 <style scoped>
-.stats-open-year { padding: 0.125rem 0.5rem; border: 1px solid var(--border-hover); border-radius: 9999px; color: var(--text-secondary); font-size: 0.75rem; }
+.stats-open-year { padding: 0.125rem 0.5rem; border: 1px solid var(--border-hover); border-radius: var(--radius-full); color: var(--text-secondary); font-size: 0.75rem; }
 .stats-recap-lead { margin-bottom: 1.25rem; color: var(--text-secondary); font-size: 1rem; line-height: 1.75rem; }
 .stats-recap-lead strong { margin-right: 0.125rem; color: var(--text-primary); font-size: 1.875rem; font-weight: 700; line-height: 2.25rem; }
 .stats-recap-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1.5rem; }
@@ -82,10 +82,10 @@ h4 { margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.8125rem; 
 .stats-recap-names { display: grid; gap: 0.25rem; color: var(--text-primary); font-size: 0.875rem; overflow-wrap: anywhere; }
 .stats-recap-value { color: var(--text-primary); font-size: 1.125rem; font-weight: 600; }
 .stats-recap-small { color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.25rem; text-wrap: pretty; }
-.stats-link { border-radius: 0.25rem; text-align: left; overflow-wrap: anywhere; }
+.stats-link { border-radius: var(--radius-sm); text-align: left; overflow-wrap: anywhere; }
 .stats-link:hover { text-decoration: underline; text-underline-offset: 0.1875rem; }
 .stats-chips { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.5rem; }
-.stats-chip { display: inline-flex; gap: 0.375rem; padding: 0.25rem 0.625rem; border: 1px solid var(--border-hover); border-radius: 9999px; background: var(--bg-raised); color: var(--text-primary); font-size: 0.8125rem; line-height: 1.125rem; }
+.stats-chip { display: inline-flex; gap: 0.375rem; padding: 0.25rem 0.625rem; border: 1px solid var(--border-hover); border-radius: var(--radius-full); background: var(--bg-raised); color: var(--text-primary); font-size: 0.8125rem; line-height: 1.125rem; }
 .stats-chip span { color: var(--text-secondary); }
 .stats-chip--link:hover { background: var(--bg-overlay); border-color: var(--border-control); }
 </style>

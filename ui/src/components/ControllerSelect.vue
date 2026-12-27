@@ -50,8 +50,8 @@ useEventListener(window, "pointerdown", pointerOutside, true);
   </Teleport>
 </template>
 <style scoped>
-.controller-select { position: fixed; z-index: 9999; min-width: 12rem; max-height: 50vh; overflow-y: auto; padding: .25rem; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); border-radius: .5rem; box-shadow: 0 .5rem 2rem #0005; }
-.controller-select button { display: block; width: 100%; padding: .5rem .75rem; text-align: left; border-radius: .25rem; }
+.controller-select { position: fixed; z-index: 9999; min-width: 12rem; max-height: 50vh; overflow-y: auto; padding: .25rem; background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: 0 .5rem 2rem #0005; }
+.controller-select button { display: block; width: 100%; padding: .5rem .75rem; text-align: left; border-radius: var(--radius-sm); }
 .controller-select button:focus, .controller-select button:hover { background: var(--bg-raised); }
 .controller-select button:disabled { opacity: .45; }
 </style>

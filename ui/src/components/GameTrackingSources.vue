@@ -195,7 +195,7 @@ const choose = async (role: TrackingRole, value: string) => {
   justify-content: space-between;
   gap: 0.5rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.375rem 0.75rem;
 }
 .tracking-row[data-available="false"] {

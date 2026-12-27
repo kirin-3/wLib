@@ -524,6 +524,10 @@
  "appearance": {
   "scope": "device",
   "rows": {
+   "appearance-static-8": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
    "appearance-static-0": {
     "scope": "device",
     "kept": "browser storage"

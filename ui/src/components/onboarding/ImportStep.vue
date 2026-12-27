@@ -79,7 +79,7 @@ const actions = computed(() => libraryActions({ catalogEnabled: onboarding.catal
   width: 100%;
   text-align: left;
   padding: 0.875rem 1rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-primary);

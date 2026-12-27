@@ -192,15 +192,15 @@ const start = async () => {
 
 <style scoped>
 .files-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
-.files-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 9999px; background: var(--brand-glow); color: var(--brand); }
+.files-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: var(--radius-full); background: var(--brand-glow); color: var(--brand); }
 .files-label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 500; color: var(--text-secondary); }
-.files-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.5rem 0.75rem; color: var(--text-primary); }
+.files-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.5rem 0.75rem; color: var(--text-primary); }
 .files-row { background: var(--bg-inset); border: 1px solid var(--border); }
 .files-path { color: var(--text-secondary); }
 .files-title { color: var(--text-primary); }
 .files-row--skipped { background: transparent; border-style: dashed; }
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
-.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }
@@ -208,5 +208,5 @@ const start = async () => {
 .files-primary { background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand); }
 .files-primary:hover:not(:disabled) { filter: brightness(1.08); }
 .files-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-.files-input:focus-visible, .files-btn:focus-visible, .files-cancel:focus-visible, .files-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
+.files-input:focus-visible, .files-btn:focus-visible, .files-cancel:focus-visible, .files-primary:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
 </style>

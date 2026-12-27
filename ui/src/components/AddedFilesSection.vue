@@ -63,7 +63,7 @@ const outcome = computed(() => addedFilesOutcome(keep.value, props.check?.count 
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.75rem 1rem;
   background: var(--bg-inset);
   border: 1px solid var(--border);
@@ -75,7 +75,7 @@ const outcome = computed(() => addedFilesOutcome(keep.value, props.check?.count 
   min-height: 2.25rem;
   cursor: pointer;
   list-style: none;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-primary);
 }
 .added-summary--warning { color: var(--warning-text); }
@@ -95,7 +95,7 @@ details[open] > .added-summary .added-chevron { transform: none; }
   max-height: 12rem;
   overflow-y: auto;
   margin: 0 0 0.5rem 1.25rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
 }
 </style>

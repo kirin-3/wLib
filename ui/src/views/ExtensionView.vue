@@ -226,7 +226,7 @@ usePageResume("extension");
           <div class="flex items-center gap-3">
             <div
               :class="[
-                'w-3 h-3 rounded-full',
+                'w-3 h-3 rounded-(--radius-full)',
                 connectionStatus === 'connected'
                   ? 'bg-green-500 shadow-lg shadow-green-500/40'
                   : connectionStatus === 'checking'
@@ -489,17 +489,19 @@ usePageResume("extension");
 }
 
 .ext-btn {
-  background: var(--bg-overlay);
-  color: var(--text-primary);
+  background: var(--button-bg);
+  color: var(--button-text);
   padding: 0.375rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   font-size: 0.75rem;
-  font-weight: 500;
-  border: 1px solid var(--border-hover);
+  font-weight: var(--button-weight, 500);
+  border: var(--button-border-width) solid var(--button-border);
   transition: all 0.15s ease;
 }
 .ext-btn:hover {
-  background: var(--border-hover);
+  background: var(--button-hover-bg);
+  border-color: var(--button-hover-border, var(--button-border));
+  color: var(--button-hover-text, var(--button-text));
 }
 
 /* The same round corners and ground as the icons on the sites, in both themes. */
@@ -510,7 +512,7 @@ usePageResume("extension");
   width: 1.5rem;
   height: 1.5rem;
   padding: 0.1875rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
 }
 .ext-mark > svg {
   width: 100%;
@@ -522,7 +524,7 @@ usePageResume("extension");
   background: var(--bg-surface);
   border: 1px solid var(--border);
   padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   font-size: 0.75rem;
 }
 </style>

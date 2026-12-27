@@ -1507,7 +1507,7 @@ useKeptScroll("discover", () => scroller.value);
               :placeholder="searchPlaceholder"
               class="discover-input w-full rounded-lg pl-10 pr-10 py-2 text-sm focus:outline-none"
             />
-            <button v-if="search" type="button" aria-label="Clear search" class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded" @click="search = ''; searchInput?.focus()">
+            <button v-if="search" type="button" aria-label="Clear search" class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm" @click="search = ''; searchInput?.focus()">
               <IconX class="w-4 h-4" />
             </button>
           </div>
@@ -1551,7 +1551,7 @@ useKeptScroll("discover", () => scroller.value);
             >
               <IconFilterFilled class="ui-action-icon" />
               <span>Filters</span>
-              <span v-if="filterCount > 0" aria-hidden="true" class="discover-filter-count absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-full px-1 text-xs font-bold tabular-nums flex items-center justify-center">{{ filterCount }}</span>
+              <span v-if="filterCount > 0" aria-hidden="true" class="discover-filter-count absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-(--radius-full) px-1 text-xs font-bold tabular-nums flex items-center justify-center">{{ filterCount }}</span>
             </button>
           </div>
         </div>
@@ -1898,7 +1898,7 @@ useKeptScroll("discover", () => scroller.value);
   z-index: 30;
   padding: 0.5rem 0.875rem;
   border: 1px solid var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
   box-shadow: var(--shadow-card);
   color: var(--text-primary);
@@ -1919,7 +1919,7 @@ useKeptScroll("discover", () => scroller.value);
   place-items: center;
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
 }
 /* Section headings fold their section. The same rules as the Library's
@@ -1938,7 +1938,7 @@ useKeptScroll("discover", () => scroller.value);
   min-width: 0;
   min-height: 2.25rem;
   padding: 0.25rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 700;
@@ -1979,12 +1979,12 @@ useKeptScroll("discover", () => scroller.value);
   flex-shrink: 0;
   padding: 2px;
   border: 1px solid var(--border-control);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
   background: var(--bg-raised);
 }
 .filter-match-option {
   padding: 0.15rem 0.375rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -1998,9 +1998,9 @@ useKeptScroll("discover", () => scroller.value);
 }
 .filter-match-option--active,
 .filter-match-option--active:hover {
-  border-color: var(--brand-mark);
-  background: var(--brand-glow);
-  color: var(--text-primary);
+  border-color: var(--selected-border);
+  background: var(--selected-bg);
+  color: var(--selected-text);
 }
 .filter-match-option:focus-visible {
   outline: 2px solid var(--brand);
@@ -2020,7 +2020,7 @@ useKeptScroll("discover", () => scroller.value);
   gap: 0.375rem;
   min-height: 2rem;
   padding: 0.25rem 0.625rem 0.25rem 0.5rem;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -2091,7 +2091,7 @@ useKeptScroll("discover", () => scroller.value);
   flex-shrink: 0;
   min-height: 2.25rem;
   padding: 0.125rem 0.25rem;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font-size: 0.75rem;
   font-weight: 500;
@@ -2150,7 +2150,7 @@ useKeptScroll("discover", () => scroller.value);
   min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-raised);
   color: var(--text-primary);
   font-size: 0.75rem;
@@ -2246,7 +2246,7 @@ useKeptScroll("discover", () => scroller.value);
   min-height: 2.375rem;
   padding: 0.375rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 500;
@@ -2254,9 +2254,9 @@ useKeptScroll("discover", () => scroller.value);
 /* On: "Hide library games" is pressed, or the filter pane is shown. */
 .discover-toolbar-btn[aria-pressed="true"],
 .discover-toolbar-btn[aria-expanded="true"] {
-  background: var(--brand-glow);
-  border-color: var(--brand-mark);
-  color: var(--text-primary);
+  background: var(--selected-bg);
+  border-color: var(--selected-border);
+  color: var(--selected-text);
 }
 .discover-toolbar-btn[aria-disabled="true"] {
   border-style: dashed;
@@ -2333,7 +2333,7 @@ useKeptScroll("discover", () => scroller.value);
   min-height: 2.25rem;
   padding: 0.25rem 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--text-secondary);
   font-size: 0.8125rem;
   font-weight: 500;
@@ -2347,9 +2347,9 @@ useKeptScroll("discover", () => scroller.value);
   color: var(--text-primary);
 }
 .discover-count-btn[aria-pressed="true"] {
-  background: var(--brand-glow);
-  border-color: var(--brand-mark);
-  color: var(--text-primary);
+  background: var(--selected-bg);
+  border-color: var(--selected-border);
+  color: var(--selected-text);
 }
 @media (pointer: coarse) {
   .discover-count-btn {

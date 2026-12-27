@@ -249,21 +249,21 @@ usePageResume("diagnostics", () => (manualReport.value ? "a report waits to be c
 .back-link { display: inline-flex; align-items: center; gap: 0.375rem; min-height: 2.25rem; margin-top: 0.5rem; font-size: 0.8125rem; color: var(--text-muted); }
 .back-link:hover { color: var(--text-primary); }
 .diagnostics-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.75rem; }
-.diag-btn { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; min-height: 2.5rem; padding: 0.5rem 1rem; border: 1px solid var(--border-hover); border-radius: 0.5rem; background: var(--bg-overlay); color: var(--text-primary); font-size: 0.875rem; font-weight: 600; transition: background-color var(--motion-fast) ease, filter var(--motion-fast) ease; }
-.diag-btn:hover:enabled { background: var(--border-hover); }
-.diag-btn.primary-action { background: var(--brand); color: var(--on-brand); border-color: var(--brand); box-shadow: var(--shadow-brand); }
+.diag-btn { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; min-height: 2.5rem; padding: 0.5rem 1rem; border: var(--button-border-width) solid var(--button-border); border-radius: var(--radius-lg); background: var(--button-bg); color: var(--button-text); font-size: 0.875rem; font-weight: var(--button-weight, 600); transition: background-color var(--motion-fast) ease, filter var(--motion-fast) ease; }
+.diag-btn:hover:enabled { background: var(--button-hover-bg); border-color: var(--button-hover-border, var(--button-border)); color: var(--button-hover-text, var(--button-text)); }
+.diag-btn.primary-action { --button-hover-border: var(--brand); --button-hover-text: var(--on-brand); background: var(--brand); color: var(--on-brand); border-color: var(--brand); box-shadow: var(--shadow-brand); }
 .diag-btn.primary-action:hover:enabled { filter: brightness(1.08); background: var(--brand); }
 .diag-btn:disabled { cursor: wait; opacity: 0.6; }
-.diag-btn:focus-visible, a:focus-visible, textarea:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
+.diag-btn:focus-visible, a:focus-visible, textarea:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
 .diag-card { background: var(--bg-surface); border: 1px solid var(--border); }
-dl { margin-top: 1rem; border-radius: 0.5rem; border: 1px solid var(--border); background: var(--bg-raised); overflow: hidden; }
+dl { margin-top: 1rem; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--bg-raised); overflow: hidden; }
 dl > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; padding: 0.65rem 1rem; font-size: 0.8125rem; }
 dl > div + div { border-top: 1px solid var(--border); }
 dt { color: var(--text-muted); }
 dd { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text-primary); }
-dd.mono { font-family: ui-monospace, monospace; font-size: 0.75rem; }
-textarea { width: 100%; margin-top: 1rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg-inset); color: var(--text-primary); font-family: ui-monospace, monospace; font-size: 0.75rem; overflow-wrap: anywhere; }
-.source-table-wrap { overflow-x: auto; border-radius: 0.5rem; border: 1px solid var(--border); background: var(--bg-raised); }
+dd.mono { font-family: var(--font-data); font-size: 0.75rem; }
+textarea { width: 100%; margin-top: 1rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-inset); color: var(--text-primary); font-family: var(--font-data); font-size: 0.75rem; overflow-wrap: anywhere; }
+.source-table-wrap { overflow-x: auto; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--bg-raised); }
 .source-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; text-align: left; }
 .source-table th, .source-table td { padding: 0.6rem 0.85rem; vertical-align: top; }
 .source-table th { color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }

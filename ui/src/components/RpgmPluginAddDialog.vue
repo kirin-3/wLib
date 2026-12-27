@@ -328,7 +328,7 @@ const submit = async (): Promise<void> => {
                       <span class="text-sm font-mono truncate" style="color: var(--text-primary)">{{ item.name }}</span>
                       <span
                         v-if="item.targets.length"
-                        class="text-xs px-1.5 py-0.5 rounded"
+                        class="text-xs px-1.5 py-0.5 rounded-sm"
                         style="background: var(--bg-overlay); color: var(--text-secondary)"
                       >
                         {{ item.targets.join(" / ") }}
@@ -461,7 +461,7 @@ const submit = async (): Promise<void> => {
   max-height: 11rem;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
 }
 
 .shelf-row {
@@ -481,7 +481,7 @@ const submit = async (): Promise<void> => {
 
 .shelf-pick {
   padding: 0.2rem 0.35rem;
-  border-radius: 0.375rem;
+  border-radius: var(--radius-md);
 }
 
 .shelf-pick:hover {
@@ -491,12 +491,12 @@ const submit = async (): Promise<void> => {
 .plugin-meta {
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.6rem 0.75rem;
 }
 
 .plugin-box {
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 0.55rem 0.75rem;
   border: 1px solid var(--border);
 }
@@ -519,7 +519,7 @@ const submit = async (): Promise<void> => {
 }
 
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
 }
 </style>

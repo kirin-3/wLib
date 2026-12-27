@@ -144,7 +144,7 @@ defineExpose({ show, close: () => { open.value = false; } });
   min-height: var(--detail-target, 2.25rem);
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   background: var(--bg-raised);
   color: var(--text-secondary);
   font-size: 0.8125rem;

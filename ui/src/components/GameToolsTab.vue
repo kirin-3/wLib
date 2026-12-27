@@ -1105,7 +1105,7 @@ const useExtractedChecked = computed({
 .tools-card {
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   padding: 1rem;
 }
 
@@ -1128,7 +1128,7 @@ label:has(> input[type="checkbox"]:not(.sr-only):disabled) {
 
 .tools-bar {
   height: 0.375rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   overflow: hidden;
@@ -1149,7 +1149,7 @@ label:has(> input[type="checkbox"]:not(.sr-only):disabled) {
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.0625rem 0.5rem;
-  border-radius: 9999px;
+  border-radius: var(--radius-full);
   background: var(--brand);
   color: var(--on-brand);
 }
@@ -1172,7 +1172,7 @@ label:has(> input[type="checkbox"]:not(.sr-only):disabled) {
 }
 
 code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 0.75rem;
   color: var(--text-secondary);
 }
