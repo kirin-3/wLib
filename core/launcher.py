@@ -29,8 +29,15 @@ from .database import (
     split_companion_arguments,
     web_player_devtools_enabled,
 )
-from . import display_info, game_sandbox, locale_emulator, rpgmaker_runner
+from . import (
+    display_info,
+    game_sandbox,
+    locale_emulator,
+    nwjs_versions,
+    rpgmaker_runner,
+)
 from . import gamescope as gamescope_mod
+from . import runner_scripts as runner_scripts_mod
 from .gamescope import GamescopeOptions
 from .display_server import (
     DisplayMode,
@@ -1704,6 +1711,8 @@ class Launcher:
         display_mode: DisplayMode = "auto",
         display_mode_skip: str = "",
         easyrpg_mode: str = "",
+        runner_scripts: str = "",
+        nwjs_version: str = "",
     ) -> dict[str, object]:
         """
         Launches the given executable natively if it's a Linux binary, .sh, or .jar.
@@ -2628,6 +2637,44 @@ class Launcher:
                 # does not exist there. Run the target instead.
                 runner_path = os.path.realpath(runner_path)
             base_cmd = [runner_path, "--gamepath", runner_game_dir]
+            runner_env = build_host_tool_env("runner")
+            loader_paths: tuple[str, ...] = ()
+            engine = rpgmaker_runner.runner_engine(runner_game_dir)
+            # mkxp-z runs XP, VX and VX Ace games without NW.js.
+            if engine != "mkxpz":
+                files_dir = rpgmaker_runner.runner_files_dir()
+                # The game window shows both choices only for MV and MZ games.
+                has_options = engine in runner_scripts_mod.SCRIPT_ENGINES
+                try:
+                    version_args, version_env = nwjs_versions.launch_options(
+                        files_dir,
+                        nwjs_version if has_options else "",
+                        args,
+                        runner_env,
+                    )
+                except nwjs_versions.MissingVersionError as exc:
+                    return {
+                        "success": False,
+                        "code": nwjs_versions.MISSING_CODE,
+                        "error": str(exc),
+                    }
+                script_args, script_env, note = runner_scripts_mod.launch_options(
+                    files_dir,
+                    runner_scripts_mod.scripts_for(
+                        runner_scripts,
+                        get_setting(runner_scripts_mod.SETTING),
+                        engine,
+                    ),
+                    args,
+                    runner_env,
+                )
+                if note:
+                    performance_notes.append(note)
+                    print(note)
+                base_cmd += [*version_args, *script_args]
+                runner_env.update({**version_env, **script_env})
+                if script_args:
+                    loader_paths = (runner_scripts_mod.loader_folder(),)
 
             command = build_command(base_cmd, args)
             if sandboxed and _uses_cicpoffs_mount(command):
@@ -2640,7 +2687,7 @@ class Launcher:
                         "the launch arguments, or turn off Run in sandbox for this game."
                     ),
                 }
-            if sandboxed and rpgmaker_runner.runner_engine(runner_game_dir) == "mkxpz":
+            if sandboxed and engine == "mkxpz":
                 bwrap_path = (
                     sandbox_status["path"] if sandbox_status is not None else ""
                 )
@@ -2658,8 +2705,9 @@ class Launcher:
             print(f"Executing via RPG Maker Linux runner: {' '.join(command)}")
             return execute_process(
                 command,
-                build_host_tool_env("runner"),
+                runner_env,
                 cwd_override=runner_game_dir,
+                runtime_paths=loader_paths,
                 runner_root=game_sandbox.runtime_folder(runner_path)
                 if sandboxed
                 else "",

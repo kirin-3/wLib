@@ -401,11 +401,6 @@ def runner_root_mounts(
     return argv
 
 
-# Runner arguments that choose the NW.js folder. The runner refuses each of
-# them together with NWJSPATH.
-_RUNNER_VERSION_ARGS = frozenset({"--nwjsversion", "--chooselatestnwjs", "--nwjspath"})
-
-
 def runner_fallback_nwjs_path(
     root: str, command: Sequence[str], environment: Mapping[str, str]
 ) -> str:
@@ -415,11 +410,11 @@ def runner_fallback_nwjs_path(
     `<root>/nwjs/` by modification time (`ls -t`). The fallback's tmpfs mounts
     give every version folder the same new time, so the runner could pick
     another version than on the host. Pin the host's choice with NWJSPATH,
-    unless the user chose a folder (arguments or NWJSPATH) themselves.
+    unless wLib or the user chose a version (arguments or NWJSPATH) already.
     """
-    if environment.get("NWJSPATH") or any(
-        arg.split("=", 1)[0] in _RUNNER_VERSION_ARGS for arg in command
-    ):
+    from core.nwjs_versions import user_chose_version
+
+    if user_chose_version(command, environment):
         return ""
     folders: list[tuple[int, str, str]] = []
     try:

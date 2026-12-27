@@ -54,6 +54,26 @@ def pytest_sessionfinish(session, exitstatus):
     shutil.rmtree(_SESSION_DATA_DIR, ignore_errors=True)
 
 
+_REAL_HOME = os.path.expanduser("~")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_rpgmaker_runner(tmp_path_factory, monkeypatch):
+    """Launch tests must not see the NW.js versions of the developer's runner.
+
+    A test that sets its own HOME gets the runner of that home.
+    """
+    from core import rpgmaker_runner
+
+    real = rpgmaker_runner.runner_files_dir
+    missing = os.path.join(str(tmp_path_factory.getbasetemp()), "no-runner")
+    monkeypatch.setattr(
+        rpgmaker_runner,
+        "runner_files_dir",
+        lambda: missing if os.path.expanduser("~") == _REAL_HOME else real(),
+    )
+
+
 @pytest.fixture(autouse=True)
 def _fresh_ui_events():
     """Each test starts with an empty UI event queue (core/ui_events.py)."""

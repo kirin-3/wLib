@@ -961,3 +961,213 @@ class RpgmRuntimeMixin(ApiBase):
     def get_easyrpg_install_status(self) -> dict[str, object]:
         """The background EasyRPG Player install: state, stage, progress, error."""
         return {"success": True, **self._easyrpg_install_job.status()}
+
+    # --- RPG Maker Linux runner: scripts and NW.js versions -----------------
+
+    def get_rpgmaker_runner_options(self, request: object = None) -> dict[str, object]:
+        """What the runner options of a game can do now.
+
+        `request["targets"]` holds the default target first, each with its
+        path and the launch mode in effect. Without targets the answer is about
+        the runner alone (Settings). `uses_runner` is true when at least one
+        MV or MZ target starts with the runner.
+        """
+        if not is_linux():
+            return unsupported_on_host("The RPG Maker Linux runner")
+        from core import nwjs_downloads, nwjs_versions, rpgmaker_runner, runner_scripts
+        from core.database import get_setting, normalize_launch_mode
+
+        values = cast(dict[str, object], request) if isinstance(request, dict) else {}
+        raw_targets = values.get("targets")
+        targets = (
+            cast(list[object], raw_targets) if isinstance(raw_targets, list) else []
+        )
+        available = self.launcher.get_rpgmaker_linux_runner_status()["available"]
+        default_engine = ""
+        runner_engines: set[str] = set()
+        for index, item in enumerate(targets):
+            if not isinstance(item, dict):
+                continue
+            target = cast(dict[str, object], item)
+            path = os.path.expanduser(str(target.get("exe_path") or "").strip())
+            engine = (
+                rpgmaker_runner.runner_engine(os.path.dirname(path)) if path else ""
+            )
+            if index == 0:
+                default_engine = engine
+            if engine not in runner_scripts.SCRIPT_ENGINES or not available:
+                continue
+            mode = normalize_launch_mode(target.get("launch_mode"))
+            if mode == "auto":
+                runtime = rpgmaker_runner.resolve_auto_runtime(
+                    path,
+                    auto_inject_ce=values.get("auto_inject_ce") is True,
+                    custom_prefix=str(values.get("custom_prefix") or ""),
+                    proton_version=str(values.get("proton_version") or ""),
+                    sandboxed=values.get("sandboxed") is True,
+                    runner_available=True,
+                )["runtime"]
+                mode = "rpgmaker_linux" if runtime == "rpgmaker_linux" else ""
+            if mode == "rpgmaker_linux":
+                runner_engines.add(engine)
+        # 500 save slots works in the MV targets of a game that has both.
+        engine = min(runner_engines) if runner_engines else default_engine
+        if engine not in runner_scripts.SCRIPT_ENGINES:
+            engine = ""
+        files_dir = rpgmaker_runner.runner_files_dir()
+        installed = runner_scripts.installed_scripts(files_dir) if available else []
+        versions = nwjs_versions.installed_versions(files_dir) if available else []
+        return {
+            "success": True,
+            "engine": engine,
+            "runner_available": available,
+            "uses_runner": bool(runner_engines),
+            "scripts": [
+                {"id": script, "available": script in installed}
+                for script in (
+                    runner_scripts.engine_scripts(engine)
+                    if engine
+                    else runner_scripts.SCRIPT_FILES
+                )
+            ],
+            "default_scripts": runner_scripts.scripts_for(
+                "", get_setting(runner_scripts.SETTING), engine
+            ),
+            "versions": [item.version for item in versions],
+            "download_error": nwjs_downloads.download_support(),
+        }
+
+    def _nwjs_files_dir(self) -> str:
+        """The runner's files, or "" while the runner is not found."""
+        from core import rpgmaker_runner
+
+        if not self.launcher.get_rpgmaker_linux_runner_status()["available"]:
+            return ""
+        return rpgmaker_runner.runner_files_dir()
+
+    def get_nwjs_versions(self) -> dict[str, object]:
+        """The installed NW.js versions, newest first, with size and use."""
+        if not is_linux():
+            return unsupported_on_host("Choosing an NW.js version")
+        from core.database import count_nwjs_version_games
+        from core.nwjs_versions import folder_size, installed_versions
+
+        games = count_nwjs_version_games()
+        files_dir = self._nwjs_files_dir()
+        return {
+            "success": True,
+            "versions": [
+                {
+                    "version": item.version,
+                    "sdk": item.sdk,
+                    "size": sum(folder_size(folder) for folder in item.folders),
+                    "games": games.get(item.version, 0),
+                }
+                for item in (installed_versions(files_dir) if files_dir else [])
+            ],
+        }
+
+    def get_nwjs_downloads(self) -> dict[str, object]:
+        """Ask nwjs.io for the versions to download (only on the user's click)."""
+        if not is_linux():
+            return unsupported_on_host("Choosing an NW.js version")
+        from core.nwjs_downloads import NwjsError, download_support, fetch_versions
+
+        reason = download_support()
+        if reason:
+            return {"success": False, "error": reason, "error_code": "unsupported"}
+        try:
+            return {"success": True, "versions": fetch_versions()}
+        except NwjsError as exc:
+            return {"success": False, "error": str(exc)}
+
+    def download_nwjs_version(
+        self, version: object = "", game_id: object = None
+    ) -> dict[str, object]:
+        """Download a version in the background; it becomes the game's choice."""
+        if not is_linux():
+            return unsupported_on_host("Choosing an NW.js version")
+        from core.database import update_game
+        from core.nwjs_downloads import OLDEST_VERSION, download_support
+        from core.nwjs_versions import (
+            installed_versions,
+            normalize_version,
+            version_key,
+        )
+
+        clean = normalize_version(version) if isinstance(version, str) else None
+        if not clean or version_key(clean) < version_key(OLDEST_VERSION):
+            return {"success": False, "error": "Choose an NW.js version."}
+        chosen_for = self._coerce_db_id(game_id)
+        reason = download_support()
+        if reason:
+            return {"success": False, "error": reason, "error_code": "unsupported"}
+        files_dir = self._nwjs_files_dir()
+        if not files_dir:
+            return {
+                "success": False,
+                "error": "Install the RPG Maker Linux runner in Settings first.",
+                "error_code": "runner_missing",
+            }
+        if any(item.version == clean for item in installed_versions(files_dir)):
+            return {
+                "success": False,
+                "error": f"NW.js {clean} is already installed.",
+                "error_code": "installed",
+            }
+
+        def finished(done: str) -> None:
+            if chosen_for is not None:
+                _ = update_game(chosen_for, {"nwjs_version": done})
+                self._post_ui_event("wlib-refresh-library", {"game_id": chosen_for})
+
+        if not self._nwjs_download.start(files_dir, clean, finished):
+            return {
+                "success": False,
+                "error": "Another NW.js version is downloading. Wait for it to end.",
+                "error_code": "busy",
+            }
+        return {"success": True}
+
+    def get_nwjs_download_status(self) -> dict[str, object]:
+        """The background NW.js download: state, stage, progress, error."""
+        return {"success": True, **self._nwjs_download.status()}
+
+    def cancel_nwjs_download(self) -> dict[str, object]:
+        """Stop the download. The status says `cancelled` once it ended."""
+        if not self._nwjs_download.cancel():
+            return {
+                "success": False,
+                "error": "No NW.js version is downloading.",
+                "error_code": "not_running",
+            }
+        return {"success": True}
+
+    def remove_nwjs_version(self, version: object = "") -> dict[str, object]:
+        """Remove an installed version; its games go back to the default."""
+        if not is_linux():
+            return unsupported_on_host("Choosing an NW.js version")
+        from core.database import clear_nwjs_version
+        from core.nwjs_downloads import NwjsError, remove_version
+        from core.nwjs_versions import normalize_version
+
+        clean = normalize_version(version) if isinstance(version, str) else None
+        files_dir = self._nwjs_files_dir()
+        if not clean or not files_dir:
+            return {"success": False, "error": "This NW.js version is not installed."}
+        games = 0
+
+        def removed() -> None:
+            nonlocal games
+            games = clear_nwjs_version(clean)
+
+        try:
+            remove_version(files_dir, clean, removed)
+        except NwjsError as exc:
+            return {"success": False, "error": str(exc)}
+        except Exception as exc:
+            return {
+                "success": False,
+                "error": f"Could not remove NW.js {clean}: {exc}",
+            }
+        return {"success": True, "games": games}

@@ -27,6 +27,8 @@ export const DETAIL_FIELD_LABELS = {
   proton_version: "Runner",
   launch_mode: "Runtime mode",
   easyrpg_mode: "EasyRPG Player",
+  runner_scripts: "Scripts at start",
+  nwjs_version: "NW.js version",
   title: "Title",
   f95_url: "F95Zone thread URL",
   lc_url: "LewdCorner thread URL",

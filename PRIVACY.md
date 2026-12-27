@@ -48,7 +48,7 @@ Everyone in this table sees your IP address. Nobody in it gets your library, but
 | RPDL (torrent site) | When you open the download window of a game, also without an RPDL account | The game's title, sometimes its developer | **Local only** |
 | RPDL torrents | When you download or seed one | Your RPDL sign-in. **Other people in the torrent can see your IP address.** | Use another download, or stop seeding |
 | GitHub | At start and once a day, to look for a new wLib version | Nothing about you or your library | No switch |
-| GitHub and the makers of tools such as Proton or EasyRPG Player | When you install a tool, open the tools of a Unity game, or update wLib | Nothing about you or your library | Do not use these |
+| GitHub and the makers of tools such as Proton, NW.js or EasyRPG Player | When you install a tool, open the tools of a Unity game or the list of NW.js versions, or update wLib | Nothing about you or your library | Do not use these |
 
 wLib's own server only builds the public game catalog. The app never contacts it.
 

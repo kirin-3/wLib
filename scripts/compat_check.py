@@ -1014,6 +1014,7 @@ FEATURE_TITLES = (
     "Compat Series Part Two",
     "Compat Launch Commands",
     "Compat RPG Maker 2003",
+    "Compat RPG Maker MV",
 )
 FEATURE_COLUMNS = (
     "series",
@@ -1021,15 +1022,25 @@ FEATURE_COLUMNS = (
     "pre_launch_command",
     "post_exit_command",
     "easyrpg_mode",
+    "runner_scripts",
+    "nwjs_version",
     "launch_mode",
 )
-# Keys a sync file must never hold (launch commands are not synced).
+# Keys a sync file must never hold (launch settings are not synced).
 NEVER_SYNCED = frozenset(
-    {"pre_launch_command", "post_exit_command", "launch_commands_review"}
+    {
+        "pre_launch_command",
+        "post_exit_command",
+        "launch_commands_review",
+        "runner_scripts",
+        "nwjs_version",
+    }
 )
-GLOBAL_COMMANDS = {
+# Settings of `probe.py seed --library-features` that must stay.
+FEATURE_SETTINGS = {
     "pre_launch_command": "notify-send before",
     "post_exit_command": "notify-send after",
+    "rpgmaker_runner_scripts": "none",
 }
 
 
@@ -1078,7 +1089,7 @@ def _feature_problems(
         if isinstance(settings, Mapping) and "pre_launch_command" in want.get(
             "Compat Launch Commands", {}
         ):
-            for key, value in GLOBAL_COMMANDS.items():
+            for key, value in FEATURE_SETTINGS.items():
                 if settings.get(key) != value:
                     problems.append(f"{name}: setting {key} is {settings.get(key)!r}")
     return problems

@@ -103,6 +103,7 @@ import FindLinksReviewDialog, {
 } from "../FindLinksReviewDialog.vue";
 import GameSeriesFields from "../library/GameSeriesFields.vue";
 import GameLaunchCommands from "../library/GameLaunchCommands.vue";
+import GameRunnerOptions from "../GameRunnerOptions.vue";
 import GameSeriesList from "../library/GameSeriesList.vue";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { gamesStore } from "../../composables/useGamesStore";
@@ -181,6 +182,7 @@ import {
   type LockableField,
 } from "../../utils/metadataLocks";
 import { easyrpgReasonText, normalizeEasyrpgMode, type EasyRpgMode } from "../../utils/easyrpg";
+import { normalizeNwjsVersion, normalizeRunnerScripts } from "../../utils/runnerOptions";
 import type {
   AutoLaunchRuntime,
   EasyRpgStatus,
@@ -1552,6 +1554,9 @@ const launchMode = ref<LaunchMode>("auto");
 // EasyRPG Player for RPG Maker 2000/2003 games: "" host default, "on", "off".
 const easyrpgMode = ref<EasyRpgMode>("");
 const easyrpgStatus = ref<EasyRpgStatus | null>(null);
+// RPG Maker Linux runner: scripts at start and the NW.js version, both "" for the default.
+const runnerScripts = ref("");
+const nwjsVersion = ref("");
 // The default target's own mode. On Linux each target can have one; without it, it follows Runtime mode.
 const defaultLaunchMode = ref<TargetLaunchMode>("");
 const targetMode = (ownMode: unknown): LaunchMode =>
@@ -1575,6 +1580,14 @@ const platformCapabilities = ref<PlatformCapabilities>({
   ...CONSERVATIVE_PLATFORM_CAPABILITIES,
 });
 const useCustomPrefix = ref(false);
+// What the RPG Maker Linux runner can do for this game depends on how each target starts.
+const runnerOptionsRequest = computed(() => ({
+  targets: modeTargets.value.map((target) => ({ exe_path: target.path, launch_mode: target.launchMode })),
+  auto_inject_ce: autoInjectCe.value,
+  custom_prefix: useCustomPrefix.value ? customPrefix.value : "",
+  proton_version: protonVersion.value,
+  sandboxed: sandboxEnabled.value,
+}));
 const availableRunners = ref<RunnerInfo[]>([]);
 const loadingRunners = ref(false);
 const runnersLoaded = ref(false);
@@ -2303,6 +2316,8 @@ const formFields = (): Record<PendingField, unknown> => ({
     proton_version: protonVersion.value,
     launch_mode: launchMode.value,
     easyrpg_mode: easyrpgMode.value,
+    runner_scripts: runnerScripts.value,
+    nwjs_version: nwjsVersion.value,
     collections: collectionMembership.value,
     progress: notes.value,
     note_links: noteLinks.value,
@@ -2433,6 +2448,8 @@ const gameFormValues = (g: GameRecord): Record<PendingField, unknown> => ({
   proton_version: g.proton_version || "",
   launch_mode: normalizeLaunchMode(g.launch_mode),
   easyrpg_mode: normalizeEasyrpgMode(g.easyrpg_mode),
+  runner_scripts: normalizeRunnerScripts(g.runner_scripts),
+  nwjs_version: normalizeNwjsVersion(g.nwjs_version),
   collections: [...(g.collections || [])],
   progress: g.progress || "",
   note_links: (g.note_links || []).map(link => ({ ...link })),
@@ -2480,6 +2497,8 @@ const formSetters: Record<PendingField, (value: unknown) => void> = {
   proton_version: (v) => { protonVersion.value = String(v); },
   launch_mode: (v) => { launchMode.value = v as LaunchMode; },
   easyrpg_mode: (v) => { easyrpgMode.value = normalizeEasyrpgMode(v); },
+  runner_scripts: (v) => { runnerScripts.value = normalizeRunnerScripts(v); },
+  nwjs_version: (v) => { nwjsVersion.value = normalizeNwjsVersion(v); },
   collections: (v) => { collectionMembership.value = [...(v as string[])]; },
   progress: (v) => { notes.value = String(v); },
   note_links: (v) => { noteLinks.value = (v as NoteLink[]).map(link => ({ ...link })); },
@@ -2802,6 +2821,8 @@ watch(
         protonVersion.value = g.proton_version || "";
         launchMode.value = normalizeLaunchMode(g.launch_mode);
         easyrpgMode.value = normalizeEasyrpgMode(g.easyrpg_mode);
+        runnerScripts.value = normalizeRunnerScripts(g.runner_scripts);
+        nwjsVersion.value = normalizeNwjsVersion(g.nwjs_version);
         useCustomPrefix.value = !!g.custom_prefix;
         activeTab.value = props.initialTab === "Launch commands" ? "Launch" : props.initialTab ?? "Overview";
         integrationsOpen.value = props.initialTab === "Launch commands" || launchCommandsUnderReview.value;
@@ -6413,6 +6434,11 @@ const removeAttachment = async (name: string) => {
               </div>
             </template>
           </section>
+
+          <GameRunnerOptions v-if="isOpen && game && platformCapabilities.rpgmaker_linux" :key="game.id" v-model:scripts="runnerScripts" v-model:version="nwjsVersion"
+            class="launch-group" :game-id="game.id" :request="runnerOptionsRequest" :launch-arguments="commandLineArgs"
+            :scripts-feedback="feedbackOf('runner_scripts')" :version-feedback="feedbackOf('nwjs_version')"
+            @save-scripts="saveInstantField('runner_scripts')" @save-version="saveInstantField('nwjs_version')" @settings="closeAndNavigate('/settings#tools')" />
 
           <section class="launch-group space-y-4" aria-labelledby="launch-group-isolation">
             <div class="detail-heading-row">

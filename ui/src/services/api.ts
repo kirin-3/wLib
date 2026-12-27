@@ -346,6 +346,59 @@ export interface EasyRpgInstallStatus {
   path: string;
 }
 
+/** A script of the RPG Maker Linux runner that can load at the start (core/runner_scripts.py). */
+export type RunnerScriptId = "cheat_menu" | "cheat_buttons" | "message_skip" | "text_hooker" | "save_slots";
+
+/** What the runner options of a game can do. Without targets: about the runner alone. */
+export interface RunnerOptionsRequest {
+  /** The default target first, each with the launch mode in effect. */
+  targets?: { exe_path: string; launch_mode: string }[];
+  auto_inject_ce?: boolean;
+  custom_prefix?: string;
+  proton_version?: string;
+  sandboxed?: boolean;
+}
+
+export interface RunnerOptions {
+  success: boolean;
+  error?: string;
+  engine: "mv" | "mz" | "";
+  runner_available: boolean;
+  /** At least one MV or MZ target starts with the runner. */
+  uses_runner: boolean;
+  scripts: { id: RunnerScriptId; available: boolean }[];
+  default_scripts: RunnerScriptId[];
+  /** Installed NW.js versions, newest first. The first one is the default. */
+  versions: string[];
+  /** Why this computer cannot download versions, or "". */
+  download_error: string;
+}
+
+export interface InstalledNwjsVersion {
+  version: string;
+  sdk: boolean;
+  size: number;
+  /** How many games chose it. */
+  games: number;
+}
+
+export interface AvailableNwjsVersion {
+  version: string;
+  date: string;
+  chromium: string;
+}
+
+export interface NwjsDownloadStatus {
+  success?: boolean;
+  state: "idle" | "running" | "done" | "cancelled" | "error";
+  version: string;
+  stage: string;
+  done: number;
+  total: number;
+  cancelling: boolean;
+  error: string;
+}
+
 export interface ApiSuccessResponse {
   success: true;
 }
@@ -2367,6 +2420,10 @@ export interface GameRecord {
   launch_commands_review?: number | boolean;
   /** EasyRPG Player for RPG Maker 2000/2003: "" host default, "on", "off". */
   easyrpg_mode?: string;
+  /** Scripts of the RPG Maker Linux runner: "" default, "none", or ids with commas. */
+  runner_scripts?: string;
+  /** NW.js version for the RPG Maker Linux runner; "" is the newest installed one. */
+  nwjs_version?: string;
   cover_image_path?: string;
   cover_local?: string | null;
   cover_local_url?: string;
@@ -2714,6 +2771,7 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   easyrpg_player_path?: string;
   easyrpg_rtp_2000?: string;
   easyrpg_rtp_2003?: string;
+  rpgmaker_runner_scripts?: string;
   pre_launch_command?: string;
   post_exit_command?: string;
   game_display_server?: DisplayServer;
@@ -3161,6 +3219,8 @@ export interface SettingsResponse extends GamescopeSettings {
   /** RTP folders for EasyRPG; empty 2003 uses the default Wine prefix's RTP. Path settings. */
   easyrpg_rtp_2000: string;
   easyrpg_rtp_2003: string;
+  /** Runner scripts for games without their own choice: "" never set, "none", or ids with commas. */
+  rpgmaker_runner_scripts: string;
   /** Host commands for every game: Before runs first, After runs last. In backups, not sync. */
   pre_launch_command: string;
   post_exit_command: string;
@@ -6519,6 +6579,37 @@ class ApiService {
 
   async getEasyrpgInstallStatus(): Promise<EasyRpgInstallStatus> {
     return this.invoke<EasyRpgInstallStatus>("get_easyrpg_install_status");
+  }
+
+  async getRpgmakerRunnerOptions(request: RunnerOptionsRequest = {}): Promise<RunnerOptions> {
+    return this.invoke<RunnerOptions>("get_rpgmaker_runner_options", request);
+  }
+
+  async getNwjsVersions(): Promise<ApiBasicResponse & { versions?: InstalledNwjsVersion[] }> {
+    return this.invoke("get_nwjs_versions");
+  }
+
+  /** Asks nwjs.io for the versions to download. Only on the user's click. */
+  async getNwjsDownloads(): Promise<ApiBasicResponse & { versions?: AvailableNwjsVersion[] }> {
+    return this.invoke("get_nwjs_downloads");
+  }
+
+  /** Downloads in the background; the version becomes the choice of the game. */
+  async downloadNwjsVersion(version: string, gameId: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("download_nwjs_version", version, gameId);
+  }
+
+  async getNwjsDownloadStatus(): Promise<NwjsDownloadStatus> {
+    return this.invoke<NwjsDownloadStatus>("get_nwjs_download_status");
+  }
+
+  async cancelNwjsDownload(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_nwjs_download");
+  }
+
+  /** `games`: how many went back to the default. */
+  async removeNwjsVersion(version: string): Promise<ApiBasicResponse & { games?: number }> {
+    return this.invokeLibraryChange("remove_nwjs_version", version);
   }
 
   async getRpgmakerRunnerInstallStatus(): Promise<RpgmakerRunnerInstallStatus> {

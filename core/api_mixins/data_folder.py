@@ -86,6 +86,7 @@ class DataFolderMixin(AppUpdateMixin):
             or self._umu_download.status().get("running")
             or self._umu_prepare.status().get("running")
             or self._easyrpg_install_job.status()["state"] == "running"
+            or self._nwjs_download.running()
         ):
             return "wLib is installing something. Try again when that ends."
         if self._storage_busy():

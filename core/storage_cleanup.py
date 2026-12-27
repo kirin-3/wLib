@@ -365,8 +365,8 @@ def _list_download_archive_targets(
         if path:
             protected_real.add(os.path.normcase(real_path(path)))
 
-    # The RPG Maker runner and mkxp-z installs download into the same folder
-    # and unpack from there; keep their archives while that install runs.
+    # The RPG Maker runner, mkxp-z and NW.js installs download into the same
+    # folder and unpack from there; keep their archives while one runs.
     runner_busy = ctx.rpgm_runner_preparing()
 
     targets: list[CleanupTarget] = []
