@@ -4200,6 +4200,25 @@ def _previous_exe_relpaths(old_exe: str, old_root: str) -> list[str]:
     return relpaths
 
 
+def _in_one_subfolder(folder: str, rel: str) -> str:
+    """`rel` in a direct subfolder of `folder`, or "" unless exactly one has it.
+
+    An outer folder often has the version in its name (`Title-1.0/bin/x.exe`),
+    so the next version has the same path in a folder with another name.
+    """
+    try:
+        with os.scandir(folder) as entries:
+            found = [
+                path
+                for entry in entries
+                if entry.is_dir(follow_symlinks=False)
+                and os.path.isfile(path := os.path.join(entry.path, rel))
+            ]
+    except OSError:
+        return ""
+    return found[0] if len(found) == 1 else ""
+
+
 def _pick_exe(
     destination: str,
     old_exe: str = "",
@@ -4212,10 +4231,18 @@ def _pick_exe(
     """
     from core.game_scan import find_launcher
 
-    for rel in _previous_exe_relpaths(old_exe, old_root):
+    relpaths = _previous_exe_relpaths(old_exe, old_root)
+    for rel in relpaths:
         candidate = os.path.join(destination, rel)
         if os.path.isfile(candidate):
             return candidate
+        if os.path.dirname(rel) and (found := _in_one_subfolder(destination, rel)):
+            return found
+    # The name alone says the least, so its subfolders come after every path.
+    if relpaths and (
+        found := _in_one_subfolder(destination, os.path.basename(relpaths[0]))
+    ):
+        return found
     # Archives often nest the game a few single folders deep (Game/Game v1/...).
     return find_launcher(destination, depth=4, preferred_title=preferred_title)
 

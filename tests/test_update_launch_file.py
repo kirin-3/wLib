@@ -110,6 +110,69 @@ def test_file_is_found_when_the_archive_lost_its_outer_folder(lib):
     assert _exe(game_id) == str(lib / "Title" / "2.0" / "bin" / "Title.exe")
 
 
+@pytest.mark.parametrize(
+    ("old_files", "choice", "new_files", "expected"),
+    [
+        (
+            ["readme.txt", "Title-1.0/Launcher.exe", "Title-1.0/bin/Title.exe"],
+            "Title-1.0/bin/Title.exe",
+            ["readme.txt", "Title-2.0/Launcher.exe", "Title-2.0/bin/Title.exe"],
+            "Title-2.0/bin/Title.exe",
+        ),
+        # The longer path wins over the same name in the top folder.
+        (
+            ["Title.exe", "Title-1.0/bin/Title.exe"],
+            "Title-1.0/bin/Title.exe",
+            ["Title.exe", "Title-2.0/bin/Title.exe"],
+            "Title-2.0/bin/Title.exe",
+        ),
+        # The archive got an outer folder.
+        (
+            ["Launcher.exe", "bin/Title.exe"],
+            "bin/Title.exe",
+            ["readme.txt", "Title-2.0/Launcher.exe", "Title-2.0/bin/Title.exe"],
+            "Title-2.0/bin/Title.exe",
+        ),
+        (
+            ["readme.txt", "Title-1.0/Title.exe", "Title-1.0/Title_DX9.exe"],
+            "Title-1.0/Title_DX9.exe",
+            ["readme.txt", "Title-2.0/Title.exe", "Title-2.0/Title_DX9.exe"],
+            "Title-2.0/Title_DX9.exe",
+        ),
+    ],
+)
+def test_file_and_saves_follow_a_renamed_outer_folder(
+    lib, old_files, choice, new_files, expected
+):
+    game_id = _game_with(lib, old_files, choice)
+    saves = (lib / "Title" / "1.0" / choice).parent / "saves"
+    saves.mkdir()
+    _ = (saves / "1.sav").write_text("progress")
+
+    result = _install(lib, "2.0", new_files, game_id=game_id)
+
+    exe = lib / "Title" / "2.0" / expected
+    assert _exe(game_id) == str(exe)
+    assert (exe.parent / "saves" / "1.sav").read_text() == "progress"
+    assert result["removed_old"] is True
+
+
+def test_same_path_in_two_folders_is_not_guessed(tmp_path):
+    from core.archive_install import _pick_exe
+
+    for name in ("Launcher.exe", "A/bin/Title.exe", "B/bin/Title.exe"):
+        path = tmp_path / "new" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _ = path.write_text(name)
+    old = tmp_path / "old"
+
+    picked = _pick_exe(
+        str(tmp_path / "new"), str(old / "C" / "bin" / "Title.exe"), str(old)
+    )
+
+    assert picked == str(tmp_path / "new" / "Launcher.exe")
+
+
 def test_game_added_by_hand_keeps_its_file_and_saves(lib):
     # wLib does not know the install folder of this game, only the program's.
     old = lib.parent / "Games" / "Title v1" / "bin"
@@ -124,6 +187,20 @@ def test_game_added_by_hand_keeps_its_file_and_saves(lib):
     new = lib / "Title" / "2.0"
     assert _exe(int(game_id)) == str(new / "bin" / "Title.exe")
     assert (new / "bin" / "saves" / "1.sav").read_text() == "progress"
+
+
+def test_game_added_by_hand_follows_a_renamed_outer_folder(lib):
+    old = lib.parent / "Games" / "Title v1" / "bin"
+    old.mkdir(parents=True)
+    _ = (old / "Title.exe").write_text("1.0")
+    game_id = database.add_game("Title", str(old / "Title.exe"), version="1.0")
+    assert game_id is not None
+    files = ["Launcher.exe", "tools/Title.exe", "Title v2/bin/Title.exe"]
+
+    _ = _install(lib, "2.0", files, game_id=int(game_id))
+
+    new = lib / "Title" / "2.0" / "Title v2" / "bin" / "Title.exe"
+    assert _exe(int(game_id)) == str(new)
 
 
 def test_top_folder_wins_when_the_old_file_was_there(lib):
