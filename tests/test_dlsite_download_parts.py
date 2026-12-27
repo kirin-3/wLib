@@ -175,6 +175,20 @@ def test_same_job_reuses_completed_and_partial_volumes_after_restart(
     assert not list(tmp_path.glob("*.part"))
 
 
+def test_the_speed_of_a_resumed_download_leaves_out_its_pause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(dlsite, "probe", _Parts().probe)
+    manager = DownloadManager(SpeedLimiter())
+    manager.add("job", 1, "dlsite", directory=tmp_path)
+    samples = manager._jobs["job"].samples  # pyright: ignore[reportPrivateUsage]
+    resumed = time.monotonic()
+    samples.append((resumed - 600, 100))
+    manager.run("job", _resolve)
+    assert _wait(manager, "job")["outcome"] == DONE
+    assert samples[0][0] >= resumed
+
+
 @pytest.mark.parametrize(
     ("partial_size", "free_bytes", "needed"),
     [(270, 40, None), (270, 39, 40), (300, 10, None), (301, 40, 310), (0, 40, 310)],

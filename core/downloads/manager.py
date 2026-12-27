@@ -534,7 +534,11 @@ class DownloadManager:
             job.bytes = current
             job.total = total
             job.samples.append((now, current))
-            while job.samples and now - job.samples[0][0] > SPEED_WINDOW_SECONDS:
+            # Keep the sample just before the window: a slow download can have
+            # none inside it, and its speed would read 0.
+            while len(job.samples) > 1 and (
+                now - job.samples[1][0] >= SPEED_WINDOW_SECONDS
+            ):
                 _ = job.samples.popleft()
             first_time, first_bytes = job.samples[0]
             job.speed = (
@@ -603,6 +607,8 @@ class DownloadManager:
             needed += remaining
         if needed and shutil.disk_usage(target_dir).free < needed:
             raise DownloadError(f"Not enough disk space: {needed} bytes needed")
+        with self._lock:
+            job.samples.clear()
         done: int = sum(path.stat().st_size for path in finished.values())
         paths: list[Path] = []
         for index, info in enumerate(infos):

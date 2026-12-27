@@ -1182,6 +1182,49 @@ def test_startup_cleanup_treats_a_download_in_several_files_as_one(
     }
 
 
+@pytest.mark.parametrize("kib", [10, 100, 300])
+def test_a_slow_download_shows_its_speed(tmp_path, monkeypatch, kib):
+    from types import SimpleNamespace
+
+    from core.downloads import manager as manager_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(
+        manager_module, "time", SimpleNamespace(monotonic=lambda: clock[0])
+    )
+    seen: list[tuple[float, float]] = []
+
+    class Slow(io.BytesIO):
+        """Fills each read at `kib` KiB/s, as a socket does."""
+
+        def read(self, size=-1, /):
+            seen.append((clock[0], float(manager.snapshot("slow")["speed"])))
+            data = super().read(size)
+            clock[0] += len(data) / (kib * 1024)
+            return data
+
+    data = b"PK\x03\x04" + b"a" * (2 * 1024 * 1024)
+    manager, _ = _host_queue(
+        tmp_path,
+        monkeypatch,
+        lambda url, **_: FileInfo("game.zip", len(data), lambda: Slow(data)),
+    )
+    manager.add("slow", 1, "pixeldrain", directory=tmp_path)
+    manager.run("slow", _resolve_to())
+    deadline = time.monotonic() + 5
+    while manager.snapshot("slow")["outcome"] != "done":
+        assert time.monotonic() < deadline, manager.snapshot("slow")
+        time.sleep(0.01)
+    # The first reads give the samples that a speed needs.
+    assert len(seen) > 4
+    assert [speed for _, speed in seen[3:]] == pytest.approx(
+        [kib * 1024] * len(seen[3:]), rel=0.01
+    )
+    if kib >= 100:
+        times = [at for at, _ in seen]
+        assert max(b - a for a, b in zip(times, times[1:], strict=False)) < 1.0
+
+
 def test_failed_host_job_untouched_for_30_days_is_removed(tmp_path, monkeypatch):
     from core.database import insert_download_job, list_download_jobs
     from core.downloads.queue import DownloadQueue
