@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The own cover of a game that a sync removed waits for the kept library copies."""
 
+import os
 import struct
+import sys
 import zlib
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -117,6 +120,84 @@ def test_a_cover_that_cannot_be_kept_is_deleted_as_before(pair, monkeypatch):
         patch.setattr(game_covers.os, "replace", full)
         game_covers.hold_cover_file(b.game()["cover_local"], "a" * 32)
     assert files() == []
+
+
+def in_use(monkeypatch, *locked: Path):
+    """The files open in another program: on Windows for real, else as it acts there."""
+    if sys.platform == "win32":
+        # Python opens files without the right to move or delete them.
+        return locked[0].open("rb")
+    names = {str(path) for path in locked}
+    replace, unlink = os.replace, Path.unlink
+
+    def refuse(path: object) -> None:
+        if str(path) in names:
+            raise PermissionError(13, "in use by another process", str(path))
+
+    def locked_replace(source, target) -> None:
+        refuse(source)
+        replace(source, target)
+
+    def locked_unlink(self: Path, missing_ok: bool = False) -> None:
+        refuse(self)
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(game_covers.os, "replace", locked_replace)
+    monkeypatch.setattr(Path, "unlink", locked_unlink)
+    return nullcontext()
+
+
+def cover_path_of(computer: Computer, title: str = "Game") -> Path:
+    found = game_covers.cover_file(computer.game(title)["cover_local"])
+    assert found is not None
+    return found[0]
+
+
+def test_a_cover_that_is_open_elsewhere_is_copied_and_stops_no_other(
+    pair, tmp_path, monkeypatch
+):
+    a, b, image = pair
+    b.use()
+    _ = game_covers.set_cover(
+        int(str(b.game("Stays")["id"])), png(tmp_path / "second.png", 9)
+    )
+    second = (tmp_path / "second.png").read_bytes()
+    a.remove("Game")
+    a.remove("Stays")
+    a.add("New")
+    a.sync()
+    b.use()
+    locked = cover_path_of(b)
+    with monkeypatch.context() as patch, in_use(patch, locked):
+        b.sync()
+        assert [game["title"] for game in database.get_all_games()] == ["New"]
+        assert len(game_covers.held_cover_uids()) == 2
+    restore(b)
+    assert cover_bytes(b) == image
+    assert cover_path_of(b, "Stays").read_bytes() == second
+
+
+def test_a_held_cover_that_is_open_elsewhere_is_given_back_as_a_copy(pair, monkeypatch):
+    a, b, image = pair
+    remove_through_sync(a, b)
+    (held,) = game_covers.held_covers_dir().iterdir()
+    with monkeypatch.context() as patch, in_use(patch, held):
+        restore(b)
+        assert cover_bytes(b) == image
+
+
+def test_a_cover_that_can_neither_move_nor_be_copied_raises_nothing(pair, monkeypatch):
+    _a, b, _image = pair
+    path = cover_path_of(b)
+
+    def closed(_path: object) -> None:
+        raise PermissionError(13, "in use by another process")
+
+    with monkeypatch.context() as patch, in_use(patch, path):
+        patch.setattr(game_covers, "open_image_source", closed)
+        game_covers.hold_cover_file(path.name, "a" * 32)
+    assert path.is_file()
+    assert game_covers.held_cover_uids() == []
 
 
 def test_a_name_that_is_no_cover_touches_no_file(pair):

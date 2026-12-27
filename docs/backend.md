@@ -1757,7 +1757,9 @@ moves to `<data dir>/covers/held/<sync uid>.<extension>` (`hold_cover_file()`),
 and the game gets it back when it is created again with the same sync UID
 (`take_held_covers()`). A later mirrored apply deletes held covers that no kept
 library copy (`sync/snapshots/`) names (`prune_held_covers()`), like held
-attachments. If the move fails, the file is deleted.
+attachments. A cover that another program has open cannot be moved on Windows,
+so it is copied. A file that cannot be kept is deleted, and a problem with one
+file never stops the covers of other games.
 The read-only cover route serves AVIF as `image/avif` with `nosniff` and the
 existing private immutable caching policy. The embedded browser decodes it
 directly; no conversion dependency is needed. Undecodable images use the
