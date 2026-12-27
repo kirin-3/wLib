@@ -1005,6 +1005,48 @@ def target_launch_mode(game: Mapping[str, object], exe_path: object) -> str:
     return ""
 
 
+def store_synced_version(
+    cursor: sqlite3.Cursor, game_id: int, version: str, *, keep_files: bool
+) -> bool:
+    """Take the installed version of a sync file or backup for one game.
+
+    With `keep_files` (a sync) a game that is installed here keeps its own
+    version when the other one differs: its files did not change. The other
+    version goes back into the sync file unchanged. Returns True then; False
+    when the caller stores the version as usual.
+    """
+    row = cast(
+        tuple[object, object] | None,
+        cursor.execute(
+            "SELECT exe_path, version FROM games WHERE id = ?", (game_id,)
+        ).fetchone(),
+    )
+    kept = bool(
+        keep_files
+        and row is not None
+        and is_installed_path(row[0])
+        and str(row[1] or "").strip()
+        and not same_version(row[1], version)
+    )
+    _ = cursor.execute(
+        "UPDATE games SET synced_version = ? WHERE id = ?",
+        (version if kept else None, game_id),
+    )
+    return kept
+
+
+def get_synced_versions() -> dict[str, str]:
+    """`games.synced_version` by sync identity, where the files here differ."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[object, object]],
+            conn.execute(
+                "SELECT sync_uid, synced_version FROM games WHERE synced_version IS NOT NULL"
+            ).fetchall(),
+        )
+    return {str(uid): str(version) for uid, version in rows}
+
+
 def _settle_installed_version(
     conn: sqlite3.Connection, game_id: int, gone: str, replacement: str = ""
 ) -> None:
@@ -2900,6 +2942,10 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # Device-local, never synced: {"exe_path", "version"} while the default
         # target is a part that does not hold the installed release (`version`).
         ("default_part", "TEXT DEFAULT ''"),
+        # Device-local: the installed version that the synced computers share
+        # while the files here are of another one (`version`). NULL: no
+        # difference. The sync file gets this value in place of `version`.
+        ("synced_version", "TEXT"),
         # The default target's own launch mode; "" follows `launch_mode`.
         # Device-local, never synced; exported in backups with the targets.
         ("default_launch_mode", "TEXT NOT NULL DEFAULT ''"),
@@ -3088,6 +3134,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     changed = " OR ".join(
         f"OLD.{column} IS NOT NEW.{column}" for column in SYNC_GAME_COLUMNS
     )
+    # A version set on this computer is the shared one again.
+    _ = cursor.execute("DROP TRIGGER IF EXISTS games_clear_synced_version")
+    _ = cursor.execute("""
+        CREATE TRIGGER games_clear_synced_version AFTER UPDATE OF version ON games
+        WHEN NEW.synced_version IS NOT NULL AND OLD.version IS NOT NEW.version
+        BEGIN UPDATE games SET synced_version = NULL WHERE id = NEW.id; END
+    """)
     # LC's engine "Other" is the engine F95 names "Others". Costs nothing once done.
     _ = cursor.execute("UPDATE games SET engine = 'Others' WHERE engine = 'Other'")
     # Recreate on every start so upgraded databases watch columns added

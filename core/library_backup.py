@@ -2964,9 +2964,13 @@ def import_library_backup(
 
 def build_sync_backup(modified_at: str, device: str) -> dict[str, object]:
     backup = build_library_backup({"sections": SYNC_SECTIONS})
+    synced_versions = database.get_synced_versions()
     # Cover files belong to this machine; only remote cover links can be shared.
     for raw_game in _coerce_sequence(backup.get("games")):
         metadata = _game_section(_coerce_mapping(raw_game), SECTION_METADATA)
+        uid = str(_coerce_mapping(raw_game).get("uid") or "")
+        if uid in synced_versions:
+            metadata["version"] = synced_versions[uid]
         cover = str(metadata.get("cover_image_path") or "")
         if cover and not cover.startswith(("https://", "http://")):
             metadata["cover_image_path"] = ""
@@ -3539,6 +3543,14 @@ def apply_library_backup(
                                     "message": f"{title or 'Game'}: thread URL kept unchanged because another game already uses it.",
                                 }
                             )
+                    if "version" in fields and database.store_synced_version(
+                        cursor,
+                        local_id,
+                        _coerce_text(fields["version"]),
+                        # A restored copy brings its executables along.
+                        keep_files=sync and SECTION_EXECUTABLE_PATHS not in sections,
+                    ):
+                        _ = fields.pop("version")
                     changed_commands = _changed_commands(cursor, local_id, fields)
                     _update_game_row(cursor, local_id, fields)
                     if changed_commands:

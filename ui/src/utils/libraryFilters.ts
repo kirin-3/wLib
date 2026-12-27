@@ -83,6 +83,7 @@ export type FilterableGame = Pick<
   | 'skipped_version'
   | 'last_played_version'
   | 'finished_version'
+  | 'synced_version'
   | 'last_played'
   | 'play_status'
   | 'update_checks_off'
