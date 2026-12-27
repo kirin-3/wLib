@@ -669,12 +669,13 @@ def test_library_filter_presets_keep_or_groups_and_match_choices_through_backup(
                 "filterStatuses": ["Plan to play"],
                 "filterTagMatch": "any",
                 "filterSourceMatch": "all",
-                "filterTags": ["3dcg", "sandbox"],
+                "filterTags": ["3dcg", "sandbox", "\u0000none"],
                 "orGroups": [
                     {
                         "filterInstallState": "wishlist",
                         "filterStatuses": ["Not started"],
                         "filterSources": ["f95", "lc"],
+                        "filterExcludedTags": ["\u0000none"],
                         "filterSourceMatch": "all",
                         "filterTagMatch": "any",
                     }
@@ -701,6 +702,7 @@ def test_library_filter_presets_keep_or_groups_and_match_choices_through_backup(
     assert preset["filterInstallState"] == "installed"
     assert preset["filterStatuses"] == ["Plan to play"]
     assert preset["filterTagMatch"] == "any"
+    assert preset["filterTags"] == ["3dcg", "sandbox", "\u0000none"]
     assert preset["filterSourceMatch"] == "all"
     assert len(preset["orGroups"]) == 1
     assert preset["orGroups"][0]["filterOwnership"] == "wishlist"
@@ -709,6 +711,7 @@ def test_library_filter_presets_keep_or_groups_and_match_choices_through_backup(
     assert preset["orGroups"][0]["filterSources"] == ["f95", "lc"]
     assert preset["orGroups"][0]["filterSourceMatch"] == "all"
     assert preset["orGroups"][0]["filterTagMatch"] == "any"
+    assert preset["orGroups"][0]["filterExcludedTags"] == ["\u0000none"]
 
 
 def test_collections_and_membership_round_trip(tmp_path):

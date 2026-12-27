@@ -3,6 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildTagFilterOptions,
+  NO_TAGS_FILTER,
+  countUntaggedGames,
   formatCardRating,
   formatLastPlayed,
   formatLibrarySummary,
@@ -1067,4 +1069,21 @@ test("a part shows its own version, and its texts say part", () => {
 
 test("the default of a game with an older default part shows its own version", () => {
   assert.equal(defaultTargetLabel({ version: "S3 v0.19", default_target_version: "0.7", launch_targets: partTargets } as never), "v0.7 (default)");
+});
+
+test("No tags counts only own tags and combines with ordinary and automatic filters", () => {
+  const empty = { tags: "" };
+  const studio = { tags: " , ", developer: "Studio X", language: "Japanese" };
+  const sandbox = { tags: "Sandbox", developer: "Studio X" };
+  const literal = { tags: "No tags" };
+  const games = [empty, studio, sandbox, literal];
+  const matching = (include: string[], exclude: string[] = [], mode: "any" | "all" = "all") =>
+    games.filter((game) => matchesTagFilter(game, include, exclude, mode));
+  assert.equal(countUntaggedGames(games), 2);
+  assert.deepEqual(matching([NO_TAGS_FILTER]), [empty, studio]);
+  assert.deepEqual(matching(["No tags"]), [literal]);
+  assert.deepEqual(matching([], [NO_TAGS_FILTER]), [sandbox, literal]);
+  assert.deepEqual(matching([NO_TAGS_FILTER, "sandbox"], [], "any"), [empty, studio, sandbox]);
+  assert.deepEqual(matching([NO_TAGS_FILTER, "sandbox"], [], "all"), []);
+  assert.deepEqual(matching([NO_TAGS_FILTER, "Developer: Studio X"]), [studio]);
 });

@@ -265,6 +265,9 @@ import {
   LIBRARY_SOURCES,
   librarySourceOptions,
   keptTagFilterOptions,
+  countUntaggedGames,
+  NO_TAGS_FILTER,
+  tagFilterLabel,
   compareLibraryGames,
   gameFolder,
   gameOwnership,
@@ -1167,6 +1170,16 @@ const removeSeries = async (name: string) => {
   });
 };
 
+const untaggedCount = computed(() => countUntaggedGames(games.value));
+const noTagsPill = computed(() => tagPill(NO_TAGS_FILTER));
+const tagSearchInput = useTemplateRef<HTMLInputElement>("tagSearchInput");
+const setNoTagsFilter = (toggle: FilterValueToggle) => {
+  setTagFilter(toggle, NO_TAGS_FILTER);
+  // Cleared at zero, the pill goes away and takes the focus with it.
+  void nextTick(() => {
+    if (document.activeElement === document.body) tagSearchInput.value?.focus({ preventScroll: true });
+  });
+};
 const tagOptions = computed(() => keptTagFilterOptions(games.value));
 const uniqueTags = computed(() => tagOptions.value.map((option) => option.label));
 
@@ -5343,6 +5356,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           </div>
           <div v-show="filterSections.tags" id="library-filter-tags" class="mt-3">
             <input
+              ref="tagSearchInput"
               v-model="tagSearchQuery"
               data-page-kept
               type="search"
@@ -5350,6 +5364,18 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               placeholder="Search tags…"
               class="library-search-input w-full rounded-lg px-3 py-2 text-xs mb-3"
             />
+            <div v-if="untaggedCount || noTagsPill.state !== 'neutral'" class="filter-pill-list mb-2">
+              <FilterPill
+                :label="tagFilterLabel(NO_TAGS_FILTER)"
+                :count="untaggedCount"
+                :state="noTagsPill.state"
+                :locked="noTagsPill.locked"
+                excludable
+                class="tag-pill"
+                @activate="setNoTagsFilter(toggleIncludedFilterValue)"
+                @exclude="setNoTagsFilter(toggleExcludedFilterValue)"
+              />
+            </div>
             <div
               ref="tagList"
               role="group"

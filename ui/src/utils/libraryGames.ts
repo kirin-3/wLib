@@ -278,6 +278,14 @@ export const gameTags = (game: Pick<GameRecord, "tags">): string[] => [
 export const tagFilterKey = (tag: string): string =>
   String(tag ?? "").trim().toLowerCase();
 
+export const NO_TAGS_FILTER = "\u0000none";
+
+export const tagFilterLabel = (tag: string): string =>
+  tag === NO_TAGS_FILTER ? "No tags" : tag;
+
+export const countUntaggedGames = (games: readonly Pick<GameRecord, "tags">[]): number =>
+  games.reduce((count, game) => count + (gameTags(game).length === 0 ? 1 : 0), 0);
+
 export const hasTagFilter = (values: readonly string[], tag: string): boolean => {
   const key = tagFilterKey(tag);
   return values.some((value) => tagFilterKey(value) === key);
@@ -314,7 +322,9 @@ export const matchesTagFilter = (
   mode: TagMatch = "all",
 ): boolean => {
   if (!selectedTags.length && !excludedTags.length) return true;
-  const keys = new Set(gameFilterTags(game).map(tagFilterKey));
+  const keys = new Set(gameTags(game).map(tagFilterKey));
+  if (!keys.size) keys.add(NO_TAGS_FILTER);
+  for (const tag of automaticTags(game)) keys.add(tagFilterKey(tag));
   if (excludedTags.some((tag) => keys.has(tagFilterKey(tag)))) return false;
   if (!selectedTags.length) return true;
   return mode === "any"

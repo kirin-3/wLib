@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { NO_TAGS_FILTER } from "./libraryGames.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -1098,4 +1099,17 @@ test("presets round trip OR groups and match choices, drop empty groups, and loa
   assert.equal(sanitized.orGroups.length, 3);
   assert.deepEqual(sanitized.orGroups.map((g) => g.filterEngines[0]), ["Unity", "RPGM", "HTML"]);
   assert.equal(sanitized.orGroups[0]?.filterTagMatch, "any");
+});
+
+test("No tags survives tag validation in the library, OR groups and presets", () => {
+  const tags = [NO_TAGS_FILTER, "sandbox", "unknown"];
+  assert.deepEqual(normalizeFilterTags(tags, ["Sandbox"]), [NO_TAGS_FILTER, "Sandbox"]);
+  assert.deepEqual(normalizeFilterTags(tags, []), [NO_TAGS_FILTER]);
+  const group = { filterExcludedTags: tags };
+  const options = { validTags: [] };
+  const state = normalizeLibraryViewState({ filterGroups: [{ filterTags: tags }, group] }, options);
+  assert.deepEqual(state.filterGroups[1]?.filterExcludedTags, [NO_TAGS_FILTER]);
+  const preset = normalizeFilterPreset({ name: "Needs tags", filterTags: tags, orGroups: [group] }, options);
+  assert.deepEqual(preset?.filterTags, [NO_TAGS_FILTER]);
+  assert.deepEqual(preset?.orGroups[0]?.filterExcludedTags, [NO_TAGS_FILTER]);
 });

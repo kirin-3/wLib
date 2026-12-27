@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { NO_TAGS_FILTER } from './libraryGames.ts';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import {
@@ -226,4 +227,16 @@ test('filterTagMatch and filterSourceMatch defaults, rules detection, matching, 
     statusLabels: {}, sourceLabels: { f95: 'F95Zone' },
   });
   assert.deepEqual(allChips.map(c => c.label), ['Source: F95Zone', 'Tag: 3dcg']);
+});
+
+test('No tags chips display a label and keep the filter value for removal', () => {
+  const input = {
+    statuses: [], ownership: '', install: '', sources: [], engines: [],
+    tags: [NO_TAGS_FILTER], collection: 'All', statusLabels: {}, sourceLabels: {},
+  };
+  const [chip] = activeFilterChips(input);
+  assert.equal(chip.label, 'Tag: No tags');
+  assert.deepEqual(removeFilterValue(input.tags, chip.value), []);
+  assert.equal(activeFilterChips({ ...input, tagMatch: 'any' })[0].label, 'Any tag: No tags');
+  assert.equal(activeFilterChips({ ...input, tags: [], excludedTags: input.tags })[0].label, 'Excluded tag: No tags');
 });

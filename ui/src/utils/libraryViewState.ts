@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { LibraryFilterSet } from "./libraryFilters.ts";
-import { LIBRARY_SOURCES, parseOwnership, tagFilterKey, type GameOwnership, type SourceMatch, type TagMatch } from "./libraryGames.ts";
+import { LIBRARY_SOURCES, NO_TAGS_FILTER, parseOwnership, tagFilterKey, type GameOwnership, type SourceMatch, type TagMatch } from "./libraryGames.ts";
 import { PLAY_STATUSES } from "./playStatus.ts";
 import { normalizeSeriesFilter, seriesKey } from "./series.ts";
 
@@ -427,7 +427,7 @@ export const normalizeFilterTags = (
 
   let allowed: Map<string, string>;
   try {
-    allowed = new Map<string, string>();
+    allowed = new Map([[NO_TAGS_FILTER, NO_TAGS_FILTER]]);
     for (const tag of validTags) {
       if (typeof tag === "string" && tag.trim()) {
         const label = tag.trim();
