@@ -417,6 +417,7 @@ export interface CatalogMatchSelection {
 }
 
 export interface ImportGameInput extends GameGuess {
+  developer?: string;
   catalog_match?: CatalogMatchSelection;
 
   f95_url?: string | undefined;
@@ -428,10 +429,18 @@ export interface InspectGamePathResponse extends ApiBasicResponse, Partial<GameG
 
 export interface ScannedGame extends GameGuess {
   in_library: boolean;
-  /** The subfolder of the scanned folder that holds the game. */
+  /** The folder below the scanned folder that holds the game. */
   folder: string;
   /** A library game is a copy of this folder in a library folder. */
   copy_in_library?: boolean;
+  // The fields below come only with a folder pattern.
+  developer?: string;
+  /** False when the values are guessed as without a pattern. */
+  fits_pattern?: boolean;
+  /** The folder name that names the game, or "" for the folder of the launch file. */
+  match_folder?: string;
+  /** Another row of the scan is a newer version of the same game. */
+  older_version?: boolean;
 }
 
 /** A game that Import folder added, with the path it was found at. */
@@ -468,6 +477,10 @@ export interface ImportCopyPlanResponse extends ApiBasicResponse {
 
 export interface ScanGamesFolderResponse extends ApiBasicResponse {
   games?: ScannedGame[];
+  /** The scanned folder as an absolute path, for planImportCopy and startGameCopy. */
+  root?: string;
+  /** The scan with a pattern stopped, because the folder holds too many folders. */
+  limit_reached?: boolean;
 }
 
 export interface ExtensionSyncStatus extends ApiBasicResponse {
@@ -5114,8 +5127,9 @@ class ApiService {
     return this.invoke<InspectGamePathResponse>("inspect_game_path", exePath);
   }
 
-  async scanGamesFolder(folder: string): Promise<ScanGamesFolderResponse> {
-    return this.invoke<ScanGamesFolderResponse>("scan_games_folder", folder);
+  /** `pattern`: a folder pattern such as `{creator}/{title}`, or "" to guess from the folder names. */
+  async scanGamesFolder(folder: string, pattern = ""): Promise<ScanGamesFolderResponse> {
+    return this.invoke<ScanGamesFolderResponse>("scan_games_folder", folder, pattern);
   }
 
   // Adds each game without a library refresh per game, then refreshes once.
@@ -5138,7 +5152,7 @@ class ApiService {
           "",
           "",
           "",
-          "",
+          game.developer || "",
           game.engine,
           false,
           false,
@@ -5164,13 +5178,14 @@ class ApiService {
     return { added, errors, games: addedGames };
   }
 
-  async planImportCopy(folders: string[], dest: string): Promise<ImportCopyPlanResponse> {
-    return this.invoke<ImportCopyPlanResponse>("plan_import_copy", folders, dest);
+  /** `root` is the scanned folder: a copy keeps the folders that the game has below it. */
+  async planImportCopy(folders: string[], dest: string, root: string): Promise<ImportCopyPlanResponse> {
+    return this.invoke<ImportCopyPlanResponse>("plan_import_copy", folders, dest, root);
   }
 
   /** Copies games that Import folder added into a library folder, in the move queue. */
-  async startGameCopy(items: ImportCopyItem[], dest: string): Promise<StartMoveResponse> {
-    return this.invoke<StartMoveResponse>("start_game_copy", items, dest);
+  async startGameCopy(items: ImportCopyItem[], dest: string, root: string): Promise<StartMoveResponse> {
+    return this.invoke<StartMoveResponse>("start_game_copy", items, dest, root);
   }
 
   async markGameUpdated(game: GameRecord): Promise<ApiBasicResponse> {

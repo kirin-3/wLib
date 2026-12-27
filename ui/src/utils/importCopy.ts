@@ -10,9 +10,9 @@ export type ImportCopyPlans = Readonly<Record<string, ImportCopyFolder | undefin
 /** Folders of one `plan_import_copy` call: a slow drive fills in the rows bit by bit. */
 export const COPY_PLAN_BATCH = 20;
 
-/** Rows that start selected: not in the library, neither themselves nor as an earlier copy. */
+/** Rows that start selected: not in the library, neither themselves nor as an earlier copy, and no older version. */
 export const selectedAfterScan = (games: readonly ScannedGame[]): string[] =>
-  games.filter((game) => !game.in_library && !game.copy_in_library).map((game) => game.exe_path);
+  games.filter((game) => !game.in_library && !game.copy_in_library && !game.older_version).map((game) => game.exe_path);
 
 /** The library folder that is preselected: the default one when it is available. */
 export const preselectCopyFolder = (folders: readonly LibraryFolder[]): string => {

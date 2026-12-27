@@ -19,6 +19,11 @@ test("library games and games with a copy in the library start unselected", () =
   assert.deepEqual(selectedAfterScan([game("A"), game("B", { in_library: true }), game("C", { copy_in_library: true })]), ["/old/A/Game.exe"]);
 });
 
+test("older versions of a game in the same scan start unselected", () => {
+  const rows = [game("A"), game("A-old", { older_version: true }), game("B", { older_version: false })];
+  assert.deepEqual(selectedAfterScan(rows), ["/old/A/Game.exe", "/old/B/Game.exe"]);
+});
+
 test("the default library folder is preselected when it is available", () => {
   assert.equal(preselectCopyFolder([folder("/a"), folder("/b", { is_default: true })]), "/b");
   assert.equal(preselectCopyFolder([folder("/a"), folder("/b", { is_default: true, available: false })]), "/a");

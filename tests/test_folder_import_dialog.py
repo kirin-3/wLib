@@ -24,9 +24,15 @@ const firstScan = new Promise((resolve) => { finishFirstScan = resolve; });
 const imported = [];
 const editing = process.argv[2] === "edit-while-importing";
 const copied = [];
+const scans = [];
+const planRoots = [];
 let finishImport;
 const api = {
-  scanGamesFolder: (path) => path === first ? firstScan : { success: true, games: [game(path)] },
+  scanGamesFolder: (path, pattern) => {
+    scans.push([path, pattern]);
+    return path === first ? firstScan : { success: true, games: [game(path)], root: `${path}/root` };
+  },
+  getSettings: async () => ({ library_folder_pattern: "{title}/{version}" }),
   matchGameNames: async () => ({ success: true, results: [] }),
   importGames: async (games) => {
     imported.push(...games.map(({ exe_path }) => exe_path));
@@ -35,8 +41,8 @@ const api = {
   },
   listLibraryFolders: async () => [{ path: "/library", is_default: true, available: true, free_bytes: null }],
   // "Keep in place" is the default: no copy is planned or started.
-  planImportCopy: editing ? async (folders) => ({ success: true, free_bytes: 9, folders: folders.map((folder) => ({ folder, problem: "", size_bytes: 1 })) }) : assert.fail,
-  startGameCopy: editing ? async (items, dest) => { copied.push([items, dest]); return { success: true, queued: [1] }; } : assert.fail,
+  planImportCopy: editing ? async (folders, _dest, root) => { planRoots.push(root); return { success: true, free_bytes: 9, folders: folders.map((folder) => ({ folder, problem: "", size_bytes: 1 })) }; } : assert.fail,
+  startGameCopy: editing ? async (items, dest, root) => { copied.push([items, dest, root]); return { success: true, queued: [1] }; } : assert.fail,
 };
 
 const filename = process.argv[1];
@@ -49,7 +55,6 @@ const imports = {
   "../../utils/gameMatch": {
     buildImportRowMatchState: () => ({ kind: "none", chosen: null, candidates: [], conflict: null, removed: false }),
     chunkArray: (items) => (items.length ? [items] : []),
-    folderNameFromExePath: () => "",
     candidateIdentities: () => [],
     formatCandidateLabel: () => "",
     formatMatchReasons: () => "",
@@ -69,6 +74,16 @@ const imports = {
     importedText: () => "",
     preselectCopyFolder: () => "/library",
     selectedAfterScan: (games) => games.map(({ exe_path }) => exe_path),
+  },
+  "../../utils/folderPattern": {
+    DEFAULT_FOLDER_PATTERN: "{creator}/{title}/{version}",
+    importPatternError: (pattern) => pattern.includes("{title}") ? "" : "The pattern needs {title}.",
+    importPatternExample: () => "",
+  },
+  "../../utils/importPattern": {
+    matchNameInput: ({ title }) => ({ name: title, folder: "" }),
+    patternCountText: () => "",
+    patternRowNote: () => "",
   },
   "../../utils/gameFiles": { formatBytes: () => "" },
   "../../utils/toast": { notify() {}, notifyError: assert.fail },
@@ -96,13 +111,52 @@ async function check() {
     form.folder = second;
     await form.scan();
     form.fileChoice = "copy";
+    // Let the sizes be asked for.
+    await new Promise((resolve) => setImmediate(resolve));
     const importing = form.importSelected();
     // The user changes the choice and the folder before the games are added.
     form.fileChoice = "keep";
     form.folder = first;
     finishImport();
     await importing;
-    assert.deepEqual(copied, [[[second], "/library"]], "The confirmed copies start");
+    assert.deepEqual(copied, [[[second], "/library", `${second}/root`]], "The confirmed copies start, placed by the scanned folder");
+    assert.deepEqual([...new Set(planRoots)], [`${second}/root`]);
+    app.unmount();
+    return;
+  }
+  if (process.argv[2] === "pattern") {
+    // A dropped folder is filled in, but not scanned with a pattern that cannot be read.
+    form.pattern = "{creator}";
+    assert.equal(dialog.value.useDroppedFolder(second), true);
+    assert.equal(form.folder, second);
+    assert.deepEqual(scans, []);
+
+    form.pattern = "";
+    await form.scan();
+    assert.deepEqual(scans, [[second, ""]], "An empty field sends no pattern");
+    form.pattern = " {creator} ";
+    assert.deepEqual(form.games, [], "A changed pattern clears the rows");
+    await form.scan();
+    assert.equal(scans.length, 1, "A pattern that cannot be read scans nothing");
+    assert.equal(form.patternProblem, "The pattern needs {title}.");
+    await form.useSettingsPattern();
+    assert.equal(form.pattern, "{title}/{version}");
+    assert.equal(scans.length, 1, "The button does not scan");
+    assert.equal(form.scanned, false);
+    await form.scan();
+    assert.deepEqual(scans[1], [second, "{title}/{version}"]);
+    assert.equal(form.selectedGames.length, 1);
+
+    form.folder = first;
+    const running = form.scan();
+    form.pattern = "{title}";
+    finishFirstScan({ success: true, games: [game(first)], root: first });
+    await running;
+    assert.deepEqual(form.games, [], "The answer for the old pattern is dropped");
+    assert.equal(form.scanning, false);
+
+    form.close();
+    assert.equal(form.pattern, "", "The pattern belonged to that folder");
     app.unmount();
     return;
   }
@@ -136,7 +190,9 @@ check().catch((error) => { console.error(error); process.exitCode = 1; });
 """
 
 
-@pytest.mark.parametrize("scenario", ["completed", "pending", "edit-while-importing"])
+@pytest.mark.parametrize(
+    "scenario", ["completed", "pending", "edit-while-importing", "pattern"]
+)
 def test_editing_folder_invalidates_scan(scenario: str) -> None:
     node = shutil.which("node")
     if node is None or not (UI / "node_modules/@vue/compiler-sfc").is_dir():
