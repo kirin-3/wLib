@@ -88,12 +88,31 @@ def loose_save_files(folder: str) -> list[str]:
     return found
 
 
-def infolder_save_relpaths(root: str) -> list[str]:
-    """Relative in-folder save paths under root (dirs + loose save files)."""
+def infolder_save_dirs(root: str) -> list[str]:
+    """The INFOLDER_SAVE_DIRS that exist under root, by the names on the drive.
+
+    exFAT, FAT32 and Windows open `save` under every spelling, so asking for
+    each one would find the same folder several times. Linux gives each
+    spelling an inode of its own there, so only the listing tells.
+    """
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return []
     found: list[str] = []
     for rel in INFOLDER_SAVE_DIRS:
-        if os.path.isdir(os.path.join(root, rel)):
+        if not os.path.isdir(os.path.join(root, rel)):
+            continue
+        if os.sep not in rel and rel not in names:
+            rel = next((n for n in names if n.casefold() == rel.casefold()), rel)
+        if rel not in found:
             found.append(rel)
+    return found
+
+
+def infolder_save_relpaths(root: str) -> list[str]:
+    """Relative in-folder save paths under root (dirs + loose save files)."""
+    found = infolder_save_dirs(root)
     for path in loose_save_files(root):
         found.append(os.path.relpath(path, root))
     return found
@@ -480,17 +499,15 @@ def detect_save_locations(
 
     # ── 1. Check game directory for common save folders/files ──
     if game_dir and os.path.isdir(game_dir):
-        for pattern in INFOLDER_SAVE_DIRS:
-            candidate = os.path.join(game_dir, pattern)
-            if os.path.isdir(candidate):
-                is_www = pattern == os.path.join("www", "save")
-                add(
-                    candidate,
-                    "RPGMaker MV/MZ" if is_www else "Game folder",
-                    "RPGMaker MV/MZ web save folder"
-                    if is_www
-                    else f'Found "{pattern}/" folder next to executable',
-                )
+        for name in infolder_save_dirs(game_dir):
+            is_www = name == os.path.join("www", "save")
+            add(
+                os.path.join(game_dir, name),
+                "RPGMaker MV/MZ" if is_www else "Game folder",
+                "RPGMaker MV/MZ web save folder"
+                if is_www
+                else f'Found "{name}/" folder next to executable',
+            )
 
         # Loose save files (.dat excluded: too many games ship data as .dat)
         found = loose_save_files(game_dir)

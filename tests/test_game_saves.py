@@ -892,6 +892,31 @@ def test_web_player_storage_missing_is_not_listed(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("name", ["save", "Save", "savedata", "SAVES"])
+def test_a_drive_that_ignores_case_has_one_saves_folder(tmp_path, monkeypatch, name):
+    game = tmp_path / "game"
+    _write(game / name / "file1.rmmzsave")
+    real_isdir = os.path.isdir
+
+    # exFAT opens a folder under every spelling, but lists the real one.
+    def isdir(path):
+        folder, wanted = os.path.split(os.fspath(path))
+        return real_isdir(path) or (
+            real_isdir(folder)
+            and wanted.casefold() in {n.casefold() for n in os.listdir(folder)}
+        )
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    results = detect_save_locations(
+        str(game / "Game.exe"),
+        "Zq",
+        windows=False,
+        _profile_home=str(tmp_path / "nohome"),
+    )
+    assert [r["path"] for r in results] == [str(game / name)]
+    assert game_saves.infolder_save_relpaths(str(game)) == [name]
+
+
 def test_short_exe_name_does_not_match_other_renpy_folders(tmp_path):
     home = tmp_path / "home"
     own = home / ".renpy" / "Zelda-1234567890"
