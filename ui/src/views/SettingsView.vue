@@ -95,6 +95,7 @@ import {
   type AccentPreference,
   type AccentPreset,
 } from "../utils/accentPreference";
+import { setSidebarGirl, sidebarGirl } from "../utils/sidebarGirl";
 import { setStylePreference, STYLE_OPTIONS, stylePreference } from "../utils/stylePreference";
 import {
   isDarkTheme,
@@ -4352,6 +4353,15 @@ onScopeDispose(keepValue({
               <IconCheck v-if="stylePreference === option.value" class="motion-option-check" aria-hidden="true" />{{ option.label }}
             </button>
           </div>
+        </SettingRow>
+
+        <SettingRow v-if="stylePreference === 'ink'" data-settings-row="appearance-static-9" data-keywords="girl mascot character sidebar picture art" data-settings-bound v-show="settingsRowVisible('appearance-static-9')"
+          label="Girl in the sidebar" control-id="settings-sidebar-girl" help="Shows the girl from wlib.app under the menu. She hides when the window is too short or the sidebar is collapsed.">
+          <label class="relative inline-flex items-center cursor-pointer shrink-0">
+            <input id="settings-sidebar-girl" data-saves-itself type="checkbox" role="switch" class="sr-only peer" aria-label="Girl in the sidebar" :checked="sidebarGirl"
+              @change="setSidebarGirl(($event.target as HTMLInputElement).checked)" />
+            <div class="ui-toggle"></div>
+          </label>
         </SettingRow>
 
         <SettingRow data-settings-row="appearance-static-0" data-keywords="dark light system mode" data-settings-bound v-show="settingsRowVisible('appearance-static-0')"

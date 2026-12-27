@@ -481,13 +481,17 @@ watch(
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 1.75rem 2rem;
+  /* Named, because Welcome draws over this padding. */
+  --onboarding-pad-y: 1.75rem;
+  --onboarding-pad-x: 2rem;
+  padding: var(--onboarding-pad-y) var(--onboarding-pad-x);
   /* Focus moves (scrollIntoView "nearest") stop clear of the edge fades. */
   scroll-padding-block: 2rem;
 }
 
 .onboarding-panel--compact .onboarding-body {
-  padding: 1rem 1.25rem;
+  --onboarding-pad-y: 1rem;
+  --onboarding-pad-x: 1.25rem;
 }
 
 /* Compact and TV layouts: a smaller step icon tile gives the content more height. */
@@ -512,7 +516,7 @@ watch(
 
 /* Compact and TV layouts: a smaller Welcome hero, so Get started and Skip
    setup fit without scrolling at 1280x800 in Gaming Mode. */
-.onboarding-panel--compact .onboarding-body :deep(.welcome-step) {
+.onboarding-panel--compact .onboarding-body :deep(.welcome-step:not(.welcome-step--drawn)) {
   padding-block: 0.5rem;
 }
 

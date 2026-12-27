@@ -29,7 +29,7 @@ async (page) => {
       subtitle: subtitle && { border: getComputedStyle(subtitle).borderLeftWidth, padding: getComputedStyle(subtitle).paddingLeft, color: getComputedStyle(subtitle).color },
     };
   });
-  const keys = ["wlib-mock-settings", "wlib-theme", "wlib-style", "wlib-nav-collapsed", "wlib-tv-mode"];
+  const keys = ["wlib-mock-settings", "wlib-theme", "wlib-style", "wlib-sidebar-girl", "wlib-nav-collapsed", "wlib-tv-mode"];
   const previous = await page.evaluate((keys) => keys.map((key) => [key, localStorage.getItem(key)]), keys);
   try {
     await page.evaluate(() => {
@@ -169,6 +169,33 @@ async (page) => {
       }
     }
     assert(await page.evaluate(() => window.__sameLoad === true), "The style or theme switch reloaded the page");
+
+    // The girl in the sidebar: off at first, never moves an entry, and hides when she has no room or in Classic.
+    await page.evaluate(() => { localStorage.removeItem("wlib-style"); localStorage.removeItem("wlib-sidebar-girl"); });
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.goto(new URL("#/settings", page.url()).toString());
+    await page.reload();
+    await page.locator("#settings-sidebar-girl").waitFor({ state: "attached" });
+    const tops = () => page.locator("aside nav.sidebar-nav a").evaluateAll((all) => all.map((link) => link.getBoundingClientRect().top).join());
+    const girl = () => page.evaluate(() => {
+      const picture = document.querySelector(".sidebar-girl-picture"), box = picture?.parentElement.getBoundingClientRect(), own = picture?.getBoundingClientRect();
+      return picture && own.left < box.right ? Math.round(own.height) : 0;
+    });
+    assert(await page.locator(".sidebar-girl").count() === 0 && !(await page.locator("#settings-sidebar-girl").isChecked()), "The girl is on at first");
+    const before = await tops();
+    await page.locator('label:has(#settings-sidebar-girl)').click();
+    assert(await girl() >= 128, `At the first window size she is ${await girl()}px high`);
+    assert(await tops() === before, "She moved the sidebar entries");
+    await page.setViewportSize({ width: 1200, height: 1000 });
+    assert(await girl() === 204, `In a high window she is ${await girl()}px high`);
+    await page.setViewportSize({ width: 1200, height: 700 });
+    assert(await girl() === 0, "She is cut off in a short window");
+    await page.setViewportSize({ width: 1200, height: 1000 });
+    await page.getByRole("button", { name: "Collapse navigation" }).click();
+    assert(await page.locator(".sidebar-girl").count() === 0, "She is in the collapsed sidebar");
+    await page.getByRole("button", { name: "Expand navigation" }).click();
+    await page.locator("#appearance").getByRole("button", { name: "Classic", exact: true }).click();
+    assert(await page.locator(".sidebar-girl, #settings-sidebar-girl").count() === 0, "Classic shows the girl or her switch");
 
     return "Pages share one column and heading place, subtitles are plain, the sidebar has two groups and the logo is readable in both styles and themes.";
   } finally {

@@ -1,10 +1,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { computed } from "vue";
 import { IconArrowRight, IconFolderPlus, IconWorld } from "@tabler/icons-vue";
 import AppLogo from "../AppLogo.vue";
+import girl from "../../assets/girl.webp";
 import { useOnboarding } from "../../composables/useOnboarding";
+import { stylePreference } from "../../utils/stylePreference";
 
 const onboarding = useOnboarding();
+// New style: the girl of wlib.app on a stage in the accent color, the text on a slab with a slanted edge.
+const drawn = computed(() => stylePreference.value === "ink");
 // The overlay runs Skip, so a failed save shows its retry there.
 const emit = defineEmits<{ skip: [] }>();
 
@@ -15,9 +20,13 @@ const previewChips = [
 </script>
 
 <template>
-  <div class="welcome-step">
+  <div class="welcome-step" :class="{ 'welcome-step--drawn': drawn }">
+    <div v-if="drawn" class="welcome-stage" aria-hidden="true">
+      <AppLogo word class="welcome-word" />
+      <img :src="girl" alt="" width="1200" height="676" class="welcome-girl" />
+    </div>
     <div class="welcome-hero">
-      <div class="welcome-logo-wrap" aria-hidden="true">
+      <div v-if="!drawn" class="welcome-logo-wrap" aria-hidden="true">
         <AppLogo class="welcome-logo" />
       </div>
 
@@ -192,5 +201,84 @@ const previewChips = [
 .welcome-skip-btn {
   font-size: 0.8125rem;
   color: var(--text-secondary);
+}
+
+/* ---------- New style ---------- */
+.welcome-step--drawn {
+  flex-direction: column;
+  align-items: stretch;
+  /* To the edges of the panel, over the padding of the step body. */
+  min-height: calc(100% + 2 * var(--onboarding-pad-y));
+  margin: calc(-1 * var(--onboarding-pad-y)) calc(-1 * var(--onboarding-pad-x));
+  padding: 0;
+}
+.welcome-stage {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 14rem;
+  overflow: hidden;
+  background: var(--brand);
+  --logo-a: var(--on-brand);
+}
+.welcome-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--brand) 84%, #000);
+  mask: url("../../assets/halftone.svg") right top / 100% auto no-repeat;
+}
+.welcome-word {
+  position: absolute;
+  top: 2rem;
+  left: 2.5rem;
+  height: 3.5rem;
+  width: auto;
+}
+.welcome-girl {
+  position: absolute;
+  right: -3rem;
+  bottom: -1rem;
+  width: auto;
+  max-width: none;
+  height: min(100%, 27rem);
+  animation: welcome-girl-in 300ms ease-out both;
+}
+.welcome-step--drawn .welcome-hero {
+  position: relative;
+  align-items: flex-start;
+  max-width: none;
+  margin-top: -1.75rem;
+  padding: 3.5rem 2.5rem 2.25rem;
+  background: var(--bg-surface);
+  clip-path: polygon(0 1.75rem, 100% 0, 100% 100%, 0 100%);
+  text-align: start;
+}
+.welcome-step--drawn .welcome-title {
+  font-size: var(--page-heading-size);
+  font-weight: var(--page-heading-weight);
+  letter-spacing: var(--page-heading-tracking);
+}
+.welcome-step--drawn .welcome-chips { justify-content: flex-start; margin-top: 1.25rem; }
+.welcome-step--drawn .welcome-actions { flex-flow: row wrap; gap: 0.75rem 1.25rem; margin-top: 1.5rem; }
+
+/* Small windows and TV mode: side by side when there is room, else the stage above the text. */
+.onboarding-panel--compact .welcome-step--drawn { flex-flow: row-reverse wrap; }
+.onboarding-panel--compact .welcome-step--drawn .welcome-stage { flex: 1 1 14rem; min-height: 11rem; }
+.onboarding-panel--compact .welcome-step--drawn .welcome-hero {
+  flex: 1.4 1 22rem;
+  justify-content: center;
+  margin-top: 0;
+  padding: 1.5rem;
+  clip-path: none;
+}
+.onboarding-panel--compact .welcome-word { display: none; }
+.onboarding-panel--compact .welcome-girl { right: auto; left: 50%; bottom: 0; height: calc(100% - 0.75rem); translate: -56% 0; }
+
+@keyframes welcome-girl-in {
+  from { opacity: 0; transform: translateX(1.5rem); }
+}
+.motion-off .welcome-girl { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .welcome-girl { animation: none; }
 }
 </style>

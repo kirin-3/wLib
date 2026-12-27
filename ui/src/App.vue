@@ -10,6 +10,9 @@ import { inputModality, listenForPointer, setInputModality } from "./utils/input
 import { gamingMode, tvModeActive } from "./utils/tvMode";
 import NavIcon from "./components/NavIcon.vue";
 import SidebarBrand from "./components/SidebarBrand.vue";
+import SidebarGirl from "./components/SidebarGirl.vue";
+import { sidebarGirl } from "./utils/sidebarGirl";
+import { stylePreference } from "./utils/stylePreference";
 import ControllerHints from "./components/ControllerHints.vue";
 import ControllerSelect from "./components/ControllerSelect.vue";
 import { noteController } from "./utils/controllerButtons";
@@ -1278,6 +1281,7 @@ onUnmounted(() => {
               >Settings</span
             >
           </router-link>
+          <SidebarGirl v-if="sidebarGirl && stylePreference === 'ink' && !navCollapsed" />
         </nav>
       </div>
 
@@ -1523,7 +1527,7 @@ onUnmounted(() => {
 .sidebar-nav > .nav-active { font-weight: var(--nav-active-weight); }
 .sidebar-nav--wide > .nav-entry { padding-inline-start: var(--nav-indent); }
 .nav-group-gap {
-  flex: 1 1 0;
+  flex: 1000 1 0;
   max-height: 1.5rem;
   margin-top: -0.25rem;
 }
