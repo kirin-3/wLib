@@ -517,3 +517,33 @@ print("storage written", code, window.isVisible())
         cwd=REPO,
     )
     assert result.stdout.strip() == "storage written 0 False", result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs an offscreen WebEngine")
+def test_a_game_closes_the_player_with_its_own_exit_button(tmp_path: Path) -> None:
+    env = {
+        **os.environ,
+        "QT_QPA_PLATFORM": "offscreen",
+        "QTWEBENGINE_DISABLE_SANDBOX": "1",
+        "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu",
+    }
+    probe = subprocess.run(
+        [sys.executable, "-c", "import PyQt6.QtWebEngineWidgets"],
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+    if probe.returncode:
+        pytest.skip("Qt WebEngine cannot load here (missing system libraries)")
+    page = tmp_path / "index.html"
+    page.write_text("<script>setTimeout(() => window.close(), 200)</script>")
+    player = [sys.executable, "main.py", "--play-web", "--root", str(tmp_path)]
+    result = subprocess.run(
+        [*player, "--entry", page.name, "--profile", str(tmp_path / "profile")],
+        capture_output=True,
+        timeout=60,
+        check=False,
+        env=env,
+        cwd=REPO,
+    )
+    assert result.returncode == 0

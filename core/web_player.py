@@ -1047,6 +1047,8 @@ def run(args: PlayerArgs) -> int:
             window.showNormal()
 
     _ = page.fullScreenRequested.connect(on_fullscreen)
+    # A game's own Exit button calls window.close().
+    _ = page.windowCloseRequested.connect(window.close)
 
     def toggle_fullscreen() -> None:
         if window.isFullScreen():
