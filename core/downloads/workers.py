@@ -8,6 +8,7 @@ torrent (design D4). `HostWorker` wraps `DownloadManager` (design D5, D6).
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,12 @@ from core.downloads.queue import (
     WorkerState,
     is_mod_job,
 )
-from core.downloads.manager import RESUMABLE_HOSTS, DownloadManager, Resolve
+from core.downloads.manager import (
+    RESUMABLE_HOSTS,
+    STALE_ARCHIVE_SECONDS,
+    DownloadManager,
+    Resolve,
+)
 from core.downloads.torrents import MSG_LOW_DISK, TorrentSupervisor
 from core.downloads.transfer import DownloadError, delete_part
 from core.network_policy import has_explicit_scope
@@ -645,4 +651,12 @@ class HostWorker:
         keep = [
             str(job.source.get("part_file") or "") for job in jobs if job.state != READY
         ]
-        self._manager.cleanup([name for name in keep if name])
+        # The files of one download age together: a part that finished before a
+        # long pause is as new as the download it belongs to.
+        recent = time.time() - STALE_ARCHIVE_SECONDS
+        keep_jobs = [
+            job.id
+            for job in jobs
+            if job.state != READY or (job.finished_at or 0.0) >= recent
+        ]
+        self._manager.cleanup([name for name in keep if name], keep_jobs=keep_jobs)

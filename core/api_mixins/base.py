@@ -3547,6 +3547,7 @@ class ApiBase:
             get_setting,
         )
         from core.downloads import roots as download_roots
+        from core.downloads.manager import job_file_prefix
         from core.downloads.queue import READY
         from core.host_platform import get_data_dir
         from core.storage_cleanup import CleanupContext
@@ -3568,6 +3569,9 @@ class ApiBase:
                         str(download_roots.job_root(job.source) / source_name)
                     )
             return archives
+
+        def queue_file_prefixes() -> list[str]:
+            return [job_file_prefix(job.id) for job in self._download_queue.jobs()]
 
         def archive_install_running() -> bool:
             with self._status_lock:
@@ -3618,6 +3622,7 @@ class ApiBase:
             running_games=self.get_running_games,
             open_archives=open_archives,
             ready_queue_archives=ready_queue_archives,
+            queue_file_prefixes=queue_file_prefixes,
             archive_install_running=archive_install_running,
             rpgm_runner_preparing=rpgm_runner_preparing,
             bepinex_running=bepinex_running,

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 from typing import cast
 
@@ -143,3 +145,41 @@ def test_concurrent_first_requests_share_services(isolated_api):
         services = [request.result(timeout=10) for request in requests]
     for instances in zip(*services, strict=True):
         assert all(instance is instances[0] for instance in instances)
+
+
+def test_archive_cleanup_keeps_every_file_of_a_queued_download(
+    isolated_api: tuple[Api, Path],
+):
+    api, data_dir = isolated_api
+    folder = data_dir / "downloads"
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = {
+        "waiting-RJ01.part1.exe",
+        "waiting-RJ01.part2.rar",
+        "paused-RJ02.part1.exe",
+        "paused-RJ02.part2.rar",
+    }
+    for name in (*kept, "removed-RJ03.part1.exe", "old.zip"):
+        _ = (folder / name).write_bytes(b"MZ" + b"z" * 4096)
+    for number, (job_id, state) in enumerate(
+        (("waiting", "ready"), ("paused", "paused")), 1
+    ):
+        source: dict[str, object] = {"host": "dlsite"}
+        if state == "ready":
+            source["archive"] = "waiting-RJ01.part1.exe"
+        database.insert_download_job(
+            {
+                "id": job_id,
+                "kind": "host",
+                "game_id": number,
+                "state": state,
+                "finished_at": time.time() if state == "ready" else None,
+                "source": json.dumps(source),
+            }
+        )
+    api._download_queue.load()
+
+    preview = api.preview_storage_cleanup("download_archives")
+    assert preview["count"] == 2, preview
+    assert api.run_storage_cleanup(preview["preview_id"])["removed"] == 2
+    assert {path.name for path in folder.iterdir() if path.is_file()} == kept

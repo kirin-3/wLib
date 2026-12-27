@@ -1131,6 +1131,57 @@ def test_cleanup_deletes_old_tarballs_and_keeps_recent_ones(tmp_path, monkeypatc
     assert recent.exists() and other.exists()
 
 
+def test_startup_cleanup_treats_a_download_in_several_files_as_one(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from core.database import insert_download_job
+    from core.downloads.queue import DownloadQueue
+    from core.downloads.workers import HostWorker
+
+    manager, _ = _host_queue(tmp_path, monkeypatch, lambda url: pytest.fail("no probe"))
+    now, day = time.time(), 86400
+    # Job ID -> state, days since it finished, and the age in days of each part.
+    jobs = {
+        "paused": ("paused", None, (9, 8)),
+        "failed": ("attention", None, (9,)),
+        "fresh": ("ready", 1, (9, 1)),
+        "stale": ("ready", 8, (9, 8)),
+    }
+    ages = {"gone-RJ01.part1.exe": 9}
+    for number, (job_id, (state, finished, parts)) in enumerate(jobs.items(), 1):
+        names = [
+            f"{job_id}-RJ01.part{n}.{'exe' if n == 1 else 'rar'}"
+            for n in range(1, len(parts) + 1)
+        ]
+        ages.update(zip(names, parts, strict=True))
+        source: dict[str, object] = {"host": "dlsite", "workno": "RJ01"}
+        if state == "ready":
+            source |= {"archive": names[0], "archive_parts": names}
+        insert_download_job(
+            {
+                "id": job_id,
+                "kind": "host",
+                "game_id": number,
+                "state": state,
+                "updated_at": now - day,
+                "finished_at": None if finished is None else now - finished * day,
+                "source": json.dumps(source),
+            }
+        )
+    for name, days in ages.items():
+        (tmp_path / name).write_bytes(b"MZ")
+        os.utime(tmp_path / name, (now - days * day,) * 2)
+
+    queue = DownloadQueue([HostWorker(manager)], run_thread=False, free_space=lambda: 0)
+    queue.load()
+    assert {job.id for job in queue.jobs()} == {"paused", "failed", "fresh"}
+    assert {path.name for path in tmp_path.iterdir()} == {
+        name for name in ages if not name.startswith(("stale-", "gone-"))
+    }
+
+
 def test_failed_host_job_untouched_for_30_days_is_removed(tmp_path, monkeypatch):
     from core.database import insert_download_job, list_download_jobs
     from core.downloads.queue import DownloadQueue

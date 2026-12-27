@@ -42,10 +42,20 @@ from core.downloads.transfer import (
 
 Resolve = Callable[[Callable[[str], None], threading.Event], dict[str, object]]
 
+
+def job_file_prefix(job_id: str) -> str:
+    """How the finished files of a download in several files start (DLsite).
+
+    The job's ID is unique, so no other download has a file with this start.
+    """
+    return f"{job_id}-"
+
+
 MEGA_HOSTS = ("mega.nz", "www.mega.nz", "mega.co.nz", "www.mega.co.nz")
 # Hosts that can continue a file from a byte position.
 RESUMABLE_HOSTS = ("pixeldrain", "buzzheavier", "dlsite")
 SPEED_WINDOW_SECONDS = 3.0
+STALE_ARCHIVE_SECONDS = 7 * 86400
 
 # Outcomes (what the queue reads)
 IDLE = "idle"
@@ -555,7 +565,7 @@ class DownloadManager:
             info = dlsite.probe(url, job.workno or "dlsite", index)
             # DLsite reuses names and fixed volume sizes across releases.
             # A common prefix keeps the volume set intact in the shared root.
-            info.name = f"{job.id}-{safe_download_name(info.name)}"
+            info.name = job_file_prefix(job.id) + safe_download_name(info.name)
             info.resume_key = f"{job.id}:{info.resume_key}"
             infos.append(info)
         # A work can be one program, but not a program among other files.
@@ -682,18 +692,24 @@ class DownloadManager:
             return False
 
     def cleanup(
-        self, keep_parts: Iterable[str] = (), *, now: float | None = None
+        self,
+        keep_parts: Iterable[str] = (),
+        *,
+        keep_jobs: Iterable[str] = (),
+        now: float | None = None,
     ) -> None:
         """Delete partial files no queued download can continue from, and old archives.
 
         Runs in every available known download root and skips missing roots.
         `keep_parts` names the partial files of waiting, paused or failed
         downloads. Completed archives and single game files older than 7 days go
-        unless an install dialog holds them. The torrent area (`<root>/torrents/`) is a folder
-        and is never visited.
+        unless an install dialog holds them, or they are finished files of a
+        download in several files whose ID is in `keep_jobs`. The torrent area
+        (`<root>/torrents/`) is a folder and is never visited.
         """
         now = now if now is not None else time.time()
         keep = set(keep_parts)
+        kept_prefixes = tuple(job_file_prefix(job_id) for job_id in keep_jobs)
         with self._lock:
             protected = set(self._open_archives)
             keep.update(job.part_name for job in self._jobs.values() if job.part_name)
@@ -716,8 +732,10 @@ class DownloadManager:
                         if path.name not in keep:
                             path.unlink()
                     elif (
-                        archive_suffix(path.name) or single_file_suffix(path.name)
-                    ) and path.stat().st_mtime < now - 7 * 86400:
+                        not path.name.startswith(kept_prefixes)
+                        and (archive_suffix(path.name) or single_file_suffix(path.name))
+                        and path.stat().st_mtime < now - STALE_ARCHIVE_SECONDS
+                    ):
                         path.unlink()
                 except OSError:
                     continue
