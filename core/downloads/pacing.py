@@ -16,7 +16,9 @@ from collections.abc import Callable
 from threading import Event
 from typing import final
 
-DEFAULT_CHUNK = 1024 * 1024
+# A read returns only when it is full, so a large one hides the progress of a slow
+# download and delays its pause.
+DEFAULT_CHUNK = 64 * 1024
 MIN_CHUNK = 16 * 1024
 # Stored-up allowance; keeps a burst after an idle moment short.
 BURST_SECONDS = 0.25
@@ -62,7 +64,7 @@ class SpeedLimiter:
                 self._tokens = min(self._tokens, self._rate * BURST_SECONDS)
 
     def chunk_size(self) -> int:
-        """Read size: 1 MiB unlimited, else a quarter-second of the rate (at least 16 KiB)."""
+        """Read size: 64 KiB, or a quarter-second of a low rate (at least 16 KiB)."""
         with self._lock:
             rate = self._rate
         if rate <= 0:

@@ -8,6 +8,7 @@ torrent (design D4). `HostWorker` wraps `DownloadManager` (design D5, D6).
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,13 @@ from core.downloads.queue import (
     WorkerState,
     is_mod_job,
 )
-from core.downloads.manager import RESUMABLE_HOSTS, DownloadManager, Resolve
+from core.downloads.hosts import dlsite
+from core.downloads.manager import (
+    RESUMABLE_HOSTS,
+    STALE_ARCHIVE_SECONDS,
+    DownloadManager,
+    Resolve,
+)
 from core.downloads.torrents import MSG_LOW_DISK, TorrentSupervisor
 from core.downloads.transfer import DownloadError, delete_part
 from core.network_policy import has_explicit_scope
@@ -449,6 +456,28 @@ class HostWorker:
             else:
                 _ = self._parts.pop(job_id, None)
 
+    def _finish_part(self, job_id: str, root: Path) -> None:
+        """Drop a finished job's partial file.
+
+        It became the archive, except when the job wrote a file of its own
+        because another download had this one. When that download was removed
+        and no other job continues from the file, it is of no use.
+        """
+        with self._parts_lock:
+            _, part = self._parts.pop(job_id, ("", ""))
+        if part and roots.is_available(root) and not self._part_shared(root, part):
+            # Refused while another job writes the file.
+            _ = delete_part(part, directory=root)
+
+    def _part_shared(self, root: Path, part: str) -> bool:
+        """Whether another job continues from this partial file."""
+        with self._parts_lock:
+            return (roots.root_identity(root), part) in self._parts.values()
+
+    @staticmethod
+    def _part_name(job: QueueJob, snapshot: dict[str, object]) -> str:
+        return str(snapshot.get("part_name") or job.source.get("part_file") or "")
+
     def _host(self, job: QueueJob) -> str:
         return str(job.source.get("host") or "")
 
@@ -516,39 +545,52 @@ class HostWorker:
 
     def remove(self, job: QueueJob, *, keep_partial: bool = False) -> None:
         root = self._root(job)
-        snapshot = self._manager.snapshot(job.id) or {}
-        part = str(snapshot.get("part_name") or job.source.get("part_file") or "")
-        archive = str(snapshot.get("archive_path") or "")
-        if not archive and job.source.get("archive"):
-            archive = str(root / str(job.source.get("archive")))
-        busy = self._manager.busy(job.id)
-        part_key = (roots.root_identity(root), part)
-        with self._parts_lock:
-            _ = self._parts.pop(job.id, None)
-            shared = part_key in self._parts.values()
-        # A running transfer deletes its own partial file when cancelled, and
-        # keeps a resumable one when paused. A partial file that another job
-        # continues from or writes stays.
-        self._manager.forget(job.id, keep_partial=keep_partial)
-        if (
-            part
-            and not busy
-            and not keep_partial
-            and not shared
-            and roots.is_available(root)
-        ):
-            _ = delete_part(part, directory=root)
-        if job.state == READY and archive and roots.is_available(root):
+        if self._host(job) == dlsite.HOST:
+            # The files carry the ID of this job: no other job can continue them.
+            keep_partial = False
+        ready = job.state == READY
+
+        def delete_files(snapshot: dict[str, object]) -> None:
+            if not roots.is_available(root):
+                return
+            part = self._part_name(job, snapshot)
+            if part and not keep_partial and not self._part_shared(root, part):
+                # Refused while another job writes the file.
+                _ = delete_part(part, directory=root)
+            archive = str(snapshot.get("archive_path") or "")
+            if not ready:
+                self._manager.delete_job_files(job.id, directory=root)
+                if archive and not keep_partial:
+                    # The transfer ended before the queue saw it.
+                    _ = self._manager.delete_archive(archive, directory=root)
+                return
+            if not archive and job.source.get("archive"):
+                archive = str(root / str(job.source.get("archive")))
+            if not archive:
+                return
             _ = self._manager.delete_archive(archive, directory=root)
             for name in _saved_part_names(job):
                 if name != Path(archive).name:
                     _ = self._manager.delete_archive(str(root / name), directory=root)
 
+        with self._parts_lock:
+            _ = self._parts.pop(job.id, None)
+        part = self._part_name(job, self._manager.snapshot(job.id) or {})
+        # A cancelled transfer deletes its own partial file, also one that a
+        # paused job for the same host file continues from: keep that one.
+        shared = bool(part) and self._part_shared(root, part)
+        # What a running transfer still holds goes when it has ended.
+        delete_files(
+            self._manager.forget(
+                job.id, keep_partial=keep_partial or shared, ended=delete_files
+            )
+        )
+
     def forget(self, job: QueueJob) -> None:
         # The job's root is not available: drop only what is kept in memory.
         with self._parts_lock:
             _ = self._parts.pop(job.id, None)
-        self._manager.forget(job.id, keep_partial=True)
+        _ = self._manager.forget(job.id, keep_partial=True)
 
     def snapshot(self, job: QueueJob) -> WorkerState:
         root = self._root(job)
@@ -592,12 +634,10 @@ class HostWorker:
                 error = failures.MSG_NEEDS_BROWSER
         elif address:
             job.source["address"] = address
-        # A finished job's partial file became its archive.
-        self._note_part(
-            job.id,
-            root,
-            "" if phase == PHASE_DONE else str(job.source.get("part_file") or ""),
-        )
+        if phase == PHASE_DONE:
+            self._finish_part(job.id, root)
+        else:
+            self._note_part(job.id, root, str(job.source.get("part_file") or ""))
         return WorkerState(
             phase=phase,
             error=error,
@@ -645,4 +685,12 @@ class HostWorker:
         keep = [
             str(job.source.get("part_file") or "") for job in jobs if job.state != READY
         ]
-        self._manager.cleanup([name for name in keep if name])
+        # The files of one download age together: a part that finished before a
+        # long pause is as new as the download it belongs to.
+        recent = time.time() - STALE_ARCHIVE_SECONDS
+        keep_jobs = [
+            job.id
+            for job in jobs
+            if job.state != READY or (job.finished_at or 0.0) >= recent
+        ]
+        self._manager.cleanup([name for name in keep if name], keep_jobs=keep_jobs)

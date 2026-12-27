@@ -132,6 +132,8 @@ class CleanupContext:
     running_games: Callable[[], Sequence[int]] = lambda: ()
     open_archives: Callable[[], Collection[str]] = lambda: ()
     ready_queue_archives: Callable[[], Collection[str]] = lambda: ()
+    # How the finished files of each queued download in several files start.
+    queue_file_prefixes: Callable[[], Collection[str]] = lambda: ()
     archive_install_running: Callable[[], bool] = lambda: False
     rpgm_runner_preparing: Callable[[], bool] = lambda: False
     bepinex_running: Callable[[], bool] = lambda: False
@@ -364,6 +366,7 @@ def _list_download_archive_targets(
     for path in ctx.ready_queue_archives():
         if path:
             protected_real.add(os.path.normcase(real_path(path)))
+    queued_prefixes = tuple(ctx.queue_file_prefixes())
 
     # The RPG Maker runner, mkxp-z and NW.js installs download into the same
     # folder and unpack from there; keep their archives while one runs.
@@ -380,7 +383,7 @@ def _list_download_archive_targets(
             budget.check_cancelled()
             if entry.name == "torrents":
                 continue
-            if entry.name.endswith(".part"):
+            if entry.name.endswith(".part") or entry.name.startswith(queued_prefixes):
                 continue
             if runner_busy and entry.name.startswith(RUNNER_DOWNLOAD_PREFIX):
                 continue

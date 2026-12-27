@@ -17,7 +17,7 @@ from core.archive_volumes import volume_set
 from core.downloads.hosts import dlsite
 from core.downloads.manager import DONE, FAILED, STOPPED, DownloadManager
 from core.downloads.pacing import SpeedLimiter
-from core.downloads.queue import READY, QueueJob
+from core.downloads.queue import PAUSED, READY, RUNNING, QueueJob
 from core.downloads.transfer import FileInfo, resume_part_name
 from core.downloads.workers import HostWorker
 
@@ -173,6 +173,70 @@ def test_same_job_reuses_completed_and_partial_volumes_after_restart(
     ):
         assert Path(path).read_bytes() == data
     assert not list(tmp_path.glob("*.part"))
+
+
+@pytest.mark.parametrize("how", ["paused", "running", "restarted", "replaced"])
+def test_remove_deletes_the_finished_parts_of_this_download_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, how: str
+) -> None:
+    parts = _Parts()
+    parts.files[1] = (parts.files[1][0], parts.files[1][1] + b"B" * 2_000_000)
+    monkeypatch.setattr(dlsite, "probe", parts.probe)
+    reading, go_on = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        reading.set()
+        assert go_on.wait(5)
+
+    parts.pause = hold
+    # A finished download of the same work, and one that another job started.
+    others = {"ready-RJ01.part1.exe", "job2-RJ01.part1.exe", "Game.zip"}
+    for name in others:
+        (tmp_path / name).write_bytes(b"MZ")
+
+    manager = DownloadManager(SpeedLimiter())
+    worker = HostWorker(manager)
+    job = QueueJob(
+        "job",
+        "host",
+        1,
+        state=RUNNING,
+        source={"host": "dlsite", "staging_root": str(tmp_path)},
+    )
+    manager.add("job", 1, "dlsite", directory=tmp_path)
+    manager.run("job", _resolve)
+    assert reading.wait(5)
+    assert (tmp_path / f"job-{parts.files[0][0]}").is_file()
+    thread = manager._jobs["job"].thread  # pyright: ignore[reportPrivateUsage]
+    assert thread is not None
+    if how != "running":
+        assert manager.pause("job")
+        go_on.set()
+        thread.join(5)
+        job.state = PAUSED
+        _ = worker.snapshot(job)
+        assert list(tmp_path.glob("resume-*.part"))
+    if how == "restarted":
+        worker = HostWorker(DownloadManager(SpeedLimiter()))
+        assert worker.restore(job)
+    worker.remove(job, keep_partial=how == "replaced")
+    go_on.set()
+    thread.join(5)
+    assert {path.name for path in tmp_path.iterdir()} == others
+
+
+def test_the_speed_of_a_resumed_download_leaves_out_its_pause(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(dlsite, "probe", _Parts().probe)
+    manager = DownloadManager(SpeedLimiter())
+    manager.add("job", 1, "dlsite", directory=tmp_path)
+    samples = manager._jobs["job"].samples  # pyright: ignore[reportPrivateUsage]
+    resumed = time.monotonic()
+    samples.append((resumed - 600, 100))
+    manager.run("job", _resolve)
+    assert _wait(manager, "job")["outcome"] == DONE
+    assert samples[0][0] >= resumed
 
 
 @pytest.mark.parametrize(
