@@ -597,6 +597,7 @@ class TestTagScreenshotsAndThreadResets:
                     "new title\nnew dev",
                     "new title",
                     "",
+                    "",
                 ),
             )
             _ = idx.executemany(

@@ -101,6 +101,7 @@ import {
   discoverSession,
   discoverShowGamesLabel,
   discoverTagKey,
+  discoverLanguageList,
   discoverTagList,
   excludeSite,
   excludeTag,
@@ -112,7 +113,9 @@ import {
   tagPillState,
   toggleDiscoverSection,
   toggleEngine,
+  toggleLanguage,
   toggleStatus,
+  UNKNOWN_LANGUAGE_LABEL,
   writeDiscoverView,
   type DiscoverFilterChip,
   type DiscoverFilterSection,
@@ -235,6 +238,9 @@ const queryKey = computed(() => discoverQueryKey(query.value));
 // list is a few hundred pills at most, so it has no cap.
 const showAllTags = ref(false);
 const tagList = computed(() => discoverTagList(filterOptions.value?.tags ?? [], view.value, tagSearch.value, showAllTags.value, hiddenTags.value));
+const showAllLanguages = ref(false);
+const languageList = computed(() => discoverLanguageList(filterOptions.value?.languages ?? [], view.value, showAllLanguages.value));
+const unknownLanguageCount = computed(() => filterOptions.value?.unknown_language_count ?? 0);
 const sectionCounts = computed(() => discoverSectionCounts(view.value));
 const toggleSection = (section: DiscoverFilterSection) => { view.value = toggleDiscoverSection(view.value, section); };
 // Status and rating show as pills with the Library's icons, so both filter
@@ -256,7 +262,12 @@ const clearSection = (section: DiscoverFilterSection) => {
   else if (section === "status") view.value = { ...v, statuses: [] };
   else if (section === "rating") view.value = { ...v, minRating: "" };
   else if (section === "engines") view.value = { ...v, includeEngines: [] };
+  else if (section === "languages") view.value = { ...v, includeLanguages: [], unknownLanguage: false };
   else view.value = { ...v, includeTags: [], excludeTags: [] };
+  // The button goes away with the filters, so the heading takes its focus.
+  void nextTick(() => {
+    if (focusIsFree(null)) document.querySelector<HTMLElement>(`[aria-controls="discover-filter-${section}"]`)?.focus();
+  });
 };
 /** "No filters on", "1 filter on", "3 filters on". */
 const filtersOnLabel = (count: number) => (count === 0 ? "No filters on" : count === 1 ? "1 filter on" : `${count} filters on`);
@@ -1286,6 +1297,67 @@ useKeptScroll("discover", () => scroller.value);
               />
             </div>
           </section>
+          <section v-if="languageList.total" data-testid="discover-languages">
+            <div class="filter-section-head">
+              <button
+                type="button"
+                class="filter-section-toggle ui-hover-surface"
+                :aria-expanded="view.sections.languages"
+                aria-controls="discover-filter-languages"
+                @click="toggleSection('languages')"
+              >
+                <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
+                <span id="discover-filter-languages-label">Languages</span>
+              </button>
+              <span class="filter-rule" title="Shows games available in any of the picked languages">any of</span>
+              <button
+                v-if="sectionCounts.languages"
+                type="button"
+                class="filter-clear filter-clear--icon"
+                aria-label="Clear language filters"
+                title="Clear language filters"
+                @click="clearSection('languages')"
+              >
+                <IconX class="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <div v-show="view.sections.languages" id="discover-filter-languages" class="mt-3">
+              <div id="discover-filter-language-list" class="discover-pill-list" role="group" aria-labelledby="discover-filter-languages-label">
+                <FilterPill
+                  v-for="language in languageList.shown"
+                  :key="language.name"
+                  :label="language.name"
+                  :count="language.count"
+                  :state="view.includeLanguages.includes(language.name) ? 'include' : 'neutral'"
+                  @activate="view = toggleLanguage(view, language.name)"
+                />
+              </div>
+              <button
+                v-if="languageList.foldable"
+                type="button"
+                class="discover-languages-more ui-action-btn ui-hover-surface mt-3"
+                :aria-expanded="showAllLanguages"
+                aria-controls="discover-filter-language-list"
+                @click="showAllLanguages = !showAllLanguages"
+              >
+                <IconChevronDown class="discover-tags-more-icon" :class="{ 'discover-tags-more-icon--up': showAllLanguages }" aria-hidden="true" />
+                {{ showAllLanguages ? "Show fewer" : `Show all (${languageList.total})` }}
+              </button>
+              <label v-if="sectionCounts.languages" class="discover-unknown-language mt-3">
+                <span class="relative inline-flex shrink-0">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    class="sr-only peer"
+                    :checked="view.unknownLanguage"
+                    @change="view = { ...view, unknownLanguage: !view.unknownLanguage }"
+                  />
+                  <span class="ui-toggle"></span>
+                </span>
+                <span>{{ UNKNOWN_LANGUAGE_LABEL }} ({{ unknownLanguageCount.toLocaleString("en-US") }})</span>
+              </label>
+            </div>
+          </section>
           <section v-if="filterOptions?.tags?.length">
             <div class="filter-section-head">
               <button
@@ -1939,7 +2011,8 @@ useKeptScroll("discover", () => scroller.value);
   line-height: 1.35;
   text-wrap: pretty;
 }
-/* "Show all (N)" / "Show fewer" under the tag pills. */
+/* "Show all (N)" / "Show fewer" under the language and tag pills. */
+.discover-languages-more,
 .discover-tags-more {
   display: inline-flex;
   align-items: center;
@@ -1951,9 +2024,11 @@ useKeptScroll("discover", () => scroller.value);
   font-size: 0.8125rem;
   font-weight: 500;
 }
+.discover-languages-more:hover,
 .discover-tags-more:hover {
   color: var(--text-primary);
 }
+.discover-languages-more:focus-visible,
 .discover-tags-more:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
@@ -1965,6 +2040,16 @@ useKeptScroll("discover", () => scroller.value);
 }
 .discover-tags-more-icon--up {
   transform: rotate(180deg);
+}
+.discover-unknown-language {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.25rem;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  cursor: pointer;
 }
 @media (prefers-reduced-motion: reduce) {
   .filter-section-chevron,

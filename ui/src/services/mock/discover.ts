@@ -5,7 +5,8 @@
 //
 // The mock catalog is generated: 240 games over the five sites, so paging,
 // filters and sorts can be tried. Set localStorage "wlib-mock-discover" to
-// "building" to see the loading state. The Hidden list (discoverHidden.ts), the
+// "building" to see the loading state, and "wlib-mock-discover-languages" to
+// "none" for a catalog without languages. The Hidden list (discoverHidden.ts), the
 // taste of "For you" (discoverTaste.ts) and the new games (discoverSeen.ts) have
 // their own mocks.
 import { isInstalled, isWishlisted } from "../../utils/ownership";
@@ -54,12 +55,19 @@ const TAGS = [
   "superpowers", "magic", "graphic violence", "2dcg", "pixel art", "point & click", "visual novel", "multiple endings",
 ];
 const ENGINES = ["Ren'Py", "Unity", "RPGM", "HTML", "Others"];
+// A few common languages and many rare ones, like the real catalog.
+const LANGUAGES = [
+  "English", "Japanese", "Chinese", "Korean", "Spanish", "Russian", "German", "French", "Portuguese", "Italian", "Polish",
+  "Turkish", "Czech", "Hungarian",
+];
 const STATUSES: DiscoverStatus[] = ["ongoing", "completed", "onhold", "abandoned"];
 const WORDS = ["Echo", "Summer", "Night", "Academy", "Witch", "Island", "Lust", "Dream", "Shadow", "Garden", "Royal", "Star"];
 const PAGE = 120;
 
 interface MockEntry extends DiscoverCard {
   tags: string[];
+  /** Empty: the language is unknown. */
+  languages: string[];
 }
 
 const keyTag = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -105,12 +113,18 @@ const buildCatalog = (): MockEntry[] => {
       added_at: mockAddedAt(i),
       library: null,
       tags: thread ? TAGS.filter((_tag, index) => (i + index) % (3 + (index % 7)) === 0) : [],
+      // A game that is only on itch.io has no language, as in the real catalog.
+      languages: i % 11 === 4 || sites.every((site) => site === "itch")
+        ? []
+        : LANGUAGES.filter((_name, index) => (index === 0 ? i % 2 === 0 : (i + index) % (index * 3 + 1) === 0)),
     });
   }
   return games;
 };
 
 const CATALOG = buildCatalog();
+const mockLanguages = (entry: MockEntry): string[] =>
+  localStorage.getItem("wlib-mock-discover-languages") === "none" ? [] : entry.languages;
 
 interface MockMatchCatalogItem {
   key: string;
@@ -598,7 +612,7 @@ const shownMark = (entry: DiscoverCard, games: GameRecord[]): DiscoverCard["libr
   libraryMark(entry, games) ?? (games.length ? null : DEMO_MARKS[entry.key] ?? null);
 
 const card = (entry: MockEntry, games: GameRecord[]): DiscoverCard => {
-  const { tags: _tags, ...rest } = entry;
+  const { tags: _tags, languages: _languages, ...rest } = entry;
   return { ...rest, library: shownMark(entry, games) };
 };
 
@@ -900,6 +914,10 @@ export class MockDiscover {
             .sort((a, b) => a.name.localeCompare(b.name)),
           engines: ENGINES.map((name) => ({ name, count: count((entry) => entry.engine === name) })),
           statuses: STATUSES.map((key) => ({ key, count: count((entry) => entry.status === key) })),
+          languages: LANGUAGES.map((name) => ({ name, count: count((entry) => mockLanguages(entry).includes(name)) }))
+            .filter((language) => language.count > 0)
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+          unknown_language_count: count((entry) => !mockLanguages(entry).length),
         };
       }
       case "search_discover": {
@@ -921,6 +939,8 @@ export class MockDiscover {
             && ![...exclude].some((tag) => tags.has(tag))
             && (!query.statuses?.length || query.statuses.includes(entry.status as DiscoverStatus))
             && (!query.engines?.length || query.engines.includes(entry.engine))
+            && (!query.languages?.length || query.languages.some((name) => mockLanguages(entry).includes(name))
+              || (query.unknown_language === true && !mockLanguages(entry).length))
             && (!developers.size || developers.has(developerKey(entry.developer)))
             && (!query.min_rating || (entry.score ?? 0) >= query.min_rating)
             && (!query.new_only || !added.until || entry.added_at > added.since)

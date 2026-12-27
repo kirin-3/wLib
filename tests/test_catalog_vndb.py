@@ -398,6 +398,66 @@ def _enriched_vn(vn_id="v17"):
     )
 
 
+def test_a_vn_keeps_its_available_languages(tmp_path):
+    vn = fixture_json("vndb_vn.json")
+    vn["more"] = False
+    next(item for item in vn["results"] if item["id"] == "v1").update(
+        olang="ja", languages=["ja", "en", "zh-Hans"]
+    )
+    transport = FakeTransport()
+    transport.route(TAGS_DUMP_URL, _dump())
+    transport.route("/kana/vn", json_response(vn))
+    transport.route("/kana/release", json_response({"results": [], "more": False}))
+    ctx, _ = make_context(tmp_path, transport)
+    run_source(VndbSource(), ctx)
+    fields = _api_bodies(transport)[0]["fields"].split(",")
+    assert "languages" in fields and "olang" in fields
+    assert rows(
+        ctx.catalog,
+        "SELECT olang, languages FROM vndb_vns WHERE vn_id = 'v1'",
+    ) == [("ja", '["ja", "en", "zh-Hans"]')]
+    # An answer without the field says nothing about the languages.
+    others = rows(ctx.catalog, "SELECT languages FROM vndb_vns WHERE vn_id != 'v1'")
+    assert others and set(others) == {(None,)}
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        (["ja", "en"], ["ja", "en"]),
+        (["en", 3, "", None, "en"], ["en"]),
+        ([], []),
+        (None, None),
+        ("en", None),
+        ({"en": True}, None),
+    ],
+)
+def test_parse_vn_reads_available_languages(raw, stored):
+    row = parse_vn({"id": "v5", "title": "Novel", "olang": "ja", "languages": raw})
+    assert row["languages"] == stored and row["olang"] == "ja"
+
+
+def test_a_store_from_before_the_available_languages(tmp_path):
+    from catalog_server.store import CatalogStore
+
+    path = str(tmp_path / "catalog.sqlite")
+    catalog = CatalogStore(path)
+    row = parse_vn({"id": "v5", "title": "Novel", "olang": "ja", "languages": ["en"]})
+    _ = catalog.upsert("vndb_vns", "vn_id", [row], "2026-12-10T00:00:00Z")
+    with catalog.conn:
+        _ = catalog.conn.execute("ALTER TABLE vndb_vns DROP COLUMN languages")
+    catalog.close()
+    catalog = CatalogStore(path)
+    read = "SELECT olang, languages FROM vndb_vns WHERE vn_id = 'v5'"
+    assert rows(catalog, read) == [("ja", None)]
+    # VNDB gave an empty list: not the same as not read yet.
+    _ = catalog.upsert(
+        "vndb_vns", "vn_id", [{**row, "languages": []}], "2026-12-17T00:00:00Z"
+    )
+    assert rows(catalog, read) == [("ja", "[]")]
+    catalog.close()
+
+
 def test_the_vn_request_asks_for_the_work_fields(tmp_path):
     transport = _transport()
     ctx, _ = make_context(tmp_path, transport)

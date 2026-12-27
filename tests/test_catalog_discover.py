@@ -14,6 +14,7 @@ import pytest
 from discover_catalog import (
     FIRST_SEEN,
     FOR_YOU_TAGS,
+    LANGUAGES_SQL,
     SHARED_ITCH_LINK_SQL,
     add_tagged_games,
     make_catalog,
@@ -1381,7 +1382,7 @@ def test_an_index_of_the_layout_before_is_not_current(tmp_path: Path) -> None:
     catalog = make_catalog(tmp_path)
     _ = build_index(catalog, index, catalog_sha256="abc")
     with closing(sqlite3.connect(index)) as conn, conn:
-        _ = conn.execute("UPDATE meta SET value = '9' WHERE key = 'format'")
+        _ = conn.execute("UPDATE meta SET value = '10' WHERE key = 'format'")
     assert not index_is_current(index, "abc")
     # Until the rebuild, Discover is loading instead of failing on the file.
     assert not lifecycle.ready()
@@ -2163,3 +2164,226 @@ def test_thread_marks_without_matches(tmp_path: Path) -> None:
     index = _hidden_index(tmp_path)
     assert _marks(index) == {}
     assert catalog_discover.thread_marks(index, [], [], _hidden("f95:100")) == {}
+
+
+# --- Languages (filter-discover-by-language) ---------------------------------
+
+
+def _languages_index(
+    tmp_path: Path, extra: str = "", sites_off: tuple[str, ...] = ()
+) -> Path:
+    return _hidden_index(tmp_path, LANGUAGES_SQL + extra, sites_off)
+
+
+def _languages(index: Path) -> dict[str, object]:
+    return {key: game["languages"] for key, game in _games(index).items()}
+
+
+def _language_keys(index: Path, *names: str, **params: object) -> set[str]:
+    return set(_keys(_search(index, languages=list(names), **params)))
+
+
+def test_a_game_has_the_languages_of_all_its_listings(tmp_path: Path) -> None:
+    assert _languages(_languages_index(tmp_path)) == {
+        # F95: Japanese is only the voice. LewdCorner adds German.
+        "f95:100": "|English|German|",
+        # DLsite and VNDB.
+        "dlsite:RJ01234567": "|Chinese|English|Japanese|",
+        "f95:200": "",
+        "lc:400": "",
+        "vndb:v88": "|Korean|",
+        "ryuugames:5": "|English|Japanese|",
+        # Not Japanese, which has only audio.
+        "steam:900": "|English|Spanish|",
+        "itch:dev/pack": "",
+        "animesharing:700": "|English|Korean|",
+        "animesharing:701": "|Japanese|",
+    }
+
+
+def test_a_turned_off_site_gives_no_language(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path, sites_off=("lc", "vndb"))
+    languages = _languages(index)
+    assert languages["f95:100"] == "|English|"
+    assert languages["dlsite:RJ01234567"] == "|Chinese|Japanese|"
+    names = cast(list[dict[str, object]], catalog_discover.filters(index)["languages"])
+    assert {str(item["name"]) for item in names}.isdisjoint({"German"})
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ('\'["ja", "en"]\'', "|English|Japanese|"),
+        # Not read yet, none given, and unreadable: the original language.
+        ("NULL", "|Japanese|"),
+        ("'[]'", "|Japanese|"),
+        ("'{'", "|Japanese|"),
+    ],
+)
+def test_vndb_falls_back_to_the_original_language(
+    tmp_path: Path, stored: str, expected: str
+) -> None:
+    index = _languages_index(
+        tmp_path,
+        f"UPDATE vndb_vns SET olang = 'ja', languages = {stored} WHERE vn_id = 'v88';",
+    )
+    assert _languages(index)["vndb:v88"] == expected
+
+
+def test_a_catalog_without_the_language_columns(tmp_path: Path) -> None:
+    columns = {
+        "f95_thread_details": ("languages", "language"),
+        "lc_thread_details": ("languages", "language"),
+        "dlsite_works": ("languages",),
+        "vndb_vns": ("languages", "olang"),
+        "ryuu_posts": ("language",),
+        "steam_apps": ("languages",),
+        "animesharing_threads": ("language", "title_languages"),
+    }
+    index = _languages_index(
+        tmp_path,
+        "".join(
+            f"ALTER TABLE {table} DROP COLUMN {name};"
+            for table, names in columns.items()
+            for name in names
+        ),
+    )
+    assert set(_languages(index).values()) == {""}
+    filters = catalog_discover.filters(index)
+    assert filters["languages"] == [] and filters["unknown_language_count"] == 10
+
+
+def test_a_catalog_from_before_vndbs_available_languages(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path, "ALTER TABLE vndb_vns DROP COLUMN languages;")
+    assert _languages(index)["vndb:v88"] == "|Korean|"
+    assert _languages(index)["dlsite:RJ01234567"] == "|Chinese|Japanese|"
+
+
+def test_language_filter(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path)
+    english = {
+        "f95:100",
+        "dlsite:RJ01234567",
+        "ryuugames:5",
+        "steam:900",
+        "animesharing:700",
+    }
+    assert _language_keys(index, "English") == english
+    # Any of the picked languages.
+    assert _language_keys(index, "English", "Korean") == {*english, "vndb:v88"}
+    assert _language_keys(index, "Hungarian") == set()
+    # The total counts every page.
+    first = _search(index, languages=["English"], limit=3)
+    assert first["total"] == 5 and first["next_offset"] == 3
+    second = _search(index, languages=["English"], limit=3, offset=3)
+    assert second["next_offset"] is None
+    assert {*_keys(first), *_keys(second)} == english
+
+
+def test_unknown_languages(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path)
+    unknown = {"f95:200", "lc:400", "itch:dev/pack"}
+    assert _language_keys(index, "German", unknown_language=True) == {
+        "f95:100",
+        *unknown,
+    }
+    # Without a language the choice does nothing.
+    everything = set(_keys(_search(index)))
+    assert _language_keys(index, unknown_language=True) == everything
+    assert len(everything) == 10
+
+
+def test_language_filter_with_other_filters(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path)
+    assert _language_keys(index, "English", search="echo") == {"f95:100"}
+    assert _language_keys(index, "English", statuses=["completed"]) == {"f95:100"}
+    assert _language_keys(index, "English", exclude_tags=["sandbox"]) == {
+        "dlsite:RJ01234567",
+        "ryuugames:5",
+        "steam:900",
+        "animesharing:700",
+    }
+    # The "or unknown" stays inside the language filter.
+    assert _language_keys(
+        index, "English", unknown_language=True, include_sites=["lc"]
+    ) == {"f95:100", "lc:400"}
+    assert _language_keys(
+        index, "English", unknown_language=True, engines=["Unity"]
+    ) == {"f95:200"}
+
+
+@pytest.mark.parametrize("sort", list(catalog_discover.SORTS))
+def test_language_filter_with_every_sort(tmp_path: Path, sort: str) -> None:
+    index = _languages_index(tmp_path)
+    everything = _keys(_search(index, sort=sort))
+    picked = _keys(_search(index, sort=sort, languages=["Japanese"]))
+    wanted = {"dlsite:RJ01234567", "ryuugames:5", "animesharing:701"}
+    assert picked == [key for key in everything if key in wanted]
+
+
+def test_language_filter_with_the_hidden_list(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path)
+    hidden = _hidden("steam:900", "f95:200")
+    result = _search_hidden(index, hidden, languages=["English"])
+    assert "steam:900" not in _keys(result)
+    assert (result["total"], result["hidden_total"]) == (4, 1)
+    result = _search_hidden(index, hidden, languages=["English"], show_hidden=True)
+    assert "steam:900" in _keys(result) and result["total"] == 5
+
+
+def test_language_filter_for_you(tmp_path: Path) -> None:
+    catalog = make_catalog(tmp_path)
+    add_tagged_games(catalog)
+    with closing(sqlite3.connect(catalog)) as conn, conn:
+        _ = conn.execute(
+            "INSERT INTO f95_thread_details (thread_id, fetched_at, status, languages) "
+            + "SELECT thread_id, '', 'ok', CASE thread_id % 3 WHEN 0 THEN "
+            + "'[\"English\"]' WHEN 1 THEN '[\"Russian\"]' ELSE '[]' END "
+            + "FROM f95_threads WHERE thread_id >= 1000"
+        )
+    index = tmp_path / "discover-index.db"
+    _ = build_index(catalog, index)
+    everything = _keys(_for_you(index, limit=120))
+    english = _for_you(index, languages=["English"], limit=120)
+    assert (
+        _keys(english)[:20]
+        == [key for key in everything if int(key.partition(":")[2]) % 3 == 0][:20]
+    )
+    assert _reason(_cards(english)[0])
+    # 1000 to 1099 and 2000 to 2099, without the two owned ones of 1000 to 1005.
+    assert english["total"] == 33 + 33 - 2
+    unknown = _for_you(index, languages=["English"], unknown_language=True)
+    # Two more owned ones, and the six games of the base catalog.
+    assert unknown["total"] == 64 + 33 + 34 - 2 + 6
+
+
+def test_parse_query_reads_languages() -> None:
+    parse = catalog_discover.parse_query
+    query = parse(
+        {
+            "languages": ["English", " Korean ", "English", "english", "Klingon", 3],
+            "unknown_language": True,
+        }
+    )
+    assert query.languages == ["English", "Korean"] and query.unknown_language
+    for bad in ("English", {"English": 1}, None, 3):
+        query = parse({"languages": bad, "unknown_language": "true"})
+        assert query.languages == [] and query.unknown_language is False
+
+
+def test_only_unknown_names_filter_nothing(tmp_path: Path) -> None:
+    index = _languages_index(tmp_path)
+    assert _search(index, languages=["Klingon", "%"])["total"] == 10
+
+
+def test_filters_list_the_most_common_languages_first(tmp_path: Path) -> None:
+    filters = catalog_discover.filters(_languages_index(tmp_path))
+    assert filters["languages"] == [
+        {"name": "English", "count": 5},
+        {"name": "Japanese", "count": 3},
+        {"name": "Korean", "count": 2},
+        {"name": "Chinese", "count": 1},
+        {"name": "German", "count": 1},
+        {"name": "Spanish", "count": 1},
+    ]
+    assert filters["unknown_language_count"] == 3

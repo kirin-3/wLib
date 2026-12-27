@@ -4387,6 +4387,10 @@ export interface DiscoverQuery {
   tag_match?: "all" | "any";
   statuses?: DiscoverStatus[];
   engines?: string[];
+  /** Names of DISCOVER_LANGUAGES: games available in any of them. */
+  languages?: string[];
+  /** With a language: also the games without a known language. */
+  unknown_language?: boolean;
   /** Whole developer names of any enabled listing; case, accents and punctuation do not count. */
   developers?: string[];
   /** One of the rating steps 3.5, 4.0 or 4.5. */
@@ -4419,10 +4423,18 @@ export interface DiscoverTagOption {
   count: number;
 }
 
+export interface DiscoverLanguageOption {
+  name: string;
+  count: number;
+}
+
 export interface DiscoverFiltersResponse extends ApiBasicResponse {
   tags?: DiscoverTagOption[];
   engines?: { name: string; count: number }[];
   statuses?: { key: DiscoverStatus; count: number }[];
+  /** The most common first. */
+  languages?: DiscoverLanguageOption[];
+  unknown_language_count?: number;
 }
 
 export interface DiscoverSearchResponse extends ApiBasicResponse {

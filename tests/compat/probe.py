@@ -984,6 +984,8 @@ SOURCE_RICH_SETTINGS: dict[str, str] = {
                     "filters": {
                         "includeSites": ["vndb"],
                         "includeDevelopers": ["Compat Studio"],
+                        "includeLanguages": ["English"],
+                        "unknownLanguage": True,
                         "sort": "rating",
                     },
                 }
