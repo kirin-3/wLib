@@ -4416,10 +4416,10 @@ onScopeDispose(keepValue({
         <SettingRow data-settings-row="appearance-static-7" data-keywords="controller gamepad joystick button hints xbox playstation ps4 ps5 dualsense dualshock steam input" data-settings-bound v-show="settingsRowVisible('appearance-static-7')"
           label="Controller buttons" control-id="controller-buttons">
           <template #help>
-            Choose the buttons shown in hints. This keeps the same controls.
+            The button names in the controller hints. What each button does stays the same.
             <span v-if="buttonPreference === 'auto'" class="block mt-0.5">
               Auto follows the last controller you used. Showing {{ buttonStyle === 'playstation' ? 'PlayStation' : 'Xbox' }} buttons now.
-              If Steam Input reports your controller as an Xbox controller, choose PlayStation.
+              If Steam Input makes your PlayStation controller look like an Xbox one, choose PlayStation.
             </span>
           </template>
           <select id="controller-buttons" data-saves-itself class="settings-input" :value="buttonPreference" @change="setButtonPreference(($event.target as HTMLSelectElement).value)">
