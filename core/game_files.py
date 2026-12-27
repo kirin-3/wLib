@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
-from core.game_scan import MOVE_PREFIX, UNINSTALL_PREFIX
+from core.game_scan import MOVE_PREFIX, UNINSTALL_PREFIX, holds_launch_file
 from core.host_platform import is_linux, is_windows
 from core.archive_install import (
     NETWORK_IO_WORKERS,
@@ -70,6 +70,8 @@ DEST_MISSING = "The destination folder does not exist."
 COPY_FILES_MISSING = "The game's files were not found in this folder."
 COPY_SHARED_FOLDER = "This is a shared folder, not the folder of one game."
 COPY_IN_LIBRARY = "The game is already in a library folder."
+COPY_INSIDE_GAME = "The copy would go inside another game's folder."
+COPY_PARENT_IS_FILE = "A file has the name of a folder that the copy needs."
 
 
 # ── Device-local job records ──
@@ -1612,14 +1614,69 @@ def game_starts_scanned_file(game_id: int, folder: str, exe_path: str) -> bool:
         return False
 
 
+def import_copy_target(folder: str, root: str, library_folder: str) -> str:
+    """Where a copy of the scanned game folder `folder` goes.
+
+    The copy keeps the path that the folder has below `root`, the scanned
+    folder. Without `root` it keeps only its name. "" when `folder` is not
+    below `root`.
+    """
+    path = os.path.abspath(folder)
+    if not root:
+        return _copy_target(path, library_folder)
+    try:
+        below = os.path.relpath(path, os.path.abspath(root))
+    except ValueError:
+        # Two drives on Windows.
+        return ""
+    if below in (os.curdir, os.pardir) or below.startswith(os.pardir + os.sep):
+        return ""
+    return os.path.join(library_folder, below)
+
+
 def _copy_target(folder: str, dest: str) -> str:
     # The name in the scanned folder, also when it is a link to the game.
     return os.path.join(dest, os.path.basename(os.path.abspath(folder)))
 
 
+def _folders_below_library(path: str, library_folders: Sequence[str]) -> list[str]:
+    """`path` and its parent folders up to the library folder that holds it.
+
+    The deepest comes first. The library folder itself is not in the list,
+    and a path outside every library folder gives an empty one.
+    """
+    libraries = {
+        os.path.normcase(os.path.abspath(os.path.expanduser(folder)))
+        for folder in library_folders
+        if folder
+    }
+    found: list[str] = []
+    current = os.path.abspath(path)
+    while os.path.normcase(current) not in libraries:
+        found.append(current)
+        parent = os.path.dirname(current)
+        if parent == current:
+            return []
+        current = parent
+    return found
+
+
+def _copy_parent_problem(dest: str, library_folders: Sequence[str]) -> str:
+    """Why the folders above a copy, such as the developer's, cannot hold it."""
+    for path in _folders_below_library(dest, library_folders):
+        if os.path.isdir(path):
+            # The rule of the scan: such a folder is a game.
+            if holds_launch_file(path):
+                return COPY_INSIDE_GAME
+        elif os.path.lexists(path):
+            return COPY_PARENT_IS_FILE
+    return ""
+
+
 def copy_problem(folder: str, dest: str, library_folders: Sequence[str]) -> str:
     """Why the game folder `folder` cannot be copied into `dest`, or "".
 
+    `dest` is a library folder, or the folder below it that will hold the copy.
     A copy deletes nothing, so the checks for a removal do not apply here.
     """
     if not folder or not os.path.isdir(folder):
@@ -1634,22 +1691,32 @@ def copy_problem(folder: str, dest: str, library_folders: Sequence[str]) -> str:
         return COPY_SHARED_FOLDER
     if any(is_within_real(folder_real, path) for path in libraries):
         return COPY_IN_LIBRARY
+    if is_within_real(real_path(dest), folder_real):
+        return DEST_INSIDE_ROOT
     if os.path.lexists(_copy_target(folder, dest)):
         return TARGET_EXISTS
-    return ""
+    return _copy_parent_problem(dest, library_folders)
 
 
 def plan_import_copy(
-    folders: Sequence[str], dest_parent: str, ctx: FilesContext | None = None
+    folders: Sequence[str],
+    library_folder: str,
+    ctx: FilesContext | None = None,
+    root: str = "",
 ) -> list[dict[str, object]]:
     """The size of each folder, or why it cannot be copied.
 
-    The sizes are counted on worker threads, one tree each.
+    `root` is the scanned folder (`import_copy_target()`). The sizes are counted
+    on worker threads, one tree each.
     """
     context = ctx or load_context()
-    dest = os.path.abspath(os.path.expanduser(dest_parent))
+    dest = os.path.abspath(os.path.expanduser(library_folder))
+    targets = [import_copy_target(folder, root, dest) for folder in folders]
     problems = [
-        copy_problem(folder, dest, context.library_folders) for folder in folders
+        copy_problem(folder, os.path.dirname(target), context.library_folders)
+        if target
+        else COPY_FILES_MISSING
+        for folder, target in zip(folders, targets, strict=True)
     ]
     sized = [
         real_path(folder)
@@ -1684,7 +1751,7 @@ def _run_copy_job(
     The game keeps its original path until the copy is complete, and no file
     in the original folder is changed.
     """
-    from core.database import get_game, repoint_game_paths
+    from core.database import get_game
 
     game = get_game(job.game_id)
     if game is None:
@@ -1712,6 +1779,35 @@ def _run_copy_job(
     root = real_path(folder)
     total = tree_bytes(root)
     set_total(total)
+    # The folders above the copy, such as the developer's, that this job makes.
+    made = [
+        path
+        for path in _folders_below_library(dest, context.library_folders)
+        if not os.path.lexists(path)
+    ]
+    outcome = _copy_imported_game(job, root, dest, exe, total, cancel, on_bytes)
+    if outcome.status != "copied":
+        for path in made:
+            try:
+                os.rmdir(path)
+            except OSError:
+                break  # Never made, or it holds another game now.
+        return outcome
+    hooks.moved(job.game_id)
+    return outcome
+
+
+def _copy_imported_game(
+    job: MoveJob,
+    root: str,
+    dest: str,
+    exe: str,
+    total: int,
+    cancel: threading.Event,
+    on_bytes: Callable[[int], None],
+) -> MoveOutcome:
+    from core.database import repoint_game_paths
+
     try:
         # Creates the library folder when it is not there yet, as installs do.
         os.makedirs(dest, exist_ok=True)
@@ -1720,7 +1816,7 @@ def _run_copy_job(
         return MoveOutcome("skipped", str(exc))
     except OSError as exc:
         return MoveOutcome("failed", f"Could not copy the game: {exc}")
-    final = _copy_target(folder, dest)
+    final = _copy_target(job.source_root, dest)
     stopped = _copy_folder(root, final, cancel, on_bytes, required=exe)
     if stopped is not None:
         return stopped
@@ -1729,7 +1825,6 @@ def _run_copy_job(
     except Exception as exc:
         _ = remove_tree_collect(final)
         return MoveOutcome("failed", f"Could not update the game's paths: {exc}")
-    hooks.moved(job.game_id)
     return MoveOutcome("copied")
 
 

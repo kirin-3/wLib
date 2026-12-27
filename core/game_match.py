@@ -20,7 +20,7 @@ from typing import Literal, cast
 
 from core.catalog_discover import META_BUILT_AT
 from core.catalog_format import RELATION_ALTERNATIVE
-from core.game_scan import guess_title_and_version
+from core.game_scan import GENERIC_FOLDER_NAMES, guess_title_and_version
 from core.tag_keys import normalize_text
 
 MIN_SURE_LENGTH = 4
@@ -32,10 +32,6 @@ MAX_CANDIDATES = 3
 FUZZY_PREFILTER_LIMIT = 200
 FUZZY_PREFILTER_MAX_WORDS = 3
 FUZZY_PREFILTER_MIN_WORD_LEN = 3
-
-GENERIC_FOLDER_NAMES: frozenset[str] = frozenset(
-    {"game", "bin", "x64", "x86", "windows", "linux", "www", "data"}
-)
 
 _EPSILON = 1e-9
 _BRACKETED_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】")

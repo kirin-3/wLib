@@ -31,6 +31,7 @@ import { readMockCompanions, writeMockCompanions } from "./companions";
 import { MOCK_CATALOG_SOURCES, MOCK_DIAGNOSTICS, MOCK_DIAGNOSTICS_REPORT, MOCK_DIAGNOSTICS_TOOLS, MOCK_SCREENSHOT_SET_B } from "./fixtures";
 import { withMockChangedGameIds } from "./changedGames";
 import { MockGameFiles } from "./gameFiles";
+import { mockScanGamesFolder } from "./importScan";
 import { MockDiscover, validateMockAddMatch } from "./discover";
 import { mockDiscoverSearches } from "./discoverSearches";
 import { mockPlayStats } from "./stats";
@@ -3347,39 +3348,8 @@ export class MockBackend {
         const version = /-([0-9][0-9.]*)(?:-|$)/.exec(folder)?.[1] ?? "";
         return { success: true, mock: true, title: folder, version, engine, exe_path: String(args[0]) };
       }
-      case "scan_games_folder": {
-        if (!String(args[0] || "").trim()) {
-          return { success: false, mock: true, error: "Folder not found" };
-        }
-        const root = String(args[0]).replace(/[\/]+$/, "");
-        const known = new Set(readMockGames().map((game) => game.exe_path));
-        const customRaw = (() => {
-          try {
-            const raw = localStorage.getItem("wlib-mock-scan-games");
-            if (!raw) return null;
-            const parsed: unknown = JSON.parse(raw);
-            return Array.isArray(parsed) ? parsed : null;
-          } catch {
-            return null;
-          }
-        })();
-        const defaults = [
-          { title: "Eternum", version: "0.6", engine: "Ren'Py", exe_path: `${root}/Eternum-0.6-pc/Eternum.exe` },
-          { title: "CelSector", version: "0.9.1", engine: "Ren'Py", exe_path: `${root}/CelSector-0.9.1-pc/CelSector.exe` },
-          { title: "Quest", version: "1.2", engine: "RPGM", exe_path: `${root}/Quest-1.2/Game.exe` },
-        ];
-        const rows = (customRaw as { title: string; version: string; engine: string; exe_path: string }[] | null) ?? defaults;
-        return {
-          success: true,
-          mock: true,
-          games: rows.map((game) => {
-            const name = game.exe_path.startsWith(`${root}/`) ? game.exe_path.slice(root.length + 1).split("/")[0]! : "";
-            const folder = name ? `${root}/${name}` : game.exe_path.replace(/\/[^/]*$/, "");
-            const copied = name && readMockSettings().library_folders.some((library) => known.has(`${library}/${game.exe_path.slice(root.length + 1)}`));
-            return { ...game, folder, in_library: known.has(game.exe_path), copy_in_library: !known.has(game.exe_path) && !!copied };
-          }),
-        };
-      }
+      case "scan_games_folder":
+        return mockScanGamesFolder(args[0], args[1]);
       case "get_available_runners":
         return { success: true, mock: true, runners: (localStorage.getItem("wlib-mock-platform") ||
           new URLSearchParams(window.location.search).get("mock_platform")) === "linux" ? [

@@ -6,7 +6,6 @@ import { api, type LibraryFolder, type ScannedGame } from "../../services/api";
 import {
   buildImportRowMatchState,
   chunkArray,
-  folderNameFromExePath,
   candidateIdentities,
   formatCandidateLabel,
   formatMatchReasons,
@@ -30,7 +29,9 @@ import {
   type ImportCopyPlans,
   type ImportFileChoice,
 } from "../../utils/importCopy";
+import { DEFAULT_FOLDER_PATTERN, importPatternError, importPatternExample } from "../../utils/folderPattern";
 import { formatBytes } from "../../utils/gameFiles";
+import { matchNameInput, patternCountText, patternRowNote } from "../../utils/importPattern";
 import { notify, notifyError } from "../../utils/toast";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import PathStatus from "../PathStatus.vue";
@@ -40,6 +41,12 @@ const isOpen = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ (event: "copies-started"): void }>();
 
 const folder = ref("");
+// Empty at each opening: a pattern belongs to one folder. Empty means that names are guessed.
+const pattern = ref("");
+const patternProblem = computed(() => (pattern.value.trim() ? importPatternError(pattern.value) : ""));
+// The scanned folder and what the backend said about it. Copies keep the folders below it.
+const scannedRoot = ref("");
+const limitReached = ref(false);
 const games = ref<ScannedGame[]>([]);
 const matchStates = ref<Record<string, ImportRowMatchState>>({});
 // Selected rows that match the same game as an earlier selected row: added without links.
@@ -82,7 +89,7 @@ const planCopies = async () => {
   const token = planToken;
   for (const batch of chunkArray(newGames.value, COPY_PLAN_BATCH)) {
     try {
-      const answer = await api.planImportCopy(batch.map((game) => game.folder), copyFolder.value);
+      const answer = await api.planImportCopy(batch.map((game) => game.folder), copyFolder.value, scannedRoot.value);
       if (token !== planToken) return;
       if (!answer?.success || !answer.folders) {
         notifyError(`Could not check the copies: ${answer?.error || "Unknown error"}`);
@@ -119,16 +126,19 @@ const resetScan = () => {
   clearCopyPlans();
   scanning.value = false;
   games.value = [];
+  scannedRoot.value = "";
+  limitReached.value = false;
   matchStates.value = {};
   selected.value = new Set();
   scanned.value = false;
 };
 
-// Invalidate the old scan before Browse or Enter can start one for the new path.
-watch(() => folder.value.trim(), resetScan, { flush: "sync" });
+// Invalidate the old scan before Browse or Enter can start one for the new path or pattern.
+watch([() => folder.value.trim(), () => pattern.value.trim()], resetScan, { flush: "sync" });
 
 const resetState = () => {
   folder.value = "";
+  pattern.value = "";
   fileChoice.value = "keep";
   copyFolder.value = "";
   libraryFolders.value = [];
@@ -166,19 +176,21 @@ defineExpose({ acceptsDroppedFolder, useDroppedFolder });
 
 const scan = async () => {
   const path = folder.value.trim();
-  if (!path) return;
+  if (!path || patternProblem.value) return;
   resetScan();
   const token = scanToken;
   const current = () => token === scanToken && isOpen.value;
   scanning.value = true;
   try {
-    const result = await api.scanGamesFolder(path);
+    const result = await api.scanGamesFolder(path, pattern.value.trim());
     if (!current()) return;
     if (!result?.success) {
       notifyError(`Could not scan folder: ${result?.error || "Unknown error"}`);
       return;
     }
     games.value = result.games || [];
+    scannedRoot.value = result.root || "";
+    limitReached.value = !!result.limit_reached;
     selected.value = new Set(selectedAfterScan(games.value));
     scanned.value = true;
     void planCopies();
@@ -186,12 +198,7 @@ const scan = async () => {
     if (toMatch.length) {
       const nextStates: Record<string, ImportRowMatchState> = {};
       for (const batch of chunkArray(toMatch)) {
-        const matchResp = await api.matchGameNames(
-          batch.map((game) => ({
-            name: game.title,
-            folder: folderNameFromExePath(game.exe_path),
-          })),
-        );
+        const matchResp = await api.matchGameNames(batch.map(matchNameInput));
         if (!current()) return;
         if (!matchResp?.success || !matchResp.results) break;
         batch.forEach((game, index) => {
@@ -207,6 +214,16 @@ const scan = async () => {
     notifyError(`Could not scan folder: ${String(e)}`);
   } finally {
     if (token === scanToken) scanning.value = false;
+  }
+};
+
+/** Fills in the library folder pattern, without a scan. */
+const useSettingsPattern = async () => {
+  try {
+    const settings = await api.getSettings();
+    if (isOpen.value) pattern.value = settings.library_folder_pattern || DEFAULT_FOLDER_PATTERN;
+  } catch (e) {
+    notifyError(`Could not read the pattern from Settings: ${String(e)}`);
   }
 };
 
@@ -269,6 +286,7 @@ const importSelected = async () => {
   const chosen = selectedGames.value;
   const copyTo = copying.value ? copyFolder.value : "";
   const plans = copyPlans.value;
+  const root = scannedRoot.value;
   try {
     const payload = toImportGameInputs(chosen, matchStates.value);
     const { added, errors, games: addedGames } = await api.importGames(payload);
@@ -277,7 +295,7 @@ const importSelected = async () => {
     let queued = 0;
     if (copies.length) {
       // The games are in the library now, so a refused copy only leaves them where they are.
-      const started = await api.startGameCopy(copies, copyTo).catch((e: unknown) => ({
+      const started = await api.startGameCopy(copies, copyTo, root).catch((e: unknown) => ({
         success: false, error: String(e), queued: [] as number[],
       }));
       queued = started.queued?.length ?? 0;
@@ -318,7 +336,7 @@ const importSelected = async () => {
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
             Each subfolder with a game executable becomes one game. Titles, versions and engines are
-            guessed from folder names and files, so check them after importing.
+            guessed from folder names and files, or read with a folder pattern. Check them before importing.
           </p>
         </div>
         <button
@@ -342,13 +360,39 @@ const importSelected = async () => {
             @keydown.enter="scan"
           />
           <button @click="browse" class="modal-btn">Browse</button>
-          <button @click="scan" :disabled="!folder.trim() || scanning" class="modal-btn">
+          <button @click="scan" :disabled="!folder.trim() || !!patternProblem || scanning" class="modal-btn">
             <IconLoader2 v-if="scanning" class="w-4 h-4 animate-spin" />
             <span v-else>Scan</span>
           </button>
         </div>
         <PathStatus :path="folder" kind="dir" />
 
+        <div class="space-y-1.5" data-import-pattern>
+          <div class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <label for="import-folder-pattern" class="text-sm font-medium" style="color: var(--text-secondary)">Folder pattern (optional)</label>
+            <button type="button" class="link-btn text-xs font-semibold" :disabled="importing" @click="useSettingsPattern">Use the pattern from Settings</button>
+          </div>
+          <input
+            id="import-folder-pattern"
+            v-model="pattern"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            class="modal-input w-full text-sm font-mono"
+            :aria-invalid="patternProblem ? 'true' : undefined"
+            aria-describedby="import-pattern-help"
+            @keydown.enter="scan"
+          />
+          <p id="import-pattern-help" class="text-xs break-words" role="status" :style="{ color: patternProblem ? 'var(--danger-text)' : 'var(--text-muted)' }" data-pattern-help>
+            <template v-if="patternProblem">{{ patternProblem }}</template>
+            <template v-else-if="pattern.trim()">Fits folders like <span class="font-mono">{{ importPatternExample(pattern) }}</span></template>
+            <template v-else>For games in developer or version folders, for example <span class="font-mono">{{ DEFAULT_FOLDER_PATTERN }}</span></template>
+          </p>
+        </div>
+
+        <p v-if="limitReached" class="text-sm" style="color: var(--warning, var(--text-muted))" role="status" data-scan-limit>
+          This folder is too large for a complete scan. Choose a folder that holds only games.
+        </p>
         <p v-if="scanned && !games.length" class="text-sm" style="color: var(--text-muted)">
           No games found in this folder's subfolders.
         </p>
@@ -366,7 +410,7 @@ const importSelected = async () => {
             <input v-model="fileChoice" type="radio" name="import-files" value="copy" class="mt-0.5" :disabled="!copyFolderReady" aria-describedby="import-copy-help" />
             <span>
               <span class="block" style="color: var(--text-primary)">Copy to library folder</span>
-              <span id="import-copy-help" class="block text-xs" style="color: var(--text-muted)">The original files are not changed. You can play a game when its copy is done.</span>
+              <span id="import-copy-help" class="block text-xs" style="color: var(--text-muted)">A copy keeps the folders that the game has in the scanned folder. The original files are not changed. You can play a game when its copy is done.</span>
             </span>
           </label>
           <p v-if="!copyFolderReady" class="pl-7 text-xs" style="color: var(--text-muted)" data-copy-no-folder>
@@ -392,6 +436,7 @@ const importSelected = async () => {
               <template v-if="games.length !== newGames.length">
                 · {{ games.length - newGames.length }} already in library
               </template>
+              <template v-if="patternCountText(games)">· {{ patternCountText(games) }}</template>
             </span>
             <button v-if="newGames.length" @click="toggleAll" class="link-btn">
               {{ selectedGames.length === newGames.length ? "Select none" : "Select all" }}
@@ -413,9 +458,15 @@ const importSelected = async () => {
                       <span v-if="game.version" class="font-mono text-xs" style="color: var(--text-muted)">
                         v{{ game.version }}
                       </span>
+                      <span v-if="game.developer" class="text-xs font-normal" style="color: var(--text-muted)" data-scan-developer>
+                        by {{ game.developer }}
+                      </span>
                     </span>
                     <span class="block text-xs font-mono truncate" style="color: var(--text-muted)" :title="game.exe_path">
                       {{ game.exe_path }}
+                    </span>
+                    <span v-if="!game.in_library && patternRowNote(game)" class="block text-xs" style="color: var(--text-secondary)" data-pattern-note>
+                      {{ patternRowNote(game) }}
                     </span>
                   </span>
                   <span v-if="game.in_library" class="text-xs shrink-0" style="color: var(--text-muted)">In library</span>

@@ -139,25 +139,36 @@ export class MockGameFiles {
     return [...(this.current ? [this.current] : []), ...this.queue].filter((job) => job.copy).map((job) => job.gameId);
   }
 
-  private copyProblem(folder: string, dest: string): string {
-    if (readMockSettings().library_folders.some((library) => within(folder, library))) return "The game is already in a library folder.";
-    const target = `${dest.replace(/\/+$/, "")}/${basename(folder)}`;
-    return readMockGames().some((game) => game.exe_path && within(game.exe_path, target)) ? "The target folder already exists." : "";
+  /** The folder that a copy goes into: the game keeps its folders below the scanned one. "" when it is not below it. */
+  private copyParent(folder: string, dest: string, root: string): string {
+    const top = root.replace(/\/+$/, "") || dirname(folder);
+    return folder !== top && within(folder, top) ? dest.replace(/\/+$/, "") + dirname(folder).slice(top.length) : "";
   }
 
-  planCopy(folders: string[], dest: string): ImportCopyPlanResponse {
+  private copyProblem(folder: string, parent: string): string {
+    if (!parent) return "The game's files were not found in this folder.";
+    const libraries = readMockSettings().library_folders;
+    if (libraries.some((library) => within(folder, library))) return "The game is already in a library folder.";
+    const target = `${parent}/${basename(folder)}`;
+    const installed = readMockGames().filter((game) => game.exe_path).map((game) => dirname(game.exe_path));
+    if (installed.some((path) => within(path, target))) return "The target folder already exists.";
+    return installed.some((path) => within(parent, path) && !libraries.some((library) => within(library, path)))
+      ? "The copy would go inside another game's folder." : "";
+  }
+
+  planCopy(folders: string[], dest: string, root: string): ImportCopyPlanResponse {
     if (!readMockSettings().library_folders.includes(dest)) return { success: false, mock: true, error: "Choose one of your library folders." };
     const { free, size } = mockCopySizes();
     return {
       success: true, mock: true, free_bytes: free,
       folders: folders.map((folder) => {
-        const problem = this.copyProblem(folder, dest);
+        const problem = this.copyProblem(folder, this.copyParent(folder, dest, root));
         return { folder, problem, size_bytes: problem ? null : size };
       }),
     };
   }
 
-  startCopy(items: unknown[], dest: string): { success: boolean; mock: true; queued?: number[]; error?: string } {
+  startCopy(items: unknown[], dest: string, scanned: string): { success: boolean; mock: true; queued?: number[]; error?: string } {
     if (!readMockSettings().library_folders.includes(dest)) return { success: false, mock: true, error: "Choose one of your library folders." };
     const games = readMockGames();
     const queued: number[] = [];
@@ -166,7 +177,9 @@ export class MockGameFiles {
       const game = games.find((entry) => entry.id === item.game_id);
       const root = String(item.folder ?? "");
       if (!game || game.exe_path !== item.exe_path || !within(game.exe_path, root) || this.state(game.id)) continue;
-      this.queue.push({ gameId: game.id, dest, root, title: game.title, copy: true });
+      const parent = this.copyParent(root, dest, scanned);
+      if (!parent) return { success: false, mock: true, error: "Choose the games to copy." };
+      this.queue.push({ gameId: game.id, dest: parent, root, title: game.title, copy: true });
       queued.push(game.id);
     }
     this.advance();
@@ -262,9 +275,9 @@ export class MockGameFiles {
       case "start_game_move":
         return this.start(ids, String(args[1] ?? ""), isRecord(args[2]) ? (args[2] as Record<string, string>) : {});
       case "plan_import_copy":
-        return this.planCopy(Array.isArray(args[0]) ? args[0].map(String) : [], String(args[1] ?? ""));
+        return this.planCopy(Array.isArray(args[0]) ? args[0].map(String) : [], String(args[1] ?? ""), String(args[2] ?? ""));
       case "start_game_copy":
-        return this.startCopy(Array.isArray(args[0]) ? args[0] : [], String(args[1] ?? ""));
+        return this.startCopy(Array.isArray(args[0]) ? args[0] : [], String(args[1] ?? ""), String(args[2] ?? ""));
       case "get_move_status":
         return this.status();
       default:

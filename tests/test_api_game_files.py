@@ -735,6 +735,69 @@ def test_import_copy_through_the_bridge(env, tmp_path):
     assert games[0]["folder"] == str(folder)
 
 
+def test_import_copy_with_a_pattern_from_scan_to_second_scan(env, tmp_path):
+    api, library, _backups = env
+    source, pattern = tmp_path / "old", "{creator}/{title}/{version}"
+    for parts in (("Caribdis", "Eternum", "0.8"), ("Dev", "Quest", "0.8")):
+        folder = source.joinpath(*parts)
+        folder.mkdir(parents=True)
+        (folder / "Game.exe").write_bytes(b"MZ")
+    scan = api.scan_games_folder(str(source), pattern)
+    assert scan["root"] == str(source) and scan["limit_reached"] is False
+    items = []
+    for game in scan["games"]:
+        added = api.add_game(
+            title=game["title"],
+            exe_path=game["exe_path"],
+            version=game["version"],
+            developer=game["developer"],
+            fetch_metadata=False,
+        )
+        items.append({**game, "game_id": added["id"]})
+    folders = [game["folder"] for game in scan["games"]]
+    plan = api.plan_import_copy(folders, str(library), scan["root"])
+    assert [row["problem"] for row in plan["folders"]] == ["", ""]
+
+    started = api.start_game_copy(items, str(library), scan["root"])
+    assert len(started["queued"]) == 2
+    assert _wait_summary(api)["copied"] == 2
+    copies = [
+        library / "Caribdis" / "Eternum" / "0.8" / "Game.exe",
+        library / "Dev" / "Quest" / "0.8" / "Game.exe",
+    ]
+    rows = [get_game(item["game_id"]) for item in items]
+    assert [row["exe_path"] for row in rows] == [str(path) for path in copies]
+    assert [row["developer"] for row in rows] == ["Caribdis", "Dev"]
+
+    # The same version folder of a third developer is another game.
+    third = source / "Third" / "Tale" / "0.8"
+    third.mkdir(parents=True)
+    (third / "Game.exe").write_bytes(b"MZ")
+    again = api.scan_games_folder(str(source), pattern)["games"]
+    assert {game["title"]: game["copy_in_library"] for game in again} == {
+        "Eternum": True,
+        "Quest": True,
+        "Tale": False,
+    }
+
+
+def test_import_copy_refuses_a_wrong_scanned_folder(env, tmp_path):
+    api, library, _backups = env
+    folder = tmp_path / "old" / "Dev" / "Game"
+    game_id = _install(folder)
+    items = [_copy_item(game_id, folder)]
+    for root in (None, 5, ["/a"]):
+        plan = api.plan_import_copy([str(folder)], str(library), root)
+        assert plan["success"] is False
+        assert api.start_game_copy(items, str(library), root)["success"] is False
+    # Not above the game folder.
+    root = str(tmp_path / "elsewhere")
+    (row,) = api.plan_import_copy([str(folder)], str(library), root)["folders"]
+    assert row["problem"] == gf.COPY_FILES_MISSING
+    assert api.start_game_copy(items, str(library), root)["success"] is False
+    assert list(library.iterdir()) == []
+
+
 @pytest.mark.parametrize("folders", [None, "x", [1], [""], ["/a"] * 101])
 def test_import_copy_plan_refuses_wrong_folders(env, folders):
     api, library, _backups = env

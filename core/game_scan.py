@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TypedDict
+from dataclasses import dataclass, field
+from typing import NotRequired, TypedDict, final
 
+from core.folder_pattern import FolderPattern
 from core.host_platform import is_linux
 from core.launcher import is_elf
+from core.versions import compare_versions
 
 
 class GameGuess(TypedDict):
@@ -19,10 +22,22 @@ class GameGuess(TypedDict):
 
 
 class ScannedGame(GameGuess):
-    # The direct subfolder of the scanned folder that holds the game.
+    # The game's own folder: a direct subfolder of the scanned folder, or a
+    # deeper one when a folder pattern was given.
     folder: str
+    # Only from `scan_games_by_pattern()`.
+    developer: NotRequired[str]
+    fits_pattern: NotRequired[bool]
+    # The folder name to match with the catalog, "" for the usual one.
+    match_folder: NotRequired[str]
+    # Another row of the same scan is a newer version of this game.
+    older_version: NotRequired[bool]
 
 
+# Folders inside a game that do not name it.
+GENERIC_FOLDER_NAMES: frozenset[str] = frozenset(
+    {"game", "bin", "x64", "x86", "windows", "linux", "www", "data"}
+)
 _PLATFORM_SUFFIX_RE = re.compile(
     r"[-_ .]+(pc|win(dows)?(64|32)?|linux|mac|market|android|x64|x86([-_]64)?|amd64"
     + r"|64bit|32bit|compressed)$",
@@ -119,10 +134,15 @@ def guess_title_and_version(folder_name: str) -> tuple[str, str]:
         if stripped == name:
             break
         name = stripped
+    return _readable_title(name) or folder_name, version
+
+
+def _readable_title(name: str) -> str:
+    """'Summertime_Saga' and 'SummertimeSaga' -> 'Summertime Saga'."""
     name = name.replace("_", " ").strip(" -.")
     if " " not in name:
         name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
-    return name or folder_name, version
+    return name
 
 
 def _names(game_dir: str) -> set[str]:
@@ -454,12 +474,35 @@ def scan_games_folder(root: str) -> list[ScannedGame]:
     """One game per direct subfolder of root that holds a launch file."""
     if not (root or "").strip():
         return []
-    # Absolute root → absolute exe paths, so a typed relative folder does not
-    # store paths that only resolve from the app's working directory.
-    root = os.path.abspath(os.path.expanduser(root))
+    found: list[_FoundGame] = []
+    for subdir, is_link in _game_subfolders(scan_root(root)):
+        exe_path = find_launcher(subdir)
+        if exe_path:
+            title, version = guess_title_and_version(os.path.basename(subdir))
+            found.append(
+                (int(is_link), _scanned_game(subdir, exe_path, title, version))
+            )
+    return _each_game_once(found)
+
+
+# How many links lead to a game's folder, and the game.
+type _FoundGame = tuple[int, ScannedGame]
+
+
+def scan_root(folder: str) -> str:
+    """The absolute scanned folder.
+
+    Absolute root → absolute exe paths, so a typed relative folder does not
+    store paths that only resolve from the app's working directory.
+    """
+    return os.path.abspath(os.path.expanduser(folder))
+
+
+def _game_subfolders(root: str) -> list[tuple[str, bool]]:
+    """(path, is a link) of each direct subfolder that can hold a game."""
     try:
         # Symlinked game folders count too (entry.is_dir() follows them).
-        subdirs = sorted(
+        return sorted(
             (
                 (entry.path, entry.is_symlink())
                 for entry in os.scandir(root)
@@ -472,34 +515,32 @@ def scan_games_folder(root: str) -> list[ScannedGame]:
         )
     except OSError:
         return []
-    found: list[tuple[str, bool, ScannedGame]] = []
-    for subdir, is_link in subdirs:
-        exe_path = find_launcher(subdir)
-        if not exe_path:
-            continue
-        title, version = guess_title_and_version(os.path.basename(subdir))
-        found.append(
-            (
-                _real_key(exe_path),
-                is_link,
-                {
-                    "title": title,
-                    "version": version,
-                    "engine": detect_engine(os.path.dirname(exe_path), exe_path),
-                    "exe_path": exe_path,
-                    "folder": subdir,
-                },
-            )
-        )
+
+
+def _scanned_game(
+    folder: str, exe_path: str, title: str, version: str, engine: str = ""
+) -> ScannedGame:
+    """One row; `engine` is used when the files do not show one."""
+    return {
+        "title": title,
+        "version": version,
+        "engine": detect_engine(os.path.dirname(exe_path), exe_path) or engine,
+        "exe_path": exe_path,
+        "folder": folder,
+    }
+
+
+def _each_game_once(found: list[_FoundGame]) -> list[ScannedGame]:
     # A game folder and a symlink to it (or two symlinks) give the same
     # executable; list it once, through the folder itself when it is here.
-    chosen: dict[str, tuple[bool, int]] = {}
-    for index, (key, is_link, _game) in enumerate(found):
+    chosen: dict[str, tuple[int, int]] = {}
+    for index, (links, game) in enumerate(found):
+        key = _real_key(game["exe_path"])
         best = chosen.get(key)
-        if best is None or (best[0] and not is_link):
-            chosen[key] = (is_link, index)
-    keep = {index for _is_link, index in chosen.values()}
-    return [game for index, (_k, _l, game) in enumerate(found) if index in keep]
+        if best is None or links < best[0]:
+            chosen[key] = (links, index)
+    keep = {index for _links, index in chosen.values()}
+    return [game for index, (_links, game) in enumerate(found) if index in keep]
 
 
 def _real_key(path: str) -> str:
@@ -508,3 +549,292 @@ def _real_key(path: str) -> str:
         return os.path.normcase(os.path.realpath(path))
     except (OSError, ValueError):
         return os.path.normcase(os.path.abspath(path))
+
+
+# ── Scan with a folder pattern ──
+
+# Folders that one scan with a pattern reads. More means a wrong choice, such
+# as a whole drive.
+_MAX_PATTERN_FOLDERS = 20_000
+# A folder name that is only a version, such as "0.8" or "v1". A plain number
+# can be a title ("2048").
+_BARE_VERSION_RE = re.compile(r"(?:v\d+|\d+[._]\d+)(?:[._]\d+)*[a-z]?", re.I)
+# The engines the UI offers (ui/src/utils/engines.ts), without "Others".
+_ENGINE_NAMES = (
+    "ADRIFT",
+    "Flash",
+    "Godot",
+    "HTML",
+    "Java",
+    "QSP",
+    "RAGS",
+    "RPGM",
+    "Ren'Py",
+    "Tads",
+    "Unity",
+    "Unreal Engine",
+    "WebGL",
+    "Wolf RPG",
+)
+
+
+@dataclass
+class PatternScan:
+    games: list[ScannedGame]
+    # The folder limit stopped the scan, so games can be missing.
+    limit_reached: bool = False
+
+
+@dataclass(frozen=True)
+class _PatternValues:
+    """What the folder names gave so far, on the way down to a game."""
+
+    values: dict[str, str] = field(default_factory=dict)
+    # The full name of the folder that holds the title.
+    title_folder: str = ""
+
+    def read(self, names: list[tuple[str, str]], folder: str) -> _PatternValues | None:
+        """These values and the ones of one more folder; None when they do not fit."""
+        values = dict(self.values)
+        title_folder = self.title_folder
+        for token, value in names:
+            if token in ("title", "version") and _names_no_game(value):
+                return None
+            if token in values:
+                # A token that comes twice must name the same thing.
+                if _squash(values[token]) != _squash(value):
+                    return None
+                continue
+            values[token] = value
+            if token == "title":
+                title_folder = folder
+        return _PatternValues(values, title_folder)
+
+    @property
+    def names_a_game(self) -> bool:
+        """The values are enough for a game, and none is clearly something else."""
+        title = self.values.get("title", "")
+        if not _readable_title(title):
+            return False
+        if "version" in self.values:
+            return True
+        # `Eternum/0.8` read as developer and title, or an archive with a
+        # folder inside (`Eternum-0.8-pc/Eternum`) read as developer and title.
+        creator = self.values.get("creator", "")
+        return not _BARE_VERSION_RE.fullmatch(title) and not (
+            creator
+            and _squash(guess_title_and_version(creator)[0])
+            == _squash(guess_title_and_version(title)[0])
+        )
+
+
+def _names_no_game(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in GENERIC_FOLDER_NAMES or lowered in _EXTRA_FOLDER_NAMES
+
+
+def _without_upload_suffixes(name: str) -> str:
+    """'0.8-pc(part1)' -> '0.8'."""
+    while True:
+        stripped = _PART_SUFFIX_RE.sub("", _PLATFORM_SUFFIX_RE.sub("", name))
+        if stripped == name:
+            return name
+        name = stripped
+
+
+def _plain_version(text: str) -> str:
+    """'v0_8' -> '0.8'; a version in words, such as 'Final', stays."""
+    if _BARE_VERSION_RE.fullmatch(text):
+        text = text.replace("_", ".")
+    return re.sub(r"^v\.?\s*(?=\d)", "", text, flags=re.I)
+
+
+def _is_one_version(found: list[_FoundGame]) -> bool:
+    """One game in a folder such as "0.8", whose name says more than a guess above it."""
+    return len(found) == 1 and bool(
+        _BARE_VERSION_RE.fullmatch(os.path.basename(found[0][1]["folder"]))
+    )
+
+
+@final
+class _PatternWalk:
+    """Goes down the levels of a pattern below each direct subfolder."""
+
+    def __init__(self, pattern: FolderPattern) -> None:
+        self._levels = pattern.levels
+        self._folders_left: int = _MAX_PATTERN_FOLDERS
+        self.limit_reached: bool = False
+
+    def games_in(
+        self,
+        folder: str,
+        links: int,
+        level: int = 0,
+        above: _PatternValues | None = None,
+    ) -> list[_FoundGame]:
+        """The games in `folder`, which is on `level` of the pattern."""
+        if self._folders_left <= 0:
+            self.limit_reached = True
+            return []
+        self._folders_left -= 1
+        name = os.path.basename(folder)
+        values = self._read(name, level, above or _PatternValues())
+        if level == len(self._levels) - 1:
+            if values is None or not values.names_a_game:
+                return self._guess(folder, links, level)
+            return self._game(folder, links, values)
+        if holds_launch_file(folder):
+            # A game folder. Engines ship programs in their own subfolders,
+            # so the scan never looks for more games in it.
+            if self._can_end_at(level, values):
+                return self._game(folder, links, values)
+            return self._guess(folder, links, level)
+        if values is None:
+            return self._guess(folder, links, level)
+
+        fitting: list[_FoundGame] = []
+        guessed: list[_FoundGame] = []
+        extras: list[_FoundGame] = []
+        for path, is_link in _game_subfolders(folder):
+            for found in self.games_in(path, links + is_link, level + 1, values):
+                if found[1].get("fits_pattern"):
+                    fitting.append(found)
+                elif os.path.basename(path).lower() in _EXTRA_FOLDER_NAMES:
+                    extras.append(found)
+                else:
+                    guessed.append(found)
+        if fitting:
+            return fitting + guessed
+        if self._can_end_at(level, values) and (
+            game := self._game(folder, links, values)
+        ):
+            return game
+        guessed = guessed or extras
+        if level == 0 and len(guessed) < 2 and not _is_one_version(guessed):
+            # Never fewer games than a scan without a pattern, and never one in
+            # place of the several that were found below.
+            return self._guess(folder, links, level) or guessed
+        return guessed or self._guess(folder, links, level)
+
+    def _read(
+        self, name: str, level: int, above: _PatternValues
+    ) -> _PatternValues | None:
+        read = self._levels[level].read
+        names = read(name) or read(_without_upload_suffixes(name))
+        return above.read(names, name) if names is not None else None
+
+    def _can_end_at(self, level: int, values: _PatternValues | None) -> bool:
+        """The next level is only `{version}`, and this game has no such folder."""
+        return (
+            values is not None
+            and level == len(self._levels) - 2
+            and self._levels[-1].only_version
+            and values.names_a_game
+        )
+
+    def _game(
+        self, folder: str, links: int, values: _PatternValues | None
+    ) -> list[_FoundGame]:
+        assert values is not None
+        text = values.values["title"]
+        version = values.values.get("version", "")
+        if version:
+            title = _readable_title(_without_upload_suffixes(text)) or text
+            version = _plain_version(_without_upload_suffixes(version))
+        else:
+            title, version = guess_title_and_version(text)
+        # A folder named "0.8" does not name the launch file; the title does.
+        exe_path = find_launcher(folder, preferred_title=title)
+        if not exe_path:
+            return []
+        engine = next(
+            (
+                known
+                for known in _ENGINE_NAMES
+                if _squash(known) == _squash(values.values.get("engine", ""))
+            ),
+            "",
+        )
+        game = _scanned_game(folder, exe_path, title, version, engine)
+        game["developer"] = values.values.get("creator", "")
+        game["fits_pattern"] = True
+        game["match_folder"] = values.title_folder
+        game["older_version"] = False
+        return [(links, game)]
+
+    def _guess(self, folder: str, links: int, level: int) -> list[_FoundGame]:
+        """The game in a folder that does not fit, read as without a pattern."""
+        name = os.path.basename(folder)
+        match_folder = ""
+        folder_version = ""
+        if level > 0 and (_BARE_VERSION_RE.fullmatch(name) or _names_no_game(name)):
+            # "0.8" or "bin" is no title: the folder above names the game.
+            if _BARE_VERSION_RE.fullmatch(name):
+                folder_version = _plain_version(name)
+            name = match_folder = os.path.basename(os.path.dirname(folder))
+        title, version = guess_title_and_version(name)
+        exe_path = find_launcher(folder, preferred_title=title if match_folder else "")
+        if not exe_path:
+            return []
+        game = _scanned_game(folder, exe_path, title, folder_version or version)
+        game["developer"] = ""
+        game["fits_pattern"] = False
+        game["match_folder"] = match_folder
+        game["older_version"] = False
+        return [(links, game)]
+
+
+def holds_launch_file(folder: str) -> bool:
+    """True when a file directly in `folder` starts a game; an updater does not."""
+    title = guess_title_and_version(os.path.basename(folder))[0]
+    return any(not is_updater_name(name, title) for name in list_launcher_files(folder))
+
+
+def _newest_first(games: list[ScannedGame]) -> list[ScannedGame]:
+    """Mark the older versions of each game and list the newest one before them.
+
+    Only when one version is newer than all others of the same developer and
+    title. An unclear order marks nothing.
+    """
+    groups: dict[tuple[str, str], list[int]] = {}
+    for index, game in enumerate(games):
+        if game.get("fits_pattern"):
+            title = game["title"]
+            key = (_squash(game.get("developer", "")), _squash(title) or title)
+            groups.setdefault(key, []).append(index)
+    ordered = list(games)
+    for indexes in groups.values():
+        newest = next(
+            (
+                index
+                for index in indexes
+                if all(
+                    compare_versions(games[index]["version"], games[other]["version"])
+                    == 1
+                    for other in indexes
+                    if other != index
+                )
+            ),
+            None,
+        )
+        if newest is None or len(indexes) == 1:
+            continue
+        rows = [newest, *(index for index in indexes if index != newest)]
+        for place, index in zip(indexes, rows, strict=True):
+            ordered[place] = games[index]
+            games[index]["older_version"] = index != newest
+    return ordered
+
+
+def scan_games_by_pattern(root: str, pattern: FolderPattern) -> PatternScan:
+    """The games below root, read with a folder pattern.
+
+    A folder that does not fit is read as `scan_games_folder()` reads it.
+    """
+    if not (root or "").strip():
+        return PatternScan([])
+    walk = _PatternWalk(pattern)
+    found: list[_FoundGame] = []
+    for subdir, is_link in _game_subfolders(scan_root(root)):
+        found.extend(walk.games_in(subdir, int(is_link)))
+    return PatternScan(_newest_first(_each_game_once(found)), walk.limit_reached)

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_FOLDER_PATTERN, folderPatternError, folderPatternExample, unknownFolderTokens } from "./folderPattern.ts";
+import { readFileSync } from "node:fs";
+import { DEFAULT_FOLDER_PATTERN, folderPatternError, folderPatternExample, importPatternError, importPatternExample, unknownFolderTokens } from "./folderPattern.ts";
 
 test("only unknown tokens are reported, each one once", () => {
   assert.deepEqual(unknownFolderTokens(DEFAULT_FOLDER_PATTERN), []);
@@ -23,4 +24,19 @@ test("the example follows the installer", () => {
   assert.equal(folderPatternExample("{bad}/{title}", ""), "~/games/Eternum");
   assert.equal(folderPatternExample("{bad}", ""), "~/games/Eternum");
   assert.equal(folderPatternExample("Games\\{engine}: {title}", "/g"), "/g/Games/Ren'Py_ Eternum");
+});
+
+test("an import refuses the same patterns as the backend, with the same messages", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/import_patterns.json", import.meta.url), "utf8")) as {
+    readable: string[]; refused: Record<string, string>;
+  };
+  assert.ok(cases.readable.length && Object.keys(cases.refused).length);
+  for (const pattern of cases.readable) assert.equal(importPatternError(pattern), "", pattern);
+  for (const [pattern, message] of Object.entries(cases.refused)) assert.equal(importPatternError(pattern), message, pattern);
+});
+
+test("the import example shows the folders that fit", () => {
+  assert.equal(importPatternExample(DEFAULT_FOLDER_PATTERN), "Caribdis/Eternum/0.8");
+  assert.equal(importPatternExample("\\{title} [{version}] [{creator}]\\"), "Eternum [0.8] [Caribdis]");
+  assert.equal(importPatternExample(" {engine} / {title}/{title}-{version}"), "Ren'Py/Eternum/Eternum-0.8");
 });
