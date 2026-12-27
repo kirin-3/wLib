@@ -2789,7 +2789,7 @@ onScopeDispose(keepValue({
           </button>
         </div>
         <nav v-if="shownSections.length" data-settings-nav aria-label="Settings sections" class="flex flex-col gap-1">
-          <button v-for="section in shownSections" :key="section.id" :data-section-id="section.id" type="button" class="settings-nav-item text-left rounded-lg px-3 py-2 text-sm" :class="{ 'settings-nav-active': activeSection === section.id }" :aria-current="activeSection === section.id ? 'location' : undefined" @click="scrollToSection(section.id, $event.detail === 0)">{{ section.title }}</button>
+          <button v-for="section in shownSections" :key="section.id" :data-section-id="section.id" type="button" class="nav-entry settings-nav-item text-left rounded-lg px-3 py-2 text-sm" :class="{ 'settings-nav-active': activeSection === section.id }" :aria-current="activeSection === section.id ? 'location' : undefined" @click="scrollToSection(section.id, $event.detail === 0)">{{ section.title }}</button>
         </nav>
       </aside>
       <div data-settings-content class="min-w-0 w-full">
@@ -4729,10 +4729,7 @@ onScopeDispose(keepValue({
 /* No scroll anchoring here: groups that appear after their status loads would move the page on their own.
    A deep link keeps its target at the top itself (pinSection), and needs the scroll position left alone. */
 .settings-page { overflow-anchor: none; --settings-target: 36px; }
-.settings-nav-item { color: var(--text-secondary); }
-.settings-nav-item:hover { color: var(--text-primary); background: var(--bg-raised); }
 /* The current section looks like the current page in the sidebar. */
-.settings-nav-active, .settings-nav-active:hover { color: var(--nav-active-text); background: var(--nav-active-bg); font-weight: var(--nav-active-weight); }
 /* Narrow windows have no section list: search and the section menu stay at the top of the page. */
 .settings-narrow-bar {
   position: sticky;

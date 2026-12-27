@@ -32,8 +32,8 @@ test("normalizeStylePreference: Classic only when it was chosen", () => {
 });
 
 test("the New style only changes variables that exist", () => {
-  // Optional ones: a component reads them with a fallback, so Classic does not set them.
-  const optional = /^--(?:button-(?:weight|hover-border|hover-text)|segment-selected-(?:bg|text|border)|radius-(?:sm|md|lg|xl|2xl))$/;
+  // Optional ones: a component reads them with a fallback, or only in the New style, so Classic does not set them.
+  const optional = /^--(?:button-(?:weight|hover-border|hover-text)|segment-selected-(?:bg|text|border)|logo-(?:a|b)|radius-(?:sm|md|lg|xl|2xl))$/;
   const known = declared(classic);
   assert.deepEqual([...declared(ink)].filter((name) => !known.has(name) && !optional.test(name)), []);
 });

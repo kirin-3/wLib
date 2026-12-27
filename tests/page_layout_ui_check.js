@@ -29,7 +29,7 @@ async (page) => {
       subtitle: subtitle && { border: getComputedStyle(subtitle).borderLeftWidth, padding: getComputedStyle(subtitle).paddingLeft, color: getComputedStyle(subtitle).color },
     };
   });
-  const keys = ["wlib-mock-settings", "wlib-theme", "wlib-nav-collapsed", "wlib-tv-mode"];
+  const keys = ["wlib-mock-settings", "wlib-theme", "wlib-style", "wlib-nav-collapsed", "wlib-tv-mode"];
   const previous = await page.evaluate((keys) => keys.map((key) => [key, localStorage.getItem(key)]), keys);
   try {
     await page.evaluate(() => {
@@ -132,32 +132,45 @@ async (page) => {
     await page.reload();
     await page.locator("aside nav a").first().waitFor();
 
-    // The logo has 3:1 on the sidebar in both themes, and the theme button swaps it without a reload.
-    const logo = () => page.evaluate(async () => {
+    // The logo has 3:1 on the sidebar in both styles and themes, and the theme button swaps it without a reload.
+    const logo = (style, theme) => page.evaluate(async ([style, theme]) => {
+      (await import("/src/utils/stylePreference.ts")).setStylePreference(style);
+      (await import("/src/utils/themePreference.ts")).setThemePreference(theme);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const canvas = new OffscreenCanvas(256, 256);
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const paint = (color) => { context.clearRect(0, 0, 256, 256); context.fillStyle = color; context.fillRect(0, 0, 1, 1); return context.getImageData(0, 0, 1, 1).data; };
+      const luminance = ([r, g, b]) => [r, g, b].map((value) => value / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+        .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+      const contrast = (a, b) => { const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y); return (high + 0.05) / (low + 0.05); };
+      const background = [...paint(getComputedStyle(document.querySelector("aside")).backgroundColor)];
+      if (style === "ink") {
+        const drawing = document.querySelector("aside svg.app-logo");
+        const colors = [...drawing.querySelectorAll("path")].map((path) => getComputedStyle(path)).map((path) => path.fill === "none" ? path.stroke : path.fill);
+        return { count: document.querySelectorAll("aside .app-logo").length, name: drawing.getAttribute("aria-label"), worst: Math.min(...colors.map((color) => contrast([...paint(color)], background))) };
+      }
       const shown = [...document.querySelectorAll("aside .app-logo img")].filter((image) => getComputedStyle(image).display !== "none");
       const image = new Image();
       image.src = shown[0].src;
       await image.decode();
-      const canvas = new OffscreenCanvas(256, 256);
-      const context = canvas.getContext("2d");
+      context.clearRect(0, 0, 256, 256);
       context.drawImage(image, 0, 0, 256, 256);
-      const luminance = ([r, g, b]) => [r, g, b].map((value) => value / 255).map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
-        .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
-      const contrast = (a, b) => { const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y); return (high + 0.05) / (low + 0.05); };
-      const background = getComputedStyle(document.querySelector("aside")).backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
       // Points inside the left arm, the right arm and the middle of the W.
       const points = [[30, 100], [215, 120], [170, 180], [100, 110]];
-      return { count: shown.length, src: shown[0].getAttribute("src"), worst: Math.min(...points.map(([x, y]) => contrast(context.getImageData(x, y, 1, 1).data, background))) };
-    });
-    const dark = await logo();
-    assert(dark.count === 1 && dark.src === "/icon-dark.svg" && dark.worst >= 3, `Dark logo: ${JSON.stringify(dark)}`);
+      return { count: shown.length, name: shown[0].alt, src: shown[0].getAttribute("src"), worst: Math.min(...points.map(([x, y]) => contrast(context.getImageData(x, y, 1, 1).data, background))) };
+    }, [style, theme]);
     await page.evaluate(() => { window.__sameLoad = true; });
-    await page.evaluate(async () => (await import("/src/utils/themePreference.ts")).setThemePreference("light"));
-    const light = await logo();
-    assert(light.count === 1 && light.src === "/icon.svg" && light.worst >= 3, `Light logo: ${JSON.stringify(light)}`);
-    assert(await page.evaluate(() => window.__sameLoad === true), "The theme switch reloaded the page");
+    for (const style of ["classic", "ink"]) {
+      for (const theme of ["dark", "light"]) {
+        const shown = await logo(style, theme);
+        assert(shown.count === 1 && shown.name === "wLib Logo" && shown.worst >= 3, `${style} ${theme} logo: ${JSON.stringify(shown)}`);
+        if (style === "classic") assert(shown.src === (theme === "dark" ? "/icon-dark.svg" : "/icon.svg"), `Classic ${theme} logo: ${shown.src}`);
+        assert(await page.locator("aside h1").textContent().then((text) => text.trim()) === "wLib", `${style}: no heading in the sidebar`);
+      }
+    }
+    assert(await page.evaluate(() => window.__sameLoad === true), "The style or theme switch reloaded the page");
 
-    return "Pages share one column and heading place, subtitles are plain, the sidebar has two groups and the logo is readable in both themes.";
+    return "Pages share one column and heading place, subtitles are plain, the sidebar has two groups and the logo is readable in both styles and themes.";
   } finally {
     await page.evaluate((entries) => {
       for (const [key, value] of entries) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

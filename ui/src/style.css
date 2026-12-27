@@ -137,6 +137,15 @@ html { zoom: var(--ui-scale, 1); }
   --nav-active-bg: var(--brand-glow);
   --nav-active-text: var(--brand-text);
   --nav-active-weight: 600;
+  --nav-hover-bg: var(--bg-raised);
+  --nav-shape: none;
+  /* The sidebar: the space beside its entries, the space before their icons, and their text. */
+  --nav-margin: 1rem;
+  --nav-indent: 1rem;
+  --nav-footer-margin: 1.5rem;
+  --nav-text-size: 0.875rem;
+  --nav-weight: 500;
+  --sidebar-dots: transparent;
 
   /* The secondary button. --button-weight, --button-hover-border and --button-hover-text are optional: without
      them a button keeps its own weight, edge and text color. */
@@ -516,6 +525,35 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--border-hover);
 }
+
+/* An entry of a navigation list: the sidebar and the sections of Settings. Its fill is a layer of its own, so the
+   shape of the fill cuts neither the focus ring nor a count on the corner. */
+.nav-entry {
+  position: relative;
+  isolation: isolate;
+  color: var(--text-secondary);
+  transition: color 0.15s ease;
+  --nav-icon-accent: var(--brand-mark);
+  --nav-icon-ground: var(--bg-surface);
+}
+.nav-entry::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  clip-path: var(--nav-shape);
+  transition: background-color 0.15s ease;
+}
+.nav-entry:hover { color: var(--text-primary); --nav-icon-ground: var(--nav-hover-bg); }
+.nav-entry:hover::before { background: var(--nav-hover-bg); }
+.nav-entry:is(.nav-active, .settings-nav-active) {
+  color: var(--nav-active-text);
+  font-weight: var(--nav-active-weight);
+  --nav-icon-accent: var(--selected-mark);
+  --nav-icon-ground: var(--nav-active-bg);
+}
+.nav-entry:is(.nav-active, .settings-nav-active)::before { background: var(--nav-active-bg); }
 
 /* Selection */
 ::selection {

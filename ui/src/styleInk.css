@@ -29,6 +29,7 @@
   --text-muted: #a493ae;
   --text-placeholder: #a899b2;
   --text-inverse: #17101c;
+  --sidebar-dots: #3d2b49;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c9bccf' stroke-width='2.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
 
   --scrollbar-track: #0e0a11;
@@ -75,6 +76,7 @@
   --text-muted: #675870;
   --text-placeholder: #5f5168;
   --text-inverse: #fff4e4;
+  --sidebar-dots: #efe0cb;
   --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234d3f55' stroke-width='2.5' stroke-linecap='square' stroke-linejoin='miter'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
 
   --scrollbar-track: #fbeedb;
@@ -129,6 +131,17 @@
   --nav-active-bg: var(--selected-bg);
   --nav-active-text: var(--selected-text);
   --nav-active-weight: 800;
+  --nav-hover-bg: var(--bg-overlay);
+  --nav-shape: polygon(0 0, 100% 0, calc(100% - 0.625rem) 100%, 0 100%);
+  /* The bar starts at the edge of the window. */
+  --nav-margin: 0 0.75rem;
+  --nav-indent: 1.5rem;
+  --nav-footer-margin: 1rem;
+  --nav-text-size: 0.9375rem;
+  --nav-weight: 700;
+  /* The two colors of the logo. */
+  --logo-a: var(--brand-mark);
+  --logo-b: var(--text-primary);
 
   --button-bg: transparent;
   --button-border-width: 2px;
@@ -154,9 +167,23 @@
   --cover-badge-bg: #17101c;
 }
 
+/* The same, but clear instead of muted: only the lightness of the accent changes. */
+@supports (color: oklch(from red l c h)) {
+  :root:where([data-style="ink"]) { --selected-mark: oklch(from var(--brand) min(l, 0.56) c h); }
+  .light:where([data-style="ink"]) { --selected-mark: oklch(from var(--brand) max(l, 0.7) c h); }
+}
+
 /* ---------- Shapes ---------- */
 
 /* The heading is heavy enough to stand alone. */
 :where([data-style="ink"]) .ui-page-heading-icon {
   display: none;
+}
+
+/* The bar of the sidebar touches the edge of the window, so its focus ring goes inside. */
+:where([data-style="ink"]) .sidebar-nav > .nav-entry:focus {
+  outline-offset: -3px;
+}
+:where([data-style="ink"]) .sidebar-nav > .nav-active:focus-visible {
+  outline-color: var(--nav-active-text);
 }

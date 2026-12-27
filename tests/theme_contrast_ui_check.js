@@ -26,9 +26,12 @@ async (page) => {
     }
     await page.evaluate(() => { delete document.documentElement.dataset.accent; });
   };
+  // The fill of a navigation entry is a layer of its own (::before of .nav-entry).
   const looks = (selectors, properties) => page.evaluate(({ selectors, properties }) => selectors.map(selector => {
-    const style = getComputedStyle(document.querySelector(selector));
-    return properties.map(property => style[property]).join(" ");
+    const element = document.querySelector(selector);
+    const style = getComputedStyle(element);
+    const fill = element.matches(".nav-entry") ? getComputedStyle(element, "::before") : style;
+    return properties.map(property => (property === "backgroundColor" ? fill : style)[property]).join(" ");
   }), { selectors, properties });
   // `edge` names a border side: its color is compared with the fill inside it and the surface around it.
   // A choice whose edge has the color of its fill (New style) is one solid shape: only the surface around it counts.
@@ -58,7 +61,7 @@ async (page) => {
         const layers = [];
         let node = element;
         while (node) {
-          const color = rgba(getComputedStyle(node).backgroundColor);
+          const color = rgba(getComputedStyle(node, node.matches(".nav-entry") ? "::before" : null).backgroundColor);
           if (color[3] > 0) layers.push(color);
           node = node.parentElement;
         }
