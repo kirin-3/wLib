@@ -6,10 +6,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import SplitResult, urlsplit
 
 from core import lewdcorner
+from core.f95zone import split_thread_title
 from core.game_parts import (
     PartRef,
     heading_parts,
@@ -20,7 +22,7 @@ from core.game_parts import (
     part_refs,
 )
 from core.versions import normalize_version
-from typing import TypedDict, final, override
+from typing import TypedDict, cast, final, override
 
 
 # Hosts with an in-app download adapter. Their domains in HOST_DOMAINS must
@@ -453,16 +455,26 @@ def _title_text(html: str) -> str:
         html,
         re.I | re.S,
     )
-    return re.sub(r"<[^>]*>", "", title.group(1)) if title else ""
+    if title is None:
+        return ""
+    # The prefix labels are no part of the title.
+    text = re.sub(
+        r"""<(a|span)\b[^>]*class=["'][^"']*\b(?:labelLink|label-append)\b.*?</\1>""",
+        "",
+        title.group(1),
+        flags=re.I | re.S,
+    )
+    return re.sub(r"<[^>]*>", "", text)
 
 
 def _title_version(html: str) -> str:
-    version = re.search(
-        r"\[((?:v(?:ersion)?\s*)?\d[^\]]*|(?:chapter|ch\.|episode|ep\.|part)\s*\d[^\]]*)\]",
-        _title_text(html),
-        re.I,
-    )
-    return version.group(1) if version else "Unknown"
+    """The version the update check reads in the title, spelled as in its bracket."""
+    title = " ".join(unescape(_title_text(html)).split())
+    version = split_thread_title(title)[1]
+    for bracket in cast(list[str], re.findall(r"\[([^\]]+)\]", title)):
+        if version and normalize_version(bracket) == normalize_version(version):
+            return bracket.strip()
+    return version or "Unknown"
 
 
 def _lc_version(html: str) -> str:

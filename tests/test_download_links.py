@@ -45,6 +45,35 @@ def test_signed_in_first_post():
     )
 
 
+@pytest.mark.parametrize(
+    ("title", "version"),
+    [
+        # A developer whose name starts with a digit is not the version.
+        ("Game [Final] [395games]", "Final"),
+        ("Game [S2 E3] [2D Studio]", "S2 E3"),
+        ("Game [v0.5.8] [395games]", "v0.5.8"),
+        ("Game [2026-10-08] [Dev]", "2026-10-08"),
+        ("Game [v1.0.0-beta2] [Dev]", "v1.0.0-beta2"),
+        ("Game [Ch.2 v1.0] [Dev]", "Ch.2 v1.0"),
+        ("Game [b12 &amp; DLC] [Dev]", "b12 & DLC"),
+        ("Game v1.5 [395games]", "1.5"),
+        ("Game [395games]", "Unknown"),
+        (
+            '<a class="labelLink"><span>VN</span></a><span class="label-append">'
+            + "&nbsp;</span>[Group] Game [Final] [395games]",
+            "Final",
+        ),
+    ],
+)
+def test_title_version_is_the_one_the_update_check_reads(title, version):
+    from core.scraper import Scraper
+    from core.versions import same_version
+
+    html = f'<h1 class="p-title-value">{title}</h1>'
+    assert parse_download_links(html)["version"] == version
+    assert same_version(Scraper()._thread_version(html), version)
+
+
 def test_no_heading_and_guest():
     result = parse_download_links((FIXTURES / "no_heading.html").read_text())
     assert len(result["builds"][0]["mirrors"]) == 2
