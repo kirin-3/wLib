@@ -409,6 +409,7 @@ def _build_fixture_index(path: Path, *, built_at: str = "2026-12-01T00:00:00Z") 
                         if squash(line) != squash(str(row[3]))
                     ),
                     "",
+                    "",
                 )
                 for row in rows
             ],
@@ -633,7 +634,7 @@ def _add_rows(
     with closing(sqlite3.connect(idx)) as conn:
         conn.executemany(
             f"INSERT INTO games VALUES ({', '.join('?' * catalog_discover._GAME_COLUMNS)})",
-            [(*row, "") for row in rows],
+            [(*row, "", "") for row in rows],
         )
         conn.executemany("INSERT INTO entry_ids VALUES (?, ?, ?)", ids)
         conn.executemany("INSERT INTO hidden_ids VALUES (?, ?, ?)", hidden)

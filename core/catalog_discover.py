@@ -26,6 +26,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from core import (
     discover_hidden,
+    discover_languages,
     discover_seen,
     discover_taste,
     f95zone,
@@ -51,7 +52,7 @@ from core.tag_keys import developer_key, normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 10
+INDEX_FORMAT = 11
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
@@ -118,7 +119,9 @@ CREATE TABLE games (
     search_text TEXT NOT NULL,
     match_titles TEXT NOT NULL,
     -- When the catalog first saw the oldest enabled listing, or "".
-    added_at TEXT NOT NULL
+    added_at TEXT NOT NULL,
+    -- `|English|Japanese|`, names of `discover_languages`; "" when unknown.
+    languages TEXT NOT NULL
 );
 CREATE INDEX games_title ON games (sort_title, key);
 CREATE INDEX games_updated ON games (updated_ts DESC, sort_title, key);
@@ -126,6 +129,7 @@ CREATE INDEX games_score ON games (score DESC, sort_title, key);
 CREATE INDEX games_released ON games (released_at DESC, sort_title, key);
 CREATE INDEX games_added ON games (added_at DESC, sort_title, key);
 CREATE TABLE tags (key TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT NULL);
+CREATE TABLE languages (name TEXT PRIMARY KEY, count INTEGER NOT NULL);
 -- Every identity of every entry of a group (its own entry IDs and the store
 -- IDs its first posts state), for the library markers.
 CREATE TABLE entry_ids (
@@ -177,7 +181,7 @@ CREATE INDEX hidden_ids_key ON hidden_ids (key);
 CREATE INDEX alt_ids_key ON alt_ids (key);
 """
 
-_GAME_COLUMNS = 29
+_GAME_COLUMNS = 30
 _LEWDCORNER_HOSTS = ("lewdcorner.com",)
 _DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?")
 _PRODUCT_CODE_RE = re.compile(r"(?:RJ|VJ|BJ)\d+", re.I)
@@ -360,6 +364,8 @@ class Entry:
     stated: dict[str, list[str]] = field(default_factory=dict)
     # When the catalog first saw the listing, or "".
     first_seen: str = ""
+    # Names of `discover_languages`; none when the listing names no language.
+    languages: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -425,11 +431,21 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
         details = _columns(conn, "f95_thread_details")
         fields = ", ".join(
             _optional(details, "d", name)
-            for name in ("original_title", "aliases", "rating_count", "external_ids")
+            for name in (
+                "original_title",
+                "aliases",
+                "rating_count",
+                "external_ids",
+                "languages",
+                "language",
+            )
         )
         join = "LEFT JOIN f95_thread_details d ON d.thread_id = t.thread_id AND d.status = 'ok'"
     else:
-        fields = "NULL AS original_title, NULL AS aliases, NULL AS rating_count, NULL AS external_ids"
+        fields = (
+            "NULL AS original_title, NULL AS aliases, NULL AS rating_count, "
+            + "NULL AS external_ids, NULL AS languages, NULL AS language"
+        )
         join = ""
     entries: list[Entry] = []
     for row in _rows(
@@ -479,6 +495,9 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 else None,
                 stated=_stated_ids(row["external_ids"]),
                 first_seen=discover_seen.parse(row["first_seen"]),
+                languages=discover_languages.names_of_post(
+                    _strings(row["languages"]), row["language"]
+                ),
             )
         )
     return entries
@@ -487,10 +506,17 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
 def _read_lc(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     prefix_names = _names(conn, tables, "lc_prefix_names")
     if "lc_thread_details" in tables:
-        fields = "d.developer, d.released_at, d.external_ids"
+        details = _columns(conn, "lc_thread_details")
+        fields = (
+            "d.developer, d.released_at, d.external_ids, "
+            + f"{_optional(details, 'd', 'languages')}, {_optional(details, 'd', 'language')}"
+        )
         join = "LEFT JOIN lc_thread_details d ON d.thread_id = t.thread_id AND d.status = 'ok'"
     else:
-        fields = "NULL AS developer, NULL AS released_at, NULL AS external_ids"
+        fields = (
+            "NULL AS developer, NULL AS released_at, NULL AS external_ids, "
+            + "NULL AS languages, NULL AS language"
+        )
         join = ""
     entries: list[Entry] = []
     for row in _rows(
@@ -521,6 +547,9 @@ def _read_lc(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 tier=str(row["tier"] or ""),
                 stated=_stated_ids(row["external_ids"]),
                 first_seen=discover_seen.parse(row["first_seen"]),
+                languages=discover_languages.names_of_post(
+                    _strings(row["languages"]), row["language"]
+                ),
             )
         )
     return entries
@@ -535,7 +564,7 @@ def _read_dlsite(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
         conn,
         "SELECT w.product_id, w.title, w.circle, w.released_at, w.cover_url, "
         + f"{_optional(columns, 'w', 'title_en')}, {_optional(columns, 'w', 'circle_en')}, "
-        + f"{_optional(columns, 'w', 'first_seen')} "
+        + f"{_optional(columns, 'w', 'first_seen')}, {_optional(columns, 'w', 'languages')} "
         + "FROM dlsite_works w WHERE w.removed_at IS NULL AND COALESCE(w.site, '') != 'appx'",
     ):
         title_en = str(row["title_en"] or "").strip()
@@ -555,6 +584,7 @@ def _read_dlsite(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 updated_ts=_epoch(released),
                 released_at=released,
                 first_seen=discover_seen.parse(row["first_seen"]),
+                languages=discover_languages.names_of_all(_strings(row["languages"])),
             )
         )
     return entries
@@ -572,7 +602,8 @@ def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     for row in _rows(
         conn,
         "SELECT v.vn_id, v.title, v.alttitle, v.developers, v.released, v.cover_url, "
-        + f"{_optional(columns, 'v', 'devstatus')}, {_optional(columns, 'v', 'first_seen')} "
+        + f"{_optional(columns, 'v', 'devstatus')}, {_optional(columns, 'v', 'first_seen')}, "
+        + f"{_optional(columns, 'v', 'languages')}, {_optional(columns, 'v', 'olang')} "
         + "FROM vndb_vns v WHERE v.removed_at IS NULL",
     ):
         developers = _strings(row["developers"])
@@ -593,6 +624,10 @@ def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 if row["devstatus"] is not None
                 else "",
                 first_seen=discover_seen.parse(row["first_seen"]),
+                # The original language until the builder has read the others.
+                languages=discover_languages.from_codes(
+                    _strings(row["languages"]) or [row["olang"]]
+                ),
             )
         )
     return entries
@@ -601,11 +636,13 @@ def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
 def _read_ryuu(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     if "ryuu_posts" not in tables:
         return []
+    columns = _columns(conn, "ryuu_posts")
     entries: list[Entry] = []
     for row in _rows(
         conn,
         "SELECT post_id, title, developer, version, published_at, cover_url, "
-        + f"{_first_seen(conn, 'ryuu_posts')} FROM ryuu_posts WHERE removed_at IS NULL",
+        + f"{_optional(columns, 'p', 'first_seen')}, {_optional(columns, 'p', 'language')} "
+        + "FROM ryuu_posts p WHERE removed_at IS NULL",
     ):
         published = _iso_date(row["published_at"])
         title = str(row["title"] or "").strip()
@@ -624,19 +661,33 @@ def _read_ryuu(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 updated_ts=_epoch(published),
                 released_at=published,
                 first_seen=discover_seen.parse(row["first_seen"]),
+                languages=discover_languages.names_of(row["language"]),
             )
         )
     return entries
 
 
+def _steam_languages(raw: object) -> list[str]:
+    """The languages with an interface or subtitles, not those of the audio."""
+    texts: list[object] = []
+    for item in _items(raw):
+        if isinstance(item, dict):
+            support = cast(dict[str, object], item)
+            if support.get("interface") is True or support.get("subtitles") is True:
+                texts.append(support.get("language"))
+    return discover_languages.names_of_all(texts)
+
+
 def _read_steam(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     if "steam_apps" not in tables:
         return []
+    columns = _columns(conn, "steam_apps")
     entries: list[Entry] = []
     for row in _rows(
         conn,
         "SELECT app_id, title, developers, released_at, cover_url, header_url, "
-        + f"{_first_seen(conn, 'steam_apps')} FROM steam_apps WHERE removed_at IS NULL",
+        + f"{_optional(columns, 'a', 'first_seen')}, {_optional(columns, 'a', 'languages')} "
+        + "FROM steam_apps a WHERE removed_at IS NULL",
     ):
         developers = _strings(row["developers"])
         released = _iso_date(row["released_at"])
@@ -654,6 +705,7 @@ def _read_steam(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 updated_ts=_epoch(released),
                 released_at=released,
                 first_seen=discover_seen.parse(row["first_seen"]),
+                languages=_steam_languages(row["languages"]),
             )
         )
     return entries
@@ -690,6 +742,7 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
     """Threads the builder placed in a group (one per DLsite or FANZA code)."""
     if "animesharing_threads" not in tables:
         return []
+    columns = _columns(conn, "animesharing_threads")
     placed = ""
     if "game_groups" in tables:
         placed = (
@@ -700,8 +753,9 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
     for row in _rows(
         conn,
         "SELECT thread_id, title, maker, posted_on, last_post_at, dlsite_codes, "
-        + f"fanza_codes, {_first_seen(conn, 'animesharing_threads')} "
-        + f"FROM animesharing_threads WHERE removed_at IS NULL{placed}",
+        + f"fanza_codes, {_optional(columns, 't', 'first_seen')}, "
+        + f"{_optional(columns, 't', 'language')}, {_optional(columns, 't', 'title_languages')} "
+        + f"FROM animesharing_threads t WHERE removed_at IS NULL{placed}",
     ):
         title = str(row["title"] or "").strip()
         maker = str(row["maker"] or "").strip()
@@ -725,6 +779,9 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
                 released_at=_iso_date(row["posted_on"]),
                 stated=stated,
                 first_seen=discover_seen.parse(row["first_seen"]),
+                languages=discover_languages.names_of_all(
+                    [row["language"], *_strings(row["title_languages"])]
+                ),
             )
         )
     return entries
@@ -907,6 +964,8 @@ def _card(
                 search[text] = None
     if sort_title is None:
         sort_title = normalize_text(title)
+    # A translation is often on one site only, so every listing counts.
+    languages = sorted({name for entry in ordered for name in entry.languages})
     identities: set[tuple[str, str]] = set()
     for entry in ordered:
         identities.add((entry.site, entry.id))
@@ -945,6 +1004,7 @@ def _card(
         "\n".join(search),
         "\n".join(match_titles),
         min((entry.first_seen for entry in ordered if entry.first_seen), default=""),
+        "|" + "|".join(languages) + "|" if languages else "",
     )
     return row, tags, identities
 
@@ -1043,6 +1103,7 @@ def build_index(
             _ = out.executescript(_SCHEMA)
             tag_names: dict[str, tuple[str, bool]] = {}
             tag_counts: dict[str, int] = defaultdict(int)
+            language_counts: Counter[str] = Counter()
             rows: list[tuple[object, ...]] = []
             identities: list[tuple[str, str, str]] = []
             hidden: list[tuple[str, str, str]] = []
@@ -1059,6 +1120,9 @@ def build_index(
                 carded.add(key)
                 row, tags, ids = _card(key, enabled, steam, today, orders)
                 rows.append(row)
+                language_counts.update(
+                    {name for entry in enabled for name in entry.languages}
+                )
                 for tag, name in tags.items():
                     tag_counts[tag] += 1
                     if tag not in tag_names or (name[1] and not tag_names[tag][1]):
@@ -1111,6 +1175,10 @@ def build_index(
                         (tag, tag_names[tag][0], count)
                         for tag, count in tag_counts.items()
                     ),
+                )
+                _ = out.executemany(
+                    "INSERT INTO languages (name, count) VALUES (?, ?)",
+                    language_counts.items(),
                 )
                 _ = out.executemany(
                     "INSERT INTO developers (dev, key) VALUES (?, ?)", developer_rows
@@ -1359,6 +1427,10 @@ class DiscoverQuery:
     tag_match: Literal["all", "any"] = "all"
     statuses: list[str] = field(default_factory=list)
     engines: list[str] = field(default_factory=list)
+    # Names of `discover_languages.LANGUAGES`; a game with any of them matches.
+    languages: list[str] = field(default_factory=list)
+    # With a language: also the games without a known one.
+    unknown_language: bool = False
     # Keys of whole developer names (`tag_keys.developer_key`).
     developers: list[str] = field(default_factory=list)
     min_rating: float | None = None
@@ -1414,6 +1486,8 @@ def parse_query(params: object) -> DiscoverQuery:
         tag_match=tag_match,
         statuses=_string_list(raw.get("statuses"), STATUSES),
         engines=_string_list(raw.get("engines")),
+        languages=_string_list(raw.get("languages"), discover_languages.LANGUAGES),
+        unknown_language=raw.get("unknown_language") is True,
         developers=[
             dev
             for dev in map(developer_key, _string_list(raw.get("developers")))
@@ -1471,6 +1545,12 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
     if query.engines:
         terms.append(f"engine IN ({', '.join('?' * len(query.engines))})")
         args.extend(query.engines)
+    if query.languages:
+        matches = ["languages LIKE ?"] * len(query.languages)
+        args.extend(f"%|{name}|%" for name in query.languages)
+        if query.unknown_language:
+            matches.append("languages = ''")
+        terms.append(f"({' OR '.join(matches)})")
     if query.developers:
         terms.append(
             "key IN (SELECT key FROM developers WHERE dev IN "
@@ -2460,7 +2540,8 @@ def game_card(
 
 
 def filters(path: str | os.PathLike[str]) -> dict[str, object]:
-    """The filter choices: tags, engines and statuses with game counts."""
+    """The filter choices: tags, engines, statuses and languages with game
+    counts, and how many games have no known language."""
     with closing(_open(path)) as conn:
         tags = cast(
             list[tuple[str, str, int]],
@@ -2483,6 +2564,16 @@ def filters(path: str | os.PathLike[str]) -> dict[str, object]:
                 ).fetchall(),
             )
         )
+        languages = cast(
+            list[tuple[str, int]],
+            conn.execute(
+                "SELECT name, count FROM languages ORDER BY count DESC, name"
+            ).fetchall(),
+        )
+        unknown_language = cast(
+            tuple[int],
+            conn.execute("SELECT COUNT(*) FROM games WHERE languages = ''").fetchone(),
+        )[0]
     return {
         "tags": [
             {"key": key, "name": name, "count": count} for key, name, count in tags
@@ -2491,6 +2582,8 @@ def filters(path: str | os.PathLike[str]) -> dict[str, object]:
         "statuses": [
             {"key": status, "count": statuses.get(status, 0)} for status in STATUSES
         ],
+        "languages": [{"name": name, "count": count} for name, count in languages],
+        "unknown_language_count": unknown_language,
     }
 
 

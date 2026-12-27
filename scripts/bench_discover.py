@@ -66,6 +66,16 @@ QUERIES: list[tuple[str, dict[str, object]]] = [
         "completed Ren'Py 4.0+",
         {"statuses": ["completed"], "engines": ["Ren'Py"], "min_rating": 4.0},
     ),
+    ("language", {"languages": ["English"]}),
+    ("language, rare", {"languages": ["Hungarian"], "sort": "title"}),
+    (
+        "3 languages or unknown",
+        {
+            "languages": ["English", "German", "Turkish"],
+            "unknown_language": True,
+            "sort": "rating",
+        },
+    ),
     ("hide my games", {"hide_library": True}),
     ("new games", {}),
     ("new games, added", {"sort": catalog_discover.ADDED}),

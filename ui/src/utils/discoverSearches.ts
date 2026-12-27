@@ -20,12 +20,16 @@ export type SavedFilters = Record<string, DiscoverSavedFilterValue>;
 const SEARCH_MAX = 200;
 export const savedSearchText = (search: string): string => [...search.trim()].slice(0, SEARCH_MAX).join("").trimEnd();
 
-/** The filters and sort of the view. A filter that is not set is left out. */
+/**
+ * The filters and sort of the view. A filter that is not set is left out, and
+ * so is the choice for unknown languages while no language is picked.
+ */
 export const savedFiltersOf = (view: DiscoverViewState): SavedFilters => {
   const { filtersOpen: _open, sections: _sections, ...filters } = view;
   const unset = defaultDiscoverView();
   return Object.fromEntries(
     Object.entries(filters)
+      .filter(([key]) => key !== "unknownLanguage" || view.includeLanguages.length > 0)
       .filter(([key, value]) =>
         key === "sort" || (Array.isArray(value) ? value.length > 0 : value !== unset[key as keyof DiscoverViewState]))
       .map(([key, value]) => [key, Array.isArray(value) ? [...value] : value]),
@@ -76,6 +80,8 @@ export const matchesSavedSearch = (
     && sameSet(tagKeys(saved.excludeTags), tagKeys(view.excludeTags))
     && sameSet(saved.statuses, view.statuses)
     && sameSet(saved.includeEngines, view.includeEngines)
+    && sameSet(saved.includeLanguages, view.includeLanguages)
+    && (!view.includeLanguages.length || saved.unknownLanguage === view.unknownLanguage)
     && sameSet(saved.includeDevelopers.map(developerKey), view.includeDevelopers.map(developerKey))
     && saved.tagMatch === view.tagMatch
     && saved.minRating === view.minRating
