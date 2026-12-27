@@ -5873,9 +5873,7 @@ def update_game(
             or k == THREAD_STATES_AT_COLUMN
         )
     }
-    if not safe_fields:
-        if user_links is not None:
-            replace_game_links(game_id, "user", user_links, replace_all=True)
+    if not safe_fields and user_links is None:
         return {}
 
     if "rating_count" in safe_fields:
@@ -6044,9 +6042,7 @@ def update_game(
             safe_fields["ownership"] = parsed_ownership
         else:
             _ = safe_fields.pop("ownership")
-            if not safe_fields:
-                if user_links is not None:
-                    replace_game_links(game_id, "user", user_links, replace_all=True)
+            if not safe_fields and user_links is None:
                 return {}
 
     if "play_status" in safe_fields:
@@ -6153,18 +6149,8 @@ def update_game(
                 for key in list(safe_fields):
                     if respect_locks and is_field_locked(lock_map, key):
                         _ = safe_fields.pop(key, None)
-                if not safe_fields:
-                    if user_links is not None:
-                        replace_game_links(
-                            game_id,
-                            "user",
-                            user_links,
-                            connection=conn,
-                            replace_all=True,
-                        )
-                        conn.commit()
-                    else:
-                        conn.rollback()
+                if not safe_fields and user_links is None:
+                    conn.rollback()
                     return {}
         if expected_lc_thread_id:
             row = cast(
@@ -6474,7 +6460,8 @@ def update_game(
                     conn, [game_id]
                 ).get(game_id, [])
 
-        set_clause = ", ".join([f"{k} = ?" for k in safe_fields.keys()])
+        # When only the links change, the row stays as it is.
+        set_clause = ", ".join([f"{k} = ?" for k in safe_fields.keys()]) or "id = id"
         values: tuple[object, ...] = tuple(safe_fields.values()) + (game_id,)
         _ = cursor.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
         updated_rows = cursor.rowcount
