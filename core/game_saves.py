@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, TypedDict, cast
 
+from core import web_storage
 from core.database import get_setting
 from core.host_platform import (
     WINDOWS_FOLDER_DOCUMENTS,
@@ -1220,15 +1221,40 @@ def _file_stamps(folder: str) -> dict[str, tuple[int, float]]:
     return stamps
 
 
+def _saved_stamps(
+    stamps: Mapping[str, tuple[int, float]],
+) -> dict[str, tuple[int, float]]:
+    return {
+        rel: stamp
+        for rel, stamp in stamps.items()
+        if web_storage.is_saved_file(rel, stamps.keys())
+    }
+
+
+def _is_web_player_storage(folder: str) -> bool:
+    from core.game_sandbox import web_player_folder
+
+    return _same_path(os.path.dirname(folder), os.path.dirname(web_player_folder(1)))
+
+
 def saves_match_backup(saves_dir: str, backup: str) -> bool:
     """True when the backup holds the same files as the saves folder.
 
-    Compares path, size and time. A folder that cannot be read does not match.
+    Compares path, size and time. In the built-in player's storage only what the
+    game stored counts, because Chromium writes there at every start. A folder
+    that cannot be read does not match.
     """
     try:
         saves = _file_stamps(saves_dir)
         copies = _file_stamps(backup)
-    except OSError:
+        if _is_web_player_storage(saves_dir):
+            if web_storage.database_writes(
+                saves_dir, saves
+            ) != web_storage.database_writes(backup, copies):
+                return False
+            saves = _saved_stamps(saves)
+            copies = _saved_stamps(copies)
+    except (OSError, ValueError):
         return False
     return saves.keys() == copies.keys() and all(
         size == copies[rel][0] and abs(changed - copies[rel][1]) <= _TIME_TOLERANCE

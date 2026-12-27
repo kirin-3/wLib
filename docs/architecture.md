@@ -150,7 +150,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 |---|---|
 | Uninstall, move, import copies, parts | `game_files.py`, `game_parts.py` (seasons and episodes) |
 | Storage page | `storage_usage.py` (the scan), `storage_cleanup.py`, `filesystems.py` |
-| Saves | `game_saves.py`, `save_backup_folder.py`, `save_backup_move.py`, `rpgm_saves.py`, `rgss_saves.py`, `ruby_marshal.py`, `lzstring.py`, `_save_io.py` |
+| Saves | `game_saves.py`, `web_storage.py`, `save_backup_folder.py`, `save_backup_move.py`, `rpgm_saves.py`, `rgss_saves.py`, `ruby_marshal.py`, `lzstring.py`, `_save_io.py` |
 | Mods and recipes | `game_mods.py`, `game_mods_staging.py`, `recipes.py`, `recipe_apply.py` ([Game Mods](game-mods.md)) |
 | Engine tools | `game_tools.py`, `renpy_tools.py`, `rpgm_tools.py`, `rpgm_plugins.py`, `rpgm_plugin_shelf.py`, `rgss_tools.py`, `unity_tools.py`, `unity_decensor.py`, `unity_decensor_scan.py` |
 
