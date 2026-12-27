@@ -483,3 +483,37 @@ def test_detection():
 )
 def test_pane_sizes(editor, tools, sizes):
     assert web_player.pane_sizes(1280, editor, tools) == sizes
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGTERM")
+@pytest.mark.parametrize("dialog", [False, True])
+def test_sigterm_ends_the_event_loop_like_a_closed_window(dialog: bool) -> None:
+    # What runs after app.exec() writes the game's storage, so the signal must
+    # reach it, also while a dialog has an event loop of its own.
+    code = f"""
+import os, signal, threading
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QApplication, QDialog, QWidget
+from core.web_player import quit_on_sigterm
+app = QApplication([])
+window = QWidget()
+window.show()
+if {dialog}:
+    QTimer.singleShot(0, lambda: QDialog(window).exec())
+writer = quit_on_sigterm(app)
+# From a thread, while the loop waits: no Qt event wakes it.
+threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM)).start()
+code = app.exec()
+os.kill(os.getpid(), signal.SIGTERM)
+print("storage written", code, window.isVisible())
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        cwd=REPO,
+    )
+    assert result.stdout.strip() == "storage written 0 False", result.stderr
