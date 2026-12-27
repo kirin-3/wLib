@@ -12,6 +12,9 @@ _NUMBER_AND_WORDS = re.compile(
     r"v?([0-9]+(?:\.[0-9]+)*)[a-z]*\s[\W_]*[^\W\d_]", re.IGNORECASE
 )
 
+# "28.12.2026" or "12.28.2026": which number is the month is not known.
+_DATE = re.compile(r"(?:[012]?[0-9]|3[01])\.(?:[012]?[0-9]|3[01])\.(?:19|20)[0-9]{2}")
+
 
 def normalize_version(version: object) -> str:
     """Mirror normalizeVersion() in the UI while preserving raw stored versions.
@@ -47,6 +50,8 @@ def compare_versions(a: object, b: object) -> int | None:
     elif right is None and left is not None:
         right = _NUMBER_AND_WORDS.match(str(b).strip())
     if left is None or right is None:
+        return None
+    if _DATE.fullmatch(left[1]) or _DATE.fullmatch(right[1]):
         return None
 
     segments = zip_longest(left[1].split("."), right[1].split("."), fillvalue="0")

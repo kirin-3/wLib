@@ -28,6 +28,8 @@ export const sameVersion = (a: Version, b: Version): boolean =>
 const orderableVersion = /^([0-9]+(?:\.[0-9]+)*)[a-z]*$/;
 // A number, then words that hold more: "0.6 Part 2", "1.0 + DLC".
 const numberAndWords = /^v?([0-9]+(?:\.[0-9]+)*)[a-z]*\s[^\p{L}\p{N}]*\p{L}/iu;
+// "28.12.2026" or "12.28.2026": which number is the month is not known.
+const dateVersion = /^(?:[012]?[0-9]|3[01])\.(?:[012]?[0-9]|3[01])\.(?:19|20)[0-9]{2}$/;
 
 export const compareVersions = (a: Version, b: Version): -1 | 0 | 1 | null => {
   if (sameVersion(a, b)) return 0;
@@ -38,6 +40,7 @@ export const compareVersions = (a: Version, b: Version): -1 | 0 | 1 | null => {
   if (!left && right) left = numberAndWords.exec(String(a).trim())?.[1];
   else if (left && !right) right = numberAndWords.exec(String(b).trim())?.[1];
   if (!left || !right) return null;
+  if (dateVersion.test(left) || dateVersion.test(right)) return null;
 
   const leftSegments = left.split(".");
   const rightSegments = right.split(".");
