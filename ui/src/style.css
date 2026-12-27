@@ -119,9 +119,14 @@ html { zoom: var(--ui-scale, 1); }
   --radius-chip: 0.625rem;
   --radius-full: 9999px;
 
-  /* Text. --font-data is for versions, keys and raw values. */
-  --font-ui: 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
-  --font-data: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Text. --font-data is for versions, keys and raw values. --font-system is what comes after the fonts of the app. The
+     main font of a computer often has no Japanese, Chinese or Korean. The browser then takes any font that has them, on
+     some computers the very thin MS Gothic, so good ones are named here. */
+  --font-system: system-ui, -apple-system, 'Noto Sans CJK JP', 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+  --font-ui: 'Inter Variable', 'Inter', var(--font-system);
+  --font-data: ui-monospace, SFMono-Regular, Menlo, monospace, var(--font-system);
+  /* The Tailwind class font-mono: its own list, and then the same fonts. */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace, var(--font-system);
   --text-weight: 400;
   --page-heading-size: 1.875rem;
   --page-heading-line: 2.25rem;
@@ -253,6 +258,15 @@ html { zoom: var(--ui-scale, 1); }
 }
 
 /* ========== LIGHT THEME ========== */
+/* A computer set to Chinese (utils/systemFonts.ts), Simplified or Traditional: Japanese fonts draw some shared
+   characters in another way, so Chinese fonts are named there. They have the Japanese letters too. */
+:root[data-chinese='simplified'] {
+  --font-system: system-ui, -apple-system, 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+}
+:root[data-chinese='traditional'] {
+  --font-system: system-ui, -apple-system, 'Noto Sans CJK TC', 'Noto Sans TC', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
+}
+
 .light {
   color-scheme: light;
 

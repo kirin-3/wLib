@@ -17,6 +17,7 @@ import { loadInterfaceScale } from "./utils/interfaceScalePreference";
 import { loadTextSizePreference } from "./utils/textSizePreference";
 import { loadSidebarGirl } from "./utils/sidebarGirl";
 import { loadStylePreference } from "./utils/stylePreference";
+import { applySystemFonts } from "./utils/systemFonts";
 import { loadThemePreference } from "./utils/themePreference";
 import { createUiErrorReporter } from "./utils/uiErrorReporter";
 
@@ -36,6 +37,7 @@ startCoverAnimation();
 onWebviewReady(() => void refreshRunningGames(() => api.getRunningGames()));
 loadThemePreference();
 loadStylePreference();
+applySystemFonts();
 loadSidebarGirl();
 loadAccentPreference();
 loadTextSizePreference();

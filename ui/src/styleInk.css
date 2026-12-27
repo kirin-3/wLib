@@ -113,7 +113,7 @@
   --radius-2xl: 0px;
   --radius-full: 0px;
 
-  --font-ui: 'Overpass Variable', 'Inter Variable', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-ui: 'Overpass Variable', 'Inter Variable', 'Inter', var(--font-system);
   --text-weight: 500;
   /* Overpass is narrower than Inter: this gives the same number of characters in a line. */
   --help-measure: 54ch;
