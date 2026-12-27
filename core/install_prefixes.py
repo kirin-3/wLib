@@ -31,6 +31,11 @@ def _rel_inside(path: str, folder: str) -> str | None:
     return None
 
 
+def _rel_below(rel: str, outer: str) -> bool:
+    """Whether the relative path `rel` is `outer` or inside it ("" is the folder)."""
+    return not outer or rel == outer or rel.startswith(outer + os.sep)
+
+
 def prefix_relpath(prefix: str, folder: str) -> str | None:
     """Where `prefix` is inside `folder` ("" when equal), or None when outside.
 
@@ -65,7 +70,12 @@ class InstallPrefixes:
     def __init__(self, game: Mapping[str, object]) -> None:
         self.paths: list[str] = own_wine_prefixes(game)
         self._custom: str = _absolute(game.get("custom_prefix"))
-        self._places: dict[str, str] = {}
+        # The game's saves folder, when it is in one of the prefixes.
+        self._saves: str = ""
+        # Paths below the folder that an in-place update renames: what to move
+        # back, and where the settings that can point into it do so.
+        self._moves: list[str] = []
+        self._settings: dict[str, str] = {}
 
     def saves_to_carry(self, saves_folder: str, install_folder: str) -> str:
         """`saves_folder`, or "" when it is in a prefix inside the install folder.
@@ -78,14 +88,31 @@ class InstallPrefixes:
             and _rel_inside(saves, os.path.realpath(prefix)) is not None
             for prefix in self.paths
         )
-        return "" if in_prefix else saves_folder
+        if not in_prefix:
+            return saves_folder
+        self._saves = saves_folder
+        return ""
 
     def note_places(self, folder: str) -> None:
         """Call this before an in-place update renames `folder` aside."""
-        for prefix in self.paths:
-            rel = prefix_relpath(prefix, folder)
-            if rel is not None:
-                self._places[prefix] = rel
+        places = {prefix: prefix_relpath(prefix, folder) for prefix in self.paths}
+        # Two settings can name one prefix, or a prefix in another one. Only
+        # the outer folder is moved, and it takes the rest along.
+        self._moves = []
+        for rel in sorted({rel for rel in places.values() if rel is not None}, key=len):
+            if not any(_rel_below(rel, outer) for outer in self._moves):
+                self._moves.append(rel)
+        saves = _rel_inside(self._saves, os.path.abspath(folder))
+        if saves is None:
+            saves = _rel_inside(
+                os.path.realpath(self._saves) if self._saves else "",
+                os.path.realpath(folder),
+            )
+        settings = {
+            "custom_prefix": places.get(self._custom),
+            "save_path_override": saves,
+        }
+        self._settings = {key: rel for key, rel in settings.items() if rel is not None}
 
     def move_back(self, backup: str, folder: str, game_id: object) -> str:
         """Move the prefixes from the renamed old folder to the paths they had.
@@ -94,8 +121,8 @@ class InstallPrefixes:
         nothing.
         """
         problem = ""
-        while self._places:
-            prefix, rel = self._places.popitem()
+        while self._moves:
+            rel = self._moves.pop()
             kept_at = os.path.join(backup, rel) if rel else backup
             place = os.path.join(folder, rel)
             try:
@@ -109,14 +136,21 @@ class InstallPrefixes:
             problem = (
                 f"The game's Wine prefix could not be moved, so it stays at {kept_at}."
             )
-            if prefix == self._custom:
-                self._save_custom_prefix(game_id, kept_at)
+            self._point_settings_at(backup, rel, game_id)
         return problem
 
-    def _save_custom_prefix(self, game_id: object, path: str) -> None:
+    def _point_settings_at(self, backup: str, moved: str, game_id: object) -> None:
+        """Save the new places of the settings in `moved`, which stays in `backup`."""
         from core.database import update_game
 
+        fields: dict[str, object] = {
+            key: os.path.join(backup, rel) if rel else backup
+            for key, rel in self._settings.items()
+            if _rel_below(rel, moved)
+        }
+        if not fields:
+            return
         try:
-            _ = update_game(int(str(game_id)), {"custom_prefix": path})
+            _ = update_game(int(str(game_id)), fields)
         except (OSError, ValueError, sqlite3.Error) as exc:
             _log.error("Could not save the new place of the Wine prefix: %s", exc)

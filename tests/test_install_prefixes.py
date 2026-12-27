@@ -130,6 +130,55 @@ def test_same_folder_update_keeps_the_backup_when_the_prefix_cannot_move(lib):
     assert (root / "pfx" / "readme.txt").is_file()
 
 
+def test_saves_folder_follows_a_prefix_that_cannot_move(lib):
+    game_id, _root, prefix = _game(lib, SAME_FOLDER, {"custom_prefix": "{prefix}"})
+    saves = (prefix / SAVE).parent
+    _ = database.update_game(game_id, {"save_path_override": str(saves)})
+
+    _ = _install(
+        lib, "2.0", [*FILES, "pfx/readme.txt"], game_id=game_id, pattern=SAME_FOLDER
+    )
+
+    kept = Path(str(_row(game_id)["custom_prefix"]))
+    now = Path(str(_row(game_id)["save_path_override"]))
+    assert now == kept / saves.relative_to(prefix)
+    assert (now / "save.dat").read_text() == "progress"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Wine prefixes are Linux only")
+@pytest.mark.parametrize(
+    ("custom", "argument"),
+    [
+        ("{lib}/Title/wine/pfx", "{link}/Title/wine/pfx"),
+        ("{link}/Title/wine/pfx", "{lib}/Title/wine/pfx"),
+        ("{lib}/Title/wine", "{lib}/Title/wine/pfx"),
+        ("{lib}/Title/wine/pfx", "{lib}/Title/wine"),
+    ],
+)
+@pytest.mark.parametrize("blocked", [False, True])
+def test_two_settings_for_one_prefix(lib, custom, argument, blocked):
+    link = lib.parent / "link"
+    link.symlink_to(lib)
+    places = {"lib": lib, "link": link}
+    fields: dict[str, object] = {
+        "custom_prefix": custom.format(**places),
+        "command_line_args": f"WINEPREFIX={argument.format(**places)} %command%",
+    }
+    game_id, _root, prefix = _game(lib, SAME_FOLDER, fields, "wine/pfx")
+    files = [*FILES, "wine/pfx/readme.txt"] if blocked else FILES
+
+    result = _install(lib, "2.0", files, game_id=game_id, pattern=SAME_FOLDER)
+
+    now = str(_row(game_id)["custom_prefix"])
+    assert (now == fields["custom_prefix"]) is not blocked
+    inside = SAVE if now.endswith("pfx") else f"pfx/{SAVE}"
+    assert (Path(now) / inside).read_text() == "progress"
+    assert result["removed_old"] is not blocked
+    if not blocked:
+        assert (prefix / SAVE).is_file()
+        assert result["kept_old_folder_reason"] == ""
+
+
 def test_failed_same_folder_update_puts_the_prefix_back(lib, monkeypatch):
     game_id, root, prefix = _game(lib, SAME_FOLDER, {"custom_prefix": "{prefix}"})
 
