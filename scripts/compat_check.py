@@ -55,7 +55,8 @@ network access, and checks:
    and sync files; its legacy edit comes back by file, database downgrade and
    re-upgrade and mixed folder sync without losing a newer choice; this tree
    reads the baseline's files of the same library; latest sites stay ones the
-   baseline knows; account data never leaves its device.
+   baseline knows; account data never leaves its device. From v2.1.0 on, the
+   date that the baseline gives a finished game arrives here too.
 10. catalog delivery: core-only, enriched (gallery package), stale package,
    damaged package, interrupted patch and a new device without a base. Every
    device ends on the same core; the baseline never asks for optional data and
@@ -70,16 +71,19 @@ network access, and checks:
    an ordinary target, and when this tree reopens the database every target the
    baseline did not delete keeps its version, install folder and version kind,
    along with version events and both settings.
-12. check frequency: "Every start" and "Daily" chosen here reach the baseline
-   as weekly, by backup, sync file, mixed folder sync and in the same database;
+12. check frequency: "Every start", "Daily" and "Catalog only" chosen here reach
+   the baseline by backup, sync file and in the same database, and "Daily" by
+   mixed folder sync. A release that does not know a choice reads it as weekly,
+   and "Catalog only" as off;
    this tree keeps them when the baseline changed nothing, and follows a change
    that the baseline makes.
 13. data folder: this tree uses a library in a chosen data folder, without
-   WLIB_DATA_DIR. The baseline does not know the choice: it opens its own empty
-   library in the default folder and changes no file of the chosen one, and
-   this tree opens the chosen library again, unchanged.
+   WLIB_DATA_DIR. A baseline from v2.1.0 on opens the same library. An older
+   one does not know the choice: it opens its own empty library in the default
+   folder and changes no file of the chosen one. This tree then opens the
+   chosen library again, unchanged.
 
-Usage: python scripts/compat_check.py [--baseline v2.0.0] [--only NAME ...]
+Usage: python scripts/compat_check.py [--baseline v2.1.0] [--only NAME ...]
 """
 
 from __future__ import annotations
@@ -1650,6 +1654,9 @@ def _installed(home: Home) -> tuple[str, Mapping[str, object]]:
 # The first release that installs a core patch. Older ones ignore it and take
 # the full snapshot.
 CORE_PATCHES_SINCE = "v2.0.0"
+# The first release that dates a finished game itself, knows "Catalog only" and
+# opens the library in a chosen data folder.
+RELEASE_2_1 = "v2.1.0"
 
 
 def check_catalog_patch(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
@@ -2028,8 +2035,15 @@ def _rich_state(dump: object) -> dict[str, object]:
 
 
 def _rich_problems(
-    name: str, want: Mapping[str, object], dump: object, *, play_status: str = ""
+    name: str,
+    want: Mapping[str, object],
+    dump: object,
+    *,
+    play_status: str = "",
+    finished_at: str | None = None,
 ) -> list[str]:
+    """What differs from `want`. `finished_at` is the date that the older device
+    gave the rich game; None when it does not know the date, so ours stays."""
     try:
         got = _rich_state(dump)
     except CheckFailed as exc:
@@ -2042,7 +2056,14 @@ def _rich_problems(
         if game is None:
             problems.append(f"{name}: {title!r} is missing")
             continue
-        for column, value in columns.items():
+        for column, wanted in columns.items():
+            value = wanted
+            if (
+                column == "completed_at"
+                and title == RICH_GAME
+                and finished_at is not None
+            ):
+                value = finished_at
             if game.get(column) != value:
                 problems.append(
                     f"{name}: {title}: {column} {game.get(column)!r}, expected {value!r}"
@@ -2073,8 +2094,11 @@ def _account_problems(name: str, tree: Tree, home: Home, want: object) -> list[s
     return []
 
 
-def _baseline_edit(baseline: Tree, home: Home) -> None:
-    """The older device marks the rich game completed (a legacy-only edit)."""
+def _baseline_edit(baseline: Tree, home: Home) -> str | None:
+    """The older device marks the rich game completed (a legacy-only edit).
+
+    Returns the date it gave the game, None from a release without that date.
+    """
     _ = probe(
         baseline,
         home,
@@ -2090,6 +2114,13 @@ def _baseline_edit(baseline: Tree, home: Home) -> None:
         "--play-status",
         "Completed",
     )
+    if not release_at_least(baseline.name, RELEASE_2_1):
+        return None
+    game = _by(_games(probe_json(baseline, home, "dump")), "title").get(RICH_GAME)
+    finished_at = str((game or {}).get("completed_at") or "")
+    if not finished_at:
+        raise CheckFailed(f"{baseline.name} gave the finished game no date")
+    return finished_at
 
 
 def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
@@ -2161,7 +2192,7 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
             problems += _account_problems(
                 f"source rich: {kind} into {baseline.name}", baseline, there, NO_ACCOUNT
             )
-            _baseline_edit(baseline, there)
+            finished_at = _baseline_edit(baseline, there)
             back, back_sync = there.path / "back.json", there.path / "back-sync.json"
             _ = probe(baseline, there, "export", str(back), str(back_sync))
             back_home = new_home(scratch, f"rich-{kind}-back")
@@ -2179,7 +2210,11 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
             problems.append(f"source rich: {kind} round trip: {exc}")
             continue
         problems += _rich_problems(
-            f"source rich: {kind} back", original, dump, play_status="Completed"
+            f"source rich: {kind} back",
+            original,
+            dump,
+            play_status="Completed",
+            finished_at=finished_at,
         )
         problems += _account_problems(
             f"source rich: {kind} back", current, back_home, SEEDED_ACCOUNT
@@ -2217,12 +2252,14 @@ def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]
     for cycle in (1, 2):
         name = f"source rich: downgrade {cycle}"
         try:
-            _baseline_edit(baseline, down)
+            finished_at = _baseline_edit(baseline, down)
             dump = probe_json(current, down, "dump")
         except (RuntimeError, CheckFailed) as exc:
             problems.append(f"{name}: {exc}")
             break
-        problems += _rich_problems(name, original, dump, play_status="Completed")
+        problems += _rich_problems(
+            name, original, dump, play_status="Completed", finished_at=finished_at
+        )
         problems += _account_problems(name, current, down, SEEDED_ACCOUNT)
 
     problems += _rich_sync_problems(scratch, baseline, current, original)
@@ -2242,7 +2279,7 @@ def _rich_sync_problems(
     try:
         _sync(current, new, folder)
         _sync(baseline, old, folder)
-        _baseline_edit(baseline, old)
+        finished_at = _baseline_edit(baseline, old)
         _sync(baseline, old, folder)
         _sync(current, new, folder)
         _sync(baseline, old, folder)
@@ -2250,7 +2287,11 @@ def _rich_sync_problems(
     except (CheckFailed, RuntimeError) as exc:
         return [f"source rich: mixed sync: {exc}"]
     problems = _rich_problems(
-        "source rich: mixed sync", original, dump, play_status="Completed"
+        "source rich: mixed sync",
+        original,
+        dump,
+        play_status="Completed",
+        finished_at=finished_at,
     )
     problems += _account_problems("source rich: mixed sync", baseline, old, NO_ACCOUNT)
     problems += _account_problems(
@@ -2675,14 +2716,31 @@ def check_data_folder(scratch: Path, baseline: Tree, current: Tree) -> list[str]
     if (home.data_dir / "wlib.db").exists():
         problems.append("data folder: this tree made a library in the default folder")
 
-    if used(baseline) != home.data_dir.resolve():
-        problems.append(f"data folder: {baseline.name} does not use its default folder")
-    if _games(probe_json(baseline, home, "dump")):
-        problems.append(f"data folder: {baseline.name} shows games of the other folder")
-    if not (home.data_dir / "wlib.db").is_file():
-        problems.append(f"data folder: {baseline.name} made no library of its own")
-    if _folder_hashes(chosen) != files:
-        problems.append(f"data folder: {baseline.name} changed the chosen folder")
+    if release_at_least(baseline.name, RELEASE_2_1):
+        if used(baseline) != chosen.resolve():
+            problems.append(
+                f"data folder: {baseline.name} does not use the chosen folder"
+            )
+        there = _by(_games(probe_json(baseline, home, "dump")), "title")
+        if set(there) != set(_by(_games(before), "title")):
+            problems.append(f"data folder: {baseline.name} shows other games")
+        if (home.data_dir / "wlib.db").exists():
+            problems.append(
+                f"data folder: {baseline.name} made a library in the default folder"
+            )
+    else:
+        if used(baseline) != home.data_dir.resolve():
+            problems.append(
+                f"data folder: {baseline.name} does not use its default folder"
+            )
+        if _games(probe_json(baseline, home, "dump")):
+            problems.append(
+                f"data folder: {baseline.name} shows games of the other folder"
+            )
+        if not (home.data_dir / "wlib.db").is_file():
+            problems.append(f"data folder: {baseline.name} made no library of its own")
+        if _folder_hashes(chosen) != files:
+            problems.append(f"data folder: {baseline.name} changed the chosen folder")
     if choice.read_bytes() != choice_text:
         problems.append(f"data folder: {baseline.name} changed the choice")
 
@@ -2709,10 +2767,10 @@ def check_frequency(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
             problems.append(f"check frequency: {what}: {found}, expected {wanted}")
 
     knows_both = (baseline.path / "core" / "update_frequency.py").is_file()
+    knows_catalog = release_at_least(baseline.name, RELEASE_2_1)
     for chosen in ("start", "daily", "monthly", "catalog", "off"):
         if chosen == "catalog":
-            # Newer than every release so far.
-            old = "off"
+            old = chosen if knows_catalog else "off"
         else:
             old = chosen if knows_both or chosen in ("monthly", "off") else "weekly"
         home = new_home(scratch, f"frequency-{chosen}")
