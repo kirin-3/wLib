@@ -8,7 +8,14 @@ import time
 import pytest
 
 from core.api import Api
-from core.database import add_game, get_game, init_db, update_game, update_setting
+from core.database import (
+    add_game,
+    add_game_launch_target,
+    get_game,
+    init_db,
+    update_game,
+    update_setting,
+)
 import core.game_files as gf
 from core.game_saves import list_backups, read_backup_reason
 
@@ -494,8 +501,6 @@ def test_version_uninstall(env):
 
 
 def test_version_bulk(env):
-    from core.database import add_game_launch_target
-
     api, library, _ = env
     ids = []
     for i in range(2):
@@ -515,8 +520,6 @@ def test_version_bulk(env):
 
 def test_two_folders_of_one_game_go_aside_in_one_clock_tick(env, monkeypatch):
     """Windows' clock can return one time_ns() for both folders."""
-    from core.database import add_game_launch_target
-
     api, library, _ = env
     gid = _install(library / "game")
     exe = library / "old" / "game.exe"
@@ -920,3 +923,24 @@ def test_a_copying_game_is_busy(env, tmp_path, monkeypatch, state):
         _ = api.cancel_game_move(True)
         gate.set()
     assert _wait_summary(api)["cancelled"] == 2
+
+
+def test_uninstall_keeps_the_current_saves_with_a_limit_of_one(env):
+    api, library, backups = env
+    update_setting("save_backup_keep", "1")
+    game_id = _install(library / "Game" / "1.1", version="1.1")
+    old = library / "Game" / "1.0"
+    for folder, text in ((library / "Game" / "1.1", "current"), (old, "older one")):
+        (folder / "www" / "save").mkdir(parents=True)
+        (folder / "Game.exe").write_bytes(b"MZ")
+        (folder / "www" / "save" / "file1.rpgsave").write_text(text)
+    _ = add_game_launch_target(
+        game_id, "1.0", str(old / "Game.exe"), version="1.0", version_kind="kept"
+    )
+
+    result = api.uninstall_games([game_id], {"backup_saves": True})
+    assert result["success"] is True, result
+    assert not (library / "Game" / "1.1").exists() and not old.exists()
+    backup_dir = backups / str(game_id)
+    newest = list_backups(str(backup_dir))[0]
+    assert (backup_dir / newest / "file1.rpgsave").read_text() == "current"
