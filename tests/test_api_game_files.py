@@ -925,7 +925,7 @@ def test_a_copying_game_is_busy(env, tmp_path, monkeypatch, state):
     assert _wait_summary(api)["cancelled"] == 2
 
 
-def test_uninstall_keeps_the_current_saves_with_a_limit_of_one(env):
+def test_uninstall_keeps_the_saves_of_every_version(env):
     api, library, backups = env
     update_setting("save_backup_keep", "1")
     game_id = _install(library / "Game" / "1.1", version="1.1")
@@ -938,9 +938,16 @@ def test_uninstall_keeps_the_current_saves_with_a_limit_of_one(env):
         game_id, "1.0", str(old / "Game.exe"), version="1.0", version_kind="kept"
     )
 
+    (backups / str(game_id) / "2020-01-01_10-00-00").mkdir(parents=True)
+
     result = api.uninstall_games([game_id], {"backup_saves": True})
     assert result["success"] is True, result
     assert not (library / "Game" / "1.1").exists() and not old.exists()
     backup_dir = backups / str(game_id)
-    newest = list_backups(str(backup_dir))[0]
-    assert (backup_dir / newest / "file1.rpgsave").read_text() == "current"
+
+    def saved():
+        names = list_backups(str(backup_dir))
+        return [(backup_dir / n / "file1.rpgsave").read_text() for n in names]
+
+    # The limit spares the backups of this uninstall, not the one before it.
+    assert saved() == ["current", "older one"]
