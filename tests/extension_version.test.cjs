@@ -419,7 +419,7 @@ test('timeout also covers a response body that never finishes', async () => {
 
 test('the manifest asks for no new permission and marks links on all F95 pages but redirects', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8'));
-  assert.equal(manifest.version, '1.4.3');
+  assert.equal(manifest.version, '1.4.4');
   // The same as in 1.3.6: a new one would make every user confirm the update.
   assert.deepEqual(manifest.permissions, ['storage', 'alarms', 'scripting']);
   assert.deepEqual(manifest.optional_permissions, ['webRequest']);

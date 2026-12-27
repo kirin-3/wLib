@@ -56,8 +56,8 @@ Allows the extension to decorate a supported page based on library ownership.
     "playStatus": "Completed",
     "playStatusLabel": "Finished",
     "wishlisted": false,
-    "app_version": "2.1.0",
-    "extension_version": "1.4.3"
+    "app_version": "2.1.1",
+    "extension_version": "1.4.4"
   }
   ```
 - **Contract Notes:**
@@ -193,7 +193,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.4.3` and targets wLib `2.1.0`.
+The bundled manifest is `1.4.4` and targets wLib `2.1.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -275,8 +275,8 @@ Empty lists are allowed: a page with tags and no links asks for the tags only.
     }
   },
   "tags": {"colors": {"sandbox": "green"}, "hidden": ["netorare"], "hidden_f95_ids": {"258": "netorare"}},
-  "app_version": "2.1.0",
-  "extension_version": "1.4.3"
+  "app_version": "2.1.1",
+  "extension_version": "1.4.4"
 }
 ```
 
