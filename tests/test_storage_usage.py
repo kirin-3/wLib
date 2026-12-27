@@ -1137,6 +1137,63 @@ def test_version_storage(tmp_path):
     assert row["total_bytes"] == old_size + measure(current).bytes
 
 
+def test_uninstalled_version_leaves_the_report(tmp_path):
+    from core.database import init_db
+    from core.storage_usage import PlanInput, StorageScanService
+
+    init_db()
+    lib = tmp_path / "library"
+    targets: list[dict[str, object]] = []
+    for number, name in enumerate(("current", "old", "older")):
+        folder = lib / "Game" / name
+        folder.mkdir(parents=True)
+        _ = (folder / "game.exe").write_bytes(b"x" * 8192 * (number + 1))
+        if number:
+            targets.append(
+                {
+                    "id": number,
+                    "label": name,
+                    "version": name,
+                    "version_kind": "kept",
+                    "exe_path": str(folder / "game.exe"),
+                    "install_root": str(folder),
+                }
+            )
+    game = {
+        "id": 1,
+        "title": "Game",
+        "version": "current",
+        "exe_path": str(lib / "Game" / "current" / "game.exe"),
+        "launch_targets": targets,
+    }
+    data = str(tmp_path / "data")
+    service = StorageScanService(
+        load_plan_input=lambda: PlanInput(
+            [game], [str(lib)], "{title}/{version}", "", data, {}
+        ),
+        data_dir=lambda: data,
+    )
+    assert service.start_scan()["success"] and service.wait_idle(timeout=5)
+    sizes = [measure(lib / "Game" / name).bytes for name in ("current", "older")]
+
+    _ = service.game_changed(1, "update", removed_versions=[1])
+
+    report = service.get_report()
+    assert report is not None
+    row = report["games"]["1"]
+    assert [item["target_id"] for item in row.get("versions", [])] == [2]
+    assert row["total_bytes"] == row["parts"]["game"] == sum(sizes)
+    assert report["total_bytes"] == sum(sizes)
+    assert row["changed"] is True
+
+    _ = service.game_changed(1, "update", removed_versions=[2])
+
+    report = service.get_report()
+    assert report is not None
+    assert "versions" not in report["games"]["1"]
+    assert report["total_bytes"] == sizes[0]
+
+
 def test_version_that_holds_another_version_is_counted(tmp_path):
     from core.database import init_db
 

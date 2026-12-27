@@ -28,6 +28,7 @@ import {
   gameRowHint,
   gameRowParts,
   otherVersionBytes,
+  withoutVersions,
   groupStorageCategories,
   isCleanupActionAvailable,
   labelInSentence,
@@ -121,6 +122,19 @@ test("gameRowFlags, gameRowParts and sortedStorageGames cover all flags and orde
   assert.equal(otherVersionBytes(withVersion), 400);
   assert.equal(gameRowParts(withVersion)[0]?.bytes, 600);
   assert.equal(otherVersionBytes(baseRow({})), 0);
+
+  const twoVersions = baseRow({
+    versions: [
+      { target_id: 8, label: "v1", root: "/games/v1", nested: "", bytes: 400 },
+      { target_id: 9, label: "v2", root: "/games/v2", nested: "", bytes: 100 },
+    ],
+  });
+  const oneLeft = withoutVersions(twoVersions, (id) => id === 8);
+  assert.deepEqual(oneLeft.versions?.map((version) => version.target_id), [9]);
+  assert.equal(oneLeft.total_bytes, 1100);
+  // The size of the game's own folder stays as it is.
+  assert.equal(gameRowParts(oneLeft)[0]?.bytes, gameRowParts(twoVersions)[0]?.bytes);
+  assert.equal(withoutVersions(twoVersions, () => false), twoVersions);
 
   const flagged = baseRow({
     unsafe: true,

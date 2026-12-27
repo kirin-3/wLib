@@ -2090,8 +2090,12 @@ class DownloadsMixin(ApiBase):
             from core.storage_usage import notify_storage_game_changed
 
             try:
+                pruned = cast(list[dict[str, object]], result.get("pruned_versions"))
                 notify_storage_game_changed(
-                    self, installed_id, "update" if game_id is not None else "install"
+                    self,
+                    installed_id,
+                    "update" if game_id is not None else "install",
+                    removed_versions=[int(str(item["id"])) for item in pruned or []],
                 )
             except Exception as exc:
                 print(
