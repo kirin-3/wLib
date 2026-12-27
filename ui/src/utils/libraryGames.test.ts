@@ -249,7 +249,7 @@ test("versions normalize the same way the Python mirror does, including non-stri
 
   assert.equal(hasAvailableUpdate({ version: 1 as unknown as string, latest_version: "2.0" }), true);
   assert.equal(
-    hasAvailableUpdate({ version: "1.0", latest_version: 1 as unknown as string }),
+    hasAvailableUpdate({ version: "1.0", latest_version: 2 as unknown as string }),
     true,
   );
   assert.equal(

@@ -12,6 +12,8 @@ _NUMBER_AND_WORDS = re.compile(
     r"v?([0-9]+(?:\.[0-9]+)*)[a-z]*\s[\W_]*[^\W\d_]", re.IGNORECASE
 )
 
+# The zeros at the end of a plain number version: "1.0.0" is "1.0".
+_ENDING_ZEROS = re.compile(r"([0-9]+(?:\.[0-9]+)*?)(?:\.0)+([a-z]*)")
 # "28.12.2026" or "12.28.2026": which number is the month is not known.
 _DATE = re.compile(r"(?:[012]?[0-9]|3[01])\.(?:[012]?[0-9]|3[01])\.(?:19|20)[0-9]{2}")
 
@@ -29,7 +31,9 @@ def normalize_version(version: object) -> str:
 def _version_spelling(version: object) -> str:
     value = _BETWEEN_NUMBERS.sub("|", normalize_version(version))
     value = value.translate(_VERSION_PUNCTUATION)
-    return value.removesuffix("final") if value != "final" else value
+    value = value.removesuffix("final") if value != "final" else value
+    zeros = _ENDING_ZEROS.fullmatch(value)
+    return zeros[1] + zeros[2] if zeros else value
 
 
 def same_version(a: object, b: object) -> bool:

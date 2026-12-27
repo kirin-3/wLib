@@ -19,7 +19,9 @@ const versionSpelling = (version: Version): string => {
   const value = normalizeVersion(version)
     .replace(/(?<=[0-9])[ /()[\]\-_,:]+(?=[0-9])/g, "|")
     .replace(/[/()[\]\-_,:]/g, "");
-  return value !== "final" ? value.replace(/final$/, "") : value;
+  return (value !== "final" ? value.replace(/final$/, "") : value)
+    // The zeros at the end of a plain number version: "1.0.0" is "1.0".
+    .replace(/^([0-9]+(?:\.[0-9]+)*?)(?:\.0)+([a-z]*)$/, "$1$2");
 };
 
 export const sameVersion = (a: Version, b: Version): boolean =>
