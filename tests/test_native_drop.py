@@ -847,3 +847,91 @@ def test_draft_cover_picker_and_cancel(
     )
     assert image not in repr(answer)
     assert api.discard_dropped_cover(answer["stage_id"])["success"]
+
+
+# ---------------------------------------------------------------------------
+# Images for the screenshots of an open game (add-custom-screenshots)
+
+
+def _shots(game_id: int | None) -> list[str]:
+    from core.user_screenshots import list_files
+
+    assert game_id is not None
+    return list_files(game_id)
+
+
+def _images(tmp_path: Path, count: int) -> list[str]:
+    return [_write(tmp_path / f"shot {i}.png", PNG) for i in range(count)]
+
+
+def test_one_dropped_image_can_become_a_screenshot(api: Api, tmp_path: Path) -> None:
+    game = add_game("Game", "")
+    [image] = _images(tmp_path, 1)
+    stage = api.use_native_drop(_token(image), "cover", game)
+    assert stage["kind"] == "image" and _shots(game) == []
+    result = api.add_dropped_screenshot(stage["stage_id"], game)
+    assert result["success"], result
+    [name] = _shots(game)
+    assert result["added"] == [f"file:{name}"]
+    assert not (get_game(game) or {}).get("cover_local")
+    # The staged image works once, whatever it was used for.
+    for use in (api.add_dropped_screenshot, api.apply_dropped_cover):
+        assert use(stage["stage_id"], game)["error_code"] == "drop_expired"
+
+
+def test_several_images_on_an_open_game_are_added_at_once(
+    api: Api, tmp_path: Path
+) -> None:
+    game = add_game("Game", "")
+    images = _images(tmp_path, 3)
+    images.append(_write(tmp_path / "broken.png", b"text"))
+    token = _token(*images)
+    result = api.use_native_drop(token, "cover", game)
+    assert result["success"] and result["kind"] == "screenshots"
+    added, refused = result["added"], result["refused"]
+    assert isinstance(added, list) and isinstance(refused, list)
+    assert [f"file:{name}" for name in _shots(game)] == added and len(added) == 3
+    assert [item["name"] for item in refused] == ["broken.png"]
+    assert not (get_game(game) or {}).get("cover_local")
+    assert api.use_native_drop(token, "cover", game)["error_code"] == "drop_expired"
+    assert len(_shots(game)) == 3
+
+
+def test_images_with_another_type_add_nothing(api: Api, tmp_path: Path) -> None:
+    game = add_game("Game", "")
+    archive = _write(tmp_path / "Other.zip")
+    result = api.use_native_drop(_token(*_images(tmp_path, 2), archive), "cover", game)
+    assert result["error_code"] == "drop_mixed"
+    assert _shots(game) == []
+
+
+@pytest.mark.parametrize("target", ["library", "add_game", "import_folder"])
+def test_several_images_elsewhere_say_where_they_go(
+    api: Api, tmp_path: Path, target: str
+) -> None:
+    game = add_game("Game", "")
+    before = get_game(game)
+    result = api.use_native_drop(_token(*_images(tmp_path, 2)), target)
+    assert result == {
+        "success": False,
+        "error": native_drop.IMAGE_TARGET_MESSAGE,
+        "error_code": "drop_needs_cover_target",
+    }
+    assert get_game(game) == before
+
+
+def test_a_dropped_image_goes_only_to_its_own_game_and_unchanged(
+    api: Api, tmp_path: Path
+) -> None:
+    first, second = add_game("First", ""), add_game("Second", "")
+    [image] = _images(tmp_path, 1)
+    stage = api.use_native_drop(_token(image), "cover", first)
+    result = api.add_dropped_screenshot(stage["stage_id"], second)
+    assert result["error_code"] == "drop_wrong_target"
+    stage = api.use_native_drop(_token(image), "cover", first)
+    _ = _write(Path(image), PNG[:-1] + b"X")
+    result = api.add_dropped_screenshot(stage["stage_id"], first)
+    assert result["error_code"] == "drop_changed"
+    assert _shots(first) == _shots(second) == []
+    gone = api.use_native_drop(_token(*_images(tmp_path, 2)), "cover", 999)
+    assert gone["error_code"] == "game_not_found"

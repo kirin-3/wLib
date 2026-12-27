@@ -130,7 +130,7 @@ async page => {
     await until('The top of the results', scrollTop, 0);
     await until('Focus after a link', async () => await focusedKey() === await firstKey() && await focusedKey() !== '', true);
     check(await page.locator('.discover-scroller select').first().inputValue() === 'title', 'The sort stays');
-    check((await page.locator('.discover-filters section').count()) === 5 && !/developer/i.test(await page.locator('.discover-filters h3, .discover-filters h2').allInnerTexts().then(all => all.join())), 'The pane has no developer section');
+    check((await page.locator('.discover-filters section').count()) === 6 && !/developer/i.test(await page.locator('.discover-filters h3, .discover-filters h2').allInnerTexts().then(all => all.join())), 'The pane has no developer section');
     await toast(`Showing games by “${game.developer}”.`).waitFor();
     await undo();
     await until('Undo: filters', chips, before.chips);

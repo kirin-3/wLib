@@ -3,6 +3,7 @@
  * A game's tag contributor policy (mirrors core/source_tags.py). Pure: no
  * api, no Vue, so the browser mock and Game details share it.
  */
+import { colorKey } from "./colorKey.ts";
 
 /** The sources that can give tags, in their built-in order. */
 export const TAG_SITES = ["f95", "lc", "dlsite", "vndb", "steam", "itch"] as const;
@@ -33,11 +34,8 @@ export const TAG_MODE_HINTS: Record<TagPolicyMode, string> = {
 
 export const isTagSite = (value: string): value is TagSite => (TAG_SITES as readonly string[]).includes(value);
 
-/** The compare key of a tag: no case, spaces or punctuation (`core.tag_keys`). */
-export const tagKey = (tag: string): string => {
-  const folded = tag.normalize("NFKC").toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "").normalize("NFC");
-  return folded.replace(/['’`]/g, "").replace(/[^\p{L}\p{N}]+/gu, "");
-};
+/** The compare key of a tag: no case, spaces or punctuation, letters of every script (`core.source_tags.tag_key`). */
+export const tagKey = colorKey;
 
 /** Strip, drop empty tags and keep the first of each key. */
 export const cleanTags = (tags: readonly string[]): string[] => {

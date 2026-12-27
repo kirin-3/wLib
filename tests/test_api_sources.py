@@ -443,6 +443,53 @@ def test_turned_off_ryuugames_link_gives_no_latest_version(sources_env):
     assert (game["latest_version"], game["latest_site"]) == ("V1.2", "ryuugames")
 
 
+def test_a_removed_ryuugames_link_takes_its_latest_version_with_it(sources_env):
+    from core.sources.state import record_version
+    from core.store_links import parse_store_link
+
+    url = "https://www.ryuugames.com/?p=4242"
+    other_url = "https://www.ryuugames.com/?p=4343"
+    link = parse_store_link(url)
+    assert link is not None
+    game_id = database.add_game("Ryuu Game", "/games/g.exe", "", "1.0")
+    database.replace_game_links(game_id, "user", [link])
+    with closing(database.get_connection()) as conn, conn:
+        _ = record_version(game_id, "ryuugames", "4242", "V1.2", at="", connection=conn)
+    database.record_update_checks({game_id: "checked"})
+    api = Api()
+
+    # Saving the same links changes nothing.
+    with closing(database.get_connection()) as conn:
+        before = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+    assert api.update_game(game_id, {"links": [url]})["success"]
+    with closing(database.get_connection()) as conn:
+        row = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+    assert row == before
+
+    # No check has read another page yet.
+    assert api.update_game(game_id, {"links": [other_url]})["success"]
+    assert database.get_game(game_id)["update_checked_at"] == ""
+
+    assert api.update_game(game_id, {"links": []})["success"]
+    game = database.get_game(game_id)
+    assert database.get_game_links(game_id) == []
+    assert (game["latest_version"], game["latest_site"]) == ("", "")
+
+
+@pytest.mark.parametrize("fields", [{}, {"title": "Locked"}, {"ownership": "?"}])
+def test_links_are_saved_when_no_field_is(sources_env, fields):
+    game_id = database.add_game("Game", "/games/g.exe", "", "1.0")
+    _ = database.update_game(game_id, {"metadata_locked": True})
+    _ = database.update_game(
+        game_id,
+        fields,
+        user_links=[{"url": "https://www.ryuugames.com/?p=4242"}],
+        respect_locks=True,
+    )
+    assert [link["id"] for link in database.get_game_links(game_id)] == ["4242"]
+    assert database.get_game(game_id)["title"] == "Game"
+
+
 def test_site_off_rows_say_turned_off_in_settings(sources_env):
     game_id = database.add_game(
         "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
@@ -784,3 +831,47 @@ def test_review_can_save_a_partner_found_only_through_an_inactive_link(sources_e
     assert not api.attach_game_source(game_id, "f95", "100")["success"]
     assert api.attach_game_source(game_id, "f95", "100", row["revision"])["success"]
     assert database.get_game(game_id)["f95_url"] == "https://f95zone.to/threads/100/"
+
+
+def _save_lc_partner(sources_env, *, tracked="v1.0", version="1.0", origin=None):
+    """An F95 game that saves its LC catalog partner; the stored game."""
+    with closing(sqlite3.connect(sources_env / "catalog.db")) as conn, conn:
+        conn.execute(
+            "INSERT INTO lc_threads (thread_id, title, creator, version, ts, tier, "
+            + "url, first_seen, last_seen, origin) VALUES (300, 'F95 Title', "
+            + "'F95 Dev', ?, 1794594480, 'Free', "
+            + "'https://lewdcorner.com/threads/300/', '', '', ?)",
+            (version, origin),
+        )
+        conn.execute(
+            "INSERT INTO game_groups (src, id, group_key) VALUES ('lc', '300', 'grp-1')"
+        )
+    database.update_setting("lc_enabled", "1")
+    url = "https://f95zone.to/threads/100/"
+    game_id = database.add_game("F95 Title", "/games/g.exe", url)
+    assert game_id is not None
+    if tracked:
+        assert database.store_thread_update(game_id, "f95", url, (tracked, ""))
+    assert Api().attach_game_source(game_id, "lc", "300")["success"] is True
+    game = database.get_game(game_id)
+    assert game["lc_url"] == "https://lewdcorner.com/threads/300/"
+    row = database.get_game_source_states([game_id])[game_id]["lc"]
+    assert row["latest_version"] == game["lc_latest_version"]
+    return game
+
+
+def test_saving_a_thread_stores_its_catalog_version(sources_env):
+    game = _save_lc_partner(sources_env)
+    assert game["lc_latest_version"] == "1.0"
+    assert game["lc_latest_at"] == "2026-11-13T18:28:00Z"
+    # The same release on both sites is no update.
+    assert (game["latest_version"], game["latest_site"]) == ("v1.0", "both")
+
+
+@pytest.mark.parametrize(
+    "case", [{"tracked": ""}, {"version": ""}, {"origin": "import"}]
+)
+def test_saving_a_thread_waits_for_the_check_without_a_sure_version(sources_env, case):
+    game = _save_lc_partner(sources_env, **case)
+    assert game["lc_latest_version"] == ""
+    assert game["latest_version"] == case.get("tracked", "v1.0")

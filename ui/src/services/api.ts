@@ -59,6 +59,8 @@ export interface GameScreenshot {
   credits?: GallerySourceId[] | undefined;
   content?: ArtworkContent | undefined;
   personal?: boolean | undefined;
+  /** Only your own images: the id that moving and removing take. */
+  item?: string | undefined;
   width?: number | undefined;
   height?: number | undefined;
 }
@@ -101,6 +103,18 @@ export interface GameScreenshotsResponse extends ApiBasicResponse {
   hidden_count?: number;
   /** Only hidden images: show a placeholder, request nothing. */
   restricted?: boolean;
+}
+
+/** The new gallery after adding, moving or removing your own screenshots. */
+export interface OwnScreenshotsResponse extends GameScreenshotsResponse {
+  /** The picker was closed without a choice; no gallery comes with it. */
+  cancelled?: boolean;
+  /** The `item` ids of the new images. */
+  added?: string[];
+  /** Images that were not added; the code `limit` marks those that did not fit. */
+  refused?: { name: string; reason: string; code?: string }[];
+  /** The place a removed image had, for `restoreGameScreenshot`. */
+  position?: number;
 }
 
 export interface GameGalleryChoiceResponse extends GameScreenshotsResponse {
@@ -189,10 +203,11 @@ export interface ApiBasicResponse {
 
 export type { NativeDropKind, NativeDropTarget } from "../utils/nativeDrop";
 
-/** `use_native_drop`: the path a target may open, or a staged cover. */
-export interface NativeDropUseResponse extends ApiBasicResponse {
+/** `use_native_drop`: the path a target may open, or a staged image. Several
+ * images on an open game answer `screenshots`, with the new gallery. */
+export interface NativeDropUseResponse extends ApiBasicResponse, Partial<Omit<OwnScreenshotsResponse, keyof ApiBasicResponse>> {
   cancelled?: boolean;
-  kind?: NativeDropKind;
+  kind?: NativeDropKind | "screenshots";
   path?: string;
   name?: string;
   stage_id?: string;
@@ -2478,6 +2493,8 @@ export interface GameRecord {
   /** When the game was set to Completed; "" when it is not known. */
   completed_at?: string;
   last_played_version?: string;
+  /** Device-local: the installed version that synced computers share while the files here are of `version`; else null. */
+  synced_version?: string | null;
   skipped_version?: string;
   update_checks_off?: boolean;
   /** When a check of this device last read the version, and when one last failed (UTC, "" never). */
@@ -2815,6 +2832,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   torrent_watch_folder?: string;
   torrent_export_warning_accepted?: boolean;
   custom_play_statuses?: string[];
+  /** The list `custom_play_statuses` was made from: what a sync changed since then stays. */
+  custom_play_statuses_known?: string[];
   collections?: string[];
   new_game_collection?: string;
   library_filter_presets?: LibraryFilterPreset[];
@@ -4372,6 +4391,10 @@ export interface DiscoverQuery {
   tag_match?: "all" | "any";
   statuses?: DiscoverStatus[];
   engines?: string[];
+  /** Names of DISCOVER_LANGUAGES: games available in any of them. */
+  languages?: string[];
+  /** With a language: also the games without a known language. */
+  unknown_language?: boolean;
   /** Whole developer names of any enabled listing; case, accents and punctuation do not count. */
   developers?: string[];
   /** One of the rating steps 3.5, 4.0 or 4.5. */
@@ -4404,10 +4427,18 @@ export interface DiscoverTagOption {
   count: number;
 }
 
+export interface DiscoverLanguageOption {
+  name: string;
+  count: number;
+}
+
 export interface DiscoverFiltersResponse extends ApiBasicResponse {
   tags?: DiscoverTagOption[];
   engines?: { name: string; count: number }[];
   statuses?: { key: DiscoverStatus; count: number }[];
+  /** The most common first. */
+  languages?: DiscoverLanguageOption[];
+  unknown_language_count?: number;
 }
 
 export interface DiscoverSearchResponse extends ApiBasicResponse {
@@ -4895,6 +4926,30 @@ class ApiService {
     return this.invoke<GameScreenshotsResponse>("get_game_screenshots", gameId);
   }
 
+  /** Pick image files and copy them to the game's own screenshots. */
+  async chooseGameScreenshots(gameId: number): Promise<OwnScreenshotsResponse> {
+    return this.invokeLibraryChange("choose_game_screenshots", gameId);
+  }
+
+  /** Add one pasted image, as base64 without a `data:` prefix. */
+  async addGameScreenshot(gameId: number, data: string): Promise<OwnScreenshotsResponse> {
+    return this.invokeLibraryChange("add_game_screenshot", gameId, data);
+  }
+
+  /** Save the order of your own images; `items` names every one the last answer had. */
+  async arrangeGameScreenshots(gameId: number, items: string[]): Promise<OwnScreenshotsResponse> {
+    return this.invokeLibraryChange("arrange_game_screenshots", gameId, items);
+  }
+
+  async removeGameScreenshot(gameId: number, item: string): Promise<OwnScreenshotsResponse> {
+    return this.invokeLibraryChange("remove_game_screenshot", gameId, item);
+  }
+
+  /** Undo of a removed link: put this one link back at its place. */
+  async restoreGameScreenshot(gameId: number, url: string, position: number): Promise<OwnScreenshotsResponse> {
+    return this.invokeLibraryChange("restore_game_screenshot", gameId, url, position);
+  }
+
   /** The library list; `known` is the revision of the list the page has ("" for none). */
   async getGames(known: string): Promise<GameRecord[] | GamesListAnswer<GameRecord>> {
     return this.invoke<GameRecord[] | GamesListAnswer<GameRecord>>("get_games", known);
@@ -4928,7 +4983,10 @@ class ApiService {
   }
 
   async useNativeDrop(token: string, target: NativeDropTarget, gameId: number | null = null): Promise<NativeDropUseResponse> {
-    return this.invoke<NativeDropUseResponse>("use_native_drop", token, target, gameId);
+    const result = await this.invoke<NativeDropUseResponse>("use_native_drop", token, target, gameId);
+    // Several images on an open game are added at once.
+    if (result?.success && result.kind === "screenshots") this.notifyLibraryChange(changedGameIds(result));
+    return result;
   }
 
   async discardNativeDrop(token: string): Promise<ApiBasicResponse> {
@@ -4938,6 +4996,11 @@ class ApiService {
   /** Write a dropped cover that `useNativeDrop` staged. */
   async applyDroppedCover(stageId: string, gameId: number): Promise<ApiBasicResponse & { game?: GameRecord }> {
     return this.invokeLibraryChange("apply_dropped_cover", stageId, gameId);
+  }
+
+  /** Add an image that `useNativeDrop` staged to the game's own screenshots. */
+  async addDroppedScreenshot(stageId: string, gameId: number): Promise<OwnScreenshotsResponse> {
+    return this.invokeLibraryChange("add_dropped_screenshot", stageId, gameId);
   }
 
   async discardDroppedCover(stageId: string): Promise<ApiBasicResponse> {

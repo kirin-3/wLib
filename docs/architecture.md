@@ -111,7 +111,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Area | Modules |
 |---|---|
 | First library list | `first_library.py` (built while the window loads) |
-| Game details | `ownership.py` (owned, wishlisted, installed), `manual_details.py`, `thread_details.py`, `personal_bookmarks.py`, `series.py`, `f95_rating.py`, `game_attachments.py` |
+| Game details | `ownership.py` (owned, wishlisted, installed), `manual_details.py`, `thread_details.py`, `personal_bookmarks.py`, `series.py`, `f95_rating.py`, `game_attachments.py`, `user_screenshots.py` (the user's own screenshot files and links) |
 | Covers and artwork | `game_covers.py`, `cover_cards.py` (small copies of animated covers), `webp_anim.py`, `image_validation.py` (shared file type and size checks), `artwork.py` (content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `gallery_choice.py` |
 | Tags | `source_tags.py` and `api_mixins/tag_policy.py` (tag policy and edits), `f95_tags.py` (merge with the user's changes), `tag_keys.py` (compare spellings) |
 | Adding and finding games | `add_game_lookup.py` (the Add game input), `game_scan.py` (folder scan), `folder_pattern.py` (folder pattern of an import), `game_match.py` (match folder names), `match_selection.py`, `match_review.py` (background review of unlinked games) |
@@ -131,7 +131,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | DLsite and Ryuugames | `dlsite_login.py` (sign-in window), `dlsite_account.py` (session and requests), `dlsite_purchases.py` and `dlsite_import.py` (purchase read and import), `ryuugames.py` (live versions and post downloads) |
 | Game changelogs | `changelog.py` |
 | Catalog | `catalog.py` (download and read), `catalog_format.py` (contract with the builder), `catalog_packages.py` (optional data), `catalog_updates.py` (updates found in the catalog), `game_lookup.py`, `store_links.py` |
-| Discover | `catalog_discover.py` (the index), `recommendations.py` ("For you", pure), `discover_taste.py`, `discover_hidden.py`, `discover_searches.py`, `discover_seen.py` |
+| Discover | `catalog_discover.py` (the index), `discover_languages.py` (one name for every spelling of a language, pure), `recommendations.py` ("For you", pure), `discover_taste.py`, `discover_hidden.py`, `discover_searches.py`, `discover_seen.py` |
 | Browser extension | `extension_server.py`, `extension_bridge.py` (page loads through the browser), `extension_ws.py`, `extension_pairing.py` (which extensions may connect), `page_marks.py` (icons and tag colors on forum pages), `browsers.py` (installed browsers) |
 
 ### Downloads and installs
@@ -142,7 +142,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Queue | `downloads/`: `queue.py` (one ordered queue, slots, holds and retries), `workers.py`, `queue_settings.py`, `pacing.py` (the shared speed limit), `failures.py`, `roots.py` (download folders). Beside it: `power.py` (battery state) |
 | File hosts | `downloads/`: `manager.py`, `transfer.py`, `network.py`, `accounts.py`, `credentials.py`, `hosts/` (one module per host) |
 | Torrents | `downloads/`: `torrents.py` (supervises the helper), `torrent_helper.py`, `torrent_settings.py`, `seeding.py`, `torrent_export.py`, `bencode.py`, `rpdl_match.py` |
-| Archives and single game files | `archive_install.py`, `archive_formats.py` (the accepted types), `single_file.py` (hints that one file may not be the whole game), `archive_volumes.py` (multi-part archives), `unpack_memory.py`, `drive_names.py` (file names a drive allows), `added_files.py` (files the user added by hand) |
+| Archives and single game files | `archive_install.py`, `archive_formats.py` (the accepted types), `single_file.py` (hints that one file may not be the whole game), `archive_volumes.py` (multi-part archives), `unpack_memory.py`, `drive_names.py` (file names a drive allows), `install_prefixes.py` (a Wine prefix inside the game folder), `added_files.py` (files the user added by hand) |
 
 ### Game files, saves, mods and storage
 
@@ -215,12 +215,14 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Game catalog cache | `~/.local/share/wLib/catalog.db` + `catalog.json` | `%LOCALAPPDATA%\wLib\catalog.db` + `catalog.json` |
 | Optional catalog data (device-local, off by default; `<kind>-<sha256>.db` and `packages.json`, temporary `.package-*` downloads) | `~/.local/share/wLib/catalog-packages/` | `%LOCALAPPDATA%\wLib\catalog-packages\` |
 | Local covers | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
+| Local covers of games that a sync removed | `~/.local/share/wLib/covers/held/` | `%LOCALAPPDATA%\wLib\covers\held\` |
 | Remote cover cache | `~/.local/share/wLib/covers/cache/` | `%LOCALAPPDATA%\wLib\covers\cache\` |
 | Generated animated-cover card copies | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |
 | Sandbox storage | `~/.local/share/wLib/sandbox/<game id>/` | `%LOCALAPPDATA%\wLib\sandbox\<game id>\` |
 | Save backups, with hidden `.<name>.info.json` / `.<name>.source.json` notes | `~/.local/share/wLib/save-backups/<game id>/` | `%LOCALAPPDATA%\wLib\save-backups\<game id>\` |
 | Save backups in a chosen folder (setting "Save backup folder", device-local) | `<chosen folder>/wLib save backups/<computer name>-<8 hex digits>/<game id> - <title>/` | The same below the chosen folder |
 | PDF, TXT and MD attachments | `~/.local/share/wLib/attachments/<game id>/` | `%LOCALAPPDATA%\wLib\attachments\<game id>\` |
+| Screenshots that the user added (device-local), each with a small still copy `<name>.thumb.webp` | `~/.local/share/wLib/attachments/<game id>/screenshots/` | `%LOCALAPPDATA%\wLib\attachments\<game id>\screenshots\` |
 | Downloaded umu-launcher | `~/.local/share/wLib/umu/umu-run` | Unavailable (Linux only) |
 | BepInEx builds, Unity base libraries and Unity decensor pack archives (device-local download cache) | `~/.local/share/wLib/bepinex-cache/` | `%LOCALAPPDATA%\wLib\bepinex-cache\` |
 | Database copies made before a schema update (last three) | `~/.local/share/wLib/db-backups/` | `%LOCALAPPDATA%\wLib\db-backups\` |

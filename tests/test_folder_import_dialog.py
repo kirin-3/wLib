@@ -106,6 +106,24 @@ const app = renderer.createApp({ render: () => h(component, { ref: dialog, model
 async function check() {
   app.mount({});
   const form = dialog.value.$.setupState;
+  if (process.argv[2] === "add-before-matches") {
+    let finishMatch;
+    api.matchGameNames = () => new Promise((resolve) => { finishMatch = resolve; });
+    form.folder = second;
+    const scan = form.scan();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(form.selectedGames.length, 1, "The list shows before the titles are looked up");
+    assert.equal(form.matching, true);
+    await form.importSelected();
+    assert.deepEqual(imported, [], "Games are not added without their links");
+    finishMatch({ success: true, results: [] });
+    await scan;
+    assert.equal(form.matching, false);
+    await form.importSelected();
+    assert.deepEqual(imported, [game(second).exe_path]);
+    app.unmount();
+    return;
+  }
   if (editing) {
     await new Promise((resolve) => setImmediate(resolve));
     form.folder = second;
@@ -208,3 +226,7 @@ def test_editing_folder_invalidates_scan(scenario: str) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_games_are_not_added_while_their_titles_are_looked_up() -> None:
+    test_editing_folder_invalidates_scan("add-before-matches")

@@ -6,16 +6,21 @@
 // desktop app does. Only this mock backend reads the token; the real bridge
 // does not know it.
 import { DROP_MESSAGES, NATIVE_DROP_EVENT, isSingleGameFile, planDropItems, type NativeDropKind, type NativeDropTarget } from "../../utils/nativeDrop.ts";
+import type { GameScreenshotsResponse } from "../api";
 import { readMockGames } from "./games";
+import { mockAddScreenshots, mockScreenshotDelay } from "./ownScreenshots";
 
 export interface MockDropItem {
   path: string;
   kind: NativeDropKind;
   /** A preview for an image (a data: or http URL); a small one is made otherwise. */
   preview?: string;
+  /** Several images on an open game: why this one is refused. */
+  refuse?: string;
 }
 
 interface StagedMockCover {
+  name: string;
   gameId: number | null;
   preview: string;
 }
@@ -69,11 +74,15 @@ export function mockNativeDrop(items: MockDropItem[], rejected = 0): string {
 }
 
 /** The mock answer of a drop method, or undefined for other methods. */
-export function respondMockNativeDrop(method: string, args: unknown[]): unknown {
+export function respondMockNativeDrop(
+  method: string,
+  args: unknown[],
+  gallery: (gameId: number) => GameScreenshotsResponse,
+): unknown {
   switch (method) {
     case "choose_draft_cover": {
       const stageId = `mock-cover-${++sequence}`;
-      staged.set(stageId, { gameId: null, preview: MOCK_COVER });
+      staged.set(stageId, { name: "picked.png", gameId: null, preview: MOCK_COVER });
       return { success: true, mock: true, kind: "image", stage_id: stageId, preview_url: MOCK_COVER, name: "picked.png", game_id: null };
     }
     case "use_native_drop": {
@@ -86,7 +95,7 @@ export function respondMockNativeDrop(method: string, args: unknown[]): unknown 
       if (target === "cover" && (gameId === null || !readMockGames().some((game) => game.id === gameId))) {
         return failure("game_not_found", "Game was not found");
       }
-      const plan = planDropItems(items.map((item) => ({ name: baseName(item.path), kind: item.kind })));
+      const plan = planDropItems(items.map((item) => ({ name: baseName(item.path), kind: item.kind })), target);
       if ("reject" in plan) {
         const code = plan.reject === DROP_MESSAGES.mixed ? "drop_mixed" : plan.reject.startsWith("Drop one") ? "drop_multiple" : "drop_unsupported";
         return failure(code, plan.reject);
@@ -94,7 +103,7 @@ export function respondMockNativeDrop(method: string, args: unknown[]): unknown 
       const allowed = TARGET_KINDS[target];
       if (!allowed) return failure("drop_bad_target", "This drop cannot be used here.");
       if (!allowed.includes(plan.kind)) {
-        if (plan.kind === "image") return failure("drop_needs_cover_target", DROP_MESSAGES.coverTarget);
+        if (plan.kind === "image") return failure("drop_needs_cover_target", DROP_MESSAGES.imageTarget);
         const wants = TARGET_WANTS[target] || "another item";
         return failure("drop_wrong_target", `This dialog takes ${wants}. Close it first, or drop ${wants}.`);
       }
@@ -103,12 +112,20 @@ export function respondMockNativeDrop(method: string, args: unknown[]): unknown 
       if (target === "install_archive" && plan.kind === "game" && !isSingleGameFile(baseName(first.path))) {
         return failure("drop_wrong_target", "wLib cannot install this file type. Choose an archive (.zip, .7z, .rar or tar) or a single game file (.exe, .swf, .jar, .AppImage, .html or .htm).");
       }
+      if (plan.kind === "image" && items.length > 1 && gameId !== null) {
+        return mockScreenshotDelay(() => {
+          const result = mockAddScreenshots(gameId, items.map((item) => ({
+            name: baseName(item.path), url: item.preview || MOCK_COVER, ...(item.refuse ? { refuse: item.refuse } : {}),
+          })));
+          return { ...gallery(gameId), mock: true, kind: "screenshots", changed_game_ids: [gameId], ...result };
+        });
+      }
       if (plan.kind !== "image") {
         return { success: true, mock: true, kind: plan.kind, path: first.path, name: baseName(first.path) };
       }
       const stageId = `mock-cover-${++sequence}`;
       const preview = first.preview || MOCK_COVER;
-      staged.set(stageId, { gameId: target === "cover" ? gameId : null, preview });
+      staged.set(stageId, { name: baseName(first.path), gameId: target === "cover" ? gameId : null, preview });
       return { success: true, mock: true, kind: "image", stage_id: stageId, preview_url: preview, name: baseName(first.path), game_id: target === "cover" ? gameId : null };
     }
     case "discard_native_drop":
@@ -133,6 +150,18 @@ export function respondMockNativeDrop(method: string, args: unknown[]): unknown 
       delete game.cover_animated;
       localStorage.setItem("wlib-mock-games", JSON.stringify(games));
       return { success: true, mock: true, game, changed_game_ids: [gameId] };
+    }
+    case "add_dropped_screenshot": {
+      const stageId = String(args[0] || "");
+      const image = staged.get(stageId);
+      staged.delete(stageId);
+      if (!image) return failure("drop_expired", "This drop is no longer valid. Drop the item again.");
+      const gameId = Number(args[1]);
+      if (image.gameId !== gameId) {
+        return failure("drop_wrong_target", "The editor changed after the drop. Nothing was changed. Drop the image again.");
+      }
+      const result = mockAddScreenshots(gameId, [{ name: image.name, url: image.preview }]);
+      return { ...gallery(gameId), mock: true, changed_game_ids: [gameId], ...result };
     }
     case "discard_dropped_cover":
       staged.delete(String(args[0] || ""));

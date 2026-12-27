@@ -46,7 +46,7 @@ export const DROP_MESSAGES = {
   mixed: "Drop one type of item at a time: a game file, a folder, an archive or an image.",
   multiple: "Drop one item at a time.",
   multipleFolders: "Drop one folder at a time. Import folder finds every game inside it.",
-  coverTarget: "To set a cover, open the game and drop the image there, or use Choose image file… in its Info tab.",
+  imageTarget: "To use images, open the game and drop them there: one image as the cover or a screenshot, several as screenshots. You can also use Choose image file… in its Info tab, or Add beside Screenshots.",
   elsewhere: "Open Library, then drop the item again.",
   busy: "Finish or close the open dialog first, then drop the item again.",
   addGameHasFile: "Add game already has a game file. Clear the file field first, or close Add game.",
@@ -55,7 +55,7 @@ export const DROP_MESSAGES = {
   importBusy: "Import folder already shows a folder. Close it first, then drop the folder again.",
   archiveWrong: "Install from archive takes an archive or one game file (.exe, .swf, .jar, .AppImage or .html). Close it first to use this item.",
   archiveBusy: "Install from archive already has a file. Close it first, then drop the file again.",
-  editorWrong: "The game editor takes a cover image. Close it first to add this item.",
+  editorWrong: "The game editor takes images. Close it first to add this item.",
 } as const;
 
 /** A game that is one file, by name; the bridge also checks the system (.AppImage). */
@@ -66,8 +66,11 @@ const unreadable = (name: string) =>
 const unsupported = (name: string) =>
   `“${name}” is not a game file, folder, archive or image that wLib can use.`;
 
-/** The kind the items stand for, or why they stand for none (from the hints). */
-export function planDropItems(items: readonly NativeDropItem[]): { kind: NativeDropKind } | { reject: string } {
+/**
+ * The kind the items stand for, or why they stand for none (from the hints).
+ * Several images are valid only on an open game (the target `cover`).
+ */
+export function planDropItems(items: readonly NativeDropItem[], target: NativeDropTarget | "" = ""): { kind: NativeDropKind } | { reject: string } {
   if (!items.length) return { reject: DROP_MESSAGES.notLocal };
   if (items.length > MAX_DROP_ITEMS) return { reject: DROP_MESSAGES.multiple };
   for (const item of items) {
@@ -81,6 +84,7 @@ export function planDropItems(items: readonly NativeDropItem[]): { kind: NativeD
   if (kinds.size > 1) return { reject: DROP_MESSAGES.mixed };
   // Parts of one multi-part archive count as one; the bridge checks the set.
   if (first.kind === "archive") return { kind: "archive" };
+  if (first.kind === "image") return target === "cover" ? { kind: "image" } : { reject: DROP_MESSAGES.imageTarget };
   return { reject: first.kind === "folder" ? DROP_MESSAGES.multipleFolders : DROP_MESSAGES.multiple };
 }
 
@@ -101,12 +105,12 @@ export function routeDrop(detail: NativeDropDetail, surface: DropSurface): DropR
       default: return { use: surface.kind };
     }
   }
-  const plan = planDropItems(detail.items);
+  const plan = planDropItems(detail.items, surface.kind === "game_editor" ? "cover" : "");
   if ("reject" in plan) return plan;
   const { kind } = plan;
   switch (surface.kind) {
     case "library":
-      if (kind === "image") return { reject: DROP_MESSAGES.coverTarget };
+      if (kind === "image") return { reject: DROP_MESSAGES.imageTarget };
       return { use: "library" };
     case "add_game":
       if (kind === "image") return { use: "add_game" };

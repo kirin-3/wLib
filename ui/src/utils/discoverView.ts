@@ -3,7 +3,7 @@
 // device across restarts), and the search text and scroll position (kept only
 // while the app runs). None of this is exported or synced; saved searches are
 // (discoverSearches.ts).
-import type { DiscoverAdded, DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverStatusResponse, DiscoverTagOption } from "../services/api";
+import type { DiscoverAdded, DiscoverCard, DiscoverLanguageOption, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverStatusResponse, DiscoverTagOption } from "../services/api";
 import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 import {
   filterValueState,
@@ -48,14 +48,26 @@ export const NEW_GAMES_LABEL = "New games";
 export const DISCOVER_RATING_STEPS = ["", "3.5", "4.0", "4.5"] as const;
 export type DiscoverRatingStep = (typeof DISCOVER_RATING_STEPS)[number];
 
+/** The languages of the filter: the same names as `LANGUAGES` in core/discover_languages.py. */
+export const DISCOVER_LANGUAGES: readonly string[] = [
+  "Arabic", "Basque", "Belarusian", "Bosnian", "Bulgarian", "Catalan", "Chinese", "Croatian", "Czech", "Danish", "Dutch",
+  "English", "Esperanto", "Estonian", "Filipino", "Finnish", "French", "Galician", "German", "Greek", "Hebrew", "Hindi",
+  "Hungarian", "Indonesian", "Irish", "Italian", "Japanese", "Kazakh", "Korean", "Latvian", "Lithuanian", "Macedonian", "Malay",
+  "Norwegian", "Persian", "Polish", "Portuguese", "Romanian", "Russian", "Serbian", "Slovak", "Slovenian", "Spanish", "Swedish",
+  "Tamil", "Thai", "Turkish", "Ukrainian", "Urdu", "Vietnamese",
+];
+export const UNKNOWN_LANGUAGE_LABEL = "Include games with unknown language";
+
 /** The filter pane's sections, in pane order. Each one folds on its heading. */
-export const DISCOVER_FILTER_SECTIONS = ["sources", "status", "rating", "engines", "tags"] as const;
+export const DISCOVER_FILTER_SECTIONS = ["sources", "status", "rating", "engines", "languages", "tags"] as const;
 export type DiscoverFilterSection = (typeof DISCOVER_FILTER_SECTIONS)[number];
 /** Open (true) or folded (false) per section. */
 export type DiscoverSections = Record<DiscoverFilterSection, boolean>;
 
 /** Tags shown before "Show all". */
 export const DISCOVER_TAG_PREVIEW = 12;
+/** Languages shown before "Show all". */
+export const DISCOVER_LANGUAGE_PREVIEW = 8;
 
 export interface DiscoverViewState {
   includeSites: DiscoverSite[];
@@ -66,6 +78,10 @@ export interface DiscoverViewState {
   tagMatch: TagMatch;
   statuses: DiscoverStatus[];
   includeEngines: string[];
+  /** Names of DISCOVER_LANGUAGES. */
+  includeLanguages: string[];
+  /** Also games without a known language. It does nothing without a picked language. */
+  unknownLanguage: boolean;
   /** Whole developer names. Set by a link of a game; the pane has no section for them. */
   includeDevelopers: string[];
   minRating: DiscoverRatingStep;
@@ -76,7 +92,7 @@ export interface DiscoverViewState {
   sections: DiscoverSections;
 }
 
-const defaultSections = (): DiscoverSections => ({ sources: true, status: true, rating: true, engines: true, tags: true });
+const defaultSections = (): DiscoverSections => ({ sources: true, status: true, rating: true, engines: true, languages: true, tags: true });
 
 export const defaultDiscoverView = (): DiscoverViewState => ({
   includeSites: [],
@@ -86,6 +102,8 @@ export const defaultDiscoverView = (): DiscoverViewState => ({
   tagMatch: "all",
   statuses: [],
   includeEngines: [],
+  includeLanguages: [],
+  unknownLanguage: false,
   includeDevelopers: [],
   minRating: "",
   newOnly: false,
@@ -97,6 +115,7 @@ export const defaultDiscoverView = (): DiscoverViewState => ({
 
 const SITE_KEYS = new Set<string>(DISCOVER_SITES.map((site) => site.key));
 const STATUS_KEYS = new Set<string>(DISCOVER_STATUSES.map((status) => status.key));
+const LANGUAGE_NAMES = new Set<string>(DISCOVER_LANGUAGES);
 const SORT_KEYS = new Set<string>(DISCOVER_SORTS.map((sort) => sort.key));
 
 const strings = (value: unknown, allowed?: Set<string>, limit = 200): string[] => {
@@ -127,6 +146,8 @@ export const normalizeDiscoverFilters = (raw: Record<string, unknown>): Discover
     tagMatch: raw.tagMatch === "any" ? "any" : "all",
     statuses: strings(raw.statuses, STATUS_KEYS) as DiscoverStatus[],
     includeEngines: strings(raw.includeEngines),
+    includeLanguages: strings(raw.includeLanguages, LANGUAGE_NAMES),
+    unknownLanguage: raw.unknownLanguage === true,
     includeDevelopers: strings(raw.includeDevelopers),
     minRating: (DISCOVER_RATING_STEPS as readonly string[]).includes(String(raw.minRating))
       ? (String(raw.minRating) as DiscoverRatingStep)
@@ -173,6 +194,7 @@ export const discoverSectionCounts = (state: DiscoverViewState): Record<Discover
   status: state.statuses.length,
   rating: state.minRating ? 1 : 0,
   engines: state.includeEngines.length,
+  languages: state.includeLanguages.length,
   tags: state.includeTags.length + state.excludeTags.length,
 });
 
@@ -206,6 +228,27 @@ export const discoverTagList = (
   return { shown, total: matching.length, foldable };
 };
 
+/**
+ * The language pills to show: the picked ones first, then by game count.
+ * Without "Show all", the top DISCOVER_LANGUAGE_PREVIEW and every picked one.
+ * `foldable` is true when there are more than the preview.
+ */
+export const discoverLanguageList = (
+  languages: readonly DiscoverLanguageOption[],
+  state: DiscoverViewState,
+  showAll: boolean,
+  preview = DISCOVER_LANGUAGE_PREVIEW,
+): { shown: DiscoverLanguageOption[]; total: number; foldable: boolean } => {
+  const picked = (language: DiscoverLanguageOption) => state.includeLanguages.includes(language.name);
+  const byCount = languages.slice().sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const kept = showAll ? byCount : byCount.filter((language, index) => index < preview || picked(language));
+  return {
+    shown: kept.slice().sort((a, b) => Number(picked(b)) - Number(picked(a))),
+    total: languages.length,
+    foldable: languages.length > preview,
+  };
+};
+
 export const readDiscoverView = (storage: Storage | undefined = globalThis.localStorage): DiscoverViewState => {
   try {
     const text = storage?.getItem(DISCOVER_VIEW_STORAGE_KEY);
@@ -236,6 +279,8 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
   tag_match: state.tagMatch,
   statuses: [...state.statuses],
   engines: [...state.includeEngines],
+  languages: [...state.includeLanguages],
+  unknown_language: state.unknownLanguage && state.includeLanguages.length > 0,
   developers: [...state.includeDevelopers],
   min_rating: state.minRating ? Number(state.minRating) : null,
   new_only: state.newOnly,
@@ -246,10 +291,10 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
   limit: DISCOVER_PAGE_SIZE,
 });
 
-/** The number of set filters (the sort is not a filter). */
+/** The number of set filters. The sort and "unknown language" are no filters. */
 export const activeDiscoverFilterCount = (state: DiscoverViewState): number =>
   state.includeSites.length + state.excludeSites.length + state.includeTags.length + state.excludeTags.length +
-  state.statuses.length + state.includeEngines.length + state.includeDevelopers.length + (state.minRating ? 1 : 0) +
+  state.statuses.length + state.includeEngines.length + state.includeLanguages.length + state.includeDevelopers.length + (state.minRating ? 1 : 0) +
   (state.newOnly ? 1 : 0) + (state.hideLibrary ? 1 : 0);
 
 /** The view with every filter cleared; the sort, the pane and its sections stay. */
@@ -319,7 +364,12 @@ export const toggleEngine = (state: DiscoverViewState, engine: string): Discover
   includeEngines: toggle(state.includeEngines, engine),
 });
 
-export type DiscoverFilterKind = "site" | "status" | "rating" | "engine" | "developer" | "tag" | "newOnly" | "hideLibrary";
+export const toggleLanguage = (state: DiscoverViewState, language: string): DiscoverViewState => ({
+  ...state,
+  includeLanguages: toggle(state.includeLanguages, language),
+});
+
+export type DiscoverFilterKind = "site" | "status" | "rating" | "engine" | "language" | "developer" | "tag" | "newOnly" | "hideLibrary";
 
 /** One active filter as the chip row and the no-results text show it. */
 export interface DiscoverFilterChip {
@@ -356,6 +406,7 @@ export const discoverFilterChips = (state: DiscoverViewState): DiscoverFilterChi
   for (const status of state.statuses) add("status", status, STATUS_LABELS[status], "status");
   if (state.minRating) add("rating", state.minRating, `F95 rating ${state.minRating}+`, "");
   for (const engine of state.includeEngines) add("engine", engine, engine, "engine");
+  for (const language of state.includeLanguages) add("language", language, language, "language");
   for (const developer of state.includeDevelopers) add("developer", developer, developer, "developer");
   for (const tag of state.includeTags) add("tag", tag, tag, "tag");
   for (const tag of state.excludeTags) add("tag", tag, tag, "tag", true);
@@ -381,6 +432,8 @@ export const removeDiscoverFilter = (state: DiscoverViewState, chip: DiscoverFil
       return { ...state, statuses: state.statuses.filter((status) => status !== chip.value) };
     case "engine":
       return { ...state, includeEngines: state.includeEngines.filter((engine) => engine !== chip.value) };
+    case "language":
+      return { ...state, includeLanguages: state.includeLanguages.filter((language) => language !== chip.value) };
     case "developer":
       return { ...state, includeDevelopers: state.includeDevelopers.filter((name) => developerKey(name) !== developerKey(chip.value)) };
     case "rating":

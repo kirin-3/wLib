@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 from functools import cached_property
 from typing import Literal
 
-from core.tag_keys import tag_key
+from core.tag_keys import color_key
 from core.versions import normalize_version
 
 PeriodKind = Literal["month", "year", "all"]
@@ -280,7 +280,7 @@ def _tag_names(tags: str) -> dict[str, str]:
     names: dict[str, str] = {}
     for raw in tags.split(","):
         name = raw.strip()
-        key = tag_key(name)
+        key = color_key(name)
         if key:
             _ = names.setdefault(key, name)
     return names

@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast, overload
 
 from core import database, lewdcorner, lewdcorner_updates, source_choices, ui_events
 from core.controllers import ControllerWatcher
@@ -1055,8 +1055,14 @@ class ApiBase:
         return os.path.expanduser("~")
 
     def _run_picker_command(
-        self, command: Sequence[str], env: dict[str, str] | None = None
+        self,
+        command: Sequence[str],
+        env: dict[str, str] | None = None,
+        *,
+        multiple: bool = False,
     ) -> PickerCommandResult:
+        """Run one picker. With `multiple` it prints one path per line, and
+        `paths` holds them all."""
         import subprocess
 
         try:
@@ -1080,13 +1086,17 @@ class ApiBase:
         stderr = str(completed.stderr or "").strip()
 
         if completed.returncode == 0:
-            first_line = stdout.splitlines()[0] if stdout else ""
-            selected_path = self._normalize_selected_path(first_line)
-            if selected_path:
+            # Only "\n" ends a path here: a name can hold other line separators.
+            lines = stdout.split("\n") if multiple else stdout.splitlines()[:1]
+            selected_paths = [
+                path for line in lines if (path := self._normalize_selected_path(line))
+            ]
+            if selected_paths:
                 return {
                     "success": True,
                     "cancelled": False,
-                    "path": selected_path,
+                    "path": selected_paths[0],
+                    "paths": selected_paths,
                     "stderr": stderr,
                     "returncode": completed.returncode,
                 }
@@ -1189,7 +1199,12 @@ class ApiBase:
         return any(marker.lower() in details for marker in known_failure_markers)
 
     def _build_linux_browse_backends(
-        self, dialog_kind: str, directory: str, file_types: Sequence[str] = ()
+        self,
+        dialog_kind: str,
+        directory: str,
+        file_types: Sequence[str] = (),
+        *,
+        multiple: bool = False,
     ) -> list[BrowseBackend]:
         import shutil
 
@@ -1221,6 +1236,9 @@ class ApiBase:
             if dialog_kind == "directory":
                 zenity_command.append("--directory")
             else:
+                if multiple:
+                    # The default separator "|" can be part of a file name.
+                    zenity_command.extend(("--multiple", "--separator=\n"))
                 zenity_command.extend(zenity_filters)
 
             if self._desktop_portal_available(clean_env):
@@ -1262,6 +1280,7 @@ class ApiBase:
                 filter_string = "\n".join(kdialog_filter_parts)
                 kdialog_command = [
                     kdialog_path,
+                    *(("--multiple", "--separate-output") if multiple else ()),
                     "--getopenfilename",
                     normalized_directory,
                     filter_string,
@@ -1277,15 +1296,46 @@ class ApiBase:
 
         return backends
 
+    @overload
     def _browse_qt_dialog(
         self, dialog_kind: str, directory: str = "", file_types: Sequence[str] = ()
-    ) -> str:
+    ) -> str: ...
+
+    @overload
+    def _browse_qt_dialog(
+        self,
+        dialog_kind: str,
+        directory: str = "",
+        file_types: Sequence[str] = (),
+        *,
+        multiple: Literal[True],
+    ) -> list[str]: ...
+
+    def _browse_qt_dialog(
+        self,
+        dialog_kind: str,
+        directory: str = "",
+        file_types: Sequence[str] = (),
+        *,
+        multiple: bool = False,
+    ) -> str | list[str]:
+        """The path picked in the Qt dialog, or every path with `multiple`."""
+        paths = self._qt_dialog_paths(dialog_kind, directory, file_types, multiple)
+        return paths if multiple else next(iter(paths), "")
+
+    def _qt_dialog_paths(
+        self,
+        dialog_kind: str,
+        directory: str,
+        file_types: Sequence[str],
+        multiple: bool,
+    ) -> list[str]:
         if not self.window:
-            return ""
+            return []
 
         webview = self._load_webview_module()
         if webview is None:
-            return ""
+            return []
 
         if dialog_kind == "directory":
             try:
@@ -1302,43 +1352,85 @@ class ApiBase:
         if file_types:
             result = self.window.create_file_dialog(
                 dialog_type,
-                allow_multiple=False,
+                allow_multiple=multiple,
                 directory=start_directory,
                 file_types=file_types,
             )
         else:
             result = self.window.create_file_dialog(
                 dialog_type,
-                allow_multiple=False,
+                allow_multiple=multiple,
                 directory=start_directory,
             )
-        if result and len(result) > 0:
-            return self._normalize_selected_path(result[0])
+        return [
+            path
+            for item in result or ()
+            if (path := self._normalize_selected_path(item))
+        ]
 
-        return ""
-
+    @overload
     def _browse_linux_dialog(
         self, dialog_kind: str, directory: str = "", file_types: Sequence[str] = ()
-    ) -> str:
+    ) -> str: ...
+
+    @overload
+    def _browse_linux_dialog(
+        self,
+        dialog_kind: str,
+        directory: str = "",
+        file_types: Sequence[str] = (),
+        *,
+        multiple: Literal[True],
+    ) -> list[str]: ...
+
+    def _browse_linux_dialog(
+        self,
+        dialog_kind: str,
+        directory: str = "",
+        file_types: Sequence[str] = (),
+        *,
+        multiple: bool = False,
+    ) -> str | list[str]:
+        """The path picked in the first Linux picker that works, or every path
+        with `multiple`."""
+        nothing: str | list[str] = [] if multiple else ""
         errors: list[str] = []
 
-        for backend in self._build_linux_browse_backends(
-            dialog_kind, directory, file_types=file_types
+        for backend in (
+            self._build_linux_browse_backends(
+                dialog_kind, directory, file_types=file_types, multiple=True
+            )
+            if multiple
+            else self._build_linux_browse_backends(
+                dialog_kind, directory, file_types=file_types
+            )
         ):
-            result = self._run_picker_command(backend["command"], env=backend["env"])
+            result = (
+                self._run_picker_command(
+                    backend["command"], env=backend["env"], multiple=True
+                )
+                if multiple
+                else self._run_picker_command(backend["command"], env=backend["env"])
+            )
             if result.get("success"):
-                return result.get("path", "")
+                return result.get("paths", []) if multiple else result.get("path", "")
             if result.get("cancelled"):
                 if self._should_continue_after_cancel(backend, result):
                     errors.append(
                         f"{backend['name']}: {result.get('error', 'unknown error')}"
                     )
                     continue
-                return ""
+                return nothing
             errors.append(f"{backend['name']}: {result.get('error', 'unknown error')}")
 
-        qt_result = self._browse_qt_dialog(
-            dialog_kind, directory=directory, file_types=file_types
+        qt_result = (
+            self._browse_qt_dialog(
+                dialog_kind, directory=directory, file_types=file_types, multiple=True
+            )
+            if multiple
+            else self._browse_qt_dialog(
+                dialog_kind, directory=directory, file_types=file_types
+            )
         )
         if qt_result:
             return qt_result
@@ -1346,7 +1438,7 @@ class ApiBase:
         if errors:
             print(f"[wLib] Linux chooser fallbacks failed: {'; '.join(errors)}")
 
-        return ""
+        return nothing
 
     def get_extension_service_status(self) -> ExtensionServiceStatus:
         from core import extension_bridge
@@ -3547,6 +3639,7 @@ class ApiBase:
             get_setting,
         )
         from core.downloads import roots as download_roots
+        from core.downloads.manager import job_file_prefix
         from core.downloads.queue import READY
         from core.host_platform import get_data_dir
         from core.storage_cleanup import CleanupContext
@@ -3568,6 +3661,9 @@ class ApiBase:
                         str(download_roots.job_root(job.source) / source_name)
                     )
             return archives
+
+        def queue_file_prefixes() -> list[str]:
+            return [job_file_prefix(job.id) for job in self._download_queue.jobs()]
 
         def archive_install_running() -> bool:
             with self._status_lock:
@@ -3618,6 +3714,7 @@ class ApiBase:
             running_games=self.get_running_games,
             open_archives=open_archives,
             ready_queue_archives=ready_queue_archives,
+            queue_file_prefixes=queue_file_prefixes,
             archive_install_running=archive_install_running,
             rpgm_runner_preparing=rpgm_runner_preparing,
             bepinex_running=bepinex_running,

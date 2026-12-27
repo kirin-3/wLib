@@ -161,7 +161,8 @@ const statusError = ref("");
 // Collections apply immediately through their own API.
 const collectionList = ref<string[]>([]);
 const smartCollectionList = ref<LibraryFilterPreset[]>([]);
-const smartCollectionsLoaded = ref(false);
+// Counts the changes of these two lists, so a slower read never puts an old list back.
+let listChanges = 0;
 const newCollectionName = ref("");
 // "Add new games to": one manual collection, "" for None. Rename and delete follow it, as in the backend.
 const newGameCollection = ref("");
@@ -1212,7 +1213,7 @@ const applySettings = (data: SettingsResponse) => {
   customStatuses.value = [...(data.custom_play_statuses || [])];
   collectionList.value = [...(data.collections || [])];
   smartCollectionList.value = [...(data.library_filter_presets || [])];
-  smartCollectionsLoaded.value = true;
+  listChanges++;
   if (newGameCollectionStatus.state.value !== "saving") newGameCollection.value = data.new_game_collection || "";
   urmPath.value = data.urm_rpa_path || "";
   protonPath.value = data.proton_path || "";
@@ -1319,6 +1320,12 @@ const applyFormValues = (values: ReturnType<typeof formValues>) => {
   downloadPauseOnBattery.value = values.downloadPauseOnBattery;
 };
 
+// The stored statuses that the list on this page was made from. A save sends them
+// too, so a status that a sync brought meanwhile is not removed with its games.
+let knownStatuses: string[] = [];
+const statusesUnchanged = () => JSON.stringify(customStatuses.value) === JSON.stringify(savedValues.value.customStatuses);
+const noteKnownStatuses = () => { if (statusesUnchanged()) knownStatuses = [...customStatuses.value]; };
+
 // Coalesce overlapping reads while preserving focused and subsequently edited fields.
 let persistedRead: Promise<SettingsResponse | null> | null = null;
 let persistedGeneration = 0;
@@ -1340,6 +1347,7 @@ const reloadPersisted = async (submitted: ReturnType<typeof formValues>) => {
   const focused = (document.activeElement as HTMLElement | null)?.dataset.settingsField as keyof typeof current | undefined;
   applySettings(data);
   applyFormValues(mergeSettingsFields(formValues(), current, submitted, focused));
+  noteKnownStatuses();
   return data;
 };
 
@@ -1475,6 +1483,7 @@ const loadSettings = async () => {
     applySettings(data);
     resetAutosaveBaselines();
     applyFormValues(mergeSettingsFields(formValues(), current, beforeLoad));
+    noteKnownStatuses();
     settingsLoadBaseline.value = null;
     settingsLoadError.value = "";
     await loadRunningGames(protonStatus);
@@ -1857,7 +1866,7 @@ const libraryValue = computed({
 });
 const makeField = <T,>(value: import("vue").Ref<T>, payload: (value: T) => SettingsPayload,
   keys: (keyof ReturnType<typeof formValues>)[], canonical: (values: ReturnType<typeof formValues>) => T,
-  after?: () => Promise<void>, validate?: (value: T) => string) => useFieldAutosave({
+  after?: () => Promise<void>, validate?: (value: T) => string, onSaved?: (value: T) => void) => useFieldAutosave({
   value,
   validate: (submitted) => validate?.(submitted) || undefined,
   enabled: () => settingsLoaded.value && !settingsLoading.value && !settingsLoadError.value,
@@ -1869,6 +1878,7 @@ const makeField = <T,>(value: import("vue").Ref<T>, payload: (value: T) => Setti
     const result = await api.saveSettings(body);
     if (!result?.success) throw new Error(result?.error || "Could not save setting.");
     persistedGeneration++;
+    onSaved?.(submitted);
     const persisted = await reloadPersisted(baseline);
     if (body.library_folders && persisted.library_folders.length < body.library_folders.length) {
       notifyError("A duplicate folder was removed: that folder is already a library folder.");
@@ -1892,7 +1902,8 @@ const savedPatternError = computed(() =>
   settingsLoaded.value && libraryFolderPattern.value === savedValues.value.libraryFolderPattern ? folderPatternError(libraryFolderPattern.value, true) : "");
 const downloadsSave = makeField(downloadsFolder, value => ({ downloads_folder: value }), ["downloadsFolder"], values => values.downloadsFolder);
 const inAppDownloadsSave = makeField(inAppDownloadFolder, value => ({ in_app_download_folder: value }), ["inAppDownloadFolder"], values => values.inAppDownloadFolder);
-const statusesSave = makeField(customStatuses, value => ({ custom_play_statuses: value }), ["customStatuses"], values => values.customStatuses);
+const statusesSave = makeField(customStatuses, value => ({ custom_play_statuses: value, custom_play_statuses_known: knownStatuses }), ["customStatuses"], values => values.customStatuses,
+  undefined, undefined, value => { knownStatuses = [...value]; });
 const detectionSave = makeField(downloadDetectionEnabled, value => ({ download_detection_enabled: value }), ["downloadDetectionEnabled"], values => values.downloadDetectionEnabled);
 const storageRecountSave = makeField(storageRecountAfterChanges, value => ({ storage_recount_after_changes: value }), ["storageRecountAfterChanges"], values => values.storageRecountAfterChanges);
 const limitSave = makeField(downloadLimitKib, value => ({ download_limit_kib: clampLimitKib(value) }), ["downloadLimitKib"], values => values.downloadLimitKib);
@@ -1982,8 +1993,35 @@ const focusAfterCollectionRemoval = (kind: CollectionTabKind, index: number) =>
   focusAfterRemoval(() => settingsRoot.value, `[data-collection-row="${kind}"] [data-collection-remove]`, index, "#settings-new-collection");
 
 const applyCollectionsResult = (result: CollectionsResponse) => {
-  if (result.collections) collectionList.value = [...result.collections];
+  if (!result.collections) return;
+  listChanges++;
+  collectionList.value = [...result.collections];
 };
+const setSmartCollections = (presets: LibraryFilterPreset[]) => {
+  listChanges++;
+  smartCollectionList.value = presets;
+};
+
+// A sync or an import can change these lists while the page is open. Text that is
+// being typed is kept apart from them, and a status change that is not saved stays.
+const refreshLists = async () => {
+  if (!settingsLoaded.value || settingsLoading.value || settingsLoadError.value) return;
+  const changes = ++listChanges;
+  const data = await api.getSettings().catch(() => null);
+  if (!data || pageDisposed || changes !== listChanges) return;
+  collectionList.value = [...(data.collections || [])];
+  smartCollectionList.value = [...(data.library_filter_presets || [])];
+  if (newGameCollectionStatus.state.value !== "saving") newGameCollection.value = data.new_game_collection || "";
+  const renaming = renamingCollection.value;
+  if (renaming && collectionIndex(renaming.kind, renaming.name) === -1) renamingCollection.value = null;
+  // A running save reads the statuses again when it ends.
+  if (statusesSave.state.value === "saving" || !statusesUnchanged()) return;
+  customStatuses.value = [...(data.custom_play_statuses || [])];
+  savedValues.value = { ...savedValues.value, customStatuses: [...customStatuses.value] };
+  statusesSave.resetSaved(customStatuses.value);
+  noteKnownStatuses();
+};
+useEventListener(window, "wlib-refresh-library", () => { void refreshLists(); });
 
 const saveNewGameCollection = async (event: Event) => {
   const value = (event.target as HTMLSelectElement).value;
@@ -2032,12 +2070,12 @@ const cancelCollectionRename = () => {
   if (target) closeCollectionRename(collectionIndex(target.kind, target.name));
 };
 
-const ensureSmartCollectionsLoaded = async (): Promise<boolean> => {
-  if (smartCollectionsLoaded.value) return true;
+// The whole list is saved, so each change starts from the stored one: a sync may
+// have brought, changed or removed a smart collection since this page read it.
+const readSmartCollections = async (): Promise<boolean> => {
   const loaded = await readPresetsForSave(() => api.getSettings(), smartCollectionList.value, false);
   if (!loaded.loaded) return false;
-  smartCollectionList.value = loaded.presets;
-  smartCollectionsLoaded.value = true;
+  setSmartCollections(loaded.presets);
   return true;
 };
 
@@ -2070,13 +2108,15 @@ const commitCollectionRename = async () => {
     return;
   }
   if (kind === "smart") {
-    const error = validateSmartRename(oldName, newName);
-    if (error) {
-      collectionError.value = error;
+    if (!(await readSmartCollections())) {
+      collectionError.value = "Could not load smart collections. Try again.";
       return;
     }
-    if (!(await ensureSmartCollectionsLoaded())) {
-      collectionError.value = "Could not load smart collections. Try again.";
+    const error = collectionIndex("smart", oldName) === -1
+      ? `The smart collection '${oldName}' no longer exists`
+      : validateSmartRename(oldName, newName);
+    if (error) {
+      collectionError.value = error;
       return;
     }
     const oldKey = oldName.toLowerCase();
@@ -2089,7 +2129,7 @@ const commitCollectionRename = async () => {
       return;
     }
     const index = collectionIndex("smart", oldName);
-    smartCollectionList.value = next;
+    setSmartCollections(next);
     closeCollectionRename(index);
     return;
   }
@@ -2129,7 +2169,7 @@ const moveCollection = async (name: string, offset: -1 | 1) => {
 };
 
 const moveSmartCollection = async (name: string, offset: -1 | 1) => {
-  if (!(await ensureSmartCollectionsLoaded())) {
+  if (!(await readSmartCollections())) {
     collectionError.value = "Could not load smart collections. Try again.";
     return;
   }
@@ -2147,7 +2187,7 @@ const moveSmartCollection = async (name: string, offset: -1 | 1) => {
     collectionError.value = result.error || "Could not move the smart collection.";
     return;
   }
-  smartCollectionList.value = next;
+  setSmartCollections(next);
   collectionError.value = "";
   await focusMove("smart", target, offset);
 };
@@ -2189,7 +2229,7 @@ const removeSmartCollection = async (name: string) => {
   ) {
     return;
   }
-  if (!(await ensureSmartCollectionsLoaded())) {
+  if (!(await readSmartCollections())) {
     collectionError.value = "Could not load smart collections. Try again.";
     return;
   }
@@ -2201,7 +2241,7 @@ const removeSmartCollection = async (name: string) => {
     return;
   }
   const index = collectionIndex("smart", name);
-  smartCollectionList.value = next;
+  setSmartCollections(next);
   collectionError.value = "";
   await focusAfterCollectionRemoval("smart", index);
 };

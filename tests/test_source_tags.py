@@ -169,6 +169,22 @@ def test_tags_without_latin_letters_keep_their_own_key():
     assert tag_key("純愛") == "純愛"
 
 
+def test_own_tags_that_mix_scripts_stay_apart():
+    # The Latin letters and digits in them are not the whole name.
+    own = "другое 2, любимое 2, 国产RPG, 日式RPG, altı, alt, ★★"
+    tags, _, _ = _merge(
+        f"3dcg, rpg, {own}", {"f95": "3dcg, rpg"}, {"f95": "3dcg, rpg, 2d game"}
+    )
+    assert tags == f"3dcg, rpg, 2d game, {own}"
+
+
+def test_a_removed_tag_is_seen_beside_an_own_tag_in_another_script():
+    tags, _, _ = _merge(
+        "3dcg, 日式RPG", {"f95": "3dcg, rpg"}, {"f95": "3dcg, rpg, 2d game"}, True
+    )
+    assert tags == "3dcg, 2d game, 日式RPG"
+
+
 def test_source_tags_column_round_trip():
     assert parse_source_tags(None) == {}
     assert parse_source_tags("not json") == {}

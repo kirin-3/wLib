@@ -200,6 +200,7 @@ export function buildMockStorageReport(optionalBytes = 0, targets: LaunchTarget[
     { id: "sandboxes", label: "Sandboxes", bytes: Math.round(0.2 * GB), files: 910, percent: 0 },
     { id: "removed_game_data", label: "Data of removed games", bytes: Math.round(380 * MB), files: 1140, percent: 0 },
     { id: "cover_cache", label: "Cover cache", bytes: Math.round(145 * MB), files: 520, percent: 0 },
+    { id: "user_files", label: "Your covers, screenshots and attachments", bytes: Math.round(64 * MB), files: 37, percent: 0 },
     { id: "other_caches", label: "Other caches", bytes: Math.round(210 * MB), files: 430, percent: 0 },
     { id: "catalog", label: "Catalog", bytes: Math.round(88 * MB), files: 2, percent: 0 },
     {

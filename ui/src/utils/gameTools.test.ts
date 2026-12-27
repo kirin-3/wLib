@@ -43,6 +43,10 @@ test("progress label and percent", () => {
   assert.equal(formatToolProgress({ running: true, done: 0, total: 0, current: "" }), "Working...");
   assert.equal(formatToolProgress({ running: true, done: 12, total: 100, current: "bg/room.png" }), "12 of 100 files - bg/room.png");
   assert.equal(formatToolProgress({ running: true, done: 1, total: 2, current: "" }), "1 of 2 files");
+  assert.equal(
+    formatToolProgress({ running: true, done: 393216, total: 719872, current: "Downloading BepInEx ..." }),
+    "384.0 KB of 703.0 KB - Downloading BepInEx ...",
+  );
   assert.equal(toolProgressPercent({ running: true, done: 1, total: 3, current: "" }), 33);
   assert.equal(toolProgressPercent({ running: true, done: 9, total: 3, current: "" }), 100);
   assert.equal(toolProgressPercent({ running: true, done: 1, total: 0, current: "" }), 0);

@@ -249,7 +249,7 @@ test("versions normalize the same way the Python mirror does, including non-stri
 
   assert.equal(hasAvailableUpdate({ version: 1 as unknown as string, latest_version: "2.0" }), true);
   assert.equal(
-    hasAvailableUpdate({ version: "1.0", latest_version: 1 as unknown as string }),
+    hasAvailableUpdate({ version: "1.0", latest_version: 2 as unknown as string }),
     true,
   );
   assert.equal(
@@ -408,6 +408,13 @@ test("unplayed updates require an installed game and two different known version
   assert.equal(hasUnplayedUpdate({ ...base, last_played_version: "" }), false);
   assert.equal(hasUnplayedUpdate({ ...base, version: "" }), false);
   assert.equal(hasUnplayedUpdate({ ...base, exe_path: "  " }), false);
+  // Played on another computer, where 0.8 is installed; the files here are 0.7.
+  const behind = { exe_path: "/g/game.sh", version: "0.7", last_played_version: "v0.8", synced_version: "0.8" };
+  assert.equal(hasUnplayedUpdate(behind), false);
+  assert.equal(hasUnplayedUpdate({ ...behind, last_played_version: "0.6" }), true);
+  assert.equal(hasUnplayedUpdate({ ...behind, synced_version: null }), true);
+  assert.equal(hasNewSinceFinished({ version: "0.7", finished_version: "0.8", synced_version: "v0.8" }), false);
+  assert.equal(hasNewSinceFinished({ version: "0.7", finished_version: "0.6", synced_version: "0.8" }), true);
 });
 
 test("skipping hides exactly one normalized release", () => {

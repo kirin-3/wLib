@@ -53,6 +53,7 @@ from core.sources.service import (
     snapshot_game_undo_fields,
     source_values_for_game,
 )
+from core.versions import actionable_remote_version
 
 
 def _load_game_with_links(game_id: int) -> dict[str, object] | None:
@@ -61,6 +62,44 @@ def _load_game_with_links(game_id: int) -> dict[str, object] | None:
         return None
     game["links"] = database.get_game_links(game_id)
     return game
+
+
+def _store_catalog_thread_version(
+    game_id: int, site: lewdcorner.Site, ref: SourceRef
+) -> None:
+    """Give a thread just saved to a tracked game its catalog version.
+
+    The build picker compares it with the tracked version at once, not only
+    after the next update check. A game without a tracked version waits for
+    that check: the catalog version of one thread must not become its target.
+    """
+    from core import game_lookup
+
+    game = database.get_game(game_id)
+    if game is None or not actionable_remote_version(game.get("latest_version")):
+        return
+    read = (
+        game_lookup.lc_thread_entries
+        if site == "lc"
+        else game_lookup.f95_thread_entries
+    )
+    entry = read([ref.external_id]).get(ref.external_id, {})
+    version = str(entry.get("version") or "").strip()
+    if not lewdcorner.usable_catalog_entry(entry) or not actionable_remote_version(
+        version
+    ):
+        return
+    try:
+        _ = database.store_thread_update(
+            game_id,
+            site,
+            ref.url,
+            (version, lewdcorner.timestamp_iso(entry.get("ts"))),
+            keep_newer=True,
+        )
+    except sqlite3.Error:
+        # The thread is saved; the next update check stores its version.
+        return
 
 
 def _attach_problem(game: Mapping[str, object], ref: SourceRef) -> str:
@@ -749,6 +788,8 @@ class SourcesMixin(ApiBase):
                 )
         except (sqlite3.Error, ValueError) as exc:
             return {"success": False, "error": str(exc) or "Could not save the source"}
+        if ref.site == "f95" or ref.site == "lc":
+            _store_catalog_thread_version(gid, ref.site, ref)
         _ = self.source_resolver.resolve_now([gid])
         self.cover_cache.wake()
         self._schedule_steam_sync()

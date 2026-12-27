@@ -144,6 +144,9 @@ VNDB_WORK_COLUMNS: dict[str, str] = {
     "aliases": "TEXT",
     # [{lang, title, latin, official, main}]; `title` keeps the chosen title.
     "titles": "TEXT",
+    # ["ja", "en"]: the languages the work is available in, as VNDB's codes.
+    # `olang` stays the original language.
+    "languages": "TEXT",
     "platforms": "TEXT",
     # VNDB's 1-5 length category, the average play time and its votes.
     "length": "INTEGER",

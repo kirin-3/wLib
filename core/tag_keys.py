@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Text, developer and tag keys shared by Discover, its Hidden list and the tag merge.
+"""Text, developer and tag keys shared by Discover, its Hidden list and the library.
 
 A key compares two spellings of the same text: no case, Latin accents,
 apostrophes or punctuation. `tag_key` also removes spaces, so the F95 tag
 "big tits" and the LC slug "big-tits" have one key.
 
-`color_key` is for tag colors: the user's own tags can be in any script, and
-`tag_key` keeps Latin letters and digits only. `ui/src/utils/colorKey.ts` and
+`color_key` is for the tags of the user's games (tag colors, the tag merge):
+they can be in any script, and `tag_key` keeps Latin letters and digits only. `ui/src/utils/colorKey.ts` and
 `extension/page-marks.js` have the same function; all three are tested with
 `tests/tag_color_key_cases.json`.
 """
@@ -61,10 +61,22 @@ def _short_tag_key(text: str) -> str:
 
 
 def color_key(name: object) -> str:
-    """One key for the spellings of a tag that share a color, in every script.
+    """One key for the spellings of a tag of a game, in every script.
 
     A name of symbols only has no normalized text, so its lowercase form is
     the key. "" only for a blank name.
     """
     text = str(name or "")
+    # Cached like `tag_key`: a merge pass compares the same names again and again.
+    if len(text) <= 128:
+        return _short_color_key(text)
+    return _color_key(text)
+
+
+def _color_key(text: str) -> str:
     return normalize_text(text).replace(" ", "") or text.strip().lower()
+
+
+@lru_cache(maxsize=4096)
+def _short_color_key(text: str) -> str:
+    return _color_key(text)

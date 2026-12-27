@@ -32,6 +32,11 @@ def _is_text(handle: BinaryIO) -> bool:
 ATTACHMENT_TYPES = {".pdf": _is_pdf, ".txt": _is_text, ".md": _is_text}
 
 
+# The user's own screenshots of a game (core/user_screenshots.py) live in this
+# subfolder, so they are deleted, held and reclaimed with the attachments.
+SCREENSHOTS_FOLDER = "screenshots"
+
+
 def attachments_dir(game_id: int) -> str:
     return os.path.join(database.DATA_DIR, "attachments", str(int(game_id)))
 
@@ -338,9 +343,13 @@ def _drop_pending_hold_marker(folder: str) -> None:
         pass
 
 
+def _is_real_folder(path: str) -> bool:
+    return os.path.isdir(path) and not os.path.islink(path)
+
+
 def _move_folder_contents(source: str, target: str) -> None:
     """Move `source` to `target`; merge into `target` when it already exists."""
-    if not os.path.isdir(source) or os.path.islink(source):
+    if not _is_real_folder(source):
         return
     if not os.path.lexists(target):
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -350,6 +359,13 @@ def _move_folder_contents(source: str, target: str) -> None:
     # source keeps its marker and is not pruned.
     names = sorted(os.listdir(source), key=lambda name: name == PENDING_HOLD_MARKER)
     for name in names:
+        if name == SCREENSHOTS_FOLDER and _is_real_folder(os.path.join(target, name)):
+            # Merge file by file: a renamed folder would hide its screenshots.
+            _move_folder_contents(
+                os.path.join(source, name), os.path.join(target, name)
+            )
+            if not os.path.lexists(os.path.join(source, name)):
+                continue
         free_name = _free_attachment_name(target, name)
         os.replace(os.path.join(source, name), os.path.join(target, free_name))
     os.rmdir(source)
@@ -405,6 +421,8 @@ def reclaim_held_attachments(
         pending = pending_holds_by_uid()
     for folder_id in pending.get(uid, ()):
         if folder_id == game_id:
+            # The game has its old number again: the files are in place.
+            _forget_pending_hold(game_id)
             continue
         try:
             _ = hold_game_attachments(folder_id, uid)

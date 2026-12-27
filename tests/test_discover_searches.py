@@ -143,6 +143,20 @@ def test_a_developer_filter_is_kept() -> None:
     assert stored(raw)["searches"] == [_entry("By Studio X", "", **filters)]
 
 
+def test_a_language_filter_is_kept() -> None:
+    # Also a language that only a newer wLib knows.
+    filters: dict[str, object] = {
+        "includeLanguages": ["English", "Newlang"],
+        "unknownLanguage": True,
+        "sort": "updated",
+    }
+    result = save(_saved(), "Readable", "", filters, "create")
+    raw = discover_searches.encode(result.saved)
+    assert stored(raw)["searches"] == [_entry("Readable", "", **filters)]
+    merged = merge(_saved(), stored(raw))
+    assert merged["searches"] == [_entry("Readable", "", **filters)]
+
+
 def test_save_adds_at_the_end_and_refuses_a_used_name() -> None:
     saved = _saved("A")
     result = save(saved, " My VNs ", " academy ", {"includeSites": ["vndb"]}, "create")

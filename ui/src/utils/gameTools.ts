@@ -66,9 +66,14 @@ export const toolProgressPercent = ({ done, total }: ToolProgressInput): number 
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 };
 
-// "12 of 100 files - bg/room.png", or a plain "Working..." before the total is known.
+/** A download reports bytes and says so in its text; every other step counts files. */
+export const isToolDownload = (current: string): boolean => current.startsWith("Downloading ");
+
+// "12 of 100 files - bg/room.png", "0.4 MB of 0.7 MB - Downloading BepInEx ...", or a
+// plain "Working..." before the total is known.
 export const formatToolProgress = ({ done, total, current }: ToolProgressInput): string => {
   if (total <= 0) return "Working...";
+  if (isToolDownload(current)) return `${formatToolBytes(done)} of ${formatToolBytes(total)} - ${current}`;
   const label = `${done} of ${total} files`;
   return current ? `${label} - ${current}` : label;
 };

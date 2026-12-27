@@ -30,6 +30,8 @@ test("tag keys ignore case, spaces and punctuation", () => {
   assert.equal(tagKey("Big-Tits"), tagKey("big tits"));
   assert.equal(tagKey("Café"), tagKey("cafe"));
   assert.notEqual(tagKey("純愛"), "");
+  assert.notEqual(tagKey("любимое 2"), tagKey("другое 2"));
+  assert.notEqual(tagKey("★"), "");
 });
 
 test("all sources contribute; the switch gates all but F95", () => {

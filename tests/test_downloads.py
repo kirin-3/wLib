@@ -1131,6 +1131,100 @@ def test_cleanup_deletes_old_tarballs_and_keeps_recent_ones(tmp_path, monkeypatc
     assert recent.exists() and other.exists()
 
 
+def test_startup_cleanup_treats_a_download_in_several_files_as_one(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from core.database import insert_download_job
+    from core.downloads.queue import DownloadQueue
+    from core.downloads.workers import HostWorker
+
+    manager, _ = _host_queue(tmp_path, monkeypatch, lambda url: pytest.fail("no probe"))
+    now, day = time.time(), 86400
+    # Job ID -> state, days since it finished, and the age in days of each part.
+    jobs = {
+        "paused": ("paused", None, (9, 8)),
+        "failed": ("attention", None, (9,)),
+        "fresh": ("ready", 1, (9, 1)),
+        "stale": ("ready", 8, (9, 8)),
+    }
+    ages = {"gone-RJ01.part1.exe": 9}
+    for number, (job_id, (state, finished, parts)) in enumerate(jobs.items(), 1):
+        names = [
+            f"{job_id}-RJ01.part{n}.{'exe' if n == 1 else 'rar'}"
+            for n in range(1, len(parts) + 1)
+        ]
+        ages.update(zip(names, parts, strict=True))
+        source: dict[str, object] = {"host": "dlsite", "workno": "RJ01"}
+        if state == "ready":
+            source |= {"archive": names[0], "archive_parts": names}
+        insert_download_job(
+            {
+                "id": job_id,
+                "kind": "host",
+                "game_id": number,
+                "state": state,
+                "updated_at": now - day,
+                "finished_at": None if finished is None else now - finished * day,
+                "source": json.dumps(source),
+            }
+        )
+    for name, days in ages.items():
+        (tmp_path / name).write_bytes(b"MZ")
+        os.utime(tmp_path / name, (now - days * day,) * 2)
+
+    queue = DownloadQueue([HostWorker(manager)], run_thread=False, free_space=lambda: 0)
+    queue.load()
+    assert {job.id for job in queue.jobs()} == {"paused", "failed", "fresh"}
+    assert {path.name for path in tmp_path.iterdir()} == {
+        name for name in ages if not name.startswith(("stale-", "gone-"))
+    }
+
+
+@pytest.mark.parametrize("kib", [10, 100, 300])
+def test_a_slow_download_shows_its_speed(tmp_path, monkeypatch, kib):
+    from types import SimpleNamespace
+
+    from core.downloads import manager as manager_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(
+        manager_module, "time", SimpleNamespace(monotonic=lambda: clock[0])
+    )
+    seen: list[tuple[float, float]] = []
+
+    class Slow(io.BytesIO):
+        """Fills each read at `kib` KiB/s, as a socket does."""
+
+        def read(self, size=-1, /):
+            seen.append((clock[0], float(manager.snapshot("slow")["speed"])))
+            data = super().read(size)
+            clock[0] += len(data) / (kib * 1024)
+            return data
+
+    data = b"PK\x03\x04" + b"a" * (2 * 1024 * 1024)
+    manager, _ = _host_queue(
+        tmp_path,
+        monkeypatch,
+        lambda url, **_: FileInfo("game.zip", len(data), lambda: Slow(data)),
+    )
+    manager.add("slow", 1, "pixeldrain", directory=tmp_path)
+    manager.run("slow", _resolve_to())
+    deadline = time.monotonic() + 5
+    while manager.snapshot("slow")["outcome"] != "done":
+        assert time.monotonic() < deadline, manager.snapshot("slow")
+        time.sleep(0.01)
+    # The first reads give the samples that a speed needs.
+    assert len(seen) > 4
+    assert [speed for _, speed in seen[3:]] == pytest.approx(
+        [kib * 1024] * len(seen[3:]), rel=0.01
+    )
+    if kib >= 100:
+        times = [at for at, _ in seen]
+        assert max(b - a for a, b in zip(times, times[1:], strict=False)) < 1.0
+
+
 def test_failed_host_job_untouched_for_30_days_is_removed(tmp_path, monkeypatch):
     from core.database import insert_download_job, list_download_jobs
     from core.downloads.queue import DownloadQueue
@@ -1213,6 +1307,165 @@ def test_remove_deletes_the_partial_file_and_the_finished_archive(
     assert archive.exists()
     assert queue.remove(second)
     assert not archive.exists()
+
+
+def _held_download(tmp_path, monkeypatch):
+    """Two queued downloads of one host file; the first waits in its second read."""
+    reading, go_on = threading.Event(), threading.Event()
+    data = b"PK\x03\x04" + b"a" * 200_000
+
+    class Held(io.BytesIO):
+        def read(self, size=-1, /):
+            if self.tell():
+                reading.set()
+                assert go_on.wait(5)
+            return super().read(size)
+
+    def resume(offset):
+        stream = Held(data)
+        _ = stream.seek(offset)
+        return stream
+
+    manager, queue = _host_queue(
+        tmp_path,
+        monkeypatch,
+        lambda url, **_: FileInfo(
+            "game.zip",
+            len(data),
+            lambda: Held(data),
+            resume_factory=resume,
+            resume_key="file",
+        ),
+    )
+    job_id = _add_host(queue, 1)
+    assert _until(queue, reading.is_set)
+    return manager, queue, job_id, reading, go_on
+
+
+def _gone(path):
+    deadline = time.monotonic() + 5
+    while path.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return not path.exists()
+
+
+def test_remove_right_after_pause_deletes_the_partial_file(tmp_path, monkeypatch):
+    _, queue, job_id, _, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    assert queue.pause(job_id)
+    assert queue.remove(job_id)
+    # The transfer is still in its read and owns the file.
+    assert part.exists()
+    go_on.set()
+    assert _gone(part)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_remove_while_a_resumed_download_gets_its_link(tmp_path, monkeypatch):
+    manager, queue, job_id, _, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    assert queue.pause(job_id)
+    go_on.set()
+    manager._jobs[job_id].thread.join(5)
+    assert part.exists()
+    resolving = threading.Event()
+
+    def resolve(progress, cancel):
+        resolving.set()
+        assert cancel.wait(5)
+        return {"ok": False, "error": "cancelled"}
+
+    manager.drop_address(job_id)
+    manager.run(job_id, resolve)
+    assert resolving.wait(5)
+    assert queue.remove(job_id)
+    assert _gone(part)
+
+
+def test_remove_of_a_download_that_ends_at_that_moment(tmp_path, monkeypatch):
+    _, queue, job_id, _, go_on = _held_download(tmp_path, monkeypatch)
+    from core.downloads import manager as manager_module
+
+    published, removed = threading.Event(), threading.Event()
+    real = manager_module.transfer
+
+    def transfer_then_wait(*args, **kwargs):
+        path = real(*args, **kwargs)
+        published.set()
+        assert removed.wait(5)
+        return path
+
+    # The first job is only the holder of the file; the second one publishes.
+    assert queue.remove(job_id)
+    go_on.set()
+    monkeypatch.setattr(manager_module, "transfer", transfer_then_wait)
+    second = _add_host(queue, 2)
+    assert _until(queue, published.is_set)
+    archive = tmp_path / "game.zip"
+    assert archive.exists() and queue.get(second).state == "running"
+    assert queue.remove(second)
+    removed.set()
+    assert _gone(archive)
+
+
+@pytest.mark.parametrize("pause_first", [False, True])
+def test_remove_keeps_a_partial_file_that_another_download_continues_from(
+    tmp_path, monkeypatch, pause_first
+):
+    manager, queue, first, reading, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    assert queue.pause(first)
+    go_on.set()
+    manager._jobs[first].thread.join(5)
+    size = part.stat().st_size
+    assert size
+    # The second download of the same file continues the same partial file.
+    reading.clear()
+    go_on.clear()
+    second = _add_host(queue, 2)
+    assert _until(queue, reading.is_set)
+    thread = manager._jobs[second].thread
+    if pause_first:
+        assert queue.pause(second)
+    assert queue.remove(second)
+    go_on.set()
+    thread.join(5)
+    time.sleep(0.05)
+    assert part.stat().st_size >= size
+    assert queue.remove(first)
+    assert _gone(part)
+
+
+@pytest.mark.parametrize("another_waits", [False, True])
+def test_partial_file_of_a_removed_download_goes_when_the_last_one_ends(
+    tmp_path, monkeypatch, another_waits
+):
+    manager, queue, owner, reading, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    waiting = ""
+    if another_waits:
+        waiting = owner
+        assert queue.pause(waiting)
+        go_on.set()
+        manager._jobs[waiting].thread.join(5)
+        reading.clear()
+        go_on.clear()
+        owner = _add_host(queue, 3)
+        assert _until(queue, reading.is_set)
+    # The owner writes the shared file, so this download writes one of its own.
+    other = _add_host(queue, 2)
+    own = tmp_path / f"{other}.part"
+    assert _until(queue, own.exists)
+    thread = manager._jobs[owner].thread
+    assert queue.remove(owner)
+    go_on.set()
+    thread.join(5)
+    assert _until(queue, lambda: queue.get(other).state == "ready")
+    if another_waits:
+        assert part.exists()
+        assert queue.remove(waiting)
+    assert _gone(part)
+    assert [path.name for path in tmp_path.iterdir()] == ["game.zip"]
 
 
 def test_only_device_queue_holds_the_resolved_address(

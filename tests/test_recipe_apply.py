@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 import time
 import zipfile
@@ -16,7 +17,15 @@ import pytest
 import core.game_mods as gm
 from core import recipe_apply, recipes
 from core.api import Api
-from core.database import add_game, get_game, init_db, update_game, update_setting
+from core.database import (
+    add_game,
+    add_game_launch_target,
+    get_game,
+    init_db,
+    list_game_launch_targets,
+    update_game,
+    update_setting,
+)
 from core.host_platform import get_recipes_dir
 
 RECIPE_ID = "0b6a9f4e-3c1d-4b8a-9e2f-6d5c4b3a2190"
@@ -193,6 +202,42 @@ def test_check_preview_and_apply_two_pieces(env):
     assert game["run_japanese_locale"] == 1
     assert game["exe_path"] == str(root / "Game.exe")
     assert _staging_left(root) == []
+
+
+def test_launch_file_goes_to_the_version_that_the_recipe_is_for(env):
+    api, game_id, root, downloads, _running = env
+    old = root.parent / "0.9"
+    _ = shutil.copytree(root, old, ignore=shutil.ignore_patterns(gm.MODS_DIR))
+    for folder in (root, old):
+        _ = (folder / "Loader.exe").write_text("loader")
+    target = add_game_launch_target(
+        game_id, "0.9", str(old / "Game.exe"), version="0.9", version_kind="installed"
+    )
+    assert target is not None
+    data = _two_piece_recipe(downloads, launch={"launch_target": "Loader.exe"})
+    _ = _store(data)
+    names = [piece["file"]["name"] for piece in data["pieces"]]  # type: ignore[index,union-attr]
+    files = [str(downloads / name) for name in names]
+
+    def apply(target_id: int | None) -> None:
+        kwargs = {} if target_id is None else {"target_id": target_id}
+        choices = {"step": "preview", "files": files, "accept_warnings": True}
+        assert api.apply_recipe(game_id, RECIPE_ID, choices, **kwargs)["success"]
+        assert _wait(api, game_id)["success"]
+        choices = {"step": "apply", "launch": {"launch_target": True}}
+        assert api.apply_recipe(game_id, RECIPE_ID, choices, **kwargs)["success"]
+        assert _wait(api, game_id)["launch_saved"] == ["exe_path"]
+
+    apply(target["id"])
+
+    assert (get_game(game_id) or {})["exe_path"] == str(root / "Game.exe")
+    (version,) = list_game_launch_targets(game_id)
+    assert version["exe_path"] == str(old / "Loader.exe")
+    assert version["version"] == "0.9"
+
+    apply(None)
+
+    assert (get_game(game_id) or {})["exe_path"] == str(root / "Loader.exe")
 
 
 def test_warnings_need_accepting_and_blocked_requires_stop(env):

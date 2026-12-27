@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DISCOVER_LANGUAGES,
   DISCOVER_VIEW_STORAGE_KEY,
   activeDiscoverFilterCount,
   clearDiscoverFilters,
@@ -11,6 +12,7 @@ import {
   discoverCoverUrl,
   discoverFilterChips,
   discoverHiddenLabel,
+  discoverLanguageList,
   discoverQuery,
   discoverQueryKey,
   discoverResultsView,
@@ -34,6 +36,7 @@ import {
   tagState,
   toggleDiscoverSection,
   toggleEngine,
+  toggleLanguage,
   toggleStatus,
   writeDiscoverView,
 } from "./discoverView.ts";
@@ -63,6 +66,8 @@ test("the default view sorts by last update with no filters", () => {
     tag_match: "all",
     statuses: [],
     engines: [],
+    languages: [],
+    unknown_language: false,
     developers: [],
     min_rating: null,
     new_only: false,
@@ -205,6 +210,63 @@ test("the developer filter: stored, sent, counted, a chip, and cleared", () => {
   assert.equal(describeDiscoverNoResults("echo", [chip]).detail, "Filter on: Studio X.");
 });
 
+test("the language filter: stored, sent, counted, a chip, and cleared", () => {
+  // A view that an older version stored has neither key, and the section is open.
+  const older = normalizeDiscoverView({ version: 1, includeEngines: ["Unity"], sections: { tags: false } });
+  assert.deepEqual([older.includeLanguages, older.unknownLanguage, older.sections.languages], [[], false, true]);
+  // A name of a newer version is dropped, and so are wrong types.
+  const odd = normalizeDiscoverView({ version: 1, includeLanguages: ["Klingon", "Korean", 3, "english", "Korean"], unknownLanguage: "yes" });
+  assert.deepEqual([odd.includeLanguages, odd.unknownLanguage], [["Korean"], false]);
+
+  const storage = memoryStorage();
+  writeDiscoverView({ ...toggleLanguage(toggleLanguage(defaultDiscoverView(), "English"), "Korean"), unknownLanguage: true }, storage);
+  const state = readDiscoverView(storage);
+  assert.deepEqual(state.includeLanguages, ["English", "Korean"]);
+  const query = discoverQuery(state, "");
+  assert.deepEqual([query.languages, query.unknown_language], [["English", "Korean"], true]);
+  // The choice for unknown languages is no filter of its own.
+  assert.equal(activeDiscoverFilterCount(state), 2);
+  assert.equal(discoverSectionCounts(state).languages, 2);
+  const chips = discoverFilterChips(state);
+  assert.deepEqual(chips.map((chip) => [chip.kind, chip.label, chip.removeLabel]), [
+    ["language", "English", "Remove filter: language English"],
+    ["language", "Korean", "Remove filter: language Korean"],
+  ]);
+  // Without the last language the choice stays for the next one, and is not sent.
+  const none = chips.reduce(removeDiscoverFilter, state);
+  assert.deepEqual([none.includeLanguages, none.unknownLanguage], [[], true]);
+  assert.equal(activeDiscoverFilterCount(none), 0);
+  assert.equal(discoverQueryKey(discoverQuery(none, "")), discoverQueryKey(discoverQuery(defaultDiscoverView(), "")));
+  assert.equal(discoverQuery(toggleLanguage(none, "German"), "").unknown_language, true);
+  const cleared = clearDiscoverFilters(state);
+  assert.deepEqual([cleared.includeLanguages, cleared.unknownLanguage], [[], false]);
+  assert.equal(describeDiscoverNoResults("", chips).detail, "Filters on: English, Korean.");
+});
+
+test("the language list shows the most common, keeps picked ones first, and folds", () => {
+  const names = (list: { name: string }[]) => list.map((language) => language.name);
+  // The list of the catalog in another order.
+  const languages = DISCOVER_LANGUAGES.slice(0, 12).map((name, index) => ({ name, count: 100 + index }));
+  const top = names(languages).reverse().slice(0, 8);
+  const base = defaultDiscoverView();
+  const preview = discoverLanguageList(languages, base, false);
+  assert.deepEqual([names(preview.shown), preview.total, preview.foldable], [top, 12, true]);
+
+  // A picked rare language stays after "Show fewer", and comes first.
+  const rare = languages[0]!.name;
+  const picked = toggleLanguage(toggleLanguage(base, rare), top[2]!);
+  const others = top.filter((name) => name !== top[2]);
+  assert.deepEqual(names(discoverLanguageList(languages, picked, false).shown), [top[2], rare, ...others]);
+  const all = discoverLanguageList(languages, picked, true);
+  assert.equal(all.shown.length, 12);
+  assert.deepEqual(names(all.shown).slice(0, 2), [top[2], rare]);
+
+  assert.equal(discoverLanguageList(languages.slice(0, 8), base, false).foldable, false);
+  assert.deepEqual(discoverLanguageList([], picked, false), { shown: [], total: 0, foldable: false });
+  // Equal counts: by name.
+  assert.deepEqual(names(discoverLanguageList([{ name: "Thai", count: 1 }, { name: "Czech", count: 1 }], base, false).shown), ["Czech", "Thai"]);
+});
+
 test("the no-results text names the search and the active filters", () => {
   const chips = discoverFilterChips(excludeTag(includeSite(defaultDiscoverView(), "vndb"), "NTR"));
   assert.deepEqual(describeDiscoverNoResults("  echo ", chips), { title: "No games match “echo”", detail: "Filters on: VNDB, −NTR." });
@@ -297,8 +359,8 @@ test("each section counts its own filters", () => {
   let state = excludeSite(includeSite(defaultDiscoverView(), "f95"), "lc");
   state = excludeTag(includeTag(state, "sandbox"), "ntr");
   state = { ...toggleEngine(toggleStatus(state, "completed"), "Unity"), minRating: "4.0", hideLibrary: true };
-  assert.deepEqual(discoverSectionCounts(state), { sources: 2, status: 1, rating: 1, engines: 1, tags: 2 });
-  assert.deepEqual(discoverSectionCounts(defaultDiscoverView()), { sources: 0, status: 0, rating: 0, engines: 0, tags: 0 });
+  assert.deepEqual(discoverSectionCounts(state), { sources: 2, status: 1, rating: 1, engines: 1, languages: 0, tags: 2 });
+  assert.deepEqual(discoverSectionCounts(defaultDiscoverView()), { sources: 0, status: 0, rating: 0, engines: 0, languages: 0, tags: 0 });
 });
 
 test("the tag list shows the top tags, keeps chosen tags, and searches every tag", () => {

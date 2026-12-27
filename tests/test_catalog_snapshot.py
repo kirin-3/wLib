@@ -52,7 +52,7 @@ def test_snapshot_decompresses_to_a_readable_catalog(tmp_path):
                 "description_checked_at",
             },
         ),
-        ("vndb_vns", {"description", "rating", "votecount"}),
+        ("vndb_vns", {"description", "rating", "votecount", "languages", "olang"}),
         ("ryuu_posts", {"original_title", "language", "description"}),
     ):
         assert metadata <= {

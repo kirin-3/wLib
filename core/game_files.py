@@ -48,6 +48,7 @@ from core.archive_install import (
     tree_bytes,
     unique_stamped_path,
 )
+from core.install_prefixes import own_wine_prefixes
 from core.wine_process_names import WINE_BACKGROUND_NAMES
 
 _log = logging.getLogger(__name__)
@@ -604,6 +605,8 @@ def _plan_entry(
         entry["title"] = f"{entry['title']} · {roots[0].label}"
 
     protected = other_game_paths(game_id)
+    # A prefix goes away with the whole game, never with one version of it.
+    own_prefixes = own_wine_prefixes(game) if target_id is not None else []
     main, *versions = [
         _plan_folder(
             game_id,
@@ -615,6 +618,7 @@ def _plan_entry(
             running_reason,
             warning_verb,
             alone=target_id is not None,
+            own_prefixes=own_prefixes,
         )
         for item in roots
     ]
@@ -642,6 +646,7 @@ def _plan_folder(
     warning_verb: str,
     *,
     alone: bool,
+    own_prefixes: Sequence[str] = (),
 ) -> dict[str, object]:
     root, source, exe = selected.root, selected.source, selected.exe
     entry.update(
@@ -667,6 +672,7 @@ def _plan_folder(
         ctx.downloads_folder,
         protected,
         exe,
+        own_prefixes,
     )
     entry["removable"] = bool(guard["removable"])
     entry["reason"] = str(guard["reason"] or "")
@@ -1135,7 +1141,7 @@ def prune_kept_versions(
 
         current_targets = list_game_launch_targets(game_id)
         protected: list[str] = list(other_games)
-        for column in ("exe_path", "save_path_override", "custom_prefix"):
+        for column in ("exe_path", "save_path_override"):
             val = str(game.get(column) or "").strip()
             if val:
                 protected.append(val)
@@ -1154,6 +1160,7 @@ def prune_kept_versions(
             context.downloads_folder,
             protected,
             exe,
+            own_wine_prefixes(game),
         )
         if not guard.get("removable"):
             reason = str(guard.get("reason") or "This folder cannot be removed.")

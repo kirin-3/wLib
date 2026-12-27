@@ -15,7 +15,8 @@ that a last list of any source has.
   the user; it stays.
 
 Tags compare with `tag_key`: no case, spaces or punctuation, so "big tits"
-and "big-tits" are one tag.
+and "big-tits" are one tag. Letters of every script count, so "любимое 2" and
+"другое 2" are two.
 """
 
 from __future__ import annotations
@@ -37,9 +38,10 @@ TagLists = dict[str, list[str] | None]
 
 
 def tag_key(tag: object) -> str:
-    """The compare key of a tag; text without Latin letters or digits keeps
-    its own case-free form, so such a tag is never lost."""
-    return tag_keys.tag_key(tag) or " ".join(str(tag or "").casefold().split())
+    """The compare key of a tag. The user's own tags can be in any script, so
+    this is `color_key`, not `tag_keys.tag_key`, which keeps Latin letters and
+    digits only. "" only for a blank tag."""
+    return tag_keys.color_key(tag)
 
 
 def clean_tags(tags: Iterable[object]) -> list[str]:

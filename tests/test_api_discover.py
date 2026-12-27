@@ -8,6 +8,7 @@ from typing import cast
 import pytest
 from discover_catalog import (
     FIRST_SEEN,
+    LANGUAGES_SQL,
     SHARED_ITCH_LINK_SQL,
     add_tagged_games,
     make_catalog,
@@ -109,6 +110,23 @@ def test_search_filters_and_markers(tmp_path, monkeypatch) -> None:
     }
     hidden = api.search_discover({"search": "echo", "hide_library": True})
     assert hidden["total"] == 0
+
+
+def test_search_and_filters_with_languages(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch, sql=LANGUAGES_SQL)
+    filters = api.get_discover_filters()
+    counts = {
+        item["name"]: item["count"]
+        for item in cast(list[dict[str, object]], filters["languages"])
+    }
+    assert counts["English"] == 5 and filters["unknown_language_count"] == 3
+    for name, count in counts.items():
+        assert api.search_discover({"languages": [name]})["total"] == count
+    both = api.search_discover({"languages": ["German"], "unknown_language": True})
+    assert both["success"] and both["total"] == 1 + 3
+    for bad in ("German", 7, None, [["German"]], ["nope"]):
+        result = api.search_discover({"languages": bad, "unknown_language": 1})
+        assert result["success"] and result["total"] == 10
 
 
 def test_game_details_prefer_the_f95_overview(tmp_path, monkeypatch) -> None:

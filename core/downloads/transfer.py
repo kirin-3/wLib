@@ -30,7 +30,7 @@ from core.archive_formats import (
     split_download_name,
 )
 from core.downloads.network import cloudflare_refusal
-from core.downloads.pacing import SpeedLimiter
+from core.downloads.pacing import DEFAULT_CHUNK, SpeedLimiter
 from core.downloads.roots import MSG_ROOT_MISSING, default_root, is_default_root
 
 
@@ -352,7 +352,9 @@ def transfer(
             try:
                 while True:
                     check_stop()
-                    size = limiter.chunk_size() if limiter is not None else 1024 * 1024
+                    size = (
+                        limiter.chunk_size() if limiter is not None else DEFAULT_CHUNK
+                    )
                     if limiter is not None and not limiter.acquire(size, interrupt):
                         check_stop()
                     try:

@@ -28,6 +28,8 @@ const full: DiscoverViewState = {
   tagMatch: "any",
   statuses: ["completed"],
   includeEngines: ["Ren'Py"],
+  includeLanguages: ["English", "Korean"],
+  unknownLanguage: true,
   includeDevelopers: ["Studio X"],
   minRating: "4.5",
   newOnly: true,
@@ -47,7 +49,8 @@ test("an entry holds only the filters that are set, and the sort", () => {
   assert.deepEqual(savedFiltersOf(defaultDiscoverView()), { sort: "updated" });
   assert.deepEqual(savedFiltersOf(includeSite(defaultDiscoverView(), "vndb")), { includeSites: ["vndb"], sort: "updated" });
   assert.deepEqual(Object.keys(savedFiltersOf(full)).sort(), [
-    "excludeSites", "excludeTags", "hideLibrary", "includeDevelopers", "includeEngines", "includeSites", "includeTags", "minRating", "newOnly", "sort", "statuses", "tagMatch",
+    "excludeSites", "excludeTags", "hideLibrary", "includeDevelopers", "includeEngines", "includeLanguages", "includeSites", "includeTags", "minRating", "newOnly", "sort", "statuses", "tagMatch",
+    "unknownLanguage",
   ]);
   // The parts of the entry are its own.
   assert.notEqual(savedFiltersOf(full).includeTags, full.includeTags);
@@ -55,11 +58,11 @@ test("an entry holds only the filters that are set, and the sort", () => {
 
 test("the order of values and the spelling of a tag or developer are no change; every filter is", () => {
   const saved = entry("A", savedFiltersOf(full), "x");
-  const other = { ...full, includeSites: ["f95", "vndb"], includeTags: ["sandbox", "big-tits"], includeDevelopers: ["STUDIO-X"] } as DiscoverViewState;
+  const other = { ...full, includeSites: ["f95", "vndb"], includeLanguages: ["Korean", "English"], includeTags: ["sandbox", "big-tits"], includeDevelopers: ["STUDIO-X"] } as DiscoverViewState;
   assert.ok(matchesSavedSearch(saved, other, "x", none));
   const changes: Partial<DiscoverViewState>[] = [
     { includeSites: ["vndb"] }, { excludeSites: [] }, { includeTags: ["sandbox"] }, { excludeTags: ["ntr", "x"] }, { tagMatch: "all" },
-    { statuses: [] }, { includeEngines: ["Unity"] }, { includeDevelopers: [] }, { includeDevelopers: ["Studio X Team"] }, { minRating: "" }, { hideLibrary: false }, { sort: "title" },
+    { statuses: [] }, { includeEngines: ["Unity"] }, { includeLanguages: ["English"] }, { includeLanguages: [] }, { unknownLanguage: false }, { includeDevelopers: [] }, { includeDevelopers: ["Studio X Team"] }, { minRating: "" }, { hideLibrary: false }, { sort: "title" },
   ];
   for (const change of changes) assert.equal(matchesSavedSearch(saved, { ...full, ...change }, "x", none), false, JSON.stringify(change));
   assert.equal(matchesSavedSearch(saved, full, "y", none), false);
@@ -138,4 +141,35 @@ test("a saved search keeps New games; an entry of an older version has it off", 
   assert.equal(applySavedSearch(view, entry("Old", { hideLibrary: true }), none).newOnly, false);
   assert.equal(applySavedSearch(defaultDiscoverView(), entry("Bad", { newOnly: "yes" }), none).newOnly, false);
   assert.ok(!discoverIsNeutral(view, ""));
+});
+
+test("the choice for unknown languages counts only with a language", () => {
+  const english = { ...defaultDiscoverView(), includeLanguages: ["English"] };
+  const saved = entry("English", savedFiltersOf(english));
+  assert.deepEqual(saved.filters, { includeLanguages: ["English"], sort: "updated" });
+  assert.deepEqual(activeSavedSearch([saved], "English", { ...english, unknownLanguage: true }, "", none), { name: "English", changed: true });
+  const both = entry("Both", savedFiltersOf({ ...english, unknownLanguage: true }));
+  assert.deepEqual(both.filters, { includeLanguages: ["English"], unknownLanguage: true, sort: "updated" });
+  assert.equal(applySavedSearch(defaultDiscoverView(), both, none).unknownLanguage, true);
+  // Without a language it is not saved and is no change.
+  const vndb = { ...includeSite(defaultDiscoverView(), "vndb"), unknownLanguage: true };
+  const site = entry("VNDB", savedFiltersOf(vndb));
+  assert.deepEqual(site.filters, { includeSites: ["vndb"], sort: "updated" });
+  assert.deepEqual(activeSavedSearch([site], "VNDB", vndb, "", none), { name: "VNDB", changed: false });
+  // Loading it turns the choice off, like every filter that is not in it.
+  assert.equal(applySavedSearch(vndb, site, none).unknownLanguage, false);
+});
+
+test("a language of a newer wLib is left out and is no change", () => {
+  const saved = entry("New", { includeLanguages: ["Klingon", "English"], unknownLanguage: true, hideLibrary: true, sort: "title" });
+  const loaded = applySavedSearch(defaultDiscoverView(), saved, none);
+  assert.deepEqual([loaded.includeLanguages, loaded.unknownLanguage, loaded.hideLibrary, loaded.sort], [["English"], true, true, "title"]);
+  assert.deepEqual(activeSavedSearch([saved], "New", loaded, "", none), { name: "New", changed: false });
+  // The entry itself keeps the language.
+  assert.deepEqual(saved.filters.includeLanguages, ["Klingon", "English"]);
+  // Only an unknown language: the search loads without a language filter.
+  const only = entry("Only", { includeLanguages: ["Klingon"], unknownLanguage: true, hideLibrary: true, sort: "updated" });
+  const without = applySavedSearch(defaultDiscoverView(), only, none);
+  assert.ok(matchesSavedSearch(only, without, "", none));
+  assert.ok(matchesSavedSearch(only, { ...without, unknownLanguage: false }, "", none));
 });

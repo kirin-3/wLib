@@ -115,6 +115,7 @@ import {
 } from "./tagPolicy";
 import { mockGameGallery, mockGetGameCoverCandidates, mockSetGameGalleryChoice, mockUndoGameGalleryChoice } from "./artwork";
 import { MockStorage } from "./storage";
+import { mockOwnEntries, respondMockOwnScreenshots } from "./ownScreenshots";
 import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
 import { MockUnityDecensor } from "./unityDecensor";
 import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
@@ -689,7 +690,9 @@ export class MockBackend {
       };
     }
 
-    const dropAnswer = respondMockNativeDrop(method, args);
+    const ownAnswer = respondMockOwnScreenshots(method, args, (id) => this._respond("get_game_screenshots", [id]) as GameScreenshotsResponse);
+    if (ownAnswer !== undefined) return ownAnswer;
+    const dropAnswer = respondMockNativeDrop(method, args, (id) => this._respond("get_game_screenshots", [id]) as GameScreenshotsResponse);
     if (dropAnswer !== undefined) return dropAnswer;
 
     switch (method) {
@@ -954,7 +957,7 @@ export class MockBackend {
         const optional = mockCatalogOptional(readMockSettings().catalog_enabled);
         return mockGameGallery(
           game,
-          personalUrls.map((url) => ({ ...mockScreenshotUrls(url), source: "personal" as const, credits: [], content: "" as const, personal: true })),
+          mockOwnEntries(game, allowed, mockScreenshotUrls),
           coreUrls.map(mockScreenshotUrls),
           {
             source: "library",
@@ -2080,6 +2083,14 @@ export class MockBackend {
         if (commandSettingsError) return commandSettingsError;
         if (Array.isArray(payload.custom_play_statuses)) {
           if (!payload.custom_play_statuses.every((name) => typeof name === "string")) return { success: false, error: "Play statuses must be names" };
+          // Like the backend: a status that the page did not know (a sync brought it) stays.
+          const known = payload.custom_play_statuses_known;
+          delete payload.custom_play_statuses_known;
+          if (Array.isArray(known)) {
+            const stored = readMockSettings().custom_play_statuses;
+            const wanted = (payload.custom_play_statuses as string[]).filter((name) => stored.includes(name) || !known.includes(name));
+            payload.custom_play_statuses = [...wanted, ...stored.filter((name) => !known.includes(name) && !wanted.includes(name))];
+          }
           const error = validateCustomPlayStatuses(payload.custom_play_statuses as string[], readMockSettings().custom_play_statuses);
           if (error) return { success: false, error };
           const removed = readMockSettings().custom_play_statuses.filter((name) => !(payload.custom_play_statuses as string[]).includes(name));

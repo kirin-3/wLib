@@ -205,24 +205,29 @@ def test_undo_of_a_thread_change_restores_the_check_time():
 
 def test_check_times_stay_on_the_device():
     game_id = _add(1)
+    observation = ("0.6", "")
+    assert database.store_thread_update(game_id, "f95", F95.format(1), observation)
     before = database.get_setting("sync_local_modified_at")
     database.record_update_checks({game_id: "failed"}, at=OLD)
     assert database.get_setting("sync_local_modified_at") == before
     payload = build_sync_backup("2026-12-01T00:00:00Z", "device-a")
     for data in (payload, build_library_backup()):
         assert "update_check_failed_at" not in json.dumps(data)
+        assert "f95_full_version" not in json.dumps(data)
 
     # An incoming thread change drops the time; the same thread keeps it.
     _ = apply_library_backup(
         payload, {"sections": ["metadata", "user_state"]}, sync=True
     )
     assert _times(game_id) == ("", OLD)
+    assert database.get_all_games()[0]["f95_full_version"] == ""
     moved = json.loads(json.dumps(payload).replace("game.1/", "moved.9/"))
     _ = apply_library_backup(moved, {"sections": ["metadata", "user_state"]}, sync=True)
     assert (
         database.get_all_games()[0]["f95_url"] == "https://f95zone.to/threads/moved.9/"
     )
     assert _times(game_id) == ("", "")
+    assert database.get_all_games()[0]["f95_full_version"] is None
 
 
 def test_a_note_means_one_source_could_not_be_read():

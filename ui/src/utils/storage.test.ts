@@ -28,6 +28,7 @@ import {
   gameRowHint,
   gameRowParts,
   otherVersionBytes,
+  withoutVersions,
   groupStorageCategories,
   isCleanupActionAvailable,
   labelInSentence,
@@ -121,6 +122,19 @@ test("gameRowFlags, gameRowParts and sortedStorageGames cover all flags and orde
   assert.equal(otherVersionBytes(withVersion), 400);
   assert.equal(gameRowParts(withVersion)[0]?.bytes, 600);
   assert.equal(otherVersionBytes(baseRow({})), 0);
+
+  const twoVersions = baseRow({
+    versions: [
+      { target_id: 8, label: "v1", root: "/games/v1", nested: "", bytes: 400 },
+      { target_id: 9, label: "v2", root: "/games/v2", nested: "", bytes: 100 },
+    ],
+  });
+  const oneLeft = withoutVersions(twoVersions, (id) => id === 8);
+  assert.deepEqual(oneLeft.versions?.map((version) => version.target_id), [9]);
+  assert.equal(oneLeft.total_bytes, 1100);
+  // The size of the game's own folder stays as it is.
+  assert.equal(gameRowParts(oneLeft)[0]?.bytes, gameRowParts(twoVersions)[0]?.bytes);
+  assert.equal(withoutVersions(twoVersions, () => false), twoVersions);
 
   const flagged = baseRow({
     unsafe: true,
@@ -238,6 +252,13 @@ test("sortedStorageCategories puts the largest first and keeps the order of ties
     ["proton", "catalog", "games", "a", "b"],
   );
   assert.deepEqual(input.map((c) => c.id), ["games", "a", "proton", "b", "catalog"]);
+});
+
+test("the files the user added show on every platform and have no clean-up", () => {
+  const files: StorageCategoryReport = { id: "user_files", label: "Your covers, screenshots and attachments", bytes: 0, files: 0, percent: 0 };
+  assert.deepEqual(visibleStorageCategories([files], false), [files]);
+  const breakdown = readFileSync(resolve("src/components/storage/StorageCategoryBreakdown.vue"), "utf8");
+  assert.match(breakdown, /user_files: "game-data"/);
 });
 
 test("visibleStorageCategories and visibleStorageActions hide empty Wine and Proton parts without Wine", () => {

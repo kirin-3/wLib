@@ -1675,8 +1675,39 @@ def made_for_mismatch(made_for: object, folder_version: object) -> bool:
     return not same_version(made_for, folder_version)
 
 
-def mismatched_enabled_mods(root: str, new_version: object) -> list[dict[str, str]]:
-    """Enabled mods in `root` whose Made for differs from `new_version`. Read-only."""
+def follow_renamed_version(
+    state: ModState, folder_version: object, full_version: object
+) -> ModState:
+    """`state` with the mods for the short text of `full_version` made for it.
+
+    An update check can give an installed "0.6" its full text "0.6 Part 1"
+    (`full_version`, the game's `f95_full_version`). A mod made for "0.6" is
+    then no mod for another version. Only while `folder_version` is that
+    version; the state file stays as it is.
+    """
+    from core.f95zone import short_f95_version
+    from core.versions import same_version
+
+    short = short_f95_version(full_version)
+    if not short or not same_version(folder_version, full_version):
+        return state
+    version = str(folder_version).strip()
+    return replace(
+        state,
+        mods=[
+            replace(mod, made_for=version) if same_version(mod.made_for, short) else mod
+            for mod in state.mods
+        ],
+    )
+
+
+def mismatched_enabled_mods(
+    root: str, new_version: object, full_version: object = ""
+) -> list[dict[str, str]]:
+    """Enabled mods in `root` whose Made for differs from `new_version`. Read-only.
+
+    `full_version`: see `follow_renamed_version`.
+    """
     if not root or not has_mod_state(root):
         return []
     try:
@@ -1685,7 +1716,7 @@ def mismatched_enabled_mods(root: str, new_version: object) -> list[dict[str, st
         return []
     return [
         {"id": mod.id, "name": mod.name, "made_for": mod.made_for.strip()}
-        for mod in state.mods
+        for mod in follow_renamed_version(state, new_version, full_version).mods
         if mod.enabled and made_for_mismatch(mod.made_for, new_version)
     ]
 

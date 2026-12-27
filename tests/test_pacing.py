@@ -64,10 +64,10 @@ def test_smaller_read_size_with_a_limit():
     limiter, _ = _limiter(32 * 1024)
     assert limiter.chunk_size() == MIN_CHUNK
     limiter.set_rate(8 * 1024 * 1024)
-    # A quarter-second at 8 MiB/s is 2 MiB, more than the 1 MiB top.
+    # A quarter-second at 8 MiB/s is 2 MiB, more than the 64 KiB top.
     assert limiter.chunk_size() == DEFAULT_CHUNK
-    limiter.set_rate(1024 * 1024)
-    assert limiter.chunk_size() == 256 * 1024
+    limiter.set_rate(128 * 1024)
+    assert limiter.chunk_size() == 32 * 1024
 
 
 def test_changed_limit_applies_during_a_transfer():
