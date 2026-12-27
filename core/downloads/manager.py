@@ -244,20 +244,42 @@ class DownloadManager:
             job.signals.interrupt.set()
             return True
 
-    def forget(self, job_id: str, *, keep_partial: bool = False) -> None:
-        """Drop a job and stop its thread.
+    def forget(
+        self,
+        job_id: str,
+        *,
+        keep_partial: bool = False,
+        ended: Callable[[dict[str, object]], None] | None = None,
+    ) -> dict[str, object]:
+        """Drop a job, stop its thread and return its last snapshot.
 
         `keep_partial` also sets pause: the transfer checks pause before
         cancel, so it keeps a resumable partial file. Cancel still ends a
-        resolve or a probe at once.
+        resolve or a probe at once. A thread that still runs can take a while
+        to stop (a slow read), and can keep or publish a file: `ended` gets the
+        last snapshot after it, on a thread of its own.
         """
         with self._lock:
             job = self._jobs.pop(job_id, None)
-        if job is not None:
+            if job is None:
+                return {}
             if keep_partial:
                 job.signals.pause.set()
             job.signals.cancel.set()
             job.signals.interrupt.set()
+            thread = job.thread
+            running = thread is not None and thread.is_alive()
+            snapshot = job.snapshot()
+        if running and thread is not None and ended is not None:
+
+            def wait() -> None:
+                thread.join()
+                with self._lock:
+                    last = job.snapshot()
+                ended(last)
+
+            threading.Thread(target=wait, daemon=True).start()
+        return snapshot
 
     def restore_finished(
         self,

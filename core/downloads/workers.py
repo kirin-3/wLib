@@ -456,6 +456,15 @@ class HostWorker:
             else:
                 _ = self._parts.pop(job_id, None)
 
+    def _part_shared(self, root: Path, part: str) -> bool:
+        """Whether another job continues from this partial file."""
+        with self._parts_lock:
+            return (roots.root_identity(root), part) in self._parts.values()
+
+    @staticmethod
+    def _part_name(job: QueueJob, snapshot: dict[str, object]) -> str:
+        return str(snapshot.get("part_name") or job.source.get("part_file") or "")
+
     def _host(self, job: QueueJob) -> str:
         return str(job.source.get("host") or "")
 
@@ -526,41 +535,49 @@ class HostWorker:
         if self._host(job) == dlsite.HOST:
             # The files carry the ID of this job: no other job can continue them.
             keep_partial = False
-        snapshot = self._manager.snapshot(job.id) or {}
-        part = str(snapshot.get("part_name") or job.source.get("part_file") or "")
-        archive = str(snapshot.get("archive_path") or "")
-        if not archive and job.source.get("archive"):
-            archive = str(root / str(job.source.get("archive")))
-        busy = self._manager.busy(job.id)
-        part_key = (roots.root_identity(root), part)
-        with self._parts_lock:
-            _ = self._parts.pop(job.id, None)
-            shared = part_key in self._parts.values()
-        # A running transfer deletes its own partial file when cancelled, and
-        # keeps a resumable one when paused. A partial file that another job
-        # continues from or writes stays.
-        self._manager.forget(job.id, keep_partial=keep_partial)
-        if (
-            part
-            and not busy
-            and not keep_partial
-            and not shared
-            and roots.is_available(root)
-        ):
-            _ = delete_part(part, directory=root)
-        if job.state != READY and roots.is_available(root):
-            self._manager.delete_job_files(job.id, directory=root)
-        if job.state == READY and archive and roots.is_available(root):
+        ready = job.state == READY
+
+        def delete_files(snapshot: dict[str, object]) -> None:
+            if not roots.is_available(root):
+                return
+            part = self._part_name(job, snapshot)
+            if part and not keep_partial and not self._part_shared(root, part):
+                # Refused while another job writes the file.
+                _ = delete_part(part, directory=root)
+            archive = str(snapshot.get("archive_path") or "")
+            if not ready:
+                self._manager.delete_job_files(job.id, directory=root)
+                if archive and not keep_partial:
+                    # The transfer ended before the queue saw it.
+                    _ = self._manager.delete_archive(archive, directory=root)
+                return
+            if not archive and job.source.get("archive"):
+                archive = str(root / str(job.source.get("archive")))
+            if not archive:
+                return
             _ = self._manager.delete_archive(archive, directory=root)
             for name in _saved_part_names(job):
                 if name != Path(archive).name:
                     _ = self._manager.delete_archive(str(root / name), directory=root)
 
+        with self._parts_lock:
+            _ = self._parts.pop(job.id, None)
+        part = self._part_name(job, self._manager.snapshot(job.id) or {})
+        # A cancelled transfer deletes its own partial file, also one that a
+        # paused job for the same host file continues from: keep that one.
+        shared = bool(part) and self._part_shared(root, part)
+        # What a running transfer still holds goes when it has ended.
+        delete_files(
+            self._manager.forget(
+                job.id, keep_partial=keep_partial or shared, ended=delete_files
+            )
+        )
+
     def forget(self, job: QueueJob) -> None:
         # The job's root is not available: drop only what is kept in memory.
         with self._parts_lock:
             _ = self._parts.pop(job.id, None)
-        self._manager.forget(job.id, keep_partial=True)
+        _ = self._manager.forget(job.id, keep_partial=True)
 
     def snapshot(self, job: QueueJob) -> WorkerState:
         root = self._root(job)

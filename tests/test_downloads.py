@@ -1309,6 +1309,133 @@ def test_remove_deletes_the_partial_file_and_the_finished_archive(
     assert not archive.exists()
 
 
+def _held_download(tmp_path, monkeypatch):
+    """Two queued downloads of one host file; the first waits in its second read."""
+    reading, go_on = threading.Event(), threading.Event()
+    data = b"PK\x03\x04" + b"a" * 200_000
+
+    class Held(io.BytesIO):
+        def read(self, size=-1, /):
+            if self.tell():
+                reading.set()
+                assert go_on.wait(5)
+            return super().read(size)
+
+    def resume(offset):
+        stream = Held(data)
+        _ = stream.seek(offset)
+        return stream
+
+    manager, queue = _host_queue(
+        tmp_path,
+        monkeypatch,
+        lambda url, **_: FileInfo(
+            "game.zip",
+            len(data),
+            lambda: Held(data),
+            resume_factory=resume,
+            resume_key="file",
+        ),
+    )
+    job_id = _add_host(queue, 1)
+    assert _until(queue, reading.is_set)
+    return manager, queue, job_id, reading, go_on
+
+
+def _gone(path):
+    deadline = time.monotonic() + 5
+    while path.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return not path.exists()
+
+
+def test_remove_right_after_pause_deletes_the_partial_file(tmp_path, monkeypatch):
+    _, queue, job_id, _, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    assert queue.pause(job_id)
+    assert queue.remove(job_id)
+    # The transfer is still in its read and owns the file.
+    assert part.exists()
+    go_on.set()
+    assert _gone(part)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_remove_while_a_resumed_download_gets_its_link(tmp_path, monkeypatch):
+    manager, queue, job_id, _, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    assert queue.pause(job_id)
+    go_on.set()
+    manager._jobs[job_id].thread.join(5)
+    assert part.exists()
+    resolving = threading.Event()
+
+    def resolve(progress, cancel):
+        resolving.set()
+        assert cancel.wait(5)
+        return {"ok": False, "error": "cancelled"}
+
+    manager.drop_address(job_id)
+    manager.run(job_id, resolve)
+    assert resolving.wait(5)
+    assert queue.remove(job_id)
+    assert _gone(part)
+
+
+def test_remove_of_a_download_that_ends_at_that_moment(tmp_path, monkeypatch):
+    _, queue, job_id, _, go_on = _held_download(tmp_path, monkeypatch)
+    from core.downloads import manager as manager_module
+
+    published, removed = threading.Event(), threading.Event()
+    real = manager_module.transfer
+
+    def transfer_then_wait(*args, **kwargs):
+        path = real(*args, **kwargs)
+        published.set()
+        assert removed.wait(5)
+        return path
+
+    # The first job is only the holder of the file; the second one publishes.
+    assert queue.remove(job_id)
+    go_on.set()
+    monkeypatch.setattr(manager_module, "transfer", transfer_then_wait)
+    second = _add_host(queue, 2)
+    assert _until(queue, published.is_set)
+    archive = tmp_path / "game.zip"
+    assert archive.exists() and queue.get(second).state == "running"
+    assert queue.remove(second)
+    removed.set()
+    assert _gone(archive)
+
+
+@pytest.mark.parametrize("pause_first", [False, True])
+def test_remove_keeps_a_partial_file_that_another_download_continues_from(
+    tmp_path, monkeypatch, pause_first
+):
+    manager, queue, first, reading, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    assert queue.pause(first)
+    go_on.set()
+    manager._jobs[first].thread.join(5)
+    size = part.stat().st_size
+    assert size
+    # The second download of the same file continues the same partial file.
+    reading.clear()
+    go_on.clear()
+    second = _add_host(queue, 2)
+    assert _until(queue, reading.is_set)
+    thread = manager._jobs[second].thread
+    if pause_first:
+        assert queue.pause(second)
+    assert queue.remove(second)
+    go_on.set()
+    thread.join(5)
+    time.sleep(0.05)
+    assert part.stat().st_size >= size
+    assert queue.remove(first)
+    assert _gone(part)
+
+
 def test_only_device_queue_holds_the_resolved_address(
     tmp_path, monkeypatch, capsys, caplog
 ):
