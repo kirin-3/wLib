@@ -168,8 +168,8 @@ test('bridge hello reports list-fetch, LC AI feed and user-driven F95 hand-off s
   const status = JSON.parse(sent.at(-1));
   assert.equal(status.type, 'status');
   assert.equal('can_fetch_lc_ai' in status, false);
-  assert.equal(vm.runInContext('MIN_APP_VERSION', context), '2.0.0');
-  assert.equal(vm.runInContext('MIN_LC_APP_VERSION', context), '2.0.0');
+  assert.equal(vm.runInContext('MIN_APP_VERSION', context), '2.1.0');
+  assert.equal(vm.runInContext('MIN_LC_APP_VERSION', context), '2.1.0');
 });
 
 // bridgeTabFetch runs as a content script, so it is tested on its own.
