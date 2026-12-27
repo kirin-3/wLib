@@ -165,7 +165,7 @@ const openThread = async () => {
 
         <header class="px-6 pt-5 pb-4 flex items-start justify-between gap-3 shrink-0" style="border-bottom: 1px solid var(--border)">
           <div class="min-w-0">
-            <h3 id="game-changelog-title" class="text-lg font-bold" style="color: var(--text-primary)">Changelog</h3>
+            <h3 id="game-changelog-title" class="ui-dialog-title" style="color: var(--text-primary)">Changelog</h3>
             <p class="mt-0.5 text-sm font-medium truncate" style="color: var(--text-primary)" data-testid="changelog-game-title">
               {{ game.title }}
             </p>
@@ -294,7 +294,7 @@ const openThread = async () => {
 <style scoped>
 .changelog-dialog {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 .changelog-source-badge {
@@ -326,12 +326,13 @@ const openThread = async () => {
 }
 .dialog-done {
   color: var(--text-primary);
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
+  background: var(--quiet-button-bg, var(--bg-raised));
+  border: var(--button-border-width) solid var(--quiet-button-border, var(--border));
 }
 .dialog-done:hover {
-  background: var(--bg-overlay);
-  border-color: var(--border-hover);
+  background: var(--quiet-button-hover-bg, var(--bg-overlay));
+  border-color: var(--button-hover-border, var(--border-hover));
+  color: var(--button-hover-text, var(--text-primary));
 }
 .dialog-close {
   color: var(--text-secondary);

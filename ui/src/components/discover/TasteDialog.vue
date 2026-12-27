@@ -103,7 +103,7 @@ useControllerActions(dialog, {
       >
         <header class="taste-head">
           <div class="min-w-0">
-            <h2 id="taste-title" class="text-lg font-bold">Your taste</h2>
+            <h2 id="taste-title" class="ui-dialog-title">Your taste</h2>
             <p id="taste-intro" class="taste-intro text-xs">{{ intro }}</p>
           </div>
           <button type="button" class="ui-icon-btn taste-close" aria-label="Close" title="Close (Esc)" @click="close">
@@ -175,7 +175,7 @@ useControllerActions(dialog, {
   /* One height for every search, so the window does not jump. */
   height: min(calc(var(--app-vh) * 0.9), 42rem);
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
   color: var(--text-primary);
 }

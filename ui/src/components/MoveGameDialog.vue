@@ -137,7 +137,7 @@ const start = async () => {
           <div class="flex gap-4">
             <span class="files-icon" aria-hidden="true"><IconFolderShare class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
-              <h3 id="move-title" class="text-lg font-bold" style="color: var(--text-primary)">{{ single ? `Move ${games[0]?.title ?? ""}` : `Move ${games.length} games` }}</h3>
+              <h3 id="move-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ single ? `Move ${games[0]?.title ?? ""}` : `Move ${games.length} games` }}</h3>
               <p class="mt-1 text-sm" style="color: var(--text-secondary)">Each game folder keeps its name under the new folder. Moves run in the background, one game at a time.</p>
               <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
@@ -182,7 +182,7 @@ const start = async () => {
           <span v-if="footerNote && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ footerNote }}</span>
           <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
           <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading || starting" @click="plan()">Check again</button>
-          <button class="files-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="close">Cancel</button>
+          <button class="ui-cancel-btn files-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
           <button class="files-primary ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason || starting" :title="footerNote" @click="start">{{ confirmLabel("move", buttonCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>
@@ -191,7 +191,7 @@ const start = async () => {
 </template>
 
 <style scoped>
-.files-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.files-dialog { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .files-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: var(--radius-full); background: var(--brand-glow); color: var(--brand); }
 .files-label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 500; color: var(--text-secondary); }
 .files-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.5rem 0.75rem; color: var(--text-primary); }
@@ -202,9 +202,7 @@ const start = async () => {
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
 .files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
-.files-btn { color: var(--text-primary); border: 1px solid var(--border); }
-.files-cancel { color: var(--text-secondary); }
-.files-cancel:hover { color: var(--text-primary); background: var(--bg-overlay); }
+.files-btn { color: var(--text-primary); border: var(--button-border-width) solid var(--quiet-button-border, var(--border)); }
 .files-primary { background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand); }
 .files-primary:hover:not(:disabled) { filter: brightness(1.08); }
 .files-primary:disabled { opacity: 0.5; cursor: not-allowed; }

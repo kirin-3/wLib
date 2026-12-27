@@ -1485,17 +1485,17 @@ onUnmounted(() => {
 }
 
 .toast {
-  background: color-mix(in srgb, var(--bg-surface) 88%, var(--brand) 12%);
-  border: 1px solid var(--brand-deep);
+  background: var(--toast-bg, color-mix(in srgb, var(--bg-surface) 88%, var(--brand) 12%));
+  border: var(--popup-border-width, 1px) solid var(--toast-border, var(--brand-deep));
   color: var(--text-primary);
 }
 .toast--success {
-  background: color-mix(in srgb, var(--bg-surface) 85%, var(--success-text) 15%);
-  border-color: var(--success-border);
+  background: var(--toast-bg, color-mix(in srgb, var(--bg-surface) 85%, var(--success-text) 15%));
+  border-color: var(--toast-success-border, var(--success-border));
 }
 .toast--error {
-  background: color-mix(in srgb, var(--bg-surface) 85%, var(--danger-text) 15%);
-  border-color: var(--danger-border);
+  background: var(--toast-bg, color-mix(in srgb, var(--bg-surface) 85%, var(--danger-text) 15%));
+  border-color: var(--toast-error-border, var(--danger-border));
   color: var(--danger-text);
 }
 

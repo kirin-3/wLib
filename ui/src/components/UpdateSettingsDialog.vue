@@ -43,7 +43,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
         <div class="px-6 pt-5 pb-5 overflow-y-auto min-h-0 space-y-5">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3 id="update-settings-title" class="text-lg font-bold" style="color: var(--text-primary)">Update settings</h3>
+              <h3 id="update-settings-title" class="ui-dialog-title" style="color: var(--text-primary)">Update settings</h3>
               <p class="mt-0.5 text-xs" style="color: var(--text-muted)">Changes save automatically.</p>
             </div>
             <button type="button" class="dialog-close ui-icon-btn p-1.5 rounded-lg" aria-label="Close" title="Close" @click="close">
@@ -100,10 +100,10 @@ useModalKeyboard(dialog, () => isOpen.value, close);
 </template>
 
 <style scoped>
-.settings-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.settings-dialog { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .dialog-label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 500; color: var(--text-secondary); }
-.dialog-done { color: var(--text-primary); background: var(--bg-raised); border: 1px solid var(--border); }
-.dialog-done:hover { background: var(--bg-overlay); border-color: var(--border-hover); }
+.dialog-done { color: var(--text-primary); background: var(--quiet-button-bg, var(--bg-raised)); border: var(--button-border-width) solid var(--quiet-button-border, var(--border)); }
+.dialog-done:hover { background: var(--quiet-button-hover-bg, var(--bg-overlay)); border-color: var(--button-hover-border, var(--border-hover)); color: var(--button-hover-text, var(--text-primary)); }
 .dialog-close { color: var(--text-secondary); }
 .freq-btn { background: var(--bg-surface); color: var(--text-muted); }
 /* The chosen option of a segmented control, as .motion-option in Settings. */

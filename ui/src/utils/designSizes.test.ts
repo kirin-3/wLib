@@ -30,10 +30,13 @@ function styledFiles(dir: string): string[] {
   });
 }
 
-/** True when each size in a CSS value is on the list, or relative to the text around it. */
+/** True when each size in a CSS value is on the list, or relative to the text around it. In var(--name, size) the size
+    is the Classic one. */
 export function allowedValue(value: string, sizes: readonly number[]): boolean {
   const text = value.replace(/!important/g, "").trim();
   if (/^(inherit|initial|unset|var\(--[\w-]+\))$/.test(text)) return true;
+  const fallback = /^var\(--[\w-]+,\s*([^()]+)\)$/.exec(text);
+  if (fallback) return allowedValue(fallback[1]!, sizes);
   return text.split(/[\s/]+(?![^(]*\))/).every((length) => {
     if (length === "0") return true;
     const match = /^(\d*\.?\d+)(rem|em)$/.exec(length);
@@ -79,8 +82,8 @@ function offenders(): string[] {
 }
 
 test("allowedValue takes listed, relative and empty sizes", () => {
-  for (const value of ["0.75rem", ".75rem", "0.85em", "inherit", "var(--size)", "1rem !important"]) assert.ok(allowedValue(value, TEXT_SIZES), value);
-  for (const value of ["0.7rem", "12px", "1.1rem", "calc(0.7rem - 1px)", "clamp(1rem, 2vw, 2rem)"]) assert.ok(!allowedValue(value, TEXT_SIZES), value);
+  for (const value of ["0.75rem", ".75rem", "0.85em", "inherit", "var(--size)", "var(--size, 1.5rem)", "1rem !important"]) assert.ok(allowedValue(value, TEXT_SIZES), value);
+  for (const value of ["0.7rem", "12px", "1.1rem", "calc(0.7rem - 1px)", "clamp(1rem, 2vw, 2rem)", "var(--size, 1.4rem)"]) assert.ok(!allowedValue(value, TEXT_SIZES), value);
 });
 
 test("allowedCorner takes corner variables only", () => {

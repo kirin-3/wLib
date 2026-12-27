@@ -371,7 +371,7 @@ onMounted(() => {
           v-for="item in externalSources"
           :key="item.id"
           type="button"
-          :class="['backup-tab', externalSource === item.id ? 'backup-tab-active' : '']"
+          :class="['ui-tab backup-tab', externalSource === item.id ? 'backup-tab-active' : '']"
           :disabled="externalImporting"
           @click="externalSource = item.id"
         >
@@ -634,7 +634,7 @@ onMounted(() => {
   border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: var(--tab-weight, 600);
 }
 
 .backup-tab svg,
@@ -645,8 +645,8 @@ onMounted(() => {
 }
 
 .backup-tab-active {
-  color: var(--brand-text);
-  border-color: var(--brand-mark);
+  color: var(--tab-active-text, var(--brand-text));
+  border-color: var(--tab-active-line, var(--brand-mark));
 }
 
 .backup-body {

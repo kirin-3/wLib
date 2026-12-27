@@ -120,6 +120,11 @@
   --page-heading-size: 2.25rem;
   --page-heading-weight: 900;
   --page-heading-tracking: -0.03em;
+  --dialog-title-size: 1.375rem;
+  --dialog-title-weight: 900;
+  --dialog-title-tracking: -0.02em;
+  --section-heading-weight: 800;
+  --section-icon: var(--text-secondary);
 
   --selected-border: var(--selected-bg);
   /* The accent on the selected fill: mixed with the text there, so a light accent is still seen on cream. */
@@ -143,9 +148,28 @@
   --logo-a: var(--brand-mark);
   --logo-b: var(--text-primary);
 
+  /* A tab has the same bar as the sidebar. It needs more room in itself, and none beside it. */
+  --tab-indent: 0.875rem;
+  --tab-gap: 0rem;
+  --tab-weight: 700;
+  --tab-active-bg: var(--selected-bg);
+  --tab-active-text: var(--selected-text);
+  --tab-active-line: transparent;
+
+  --popup-border-width: 2px;
+  --popup-border: var(--border-hover);
+  --toast-bg: var(--bg-raised);
+  --toast-border: var(--brand);
+  --toast-success-border: var(--success-text);
+  --toast-error-border: var(--danger-text);
+
   --button-bg: transparent;
   --button-border-width: 2px;
   --button-weight: 700;
+  /* The buttons that have a fill and a thin edge in Classic. */
+  --quiet-button-bg: transparent;
+  --quiet-button-border: var(--border-hover);
+  --quiet-button-hover-bg: var(--button-hover-bg);
 
   --focus-ring: var(--brand);
   /* Not "none": these stand in lists with other shadows. */
@@ -186,4 +210,35 @@
 }
 :where([data-style="ink"]) .sidebar-nav > .nav-active:focus-visible {
   outline-color: var(--nav-active-text);
+}
+
+/* The focus ring is a rectangle, so the bar of a focused tab is one too: no gap at the slanted end. */
+:where([data-style="ink"]) .ui-tab:focus-visible::before,
+:where([data-style="ink"][data-input="controller"]) .ui-tab:focus::before {
+  clip-path: none;
+}
+
+/* A dot or a number on the bar of a tab takes the color of its text. */
+:where([data-style="ink"]) .ui-tab[aria-selected="true"] .detail-tab-dot {
+  background: currentColor;
+}
+:where([data-style="ink"]) .ui-tab[aria-selected="true"] .hidden-tab-count {
+  color: inherit;
+}
+
+/* An action in a menu under the pointer is solid, like a button. Two kinds keep the quiet fill: a choice
+   (menuitemradio), where solid means "this is on", and an action that deletes, which is never solid. */
+:where([data-style="ink"]) :is([role="menu"] [role="menuitem"], .game-context-menu > button):hover:not(:disabled):not([aria-disabled="true"]):not(.bulk-submit, .popover-item--danger, .bulk-item--danger, .context-item-danger, .context-item-danger-row) {
+  background: var(--button-hover-bg);
+  color: var(--button-hover-text);
+}
+:where([data-style="ink"]) :is([role="menu"] [role="menuitem"], .game-context-menu > button):hover:not(:disabled):not([aria-disabled="true"]):not(.bulk-submit, .popover-item--danger, .bulk-item--danger, .context-item-danger, .context-item-danger-row) :is(span, small, svg) {
+  color: inherit;
+}
+
+/* The same for the other buttons with a thin edge. */
+:where([data-style="ink"]) .ui-action-btn.ui-hover-surface:hover:not(:disabled, [aria-disabled="true"], .bulk-danger, .move-danger) {
+  background: var(--button-hover-bg);
+  border-color: var(--button-hover-border);
+  color: var(--button-hover-text);
 }

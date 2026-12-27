@@ -1272,7 +1272,7 @@ usePageResume("updates", () => {
         <div class="flex flex-wrap items-start justify-between gap-3 mb-4 relative z-10">
           <div>
             <h3
-              class="ui-section-heading text-xl font-bold mb-1"
+              class="ui-section-heading ui-dialog-title ui-dialog-title--large mb-1"
               style="color: var(--text-primary)"
             >
               <IconArrowUp class="ui-section-icon" aria-hidden="true" />

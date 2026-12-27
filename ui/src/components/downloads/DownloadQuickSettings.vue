@@ -58,7 +58,7 @@ const saveOnBattery = () => { void save({download_pause_on_battery: onBattery.va
         <div class="px-6 pt-5 pb-5 overflow-y-auto min-h-0">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3 id="download-settings-title" class="text-lg font-bold" style="color: var(--text-primary)">Download settings</h3>
+              <h3 id="download-settings-title" class="ui-dialog-title" style="color: var(--text-primary)">Download settings</h3>
               <p class="mt-0.5 text-xs" style="color: var(--text-muted)">Changes save automatically.</p>
             </div>
             <button type="button" class="dialog-close ui-icon-btn p-1.5 rounded-lg" aria-label="Close" title="Close" @click="close">
@@ -100,7 +100,7 @@ const saveOnBattery = () => { void save({download_pause_on_battery: onBattery.va
 </template>
 
 <style scoped>
-.quick { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.quick { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .dialog-close { color: var(--text-secondary); }
 .dialog-close:focus-visible, .dialog-done:focus-visible, .settings-link:focus-visible, .check input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .settings-link { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; border-radius: var(--radius-sm); }

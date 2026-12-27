@@ -5118,7 +5118,7 @@ const removeAttachment = async (name: string) => {
           :aria-selected="activeTab === tab"
           :aria-controls="`game-detail-panel-${tab}`"
           :tabindex="activeTab === tab ? 0 : -1"
-          class="detail-tab"
+          class="ui-tab detail-tab"
           @click="selectTab(tab)"
           @keydown="onTabKeydown($event, index)"
         >{{ tabLabel(tab) }}<span v-if="tab === 'Mods' && modsBadge" class="detail-tab-dot detail-tab-dot--mods" data-mods-badge aria-label="Mods were turned off by an update"></span></button>
@@ -7613,7 +7613,7 @@ const removeAttachment = async (name: string) => {
 .play-status-menu :deep(.menu-button-toggle) { --button-hover-text: var(--ui-status-text, var(--text-secondary)); border-color: var(--ui-status-border, var(--border)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-surface); color: var(--ui-status-text, var(--text-secondary)); font-weight: 600; }
 .play-status-menu :deep(.menu-button-toggle:hover:not(:disabled)) { border-color: var(--ui-status-text, var(--border-hover)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-raised); }
 .header-popover-anchor { position: relative; }
-.header-popover { position: absolute; z-index: 30; top: calc(100% + .3rem); padding: .5rem; min-width: 14rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-surface); box-shadow: 0 6px 20px #0003; }
+.header-popover { position: absolute; z-index: 30; top: calc(100% + .3rem); padding: .5rem; min-width: 14rem; border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); border-radius: var(--radius-lg); background: var(--bg-surface); box-shadow: 0 6px 20px #0003; }
 .actions-popover { right: 0; }
 .header-popover--up { top: auto; bottom: calc(100% + .3rem); }
 /* A popover that opens upward covers the corner toolbar, not the other way round. */
@@ -7763,7 +7763,7 @@ const removeAttachment = async (name: string) => {
 .detail-toolbar :is(.modal-toolbar-action, .modal-close-btn),
 .game-actions .modal-toolbar-action,
 .game-actions button.collection-chip {
-  border: 1px solid var(--header-edge);
+  border: var(--button-border-width) solid var(--header-edge);
   background-color: var(--bg-raised);
 }
 .detail-toolbar :is(.modal-toolbar-action, .modal-close-btn):hover,
@@ -8086,7 +8086,8 @@ const removeAttachment = async (name: string) => {
   /* Centers the first line on the 2.375rem favorite and actions buttons. */
   padding-top: 0.25rem;
   font-size: 1.5rem;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
   line-height: 1.25;
   color: var(--text-primary);
   overflow-wrap: anywhere;
@@ -8357,7 +8358,7 @@ p.dropped-cover-bar {
   top: var(--detail-bar-h);
   z-index: 5;
   display: flex;
-  gap: 1.5rem;
+  gap: var(--tab-gap);
   overflow-x: auto;
   scrollbar-width: thin;
   background: var(--bg-surface);
@@ -8365,10 +8366,10 @@ p.dropped-cover-bar {
 
 .detail-tab {
   flex-shrink: 0;
-  padding: 0.875rem 0.25rem;
+  padding: 0.875rem var(--tab-indent);
   border-bottom: 2px solid transparent;
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: var(--tab-weight, 600);
   color: var(--text-muted);
 }
 
@@ -8470,8 +8471,8 @@ p.dropped-cover-bar {
 }
 
 .detail-tab[aria-selected="true"] {
-  border-bottom-color: var(--brand-mark);
-  color: var(--brand-text);
+  border-bottom-color: var(--tab-active-line, var(--brand-mark));
+  color: var(--tab-active-text, var(--brand-text));
 }
 
 .launch-target-order-btn:focus-visible {
@@ -8493,16 +8494,16 @@ html[data-input="controller"] .detail-tab:focus {
 /* Controller focus outside TV mode: the 3px ring needs room beside the label too.
    A smaller gap keeps the labels where they were (1rem + 2 x 0.5rem = the 2rem of 1.5rem + 2 x 0.25rem). */
 html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tab {
-  padding-inline: 0.5rem;
+  padding-inline: max(var(--tab-indent), 0.5rem);
 }
 html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs {
-  gap: 1rem;
+  gap: min(var(--tab-gap), 1rem);
 }
 .detail-modal--tv .detail-tab {
-  padding-inline: 0.625rem;
+  padding-inline: max(var(--tab-indent), 0.625rem);
 }
 .detail-modal--tv .detail-tabs {
-  gap: 0.75rem;
+  gap: min(var(--tab-gap), 0.75rem);
 }
 
 /* Small controls with a 36px target (44px on coarse pointers and in TV mode). */
@@ -8631,7 +8632,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   /* The size is fixed, so the header can also follow the height. */
   container: game-detail / size;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
   contain: layout paint;
   will-change: transform, opacity;

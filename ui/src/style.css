@@ -127,6 +127,9 @@ html { zoom: var(--ui-scale, 1); }
   --page-heading-line: 2.25rem;
   --page-heading-weight: 700;
   --page-heading-tracking: -0.025em;
+  --dialog-title-weight: 700;
+  --dialog-title-tracking: normal;
+  --section-heading-weight: 600;
 
   /* A choice that is on: collection tab, filter pill, segmented control, pressed toolbar button. */
   --selected-bg: var(--brand-glow);
@@ -154,6 +157,10 @@ html { zoom: var(--ui-scale, 1); }
   --button-border-width: 1px;
   --button-text: var(--text-primary);
   --button-hover-bg: var(--border-hover);
+
+  /* The tabs of Game Detail: the space in and between them. */
+  --tab-indent: 0.25rem;
+  --tab-gap: 1.5rem;
 
   --focus-ring: var(--brand-glow);
   --shadow-hover: 0 4px 20px var(--brand-glow);
@@ -486,14 +493,14 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
 .ui-stop-btn,
 .ui-danger-btn {
   background: var(--danger-bg);
-  box-shadow: inset 0 0 0 1px var(--danger-border);
+  box-shadow: inset 0 0 0 var(--button-border-width) var(--danger-border);
   color: var(--danger-text);
 }
 
 .ui-stop-btn:hover:not(:disabled),
 .ui-danger-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--danger-border) 55%, var(--danger-bg));
-  box-shadow: inset 0 0 0 1px var(--danger-text);
+  box-shadow: inset 0 0 0 var(--button-border-width) var(--danger-text);
 }
 
 .ui-setup-btn {
@@ -505,6 +512,19 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
 .ui-setup-btn:hover:not(:disabled) {
   background: var(--bg-overlay);
   color: var(--text-primary);
+}
+
+/* Cancel and Back in the footer of a dialog. In Classic it is text without an edge. */
+.ui-cancel-btn {
+  box-shadow: inset 0 0 0 var(--button-border-width) var(--quiet-button-border, transparent);
+  color: var(--text-secondary);
+  font-weight: var(--button-weight, 500);
+}
+
+.ui-cancel-btn:hover:not(:disabled) {
+  background: var(--quiet-button-hover-bg, var(--bg-overlay));
+  box-shadow: inset 0 0 0 var(--button-border-width) var(--button-hover-border, transparent);
+  color: var(--button-hover-text, var(--text-primary));
 }
 
 /* Scrollbar styling */
@@ -697,12 +717,37 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
   display: flex;
   align-items: center;
   gap: 0.625rem;
+  font-weight: var(--section-heading-weight);
 }
+
+/* The title of a dialog. */
+.ui-dialog-title {
+  font-size: var(--dialog-title-size, 1.125rem);
+  font-weight: var(--dialog-title-weight);
+  line-height: 1.75rem;
+  letter-spacing: var(--dialog-title-tracking);
+}
+.ui-dialog-title--large { font-size: var(--dialog-title-size, 1.25rem); }
+
+/* A tab of a tab strip: Game Detail, Import / Export, the save editor, the hidden list. The fill is a layer of its own,
+   as in .nav-entry. */
+.ui-tab {
+  position: relative;
+  isolation: isolate;
+}
+.ui-tab::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -2px;
+  z-index: -1;
+  clip-path: var(--nav-shape);
+}
+.ui-tab:is([aria-selected="true"], .backup-tab-active)::before { background: var(--tab-active-bg, transparent); }
 
 /* A group heading inside a panel: one step above field labels. */
 .detail-group-heading {
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: var(--section-heading-weight);
   line-height: 1.25rem;
   color: var(--text-primary);
 }
@@ -765,7 +810,7 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
   width: 1.25rem;
   height: 1.25rem;
   flex-shrink: 0;
-  color: var(--brand);
+  color: var(--section-icon, var(--brand));
 }
 
 .ui-action-btn {
@@ -1267,7 +1312,8 @@ button.collection-chip {
 
 .empty-state-title {
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
   color: var(--text-primary);
 }
 
@@ -1470,7 +1516,7 @@ html[data-input="controller"] .app-shell, html.tv-mode .app-shell { padding-bott
   max-height: calc(var(--app-vh) - 16px);
   overflow-y: auto;
   padding: 0.4rem;
-  border: 1px solid var(--border-hover);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border-hover));
   border-radius: var(--radius-chip);
   background: var(--bg-surface);
   color: var(--text-primary);

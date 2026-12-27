@@ -100,7 +100,7 @@ const confirm = () => {
           <div class="flex gap-4">
             <span class="files-icon" aria-hidden="true"><IconAlertTriangle class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
-              <h3 id="uninstall-title" class="text-lg font-bold" style="color: var(--text-primary)">{{ single ? `Uninstall ${entries[0]?.title || games[0]?.title || ""}?` : !loading && goingCount && goingCount < entries.length ? `Uninstall ${goingCount} of ${entries.length} games?` : `Uninstall ${games.length} games?` }}</h3>
+              <h3 id="uninstall-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ single ? `Uninstall ${entries[0]?.title || games[0]?.title || ""}?` : !loading && goingCount && goingCount < entries.length ? `Uninstall ${goingCount} of ${entries.length} games?` : `Uninstall ${games.length} games?` }}</h3>
               <p class="mt-1 text-sm" style="color: var(--text-secondary)">wLib deletes the folders shown below. You can undo for a few seconds after you confirm.</p>
               <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
@@ -151,7 +151,7 @@ const confirm = () => {
           <span v-if="footerNote && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ footerNote }}</span>
           <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
           <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading" @click="plan()">Check again</button>
-          <button class="files-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="close">Cancel</button>
+          <button class="ui-cancel-btn files-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
           <button class="ui-danger-btn ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason" :title="footerNote" @click="confirm">{{ confirmLabel("uninstall", goingCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>
@@ -160,7 +160,7 @@ const confirm = () => {
 </template>
 
 <style scoped>
-.files-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.files-dialog { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .files-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: var(--radius-full); background: var(--danger-bg); color: var(--danger-text); border: 1px solid var(--danger-border); }
 .files-row { background: var(--bg-inset); border: 1px solid var(--border); }
 .files-path { color: var(--text-secondary); }
@@ -169,7 +169,5 @@ const confirm = () => {
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
 .files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: var(--radius-sm); font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
-.files-btn { color: var(--text-primary); border: 1px solid var(--border); }
-.files-cancel { color: var(--text-secondary); }
-.files-cancel:hover { color: var(--text-primary); background: var(--bg-overlay); }
+.files-btn { color: var(--text-primary); border: var(--button-border-width) solid var(--quiet-button-border, var(--border)); }
 </style>

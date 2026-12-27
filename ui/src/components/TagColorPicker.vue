@@ -85,7 +85,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.tag-color-picker { position: fixed; z-index: 10000; width: min(22rem, calc(var(--app-vw) - 16px)); padding: 0.75rem; border: 1px solid var(--text-secondary); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-modal); }
+.tag-color-picker { position: fixed; z-index: 10000; width: min(22rem, calc(var(--app-vw) - 16px)); padding: 0.75rem; border: var(--popup-border-width, 1px) solid var(--popup-border, var(--text-secondary)); border-radius: var(--radius-lg); background: var(--bg-surface); color: var(--text-primary); box-shadow: var(--shadow-modal); }
 .picker-label { font-size: 0.875rem; font-weight: 600; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
 .swatch-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; }
 .tag-swatch { min-height: 44px; border-radius: var(--radius-md); font-size: 0.75rem; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; }

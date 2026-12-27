@@ -2898,13 +2898,14 @@ html.tv-mode .add-game-dialog {
 
 .add-game-dialog {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 /* Dialog title: the headline size with its 20px accent icon (DESIGN.md). */
 .add-game-heading {
   font-size: 1.125rem;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
   line-height: 1.75rem;
   color: var(--text-primary);
 }

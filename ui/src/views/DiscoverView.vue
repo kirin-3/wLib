@@ -1850,7 +1850,8 @@ useKeptScroll("discover", () => scroller.value);
 .filters-drawer-title {
   color: var(--text-primary);
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
 }
 /* Controller and TV mode: the drawer ends above the fixed controller hints
    bar (2.5rem, the same room the app shell keeps for it), so the footer shows. */

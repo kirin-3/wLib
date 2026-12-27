@@ -7446,7 +7446,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
 .filters-drawer-title {
   color: var(--text-primary);
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
 }
 .filters-drawer-close {
   display: grid;

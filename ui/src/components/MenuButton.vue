@@ -284,7 +284,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button-panel {
   position: absolute; z-index: 40; top: calc(100% + .3rem);
   min-width: 100%; width: max-content; max-width: min(22rem, calc(var(--app-vw) - 16px)); max-height: 20rem; overflow-y: auto;
-  padding: .375rem; border: 1px solid var(--border); border-radius: var(--radius-chip);
+  padding: .375rem; border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); border-radius: var(--radius-chip);
   background: var(--bg-surface); box-shadow: var(--shadow-modal);
 }
 .menu-button-panel--start { left: 0; }

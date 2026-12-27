@@ -564,7 +564,7 @@ const slotLabel = computed(() => {
     >
       <div class="shrink-0 px-6 py-4 flex items-center justify-between gap-3" style="border-bottom: 1px solid var(--border)">
         <div class="min-w-0">
-          <h3 id="rpgm-editor-title" class="text-lg font-bold" style="color: var(--text-primary)">Save editor · {{ slotLabel }}</h3>
+          <h3 id="rpgm-editor-title" class="ui-dialog-title" style="color: var(--text-primary)">Save editor · {{ slotLabel }}</h3>
           <p class="text-xs mt-0.5" style="color: var(--text-muted)">
             <span role="status"><span v-if="dirty" class="editor-dirty">{{ countChanges(patches.size) }} not saved</span></span>
             <span v-if="dirty" aria-hidden="true"> · </span>
@@ -600,7 +600,7 @@ const slotLabel = computed(() => {
             :aria-selected="tab === entry.id"
             aria-controls="rpgm-editor-panel"
             :tabindex="tab === entry.id ? 0 : -1"
-            class="editor-tab"
+            class="ui-tab editor-tab"
             :class="{ 'editor-tab-active': tab === entry.id }"
             @click="tab = entry.id"
             @keydown="onTabKeydown($event, index)"
@@ -878,7 +878,7 @@ const slotLabel = computed(() => {
 </template>
 
 <style scoped>
-.editor-modal { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.editor-modal { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .editor-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.375rem 0.75rem; color: var(--text-primary); font-size: 0.875rem; }
 .editor-input:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--focus-ring); }
 .editor-input:disabled { opacity: 0.5; }
@@ -888,7 +888,7 @@ const slotLabel = computed(() => {
 .editor-primary { --button-hover-border: var(--brand); --button-hover-text: var(--on-brand); background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .editor-primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.1); }
 .editor-tab { position: relative; padding: 0.375rem 0.875rem; border-radius: var(--radius-lg) var(--radius-lg) 0 0; font-size: 0.8125rem; color: var(--text-secondary); background: transparent; border: 0; border-bottom: 2px solid transparent; }
-.editor-tab-active { color: var(--brand-text); border-bottom-color: var(--brand-mark); }
+.editor-tab-active { color: var(--tab-active-text, var(--brand-text)); border-bottom-color: var(--tab-active-line, var(--brand-mark)); }
 .editor-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .editor-card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: 0.75rem; }
 .editor-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--text-secondary); }

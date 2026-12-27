@@ -57,7 +57,8 @@ const props = defineProps<{
 .step-title {
   font-size: 1.5rem;
   line-height: 1.25;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
   color: var(--text-primary);
   text-wrap: balance;
   outline: none;

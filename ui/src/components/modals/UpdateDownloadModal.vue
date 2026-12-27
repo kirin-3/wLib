@@ -409,7 +409,7 @@ async function copyArchivePassword() {
     >
       <header class="px-6 py-5 flex items-start justify-between gap-4" style="border-bottom: 1px solid var(--border)">
         <div class="min-w-0">
-          <h3 id="download-title" class="text-xl font-bold" style="color: var(--text-primary)">{{ title }}</h3>
+          <h3 id="download-title" class="ui-dialog-title ui-dialog-title--large" style="color: var(--text-primary)">{{ title }}</h3>
           <p class="text-sm mt-1 truncate" style="color: var(--text-secondary)">{{ game.title }}</p>
           <p v-if="versionLine" class="text-xs mt-1 version-line" data-testid="picker-version">
             <span>{{ versionLine.label }}</span>
@@ -760,7 +760,7 @@ html.tv-mode .picker-layer {
 }
 .modal-content {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 .close-btn { color: var(--text-muted); }
@@ -890,8 +890,8 @@ html.tv-mode .picker-layer {
 /* A mod is no launch action, so it keeps the accent; a game or an update has the Play green. */
 .modal-btn-glow { box-shadow: var(--shadow-brand); }
 /* Close: the same shape as the other footer buttons, without the fill. */
-.modal-btn-quiet { background: transparent; border-color: var(--border); color: var(--text-secondary); }
-.modal-btn-quiet:hover:not(:disabled) { background: var(--bg-overlay); color: var(--text-primary); }
+.modal-btn-quiet { background: transparent; border-color: var(--quiet-button-border, var(--border)); color: var(--text-secondary); }
+.modal-btn-quiet:hover:not(:disabled) { background: var(--quiet-button-hover-bg, var(--bg-overlay)); color: var(--button-hover-text, var(--text-primary)); }
 .modal-btn-small { padding: 0.25rem 0.6rem; font-size: 0.8125rem; line-height: 1rem; }
 
 /* One row on wide windows. Below 640px: Close and Open in browser share a row,

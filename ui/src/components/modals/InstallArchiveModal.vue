@@ -989,7 +989,7 @@ watch(phase, (next, prev) => {
         style="border-bottom: 1px solid var(--border)"
       >
         <div>
-          <h3 id="install-archive-title" class="text-xl font-bold" style="color: var(--text-primary)">
+          <h3 id="install-archive-title" class="ui-dialog-title ui-dialog-title--large" style="color: var(--text-primary)">
             {{ addingPart ? `Install another part of ${target?.title}` : addingVersion ? `Install another version of ${target?.title}` : isUninstalledTarget ? `Install ${target?.title}` : undecided ? `Install files for ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
@@ -1512,7 +1512,7 @@ watch(phase, (next, prev) => {
 .install-progress-bar { height: 100%; background: var(--brand); transition: width 0.3s ease; }
 .modal-content {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 

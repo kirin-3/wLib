@@ -75,7 +75,7 @@ const apply = () => {
           <div class="flex gap-4">
             <span class="wine-icon" aria-hidden="true"><IconGlass class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
-              <h3 id="bulk-wine-title" class="text-lg font-bold" style="color: var(--text-primary)">Set Wine/Proton</h3>
+              <h3 id="bulk-wine-title" class="ui-dialog-title" style="color: var(--text-primary)">Set Wine/Proton</h3>
               <p class="mt-1 text-sm" style="color: var(--text-secondary)">{{ applicableCount }} of {{ games.length }} selected games can change. Native, custom, sandboxed and running games are skipped.</p>
             </div>
           </div>
@@ -110,7 +110,7 @@ const apply = () => {
         </div>
         <div class="px-6 py-4 flex items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <span v-if="reason" class="mr-auto text-xs" style="color: var(--text-muted)">{{ reason }}</span>
-          <button class="px-5 py-2.5 rounded-lg text-sm font-medium" style="color: var(--text-secondary)" @click="close">Cancel</button>
+          <button class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
           <button class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)" :disabled="!!reason" :title="reason" @click="apply">Apply</button>
         </div>
       </section>
@@ -122,7 +122,7 @@ const apply = () => {
 .wine-label { display: block; margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 500; color: var(--text-secondary); }
 .wine-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.5rem 0.75rem; color: var(--text-primary); }
 .wine-input:focus-visible, .wine-browse:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.wine-browse { color: var(--text-primary); border: 1px solid var(--border); }
+.wine-browse { color: var(--text-primary); border: var(--button-border-width) solid var(--quiet-button-border, var(--border)); }
 .wine-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: var(--radius-full); background: var(--brand-glow); color: var(--brand); }
-.bulk-wine { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.bulk-wine { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 </style>

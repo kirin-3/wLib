@@ -425,17 +425,17 @@ const sitesOff = useSitesOff();
 </template>
 
 <style scoped>
-.bulk-bar { position: sticky; bottom: 0; z-index: 40; background: var(--bg-surface); border: 1px solid var(--border-hover); box-shadow: var(--shadow-modal); }
+.bulk-bar { position: sticky; bottom: 0; z-index: 40; background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border-hover)); box-shadow: var(--shadow-modal); }
 .bulk-bar--compact { padding: 0.5rem; }
 .bulk-bar--compact .bulk-count { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.375rem; }
 .bulk-bar--compact .bulk-hidden-note { font-size: 0.75rem; }
 .bulk-count { margin-right: 0.25rem; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 .bulk-divider { width: 1px; height: 1.375rem; margin-inline: 0.125rem; background: var(--border); flex-shrink: 0; }
 .bulk-hidden-note { font-weight: 500; color: var(--text-secondary); }
-.bulk-btn { min-width: 2.25rem; min-height: 2.25rem; background: var(--bg-raised); color: var(--text-primary); border: 1px solid var(--border); }
+.bulk-btn { min-width: 2.25rem; min-height: 2.25rem; background: var(--quiet-button-bg, var(--bg-raised)); color: var(--text-primary); border: var(--button-border-width) solid var(--quiet-button-border, var(--border)); }
 /* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
 .bulk-btn:disabled { background: var(--bg-raised); color: var(--text-muted); border-color: transparent; outline: 1px dashed var(--border-hover); outline-offset: -1px; cursor: not-allowed; }
-.bulk-btn[aria-expanded="true"] { background: var(--bg-overlay); border-color: var(--border-hover); }
+.bulk-btn[aria-expanded="true"] { background: var(--quiet-button-hover-bg, var(--bg-overlay)); border-color: var(--button-hover-border, var(--border-hover)); color: var(--button-hover-text, var(--text-primary)); }
 .bulk-danger { background: transparent; color: var(--danger-text); border-color: var(--danger-border); }
 .bulk-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-text); }
 .bulk-remove-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
@@ -446,7 +446,7 @@ const sitesOff = useSitesOff();
   width: 15rem; max-width: calc(var(--app-vw) - 16px); max-height: min(calc(var(--app-vh) * 0.6), calc(var(--app-vh) - 16px)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px; padding: 0.4rem;
   background: var(--bg-surface); color: var(--text-primary);
-  border: 1px solid var(--border-hover); border-radius: var(--radius-chip); box-shadow: var(--shadow-modal);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border-hover)); border-radius: var(--radius-chip); box-shadow: var(--shadow-modal);
 }
 .bulk-menu-panel [role="menuitem"] {
   flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;

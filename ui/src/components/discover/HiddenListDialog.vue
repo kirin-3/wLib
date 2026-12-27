@@ -192,7 +192,7 @@ async function hideRow(row: HiddenRow): Promise<void> {
       >
         <header class="hidden-head">
           <div class="min-w-0">
-            <h2 id="hidden-list-title" class="text-lg font-bold">Hidden list</h2>
+            <h2 id="hidden-list-title" class="ui-dialog-title">Hidden list</h2>
             <p class="hidden-intro text-xs">Discover leaves these out. Your library does not change.</p>
           </div>
           <button type="button" class="ui-icon-btn hidden-close" aria-label="Close" title="Close (Esc)" @click="close">
@@ -206,7 +206,7 @@ async function hideRow(row: HiddenRow): Promise<void> {
             :key="tab.kind"
             type="button"
             role="tab"
-            class="hidden-tab"
+            class="ui-tab hidden-tab"
             :aria-selected="active === tab.kind"
             aria-controls="hidden-panel"
             :tabindex="active === tab.kind ? 0 : -1"
@@ -277,7 +277,7 @@ async function hideRow(row: HiddenRow): Promise<void> {
   /* One height for every tab and search, so the window does not jump. */
   height: min(calc(var(--app-vh) * 0.9), 40rem);
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
   color: var(--text-primary);
 }
@@ -313,14 +313,15 @@ async function hideRow(row: HiddenRow): Promise<void> {
   border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: var(--tab-weight, 600);
 }
 .hidden-tab:hover,
 .hidden-tab[aria-selected="true"] {
   color: var(--text-primary);
 }
 .hidden-tab[aria-selected="true"] {
-  border-bottom-color: var(--brand-mark);
+  border-bottom-color: var(--tab-active-line, var(--brand-mark));
+  color: var(--tab-active-text, var(--text-primary));
 }
 .hidden-tab-count {
   margin-left: 0.125rem;

@@ -458,7 +458,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   max-height: 38rem;
   overflow-y: auto;
   padding: 0.5rem;
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   border-radius: var(--radius-chip);
   background: var(--bg-surface);
   box-shadow: var(--shadow-modal);

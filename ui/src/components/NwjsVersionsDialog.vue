@@ -113,7 +113,7 @@ const remove = async (item: InstalledNwjsVersion) => {
         class="nwjs-dialog w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none">
         <div class="px-6 pt-6 pb-4 overflow-y-auto min-h-0 space-y-5" data-controller-scroll>
           <div>
-            <h3 id="nwjs-title" class="text-lg font-bold" style="color: var(--text-primary)">NW.js versions</h3>
+            <h3 id="nwjs-title" class="ui-dialog-title" style="color: var(--text-primary)">NW.js versions</h3>
             <p class="mt-1 text-sm" style="color: var(--text-secondary)">
               NW.js runs RPG Maker MV and MZ games. An older version can help when a game does not work well with the newest one.
             </p>
@@ -191,7 +191,7 @@ const remove = async (item: InstalledNwjsVersion) => {
 </template>
 
 <style scoped>
-.nwjs-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.nwjs-dialog { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .nwjs-heading { margin-bottom: 0.375rem; font-size: 0.875rem; font-weight: 600; color: var(--text-primary); }
 .nwjs-box { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 0.75rem; }
 .nwjs-list { border: 1px solid var(--border); border-radius: var(--radius-lg); }

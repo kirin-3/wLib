@@ -94,7 +94,7 @@ const keepAsWishlist = () => {
             <IconSparkles class="w-5 h-5" />
           </span>
           <div class="min-w-0 flex-1">
-            <h3 id="ownership-review-title" class="text-lg font-bold" style="color: var(--text-primary)">
+            <h3 id="ownership-review-title" class="ui-dialog-title" style="color: var(--text-primary)">
               Review past games
             </h3>
             <p class="mt-1 text-sm" style="color: var(--text-secondary)">

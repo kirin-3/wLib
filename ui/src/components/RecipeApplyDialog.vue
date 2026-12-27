@@ -81,7 +81,7 @@ onMounted(async () => {
         data-controller-scroll
       >
         <div class="px-6 pt-6 pb-5 overflow-y-auto min-h-0 space-y-4">
-          <h3 id="recipe-apply-title" class="text-lg font-bold flex items-center gap-2" style="color: var(--text-primary)">
+          <h3 id="recipe-apply-title" class="ui-dialog-title flex items-center gap-2" style="color: var(--text-primary)">
             <IconListCheck class="w-5 h-5" aria-hidden="true" />
             {{ mode === "recheck" ? "Check recipe again" : "Apply recipe" }}
           </h3>
@@ -197,7 +197,7 @@ onMounted(async () => {
 <style scoped>
 .recipe-dialog {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 .recipe-piece {

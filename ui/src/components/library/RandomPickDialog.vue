@@ -88,7 +88,7 @@ const details = () => {
       >
         <div class="px-6 pt-5 pb-4 overflow-y-auto min-h-0 space-y-4">
           <div class="flex items-center justify-between gap-3">
-            <h3 id="random-pick-title" class="text-lg font-bold inline-flex items-center gap-2" style="color: var(--text-primary)">
+            <h3 id="random-pick-title" class="ui-dialog-title inline-flex items-center gap-2" style="color: var(--text-primary)">
               <IconDice5 class="w-5 h-5" style="color: var(--brand)" aria-hidden="true" />Random game
             </h3>
             <span id="random-pick-pool" class="text-xs" style="color: var(--text-muted)" data-testid="random-pick-pool">From {{ pool.length }} {{ pool.length === 1 ? "game" : "games" }}</span>
@@ -127,7 +127,7 @@ const details = () => {
 </template>
 
 <style scoped>
-.random-dialog { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
+.random-dialog { background: var(--bg-surface); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .random-cover { aspect-ratio: 16 / 9; border-radius: var(--radius-xl); overflow: hidden; background: var(--bg-inset); }
 .random-cover-inner { width: 100%; height: 100%; animation: random-cover-in 220ms ease-out; }
 @keyframes random-cover-in {
@@ -138,8 +138,8 @@ const details = () => {
   .random-cover-inner { animation: none; }
 }
 .random-footer { border-top: 1px solid var(--border); }
-.random-secondary { color: var(--text-secondary); border: 1px solid var(--border); }
-.random-secondary:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-overlay); }
+.random-secondary { color: var(--text-secondary); border: var(--button-border-width) solid var(--quiet-button-border, var(--border)); }
+.random-secondary:hover:not(:disabled) { color: var(--button-hover-text, var(--text-primary)); background: var(--quiet-button-hover-bg, var(--bg-overlay)); border-color: var(--button-hover-border, var(--border)); }
 .random-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
 .random-primary { background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand); }
 .random-primary:hover:not(:disabled) { filter: brightness(1.08); }

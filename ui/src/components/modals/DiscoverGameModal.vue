@@ -807,7 +807,7 @@ const retryLoad = () => {
    (GameDetailModal.vue): same frame, close button and toolbar actions. */
 .modal-content {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
   color: var(--text-primary);
   contain: layout paint;
@@ -830,16 +830,17 @@ const retryLoad = () => {
 .modal-toolbar-action {
   min-height: 2.375rem;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
+  border: var(--button-border-width) solid var(--quiet-button-border, var(--border));
   border-radius: var(--radius-lg);
-  background: var(--bg-raised);
+  background: var(--quiet-button-bg, var(--bg-raised));
   color: var(--text-primary);
   font-size: 0.75rem;
   font-weight: 500;
 }
 .modal-toolbar-action:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--bg-overlay);
-  border-color: var(--border-hover);
+  background: var(--quiet-button-hover-bg, var(--bg-overlay));
+  border-color: var(--button-hover-border, var(--border-hover));
+  color: var(--button-hover-text, var(--text-primary));
 }
 /* Download game is the one filled accent action. */
 .modal-toolbar-action--primary {
@@ -851,6 +852,7 @@ const retryLoad = () => {
 .modal-toolbar-action--primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--brand);
   border-color: var(--brand);
+  color: var(--on-brand);
   filter: brightness(1.08);
 }
 /* Download update: the fixed update green (Fixed Green Rule), never the accent. */
@@ -863,6 +865,7 @@ const retryLoad = () => {
 .modal-toolbar-action--update:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--play);
   border-color: var(--play);
+  color: var(--on-play);
   filter: brightness(1.15);
 }
 /* A busy or unavailable action (aria-disabled) looks like every disabled
@@ -930,7 +933,8 @@ const retryLoad = () => {
   /* Centers the first line on the 2.5rem Close button beside it. */
   padding-top: 0.55rem;
   font-size: 1.125rem;
-  font-weight: 700;
+  font-weight: var(--dialog-title-weight);
+  letter-spacing: var(--dialog-title-tracking);
   line-height: 1.3;
   overflow-wrap: anywhere;
   display: -webkit-box;

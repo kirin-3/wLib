@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { normalizeStylePreference } from "./stylePreference.ts";
 
@@ -32,10 +32,12 @@ test("normalizeStylePreference: Classic only when it was chosen", () => {
 });
 
 test("the New style only changes variables that exist", () => {
-  // Optional ones: a component reads them with a fallback, or only in the New style, so Classic does not set them.
-  const optional = /^--(?:button-(?:weight|hover-border|hover-text)|segment-selected-(?:bg|text|border)|logo-(?:a|b)|radius-(?:sm|md|lg|xl|2xl))$/;
-  const known = declared(classic);
-  assert.deepEqual([...declared(ink)].filter((name) => !known.has(name) && !optional.test(name)), []);
+  // Classic does not set these: only the New logo reads the first two, and the others are the corners of Tailwind.
+  const known = new Set([...declared(classic), "--logo-a", "--logo-b", ...["sm", "md", "lg", "xl", "2xl"].map((size) => `--radius-${size}`)]);
+  // An optional one is read with its Classic value as the fallback: var(--name, value).
+  for (const file of readdirSync(new URL("../", import.meta.url), { recursive: true, encoding: "utf8" }))
+    if (/\.(?:vue|css)$/.test(file)) for (const match of read(file.replaceAll("\\", "/")).matchAll(/var\((--[\w-]+)\s*,/g)) known.add(match[1]!);
+  assert.deepEqual([...declared(ink)].filter((name) => !known.has(name)), []);
 });
 
 test("the New style stays weaker than an accent preset and a user's own :root rule", () => {

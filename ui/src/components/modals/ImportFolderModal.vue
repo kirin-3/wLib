@@ -333,7 +333,7 @@ const importSelected = async () => {
         style="border-bottom: 1px solid var(--border)"
       >
         <div>
-          <h3 id="import-folder-title" class="text-xl font-bold" style="color: var(--text-primary)">
+          <h3 id="import-folder-title" class="ui-dialog-title ui-dialog-title--large" style="color: var(--text-primary)">
             Import folder
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
@@ -600,7 +600,7 @@ const importSelected = async () => {
 <style scoped>
 .modal-content {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 

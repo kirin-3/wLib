@@ -771,7 +771,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   min-width: 11rem;
   max-width: 16rem;
   padding: 0.35rem;
-  border: 1px solid var(--border-hover);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border-hover));
   border-radius: var(--radius-chip);
   background: var(--bg-surface);
   box-shadow: var(--shadow-modal);

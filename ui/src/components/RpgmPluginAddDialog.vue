@@ -279,7 +279,7 @@ const submit = async (): Promise<void> => {
         data-controller-scroll
       >
         <div class="px-6 pt-6 pb-5 overflow-y-auto min-h-0 space-y-4">
-          <h3 id="rpgm-plugin-add-title" class="text-lg font-bold flex items-center gap-2" style="color: var(--text-primary)">
+          <h3 id="rpgm-plugin-add-title" class="ui-dialog-title flex items-center gap-2" style="color: var(--text-primary)">
             <IconPuzzle class="w-5 h-5 shrink-0" aria-hidden="true" />
             Add plugin
           </h3>
@@ -453,7 +453,7 @@ const submit = async (): Promise<void> => {
 <style scoped>
 .plugin-add-dialog {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 

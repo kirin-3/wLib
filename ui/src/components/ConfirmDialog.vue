@@ -39,7 +39,7 @@ watch(current, async (request) => {
             <IconHelpCircle v-else class="w-5 h-5" />
           </span>
           <div class="min-w-0 flex-1 pt-1.5">
-            <h3 id="confirm-title" class="text-lg font-bold" style="color: var(--text-primary)">{{ current.title }}</h3>
+            <h3 id="confirm-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ current.title }}</h3>
             <p id="confirm-message" class="mt-2 text-sm whitespace-pre-line break-words" style="color: var(--text-secondary)">{{ current.message }}</p>
             <label v-if="current.checkboxLabel" class="mt-4 flex items-center gap-2 text-sm" style="color: var(--text-primary)">
               <input v-model="checked" type="checkbox" />
@@ -48,11 +48,11 @@ watch(current, async (request) => {
           </div>
         </div>
         <div data-toast-floor class="px-6 py-4 flex justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <button ref="cancelButton" class="confirm-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="cancel">{{ current.cancelLabel || "Cancel" }}</button>
+          <button ref="cancelButton" class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" @click="cancel">{{ current.cancelLabel || "Cancel" }}</button>
           <button
             v-if="current.secondaryLabel"
             class="px-5 py-2.5 rounded-lg text-sm font-semibold"
-            :class="current.secondaryDanger ? 'ui-danger-btn' : 'confirm-cancel'"
+            :class="current.secondaryDanger ? 'ui-danger-btn' : 'ui-cancel-btn'"
             @click="resolveConfirmation(false, checked, 'secondary')"
           >
             {{ current.secondaryLabel }}
@@ -74,7 +74,7 @@ watch(current, async (request) => {
 <style scoped>
 .confirm-content {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 .confirm-icon {
@@ -93,8 +93,6 @@ watch(current, async (request) => {
   color: var(--danger-text);
   border: 1px solid var(--danger-border);
 }
-.confirm-cancel { color: var(--text-secondary); }
-.confirm-cancel:hover { color: var(--text-primary); background: var(--bg-overlay); }
 .confirm-primary {
   background: var(--brand);
   color: var(--on-brand);

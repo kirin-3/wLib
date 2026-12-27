@@ -31,7 +31,7 @@ async (page) => {
       const layers = [];
       let node = element;
       while (node) {
-        const color = rgba(getComputedStyle(node).backgroundColor);
+        const color = rgba(getComputedStyle(node, node.matches(".ui-tab") ? "::before" : null).backgroundColor);
         if (color[3] > 0) layers.push(color);
         node = node.parentElement;
       }

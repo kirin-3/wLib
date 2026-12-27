@@ -117,7 +117,7 @@ provide(settingsGroupTitle, toRef(props, "title"));
 .settings-group-title {
   font-size: 1rem;
   line-height: 1.5rem;
-  font-weight: 600;
+  font-weight: var(--section-heading-weight);
   color: var(--text-primary);
 }
 .settings-group-description {

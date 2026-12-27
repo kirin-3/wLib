@@ -374,7 +374,7 @@ usePageResume("import-export", () => {
       <div class="backup-tabs" role="group" aria-label="Import and export options">
         <button
           type="button"
-          :class="['backup-tab', activeTab === 'export' ? 'backup-tab-active' : '']"
+          :class="['ui-tab backup-tab', activeTab === 'export' ? 'backup-tab-active' : '']"
           @click="activeTab = 'export'"
         >
           <IconFileExport />
@@ -382,7 +382,7 @@ usePageResume("import-export", () => {
         </button>
         <button
           type="button"
-          :class="['backup-tab', activeTab === 'import' ? 'backup-tab-active' : '']"
+          :class="['ui-tab backup-tab', activeTab === 'import' ? 'backup-tab-active' : '']"
           @click="activeTab = 'import'"
         >
           <IconFileImport />
@@ -390,7 +390,7 @@ usePageResume("import-export", () => {
         </button>
         <button
           type="button"
-          :class="['backup-tab', activeTab === 'external' ? 'backup-tab-active' : '']"
+          :class="['ui-tab backup-tab', activeTab === 'external' ? 'backup-tab-active' : '']"
           @click="openExternalTab"
         >
           <IconFileImport />
@@ -399,7 +399,7 @@ usePageResume("import-export", () => {
         <button
           v-if="!sitesOff.includes('f95')"
           type="button"
-          :class="['backup-tab', activeTab === 'f95' ? 'backup-tab-active' : '']"
+          :class="['ui-tab backup-tab', activeTab === 'f95' ? 'backup-tab-active' : '']"
           @click="activeTab = 'f95'"
         >
           <IconWorldDownload />
@@ -408,7 +408,7 @@ usePageResume("import-export", () => {
         <button
           v-if="!sitesOff.includes('dlsite')"
           type="button"
-          :class="['backup-tab', activeTab === 'dlsite' ? 'backup-tab-active' : '']"
+          :class="['ui-tab backup-tab', activeTab === 'dlsite' ? 'backup-tab-active' : '']"
           data-testid="backup-tab-dlsite"
           @click="activeTab = 'dlsite'"
         >
@@ -802,7 +802,7 @@ usePageResume("import-export", () => {
   border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: var(--tab-weight, 600);
 }
 
 .backup-tab svg,
@@ -813,8 +813,8 @@ usePageResume("import-export", () => {
 }
 
 .backup-tab-active {
-  color: var(--brand-text);
-  border-color: var(--brand-mark);
+  color: var(--tab-active-text, var(--brand-text));
+  border-color: var(--tab-active-line, var(--brand-mark));
 }
 
 .backup-body {

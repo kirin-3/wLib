@@ -683,16 +683,22 @@ wLib unloads the page of a window that is in the tray for ten minutes ([Process 
 | A choice that is on | `--selected-bg`, `--selected-text`, `--selected-border`, `--selected-mark` (its icon) |
 | The current page or section | `--nav-active-bg`, `--nav-active-text`, `--nav-active-weight`, `--nav-hover-bg`, `--nav-shape` (a `clip-path`) |
 | The sidebar | `--nav-margin`, `--nav-indent`, `--nav-footer-margin`, `--nav-text-size`, `--nav-weight`, `--sidebar-dots` (the dots behind the logo) |
+| A tab of a tab strip | `--tab-indent`, `--tab-gap`; optional `--tab-weight`, `--tab-active-bg`, `--tab-active-text`, `--tab-active-line` |
+| Titles in a dialog and of a section | `--dialog-title-weight`, `-tracking`, optional `-size`; `--section-heading-weight`, optional `--section-icon` |
+| The edge of a dialog, a menu and a toolbar | optional `--popup-border`, `--popup-border-width` |
+| Messages (toasts) | optional `--toast-bg`, `--toast-border`, `--toast-success-border`, `--toast-error-border` |
 | The New logo | `--logo-a` (follows the accent), `--logo-b` |
-| Secondary buttons | `--button-bg`, `--button-text`, `--button-border`, `--button-border-width`, `--button-hover-bg` |
+| Secondary buttons | `--button-bg`, `--button-text`, `--button-border`, `--button-border-width`, `--button-hover-bg`; optional `--quiet-button-bg`, `-border`, `-hover-bg` for the ones that have a thin edge in Classic |
 | Focus and shadows | `--focus-ring`, `--shadow-card`, `--shadow-brand`, `--shadow-hover`, `--shadow-marker`, `--shadow-modal` |
 | On cover art | `--cover-*` |
 
-- Optional variables: a component reads them with a fallback and Classic does not set them: `--button-weight`, `--button-hover-border`, `--button-hover-text`, `--segment-selected-bg`, `-text`, `-border`. A button variant with its own colors (primary, play, danger) sets `--button-hover-border` and `--button-hover-text` on itself, so the shared hover rule does not recolor it.
+- Optional variables: a component reads them with its Classic value as the fallback, `var(--name, value)`, and `style.css` does not set them. Use one when the places that share the name differ in Classic. Also optional: `--button-weight`, `--button-hover-border`, `--button-hover-text`, `--segment-selected-bg`, `-text`, `-border`. A button variant with its own colors (primary, play, danger) sets `--button-hover-border` and `--button-hover-text` on itself, so the shared hover rule does not recolor it.
 - An entry of the sidebar or of the Settings sections has the class `.nav-entry` (`style.css`). Its fill is the `::before` layer, so `--nav-shape` does not cut the focus ring or a count. It sets `--nav-icon-accent` and `--nav-icon-ground` (the fill behind the icon) for the drawing in it. A sidebar entry is 2.5rem high in both styles: ten entries just fit a 1280 x 800 screen in TV mode.
+- A tab has the class `.ui-tab`: Game Detail, Import / Export, the save editor and the hidden list. Its fill is also a `::before` layer with `--nav-shape`. While a tab has the focus ring its fill is a full rectangle, so no gap shows at the slanted end. The title of a dialog has the class `.ui-dialog-title`, and Cancel or Back in its footer `.ui-cancel-btn`.
+- In the New style a menu action under the pointer gets the solid button hover. A choice in a menu (`menuitemradio`) and an action that deletes keep the quiet fill: solid means "this is on", and a delete action is never solid.
 - **The girl** (`assets/girl.webp`, the art of wlib.app) is only in the New style. On the Welcome step of setup (`WelcomeStep.vue`, `.welcome-step--drawn`) she stands on a stage in the accent color, with the text on a slab with a slanted edge; in the compact layout (small window, TV mode) the two stand side by side, or the stage above the text when it is narrow. In the sidebar (`SidebarGirl.vue`) she is off until the user turns on Settings → Appearance → **Girl in the sidebar** (`utils/sidebarGirl.ts`, localStorage `wlib-sidebar-girl` = `on`, not in backup or sync; the row exists only in the New style). There she uses only the free height under the entries, 8 to 12.75rem, and is not shown when less is free or while the sidebar is collapsed. Both are decoration: `aria-hidden`, no pointer events. `tests/page_layout_ui_check.js` checks the switch.
 - A "no shadow" value is `0 0 #0000`, not `none`, and a "no corner" value is `0px`, not `0`: both are used inside lists and `calc()`.
-- `utils/stylePreference.test.ts` checks that the New style only sets variables that exist, stays weak, and keeps the contrast in both themes. `utils/designSizes.test.ts` fails on a corner that is not a variable (a radio button stays round). `tests/theme_contrast_ui_check.js` measures the selected looks for every accent in both styles.
+- `utils/stylePreference.test.ts` checks that the New style only sets variables that exist, stays weak, and keeps the contrast in both themes. `utils/designSizes.test.ts` fails on a corner that is not a variable (a radio button stays round). `tests/theme_contrast_ui_check.js` measures the selected looks, and a menu action under the pointer, for every accent in both styles.
 
 ### Accent color
 

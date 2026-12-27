@@ -264,7 +264,7 @@ const submit = () => {
               <IconLink class="w-5 h-5" />
             </span>
             <div class="min-w-0">
-              <h3 id="find-links-review-title" class="text-lg font-bold" style="color: var(--text-primary)">
+              <h3 id="find-links-review-title" class="ui-dialog-title" style="color: var(--text-primary)">
                 {{ title || "Review source links" }}
               </h3>
               <p class="mt-1 text-xs" style="color: var(--text-muted)">
@@ -503,7 +503,7 @@ const submit = () => {
 <style scoped>
 .review-dialog {
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border));
   box-shadow: var(--shadow-modal);
 }
 
@@ -593,6 +593,7 @@ const submit = () => {
 }
 
 .review-cancel {
+  box-shadow: inset 0 0 0 var(--button-border-width) var(--quiet-button-border, transparent);
   color: var(--text-secondary);
 }
 
@@ -614,6 +615,8 @@ const submit = () => {
   outline-offset: 2px;
 }
 .review-cancel:hover {
-  color: var(--text-primary);
+  background: var(--quiet-button-hover-bg, transparent);
+  box-shadow: inset 0 0 0 var(--button-border-width) var(--button-hover-border, transparent);
+  color: var(--button-hover-text, var(--text-primary));
 }
 </style>

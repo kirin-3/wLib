@@ -26,15 +26,15 @@ async (page) => {
     }
     await page.evaluate(() => { delete document.documentElement.dataset.accent; });
   };
-  // The fill of a navigation entry is a layer of its own (::before of .nav-entry).
+  // The fill of a navigation entry and of a tab is a layer of its own (::before).
   const looks = (selectors, properties) => page.evaluate(({ selectors, properties }) => selectors.map(selector => {
     const element = document.querySelector(selector);
     const style = getComputedStyle(element);
-    const fill = element.matches(".nav-entry") ? getComputedStyle(element, "::before") : style;
+    const fill = element.matches(".nav-entry, .ui-tab") ? getComputedStyle(element, "::before") : style;
     return properties.map(property => (property === "backgroundColor" ? fill : style)[property]).join(" ");
   }), { selectors, properties });
   // `edge` names a border side: its color is compared with the fill inside it and the surface around it.
-  // A choice whose edge has the color of its fill (New style) is one solid shape: only the surface around it counts.
+  // A choice whose edge has the color of its fill, or no edge (New style), is one solid shape: only the surface around it counts.
   const measure = async (theme, selectors, { edge = "", minimum = 4.5 } = {}) => {
     const measured = await page.evaluate(({ selectors, edge }) => {
       const canvas = document.createElement("canvas");
@@ -61,7 +61,7 @@ async (page) => {
         const layers = [];
         let node = element;
         while (node) {
-          const color = rgba(getComputedStyle(node, node.matches(".nav-entry") ? "::before" : null).backgroundColor);
+          const color = rgba(getComputedStyle(node, node.matches(".nav-entry, .ui-tab") ? "::before" : null).backgroundColor);
           if (color[3] > 0) layers.push(color);
           node = node.parentElement;
         }
@@ -77,7 +77,8 @@ async (page) => {
       for (const selector of selectors) {
         for (const element of document.querySelectorAll(selector)) {
           if (!element.getClientRects().length || element.disabled) continue;
-          const foreground = luminance(rgba(getComputedStyle(element)[edge ? `border${edge}Color` : "color"]));
+          const mark = rgba(getComputedStyle(element)[edge ? `border${edge}Color` : "color"]);
+          const foreground = luminance(edge && mark[3] === 0 ? background(element) : mark);
           const contrast = behind => (Math.max(foreground, behind) + 0.05) / (Math.min(foreground, behind) + 0.05);
           const inside = contrast(luminance(background(element)));
           const ratio = Math.min(edge && inside < 1.01 ? Infinity : inside, edge ? contrast(luminance(background(element.parentElement))) : Infinity);
@@ -160,6 +161,18 @@ async (page) => {
       const [collection] = await looks([tab], ["color", "backgroundColor", "borderTopColor"]);
       check(collection === choice[look], `${look}: the collection tab (${collection}) does not look like the Theme option (${choice[look]})`);
     });
+    // An action under the pointer: the label and the icon stay readable on its fill.
+    await page.getByRole("button", { name: "More ways to add" }).click();
+    const action = ".menu-button-item:hover";
+    await page.locator('.menu-button-item[role="menuitem"]').first().hover();
+    await eachLook(async look => { await measure(look, [action, `${action} span`, `${action} svg`]); });
+    await page.keyboard.press("Escape");
+    await page.locator('[data-game-id="1"] h3').click({ button: "right" });
+    for (const [name, item] of [["Select", "button:hover"], ["Remove from library", "button.context-item-danger:hover"]]) {
+      await page.locator(".game-context-menu > button", { hasText: name }).first().hover();
+      await eachLook(async look => { await measure(look, [`.game-context-menu > ${item}`]); });
+    }
+    await page.keyboard.press("Escape");
     await page.locator('[data-game-id="1"] h3').click();
     const detailTab = '.detail-tab[aria-selected="true"]';
     await page.locator(detailTab).waitFor();
@@ -167,7 +180,7 @@ async (page) => {
     await eachLook(async look => {
       await measure(look, [detailTab]);
       await measure(look, [detailTab], { edge: "Bottom", minimum: 3 });
-      [strip[look]] = await looks([detailTab], ["color", "borderBottomColor", "borderBottomWidth"]);
+      [strip[look]] = await looks([detailTab], ["color", "backgroundColor", "borderBottomColor", "borderBottomWidth"]);
     });
     url.hash = "/import-export";
     await page.goto(url.toString());
@@ -175,11 +188,11 @@ async (page) => {
     await eachLook(async look => {
       await measure(look, [".backup-tab-active"]);
       await measure(look, [".backup-tab-active"], { edge: "Bottom", minimum: 3 });
-      const [backup] = await looks([".backup-tab-active"], ["color", "borderBottomColor", "borderBottomWidth"]);
+      const [backup] = await looks([".backup-tab-active"], ["color", "backgroundColor", "borderBottomColor", "borderBottomWidth"]);
       check(backup === strip[look], `${look}: the tabs of Import / Export (${backup}) and Game Detail (${strip[look]}) differ`);
     });
     check(failures.length === 0, "Contrast too low: " + JSON.stringify(failures));
-    return "PASS: badges, code, status text and selected items meet 4.5:1, and selected edges 3:1, for every accent in both styles and themes";
+    return "PASS: badges, code, status text, selected items and menu actions under the pointer meet 4.5:1, and selected edges 3:1, for every accent in both styles and themes";
   } finally {
     await page.evaluate(previous => {
       delete window.pywebview;
