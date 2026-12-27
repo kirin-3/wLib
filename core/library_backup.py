@@ -2229,6 +2229,9 @@ def _update_game_row(
             # No check on this device has read the incoming thread.
             safe_fields[database.UPDATE_CHECKED_AT_COLUMN] = ""
             safe_fields[database.UPDATE_CHECK_FAILED_AT_COLUMN] = ""
+            new_f95 = extract_thread_id(safe_fields.get("f95_url"))
+            if new_f95 and new_f95 != extract_thread_id(cast(object, row["f95_url"])):
+                safe_fields[database.F95_FULL_VERSION_COLUMN] = None
 
     if "exe_path" in safe_fields and "ownership" not in safe_fields:
         row = cast(

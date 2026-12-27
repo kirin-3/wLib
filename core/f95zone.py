@@ -175,6 +175,35 @@ _TITLE_CHAPTER_RE = re.compile(
     r"^(Ch(?:apter|\.)?\s*\d+(?:\.\d+)?(?:\s*v[\d.]+[a-zA-Z]?)?|Ep(?:isode|\.)?\s*\d+(?:\.\d+)?|S\d+\s*E\d+|Part\s*\d+)",
     re.IGNORECASE,
 )
+_BARE_VERSION_RE = re.compile(r"\bv(\d+[\d.]*[a-zA-Z]?)(?:\s|$|\[)", re.IGNORECASE)
+
+
+def bare_title_version(title: str) -> tuple[str, str] | None:
+    """The version at the first "v" number of a title, and the title without it.
+
+    Inside brackets, the version is the whole bracket: "v0.6 Part 1" and "v0.6
+    Part 2" are two releases.
+    """
+    match = _BARE_VERSION_RE.search(title)
+    if match is None:
+        return None
+    for bracket in re.finditer(r"\[([^\]]*)\]", title):
+        if bracket.start() < match.start() < bracket.end():
+            version = re.sub(r"^v(?=\d)", "", bracket[1].strip(), flags=re.I)
+            return version, title[: bracket.start()] + title[bracket.end() :]
+    after = "[" if match[0].endswith("[") else " "
+    return match[1], title[: match.start()] + after + title[match.end() :]
+
+
+def short_f95_version(version: object) -> str:
+    """What wLib 2.0.0 and older read for a version that is number and words.
+
+    They stored "0.6" for the thread version "0.6 Part 1". "" when they read
+    the same text.
+    """
+    text = str(version or "").strip()
+    match = _BARE_VERSION_RE.search(f"[v{text}]" if text[:1].isdigit() else f"[{text}]")
+    return match[1] if match else ""
 
 
 # The title patterns get much slower as the text grows. Real titles stay far
@@ -203,14 +232,9 @@ def split_thread_title(h1_text: str) -> tuple[str, str, str]:
             text = text.replace(match[0], "", 1)
             break
     if not version:
-        match = re.search(r"\bv(\d+[\d.]*[a-zA-Z]?)(?:\s|$|\[)", text, re.I)
-        if match:
-            version = match[1].strip()
-            text = (
-                text[: match.start()]
-                + ("[" if match[0].endswith("[") else " ")
-                + text[match.end() :]
-            )
+        bare = bare_title_version(text)
+        if bare:
+            version, text = bare
     if not version and len(brackets) >= 2:
         version = brackets[0][1].strip()
         text = text.replace(brackets[0][0], "", 1)

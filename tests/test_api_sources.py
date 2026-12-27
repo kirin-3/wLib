@@ -443,6 +443,53 @@ def test_turned_off_ryuugames_link_gives_no_latest_version(sources_env):
     assert (game["latest_version"], game["latest_site"]) == ("V1.2", "ryuugames")
 
 
+def test_a_removed_ryuugames_link_takes_its_latest_version_with_it(sources_env):
+    from core.sources.state import record_version
+    from core.store_links import parse_store_link
+
+    url = "https://www.ryuugames.com/?p=4242"
+    other_url = "https://www.ryuugames.com/?p=4343"
+    link = parse_store_link(url)
+    assert link is not None
+    game_id = database.add_game("Ryuu Game", "/games/g.exe", "", "1.0")
+    database.replace_game_links(game_id, "user", [link])
+    with closing(database.get_connection()) as conn, conn:
+        _ = record_version(game_id, "ryuugames", "4242", "V1.2", at="", connection=conn)
+    database.record_update_checks({game_id: "checked"})
+    api = Api()
+
+    # Saving the same links changes nothing.
+    with closing(database.get_connection()) as conn:
+        before = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+    assert api.update_game(game_id, {"links": [url]})["success"]
+    with closing(database.get_connection()) as conn:
+        row = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone()
+    assert row == before
+
+    # No check has read another page yet.
+    assert api.update_game(game_id, {"links": [other_url]})["success"]
+    assert database.get_game(game_id)["update_checked_at"] == ""
+
+    assert api.update_game(game_id, {"links": []})["success"]
+    game = database.get_game(game_id)
+    assert database.get_game_links(game_id) == []
+    assert (game["latest_version"], game["latest_site"]) == ("", "")
+
+
+@pytest.mark.parametrize("fields", [{}, {"title": "Locked"}, {"ownership": "?"}])
+def test_links_are_saved_when_no_field_is(sources_env, fields):
+    game_id = database.add_game("Game", "/games/g.exe", "", "1.0")
+    _ = database.update_game(game_id, {"metadata_locked": True})
+    _ = database.update_game(
+        game_id,
+        fields,
+        user_links=[{"url": "https://www.ryuugames.com/?p=4242"}],
+        respect_locks=True,
+    )
+    assert [link["id"] for link in database.get_game_links(game_id)] == ["4242"]
+    assert database.get_game(game_id)["title"] == "Game"
+
+
 def test_site_off_rows_say_turned_off_in_settings(sources_env):
     game_id = database.add_game(
         "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"

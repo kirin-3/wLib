@@ -4628,6 +4628,7 @@ def preview_update_mismatched_mods(
     if game_id is None:
         return []
     from core.database import (
+        F95_FULL_VERSION_COLUMN,
         get_game,
         is_part_target,
         is_version_launch_target,
@@ -4661,7 +4662,9 @@ def preview_update_mismatched_mods(
         own_folder or _real(old_root) == _real(default_root)
     ):
         return []
-    return mismatched_enabled_mods(old_root, new_version)
+    return mismatched_enabled_mods(
+        old_root, new_version, game.get(F95_FULL_VERSION_COLUMN)
+    )
 
 
 def find_replaced_install(

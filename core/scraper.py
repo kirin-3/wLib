@@ -28,6 +28,7 @@ from .f95_rating import extract_f95_rating
 from .f95_rating import text as _text
 from .f95zone import (
     NON_ENGINE_PREFIXES,
+    bare_title_version,
     extract_thread_id,
     normalize_prefix_label,
     thread_prefix_flags,
@@ -57,7 +58,6 @@ _CHAPTER_VERSION_RE = re.compile(
     r"^(Ch(?:apter|\.)?\s*\d+(?:\.\d+)?(?:\s*v[\d.]+[a-zA-Z]?)?|Ep(?:isode|\.)?\s*\d+(?:\.\d+)?|S\d+\s*E\d+|Part\s*\d+)",
     re.I,
 )
-_BARE_VERSION_RE = re.compile(r"\bv(\d+[\d.]*[a-zA-Z]?)(?:\s|$|\[)", re.I)
 
 # ponytail: global lock serializes all F95 traffic; use a per-host token bucket
 # if we ever add another host. Re-entrant because _fetch_with_fallback holds it
@@ -448,9 +448,8 @@ class Scraper:
                 return match.group(1).strip()
             if _CHAPTER_VERSION_RE.match(inner):
                 return inner
-        match = _BARE_VERSION_RE.search(title)
-        if match:
-            return match.group(1)
+        if bare := bare_title_version(title):
+            return bare[0]
         if len(brackets) >= 2:
             return brackets[0].strip() or "Unknown"
         return "Unknown"

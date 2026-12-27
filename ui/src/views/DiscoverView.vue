@@ -129,9 +129,11 @@ const router = useRouter();
 const view = ref<DiscoverViewState>(readDiscoverView());
 watch(view, (state) => writeDiscoverView(state), { deep: true });
 // Whether the catalog says when it added its games. Without dates, "New games"
-// and "Recently added" are gone and do nothing; `view` keeps the choices.
+// and "Recently added" are gone and do nothing, like a filter for a site that
+// is turned off in Settings; `view` keeps the choices.
 const dates = ref(!discoverSession.queryKey || !!discoverSession.added.until);
-const usableView = computed(() => usableDiscoverView(view.value, dates.value));
+const sitesOff = useSitesOff();
+const usableView = computed(() => usableDiscoverView(view.value, dates.value, sitesOff.value));
 const search = ref(discoverSession.search);
 watch(search, (text) => { discoverSession.search = text; });
 // Not a filter: off after each start, and Clear filters leaves it alone.
@@ -1074,7 +1076,6 @@ function onTagPillKeydown(event: KeyboardEvent, name: string): void {
 }
 // Sites turned off in Settings are no filter choice (the search hides games
 // found only on them).
-const sitesOff = useSitesOff();
 const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !sitesOff.value.includes(site.key)));
 
 // A page in the tray may be unloaded (utils/pageResume.ts). The filters are
@@ -1160,7 +1161,7 @@ useKeptScroll("discover", () => scroller.value);
               </button>
               <span class="filter-rule" title="Shows games from any included source and from none of the excluded ones">any of</span>
               <button
-                v-if="sectionCounts.sources"
+                v-if="discoverSectionCounts(usableView).sources"
                 type="button"
                 class="filter-clear filter-clear--icon"
                 aria-label="Clear source filters"

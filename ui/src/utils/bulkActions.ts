@@ -147,7 +147,9 @@ export const blockNetworkSnapshot = (game: GameRecord, update: UpdateGame): Rest
 export const tagsSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
   const tags = splitTags(game.tags).join(", ");
   const edited = !!game.tags_user_edited;
-  return () => update(game.id, { tags, tags_user_edited: edited });
+  // Without the old record, the undone tag would count as removed by the user.
+  const edits = game.tag_edits ?? null;
+  return () => update(game.id, { tags, tags_user_edited: edited, tag_edits: edits });
 };
 export const engineSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
   const engine = game.engine || "";

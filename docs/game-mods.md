@@ -83,7 +83,7 @@ At start, `ApiBase._recover_mod_changes()` checks for `mod-changes.json`. If pre
 3. `build_preview()` counts new files, replaced game files, and files that enabled mods also give, and lists case duplicates and `.rpyc` files whose source the game has. `get_mod_preview()` counts again for another mod folder or target.
 4. `add_game_mod()` renames the chosen folder to `mods/<id>/`, deletes the rest of staging and adds the mod last, off. With `enable` it then turns it on. `discard_mod_source()` deletes staging.
 
-"Made for" is the game's installed version, or the thread version saved with a mod download.
+"Made for" is the game's installed version, or the thread version saved with a mod download. When an update check gave the installed version its words ("0.6" became "0.6 Part 1", `games.f95_full_version`), a mod made for "0.6" is shown as made for "0.6 Part 1" while that version is installed (`follow_renamed_version()`). The state file keeps "0.6", so the next release still warns.
 
 ### Source hash, recipe and format check
 

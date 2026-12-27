@@ -53,6 +53,17 @@ test("a catalog without dates leaves the filter and the sort out", () => {
   assert.equal(usableDiscoverSorts(true).length, usableDiscoverSorts(false).length + 1);
 });
 
+test("a site turned off in Settings is no filter, and returns with the site", () => {
+  const state = view({ newOnly: false, includeSites: ["vndb", "f95"], excludeSites: ["steam"] });
+  assert.equal(usableDiscoverView(state, true, ["dlsite"]), state);
+  const usable = usableDiscoverView(state, true, ["vndb", "steam"]);
+  assert.deepEqual([usable.includeSites, usable.excludeSites], [["f95"], []]);
+  assert.deepEqual(discoverFilterChips(usable).map((chip) => chip.value), ["f95"]);
+  assert.equal(activeDiscoverFilterCount(usable), 1);
+  assert.equal(activeDiscoverFilterCount(usableDiscoverView(view({ newOnly: false, includeSites: ["vndb"] }), true, ["vndb"])), 0);
+  assert.deepEqual(state.includeSites, ["vndb", "f95"]);
+});
+
 test("no new games, alone and with other filters", () => {
   const texts = (state: DiscoverViewState, search = "", hidden = 0) =>
     describeDiscoverNoResults(search, discoverFilterChips(state), undefined, hidden);

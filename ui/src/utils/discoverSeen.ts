@@ -8,12 +8,21 @@ export const NO_ADDED: DiscoverAdded = { since: "", until: "", any: false };
 
 /**
  * The view that the page shows. In a catalog without dates, the New games
- * filter and the sort Recently added do nothing; the stored view keeps them.
+ * filter and the sort Recently added do nothing, and a site that is turned off
+ * in Settings is no filter; the stored view keeps them.
  */
-export const usableDiscoverView = (view: DiscoverViewState, dates: boolean): DiscoverViewState =>
-  dates || (!view.newOnly && view.sort !== "added")
+export const usableDiscoverView = (view: DiscoverViewState, dates: boolean, sitesOff: readonly string[] = []): DiscoverViewState => {
+  const usable = dates || (!view.newOnly && view.sort !== "added")
     ? view
-    : { ...view, newOnly: false, sort: view.sort === "added" ? "updated" : view.sort };
+    : { ...view, newOnly: false, sort: view.sort === "added" ? "updated" as const : view.sort };
+  const isOff = (site: string) => sitesOff.includes(site);
+  if (![...usable.includeSites, ...usable.excludeSites].some(isOff)) return usable;
+  return {
+    ...usable,
+    includeSites: usable.includeSites.filter((site) => !isOff(site)),
+    excludeSites: usable.excludeSites.filter((site) => !isOff(site)),
+  };
+};
 
 export const usableDiscoverSorts = (dates: boolean): { key: DiscoverSort; label: string }[] =>
   dates ? DISCOVER_SORTS : DISCOVER_SORTS.filter((sort) => sort.key !== "added");

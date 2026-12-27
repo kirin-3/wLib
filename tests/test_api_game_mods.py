@@ -279,6 +279,45 @@ def test_restore_after_update_names_version_mismatches_and_combined_reasons(
 # ── 3.2 busy rules ──
 
 
+def test_a_version_that_got_its_words_keeps_its_mods(env, tmp_path):
+    # A check gave the installed "0.6" its full text (core.database).
+    from core.archive_install import preview_update_mismatched_mods
+    from core.lewdcorner_updates import store_f95_version
+
+    api, library, _running = env
+    game_id, root = _install(library, version="0.6")
+    url = "https://f95zone.to/threads/game.1/"
+    _ = update_game(game_id, {"f95_url": url, "f95_latest_version": "0.6"})
+    mod_id = _add(api, game_id, tmp_path, {"game/a.rpy": "a"}, enable=True)
+    old_id = _add(api, game_id, tmp_path, {"game/b.rpy": "b"}, name="Old")
+    assert api.update_game_mod(game_id, old_id, {"made_for": "0.5"})["success"]
+    assert store_f95_version(game_id, url, "0.6 Part 1", {}) is not None
+
+    def made_for(mods):
+        return {mod["id"]: mod["made_for"] for mod in mods}
+
+    expected = {mod_id: "0.6 Part 1", old_id: "0.5"}
+    listed = api.get_game_mods(game_id)
+    assert listed["folder_version"] == "0.6 Part 1"
+    assert made_for(listed["mods"]) == expected
+    assert api.set_game_mod_order(game_id, [old_id, mod_id])["success"]
+    assert made_for(_wait(api, game_id)["mods"]) == expected
+    assert preview_update_mismatched_mods(game_id, None, "0.6 Part 1") == []
+
+    # For another release it is still a mod for an older version.
+    assert [
+        mod["made_for"]
+        for mod in preview_update_mismatched_mods(game_id, None, "0.6 Part 2")
+    ] == ["0.6"]
+    _ = update_game(game_id, {"version": "0.6 Part 2"})
+    state = gm.read_state(root)
+    state.restore_set = [mod_id]
+    gm.write_state(root, state)
+    listed = api.get_game_mods(game_id)
+    assert made_for(listed["mods"]) == {mod_id: "0.6", old_id: "0.5"}
+    assert [item["made_for"] for item in listed["restore_warnings"]] == ["0.6"]
+
+
 def test_mod_change_refuses_while_game_runs(env, tmp_path):
     api, library, running = env
     game_id, _root = _install(library)
