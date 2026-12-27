@@ -11,7 +11,7 @@ test("game saves preserve order, isolate games, and recover after failures", asy
     }) } },
     dispatchEvent() {},
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const first = api.updateGame(1, { is_favorite: 1 });
@@ -58,7 +58,7 @@ test("browser mock payloads keep the desktop contract for every bridge method", 
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
 
@@ -273,7 +273,7 @@ test("browser mock persists notes progress and attachment round-trip", async () 
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const created = await api.addGame("Noted", "/tmp/noted.exe");
@@ -322,7 +322,7 @@ test("browser mock game saves keep the desktop payload shape", async () => {
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const missing = await api.getGameSaves(4242);
@@ -388,7 +388,7 @@ test("browser mock game tools report support and advance progress across polls",
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const { mockBackend } = await server.ssrLoadModule("/src/services/mock/backend.ts");
@@ -464,7 +464,7 @@ test("browser mock RPG Maker plugins switch, report stale lists and restore", as
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const { mockBackend } = await server.ssrLoadModule("/src/services/mock/backend.ts");
@@ -552,7 +552,7 @@ test("companion tools persist definitions, overrides, run support and duplicate 
   globalThis.window = { localStorage: mockStorage, dispatchEvent() {}, addEventListener() {} };
   const previousCustomEvent = globalThis.CustomEvent;
   globalThis.CustomEvent ??= class CustomEvent { constructor(type, options) { this.type = type; this.detail = options?.detail; } };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     assert.equal((await api.getPlatformCapabilities()).companion_tools, true);
@@ -621,7 +621,7 @@ test("browser mock game listings carry additional launch targets", async () => {
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const game = await api.addGame("Targets", "/tmp/targets.sh");
@@ -691,7 +691,7 @@ test("browser mock update checks reject non-actionable versions", async () => {
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     for (const id of [1, 2]) {
@@ -727,7 +727,7 @@ test("browser mock checks an LC-only game", async () => {
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const result = await api.checkGameForUpdates(1);
@@ -759,7 +759,7 @@ test("onWebviewReady waits for the injected bridge API", async () => {
     addEventListener: (type, callback) => listeners.set(type, callback),
     dispatchEvent() {},
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { onWebviewReady } = await server.ssrLoadModule("/src/services/api.ts");
     let ready = false;
@@ -809,7 +809,7 @@ test("browser mock URM detection matches the tools engine label", async () => {
     addEventListener() {},
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     assert.equal((await api.getGameToolSupport(1)).engine, "renpy");
@@ -830,7 +830,7 @@ test('update downloads expose browser mock payloads', async () => {
   const storage = {getItem:key=>key === 'wlib-mock-games' ? JSON.stringify([game]) : null,setItem(){},removeItem(){}};
   globalThis.localStorage = storage;
   globalThis.window = {localStorage:storage,dispatchEvent(){},addEventListener(){},navigator:{userAgent:'node'}};
-  const server = await createServer({server:{middlewareMode:true},appType:'custom'});
+  const server = await createServer({server:{middlewareMode:true,watch:null},appType:'custom'});
   try {
     const {api} = await server.ssrLoadModule('/src/services/api.ts');
     const links = await api.getUpdateDownloadLinks(1);
@@ -864,7 +864,7 @@ test('RPDL bridge methods have browser mocks and forward arguments to the deskto
   const storage = {getItem:(k)=>data.has(k)?data.get(k):null,setItem:(k,v)=>data.set(k,String(v)),removeItem:(k)=>data.delete(k)};
   globalThis.localStorage = storage;
   globalThis.window = {localStorage:storage,dispatchEvent(){},addEventListener(){},navigator:{userAgent:'node'}};
-  const server = await createServer({server:{middlewareMode:true},appType:'custom'});
+  const server = await createServer({server:{middlewareMode:true,watch:null},appType:'custom'});
   try {
     const {api} = await server.ssrLoadModule('/src/services/api.ts');
     assert.equal((await api.getDownloadAccounts()).rpdl.connected,false);
@@ -891,7 +891,7 @@ test('RPDL bridge methods have browser mocks and forward arguments to the deskto
     pause_download: record('pause'), resume_download: record('resume'),
     answer_seed_prompt: record('answer'), stop_seeding: record('stop'),
   } }, dispatchEvent() {} };
-  const bridge = await createServer({server:{middlewareMode:true},appType:'custom'});
+  const bridge = await createServer({server:{middlewareMode:true,watch:null},appType:'custom'});
   try {
     const {api} = await bridge.ssrLoadModule('/src/services/api.ts');
     await api.connectRpdlAccount('kim','pw');
@@ -913,7 +913,7 @@ test('RPDL bridge methods have browser mocks and forward arguments to the deskto
 test("selected update checks forward game ids to the bridge", async () => {
   const calls = [];
   globalThis.window = { pywebview: { api: { check_all_updates: async (...args) => { calls.push(args); return { success: true }; } } }, dispatchEvent() {} };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     await api.checkAllUpdates([2, 5]);
@@ -928,7 +928,7 @@ test("Local only: an explicit network action asks once and Cancel starts nothing
   globalThis.window = { pywebview: { api: {
     retry_download: async (...args) => { calls.push(args); return args[args.length - 1] === true ? { success: true } : held; },
   } }, dispatchEvent() {} };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const { confirmQueue, resolveConfirmation } = await server.ssrLoadModule("/src/utils/confirm.ts");
@@ -962,7 +962,7 @@ test("Locale Emulator status methods call their bridge names", async () => {
     } },
     dispatchEvent() {},
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     assert.deepEqual(await api.getLocaleEmulatorStatus(), status);
@@ -977,7 +977,7 @@ test("Locale Emulator status methods call their bridge names", async () => {
 test("addGame keeps cover and collections positions when appending site tags", async () => {
   const calls = [];
   globalThis.window = { pywebview: { api: { add_game: async (...args) => { calls.push(args); return { success: true, id: 1 }; } } }, dispatchEvent() {} };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const add = (extra) => api.addGame("Game", "", "", "", "", "", "", "", "", false, false, false, "", "", "auto", "",
@@ -1003,7 +1003,7 @@ test("browser mock collections for new games follow the backend rules", async ()
   globalThis.localStorage = storage;
   globalThis.window = { localStorage: storage, dispatchEvent() {}, addEventListener() {}, navigator: { userAgent: "node" } };
   storage.setItem("wlib-mock-games", "[]");
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     const chosen = async () => (await api.getSettings()).new_game_collection;

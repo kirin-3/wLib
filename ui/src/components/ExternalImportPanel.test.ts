@@ -179,7 +179,7 @@ test("ExternalImportPanel emits busy true/false and imported result, and hides p
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [makeClientVuePlugin()],
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, watch: null, hmr: false },
     appType: "custom",
   });
 
@@ -391,7 +391,7 @@ test("ExternalImportPanel lists F95zone Library, scopes wishlist switch, sends o
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [makeClientVuePlugin()],
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, watch: null, hmr: false },
     appType: "custom",
   });
 

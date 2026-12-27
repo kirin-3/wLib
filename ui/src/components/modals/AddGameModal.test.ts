@@ -241,7 +241,7 @@ async function checkAddGameModal(scenario: "save" | "archive") {
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [clientVuePlugin],
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     appType: "custom",
   });
   try {
@@ -557,7 +557,7 @@ async function runMatchScenario(options: {
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [clientVuePlugin],
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     appType: "custom",
   });
   try {
@@ -883,7 +883,7 @@ test("AddGameModal allows title-only saves, shows ownership state, warns without
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [clientVuePlugin],
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     appType: "custom",
   });
   try {
@@ -1116,7 +1116,7 @@ test("AddGameModal confirms unknown hosts as bookmarks, cancels cleanly with foc
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [clientVuePlugin],
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     appType: "custom",
   });
   try {
@@ -1417,7 +1417,7 @@ async function mountModal(stubs: StubApi) {
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [clientVuePlugin],
-    server: { middlewareMode: true, hmr: false, ws: false },
+    server: { middlewareMode: true, watch: null, hmr: false, ws: false },
     appType: "custom",
   });
   const AddGameModal = (await server.ssrLoadModule("/src/components/modals/AddGameModal.vue")).default;

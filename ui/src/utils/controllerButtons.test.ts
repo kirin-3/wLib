@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import { createServer } from "vite";
 
-const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+const server = await createServer({ server: { middlewareMode: true, watch: null, hmr: false }, appType: "custom" });
 const { styleForPad, buttonParts, buttonPreference, buttonStyle, noteController, setButtonPreference, loadControllerButtons } =
   await server.ssrLoadModule("/src/utils/controllerButtons.ts");
 after(() => server.close());

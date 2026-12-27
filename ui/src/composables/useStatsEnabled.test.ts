@@ -15,7 +15,7 @@ async function setup(t: test.TestContext, stored: string | null) {
   };
   Object.defineProperty(globalThis, "window", { configurable: true, value: window });
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: localStorage });
-  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null, hmr: false }, appType: "custom" });
   t.after(async () => {
     await server.close();
     for (const [name, original] of originals) {

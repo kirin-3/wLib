@@ -5,7 +5,7 @@ import test, { after } from "node:test";
 import { createServer } from "vite";
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener() {} } });
-const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+const server = await createServer({ server: { middlewareMode: true, watch: null, hmr: false }, appType: "custom" });
 const { colorKey, createTagColors, normalizeTagName, TAG_COLOR_SWATCHES } = await server.ssrLoadModule("/src/utils/tagColors.ts");
 after(async () => {
   await server.close();

@@ -45,7 +45,7 @@ test("platform capabilities are cached once per desktop session", async () => {
       },
     },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const mod = await server.ssrLoadModule("/src/utils/platformCapabilities.ts");
     const first = await mod.loadPlatformCapabilities();
@@ -65,7 +65,7 @@ test("the browser mock result is never cached", async () => {
   setupGlobals();
   let calls = 0;
   globalThis.localStorage.setItem("wlib-mock-platform", "linux");
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const mod = await server.ssrLoadModule("/src/utils/platformCapabilities.ts");
     const first = await mod.loadPlatformCapabilities();
@@ -97,7 +97,7 @@ test("a failed read falls back to conservative capabilities and retries", async 
       },
     },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const mod = await server.ssrLoadModule("/src/utils/platformCapabilities.ts");
     const fallback = await mod.loadPlatformCapabilities();
@@ -136,7 +136,7 @@ test("concurrent readers share one in-flight request", async () => {
       },
     },
   };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const mod = await server.ssrLoadModule("/src/utils/platformCapabilities.ts");
     const [first, second] = await Promise.all([
@@ -156,7 +156,7 @@ test("a mock answer is not cached when the bridge arrives during the call", asyn
   setupGlobals();
   // The app starts with an empty pywebview api; the browser mock answers.
   globalThis.window.pywebview = { api: {} };
-  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null }, appType: "custom" });
   try {
     const mod = await server.ssrLoadModule("/src/utils/platformCapabilities.ts");
     const early = mod.loadPlatformCapabilities();

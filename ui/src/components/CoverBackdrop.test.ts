@@ -55,7 +55,7 @@ const clientVue = {
   ...plugin,
   transform: { ...transform, handler(this: unknown, code: string, id: string, options?: object) { return transform.handler.call(this, code, id, { ...options, ssr: false }); } },
 } as Plugin;
-const server = await createServer({ configFile: false, plugins: [clientVue], server: { middlewareMode: true, hmr: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
+const server = await createServer({ configFile: false, plugins: [clientVue], server: { middlewareMode: true, watch: null, hmr: false }, optimizeDeps: { noDiscovery: true }, appType: "custom" });
 after(() => server.close());
 const { default: CoverBackdrop } = await server.ssrLoadModule("/src/components/CoverBackdrop.vue") as { default: Component };
 

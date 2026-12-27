@@ -9,7 +9,7 @@ import { observationLabels } from "./listingObservations.ts";
 
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 Object.defineProperty(globalThis, "window", { configurable: true, value: { addEventListener() {} } });
-const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+const server = await createServer({ server: { middlewareMode: true, watch: null, hmr: false }, appType: "custom" });
 const { mockListingObservations } = await server.ssrLoadModule("/src/services/mock/sources.ts");
 after(async () => {
   await server.close();

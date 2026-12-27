@@ -90,7 +90,7 @@ test("mock upgrade review supports selective acceptance, recheck on edit, and di
     },
     navigator: { userAgent: "node" },
   };
-  const server = await createServer({ server: { middlewareMode: true, hmr: false }, appType: "custom" });
+  const server = await createServer({ server: { middlewareMode: true, watch: null, hmr: false }, appType: "custom" });
   try {
     const { api } = (await server.ssrLoadModule("/src/services/api.ts")) as typeof import("../services/api");
 
