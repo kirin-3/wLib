@@ -17,11 +17,12 @@ import logging
 import os
 import stat
 import time
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import NamedTuple, cast
 
+from core.install_prefixes import prefix_relpath
 from core.game_mods import (
     MODS_DIR,
     ModError,
@@ -79,11 +80,13 @@ def scan_files(
     *,
     enter_installs: bool = False,
     enter: str = "",
+    leave_out: Collection[str] = (),
     check: CheckFn | None = None,
 ) -> Scan:
     """Size and date of each file below `root`. Raises OSError when it cannot read.
 
-    Leaves out the list and `.wlib-mods`. Links are not followed. A subfolder
+    Leaves out the list, `.wlib-mods` and the paths in `leave_out` (folded POSIX
+    paths below `root`). Links are not followed. A subfolder
     with a list of its own is another install of the game and is not searched,
     unless `enter_installs` is set or it is the folder `enter`.
     """
@@ -111,6 +114,8 @@ def scan_files(
             if key in (LIST_FILE, MODS_DIR):
                 continue
             rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
+            if fold(rel) in leave_out:
+                continue
             try:
                 link = _is_link(entry)
                 if not link and entry.is_dir(follow_symlinks=False):
@@ -409,16 +414,34 @@ def _own_files(exe_dir: str, exe_rel: str, files: dict[str, FileEntry]) -> None:
         )
 
 
+def _prefix_places(
+    prefixes: Iterable[str], install_root: str, exe_rel: str
+) -> frozenset[str]:
+    """Folded paths of the prefixes below the install folder.
+
+    Never one that holds the game itself.
+    """
+    places = {
+        fold(rel.replace(os.sep, "/"))
+        for prefix in prefixes
+        if (rel := prefix_relpath(prefix, install_root))
+    }
+    return frozenset(rel for rel in places if not _below_any(fold(exe_rel), [rel]))
+
+
 def find_added_files(
     exe_dir: str,
     install_root: str,
     library_folders: Iterable[str],
     *,
     saves_override: str = "",
+    prefixes: Iterable[str] = (),
     check: CheckFn | None = None,
 ) -> AddedFiles | None:
     """Files that were added to or changed in `install_root` after the install.
 
+    `prefixes` are the game's Wine prefixes. The game goes on using them after
+    an update, so their files are not looked at.
     None when the folder has no usable list. Raises OSError when the folder
     cannot be read; `check` runs between reads and may raise to stop.
     """
@@ -431,7 +454,10 @@ def find_added_files(
     if listed is None or exe_rel is None:
         return None
     files = scan_files(
-        install_root, enter=_rel_below(list_folder, install_root) or "", check=check
+        install_root,
+        enter=_rel_below(list_folder, install_root) or "",
+        leave_out=_prefix_places(prefixes, install_root, exe_rel),
+        check=check,
     ).files
     _own_files(exe_dir, exe_rel, files)
     by_key = {fold(path): entry for path, entry in listed.items()}
@@ -491,6 +517,7 @@ class ReplacedInstall(NamedTuple):
     install_root: str
     has_mods_tab: bool
     saves_override: str
+    prefixes: tuple[str, ...] = ()
 
 
 def check_added_files(install: ReplacedInstall | None) -> dict[str, object]:
@@ -517,6 +544,7 @@ def check_added_files(install: ReplacedInstall | None) -> dict[str, object]:
                 install.install_root,
                 get_library_folders()[0],
                 saves_override=install.saves_override,
+                prefixes=install.prefixes,
                 check=in_time,
             )
             if found is None:
@@ -591,6 +619,8 @@ class InstallFiles:
         library_folders: Iterable[str],
         saves_override: str,
         progress: Callable[[str], None],
+        *,
+        prefixes: Iterable[str] = (),
     ) -> None:
         """Look for added files in the folder that the update replaces.
 
@@ -607,6 +637,7 @@ class InstallFiles:
                 install_root,
                 library_folders,
                 saves_override=saves_override,
+                prefixes=prefixes,
                 check=self._check,
             )
         except OSError as exc:

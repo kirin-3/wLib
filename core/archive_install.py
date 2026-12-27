@@ -67,6 +67,12 @@ from core.game_saves import (
     is_within,
 )
 from core.filesystems import NETWORK_FS_TYPES as NETWORK_FS_TYPES
+from core.install_prefixes import (
+    PREFIX_IN_FOLDER,
+    InstallPrefixes,
+    holds_prefix,
+    own_wine_prefixes,
+)
 from core.host_platform import (
     host_command,
     host_open_env,
@@ -3262,8 +3268,12 @@ def can_remove_old_folder(
     downloads_folder: str = "",
     other_paths: list[str] | tuple[str, ...] | None = None,
     old_exe: str = "",
+    own_prefixes: Sequence[str] = (),
 ) -> dict[str, object]:
     """Guard for deleting the previous install folder.
+
+    `own_prefixes` are the Wine prefixes that the game goes on using. An
+    in-place update moves them into the new version, so there they do not count.
 
     Returns {"removable": bool, "reason": str}; reason is "" when removable.
     """
@@ -3344,6 +3354,9 @@ def can_remove_old_folder(
                 "removable": False,
                 "reason": "The folder contains another library game.",
             }
+    in_place = bool(new_destination) and cand_real == _real(new_destination)
+    if not in_place and holds_prefix(cand_real, own_prefixes):
+        return {"removable": False, "reason": PREFIX_IN_FOLDER}
     # Last: off Linux this walks the tree. A mount inside the folder (a bind
     # mount of a shared folder) would be emptied by the delete.
     nested = mount_points_within(cand_real)
@@ -4750,6 +4763,7 @@ def find_replaced_install(
         root,
         bool(_replaced_mods_folder(exe_dir, default_exe, is_part)),
         _absolute_game_path(game.get("save_path_override")),
+        tuple(own_wine_prefixes(game)),
     )
 
 
@@ -4828,6 +4842,40 @@ def _remove_old_install(
     if errors:
         return False, f"Could not fully remove {folder}: {errors[0]}"
     return True, ""
+
+
+def _holds_target_beside_exe(
+    old_install: str,
+    old_root: str,
+    default_exe: str,
+    game_id: int | None,
+    target_id: int | None,
+) -> bool:
+    """True when the previous-install root is ambiguous: it is a parent of the
+    executable's folder and also holds another target of this game."""
+    from core.database import list_game_launch_targets
+
+    if not old_install or not old_root or _real(old_install) == _real(old_root):
+        return False
+    own_paths: list[str] = []
+    if target_id is not None and default_exe:
+        own_paths.append(default_exe)
+    try:
+        own_paths.extend(
+            _absolute_game_path(t["exe_path"])
+            for t in list_game_launch_targets(int(str(game_id)))
+            if t["id"] != target_id
+        )
+    except (OSError, TypeError, ValueError):
+        pass
+    install_real = _real(old_install)
+    exe_dir_real = _real(old_root)
+    return any(
+        path
+        and _is_within(_real(path), install_real)
+        and not _is_within(_real(path), exe_dir_real)
+        for path in own_paths
+    )
 
 
 def install_archive(
@@ -5027,29 +5075,10 @@ def install_archive(
             engine,
             game_id,
         )
-    # The previous-install root is ambiguous when it is a parent of the
-    # executable's folder and also holds another target of this game.
-    root_ambiguous = False
-    if old_install and old_root and _real(old_install) != _real(old_root):
-        own_paths: list[str] = []
-        if target_id is not None and default_exe:
-            own_paths.append(default_exe)
-        try:
-            own_paths.extend(
-                _absolute_game_path(t["exe_path"])
-                for t in list_game_launch_targets(int(str(game_id)))
-                if t["id"] != target_id
-            )
-        except (OSError, TypeError, ValueError):
-            pass
-        install_real = _real(old_install)
-        exe_dir_real = _real(old_root)
-        root_ambiguous = any(
-            path
-            and _is_within(_real(path), install_real)
-            and not _is_within(_real(path), exe_dir_real)
-            for path in own_paths
-        )
+    root_ambiguous = _holds_target_beside_exe(
+        old_install, old_root, default_exe, game_id, target_id
+    )
+    own_prefixes = InstallPrefixes(old_game)
     downloads_folder = ""
     try:
         downloads_folder = str(get_setting("downloads_folder") or "")
@@ -5102,6 +5131,7 @@ def install_archive(
                 downloads_folder,
                 other_game_paths(game_id),
                 old_exe,
+                own_prefixes.paths,
             )
             if old_root
             else {"removable": False, "reason": ""}
@@ -5434,7 +5464,12 @@ def install_archive(
                 ) from exc
 
         install_files.find_added(
-            mods_folder, old_install, library_folders, old_override, _progress
+            mods_folder,
+            old_install,
+            library_folders,
+            old_override,
+            _progress,
+            prefixes=own_prefixes.paths,
         )
 
         override_rel: str | None = None
@@ -5474,6 +5509,7 @@ def install_archive(
                 _ = copy_infolder_saves(
                     old_install, staging, skipped=skipped_saves, copy_function=save_copy
                 )
+            old_override = own_prefixes.saves_to_carry(old_override, old_install)
             override_rel = override_relpath(old_override, old_root)
             if override_rel is None and wraps_exe:
                 override_rel = override_relpath(old_override, old_install)
@@ -5529,6 +5565,7 @@ def install_archive(
             # Pattern without {version}: swap via .wlib-old-<ts>. When the old
             # folder was deleted or moved away there is nothing to swap, and
             # the new version simply moves into the empty destination below.
+            own_prefixes.note_places(destination)
             old_backup = f"{destination}.wlib-old-{int(time.time())}"
             try:
                 os.rename(destination, old_backup)
@@ -5969,11 +6006,15 @@ def install_archive(
                         "reason": f'The folder still contains this game\'s "{inside["label"]}" target.',
                     }
 
-        mods_reason: str = "" if adding_version else _carry_mods()
-        if mods_reason:
-            guard = {"removable": False, "reason": mods_reason}
+        stay_reasons = [
+            own_prefixes.move_back(old_backup, destination, game_id),
+            "" if adding_version else _carry_mods(),
+        ]
+        stay_reason = " ".join(filter(None, stay_reasons))
+        if stay_reason:
+            guard = {"removable": False, "reason": stay_reason}
             if not removing_old:
-                kept_reason = mods_reason
+                kept_reason = stay_reason
         install_files.keep_added(
             old_backup or old_install,
             game_id,
@@ -6026,8 +6067,8 @@ def install_archive(
             # Same-folder update with remove unticked: the old contents were
             # already replaced, so report where the renamed backup was kept.
             kept_reason = f"Previous contents kept at {old_backup}."
-            if mods_reason:
-                kept_reason = f"{mods_reason} {kept_reason}"
+            if stay_reason:
+                kept_reason = f"{stay_reason} {kept_reason}"
 
         # Archive deletion is always last and only on success.
         # A torrent's files go with the torrent (see TorrentSupervisor), never here.
@@ -6090,7 +6131,9 @@ def install_archive(
             # The previous folder was left as it was, and so was the library.
             _ = _undo_mod_carry(mod_carry, old_root)
         else:
-            # The library points at the new version: the mods go with it.
+            # The library points at the new version: the prefix and the mods go
+            # with it.
+            _ = own_prefixes.move_back(old_backup, destination, game_id)
             with contextlib.suppress(Exception):
                 _ = _carry_mods()
         # Step 6 failures are reported in the result, not raised; nothing else
