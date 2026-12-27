@@ -2080,6 +2080,14 @@ export class MockBackend {
         if (commandSettingsError) return commandSettingsError;
         if (Array.isArray(payload.custom_play_statuses)) {
           if (!payload.custom_play_statuses.every((name) => typeof name === "string")) return { success: false, error: "Play statuses must be names" };
+          // Like the backend: a status that the page did not know (a sync brought it) stays.
+          const known = payload.custom_play_statuses_known;
+          delete payload.custom_play_statuses_known;
+          if (Array.isArray(known)) {
+            const stored = readMockSettings().custom_play_statuses;
+            const wanted = (payload.custom_play_statuses as string[]).filter((name) => stored.includes(name) || !known.includes(name));
+            payload.custom_play_statuses = [...wanted, ...stored.filter((name) => !known.includes(name) && !wanted.includes(name))];
+          }
           const error = validateCustomPlayStatuses(payload.custom_play_statuses as string[], readMockSettings().custom_play_statuses);
           if (error) return { success: false, error };
           const removed = readMockSettings().custom_play_statuses.filter((name) => !(payload.custom_play_statuses as string[]).includes(name));

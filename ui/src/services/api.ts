@@ -2815,6 +2815,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   torrent_watch_folder?: string;
   torrent_export_warning_accepted?: boolean;
   custom_play_statuses?: string[];
+  /** The list `custom_play_statuses` was made from: what a sync changed since then stays. */
+  custom_play_statuses_known?: string[];
   collections?: string[];
   new_game_collection?: string;
   library_filter_presets?: LibraryFilterPreset[];

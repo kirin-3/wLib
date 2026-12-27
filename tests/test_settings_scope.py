@@ -33,6 +33,7 @@ SYNCED_ELSEWHERE = {
 }
 # In the settings payload, but not a row of the Settings page.
 NOT_ON_THE_PAGE = {
+    "custom_play_statuses_known",  # sent beside custom_play_statuses
     "update_notifications",
     "torrent_export_warning_accepted",  # the download picker
     "whats_new_seen_version",

@@ -7503,20 +7503,53 @@ def lc_plus_effective() -> bool:
     )
 
 
+def _merge_play_statuses(
+    stored: Sequence[str], wanted: Sequence[str], known: Sequence[str]
+) -> list[str]:
+    """`wanted`, plus what changed in `stored` since a page read `known`.
+
+    A stored name that the page did not know stays: a sync brought it. A name
+    that the page only passes along (known, no longer stored) stays gone.
+    """
+    known_keys = {status.casefold() for status in known}
+    stored_keys = {status.casefold() for status in stored}
+    kept = [
+        status
+        for status in wanted
+        if status.casefold() in stored_keys or status.casefold() not in known_keys
+    ]
+    kept_keys = {status.casefold() for status in kept}
+    return kept + [
+        status
+        for status in stored
+        if status.casefold() not in known_keys and status.casefold() not in kept_keys
+    ]
+
+
 def update_settings(
-    values: Mapping[str, str], *, custom_play_statuses: Sequence[str] | None = None
+    values: Mapping[str, str],
+    *,
+    custom_play_statuses: Sequence[str] | None = None,
+    known_play_statuses: Sequence[str] | None = None,
 ) -> None:
-    """Write settings (and optionally the custom play statuses) in one transaction."""
+    """Write settings (and optionally the custom play statuses) in one transaction.
+
+    `known_play_statuses` is the list that the caller changed: statuses that
+    were added or removed by a sync since then stay as they are stored.
+    """
     with closing(get_connection()) as conn:
         if custom_play_statuses is not None:
             _ = conn.execute("BEGIN IMMEDIATE")
+            stored = _read_custom_play_statuses(conn)
+            if known_play_statuses is not None:
+                custom_play_statuses = _merge_play_statuses(
+                    stored,
+                    [str(status).strip() for status in custom_play_statuses],
+                    known_play_statuses,
+                )
             # Match case-insensitively like the reset below, so a case-only rename keeps its games.
             kept = {str(status).strip().casefold() for status in custom_play_statuses}
-            removed = [
-                status
-                for status in _read_custom_play_statuses(conn)
-                if status.casefold() not in kept
-            ]
+            removed = [status for status in stored if status.casefold() not in kept]
             values = {
                 **values,
                 "custom_play_statuses": json.dumps(
