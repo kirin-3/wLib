@@ -796,13 +796,16 @@ def web_player_command() -> list[str]:
     return self_command("--play-web")
 
 
-def _web_player_pids(pgid: int) -> list[int]:
+def _web_player_pids(pgid: int, profile: str = "") -> list[int]:
     """The built-in player's own process in a process group, from /proc.
 
-    Not gamescope or bubblewrap around it, and not Chromium's helpers. Empty
-    when it cannot be seen here (no /proc, another PID namespace).
+    Not gamescope or bubblewrap around it, and not Chromium's helpers. A player
+    in a Flatpak instance of its own is in no group of this one, so it is found
+    by its storage folder (`profile`). Empty when it cannot be seen here (no
+    /proc, another PID namespace).
     """
     command = [os.fsencode(part) for part in web_player_command()]
+    storage = [b"--profile", os.fsencode(profile)]
     getpgid = cast(Callable[[int], int], getattr(os, "getpgid"))
     try:
         entries = os.listdir("/proc")
@@ -813,13 +816,16 @@ def _web_player_pids(pgid: int) -> list[int]:
         if not name.isdigit():
             continue
         try:
-            if getpgid(int(name)) != pgid:
+            in_group = getpgid(int(name)) == pgid
+            if not in_group and not profile:
                 continue
             with open(f"/proc/{name}/cmdline", "rb") as cmdline:
                 argv = cmdline.read().split(b"\0")
         except OSError:
             continue
-        if argv[: len(command)] == command:
+        if argv[: len(command)] == command and (
+            in_group or storage in (argv[i : i + 2] for i in range(len(argv)))
+        ):
             found.append(int(name))
     return found
 
@@ -1069,6 +1075,8 @@ class RunningGame:
     job: _WindowsJob | None = None
     # The built-in player: Stop closes its window first, so it writes its saves.
     web_player: bool = False
+    # Its storage folder, when it runs in a Flatpak instance of its own.
+    player_profile: str = ""
     # Steam runner reservations: which runner invocation made it (see release_external).
     launch_token: str = ""
 
@@ -1584,7 +1592,10 @@ class Launcher:
 
                     # The player writes its storage when it closes. Only it gets
                     # the first signal: gamescope would take the display away.
-                    players = _web_player_pids(pid) if running.web_player else []
+                    def find_players() -> list[int]:
+                        return _web_player_pids(pid, running.player_profile)
+
+                    players = set(find_players() if running.web_player else [])
                     try:
                         if players:
                             for player in players:
@@ -1600,7 +1611,7 @@ class Launcher:
                         deadline = time.monotonic() + STOP_GRACE_SECONDS
                         try:
                             while players and time.monotonic() < deadline:
-                                if not _web_player_pids(pid):
+                                if players.isdisjoint(find_players()):
                                     # End what the player left in its group.
                                     signal_game(signal.SIGTERM)
                                     break
@@ -1610,6 +1621,12 @@ class Launcher:
                         except OSError as exc:
                             print(f"Could not stop game {game_id}: {exc}")
                         time.sleep(max(0.0, deadline - time.monotonic()))
+                        if running.player_profile:
+                            # No signal to flatpak-spawn reaches the player. Only
+                            # the ones from above: the game can run again by now.
+                            for player in players.intersection(find_players()):
+                                with suppress(OSError):
+                                    os.kill(player, signal.SIGKILL)
                         try:
                             # Check the group even if its original parent already exited.
                             killpg(pid, 0)
@@ -2156,6 +2173,7 @@ class Launcher:
             umu_run: bool = False,
             writable_paths: tuple[str, ...] = (),
             early_exit_seconds: float = 0.0,
+            player_profile: str = "",
         ) -> dict[str, object]:
             cmd = wrap_performance_tools(cmd, performance_tools, args)
 
@@ -2228,6 +2246,7 @@ class Launcher:
                 if network_status is not None and not sandboxed
                 else "",
                 web_player=web_kind == "builtin",
+                player_profile=player_profile,
             )
             # Serialize the prefix-tool check and running-game reservation.
             # Prefix tools take these locks in the same order.
@@ -2980,6 +2999,7 @@ class Launcher:
                         network_blocked=block,
                         environment=player_env,
                         sandbox=sandboxed,
+                        expose_pids=game_sandbox.flatpak_shows_player_pids(),
                     )
             elif sandboxed:
                 runtime_paths = web_player_runtime_paths()
@@ -2990,6 +3010,7 @@ class Launcher:
                 runtime_paths=runtime_paths,
                 writable_paths=(profile,) if sandboxed and not flatpak_player else (),
                 early_exit_seconds=2.0 if flatpak_spawned else 0.0,
+                player_profile=profile if flatpak_spawned else "",
             )
             if (
                 result.get("success")

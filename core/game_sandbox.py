@@ -6,6 +6,7 @@ from __future__ import annotations
 import ntpath
 import glob
 import os
+import re
 import shlex
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -20,6 +21,7 @@ from core.host_platform import (
     get_host_name,
     host_command,
     host_config_home,
+    host_tool_env,
     host_which,
     no_console_window,
 )
@@ -849,6 +851,39 @@ def sandbox_folder(game_id: int) -> str:
 REMOVED_SANDBOX_KEEP_SECONDS = 30 * 24 * 60 * 60
 
 
+def flatpak_shows_player_pids() -> bool:
+    """Whether the Flatpak portal can show a new instance's processes to wLib.
+
+    Without that, a signal ends only `flatpak-spawn`: the portal passes it to the
+    outer bwrap, and the player keeps running. flatpak-spawn refuses to start
+    with `--expose-pids` when the portal lacks it (an old Flatpak, or a bwrap
+    that needs setuid).
+    """
+    try:
+        result = subprocess.run(
+            [
+                "gdbus",
+                "call",
+                "--session",
+                "--dest=org.freedesktop.portal.Flatpak",
+                "--object-path=/org/freedesktop/portal/Flatpak",
+                "--method=org.freedesktop.DBus.Properties.Get",
+                "org.freedesktop.portal.Flatpak",
+                "supports",
+            ],
+            env=host_tool_env(),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    # "(<uint32 1>,)": bit 0 is EXPOSE_PIDS.
+    match = re.search(r"uint32 (\d+)", result.stdout)
+    return result.returncode == 0 and match is not None and bool(int(match[1]) & 1)
+
+
 def flatpak_player_argv(
     player_command: list[str],
     *,
@@ -857,13 +892,15 @@ def flatpak_player_argv(
     network_blocked: bool,
     environment: Mapping[str, str] | None = None,
     sandbox: bool = True,
+    expose_pids: bool = False,
 ) -> list[str]:
     """Run the built-in player in a new Flatpak instance through the portal.
 
     With `sandbox`, the sub-sandbox sees only the game folder and the player's
     storage folder (both read-write), the display, sound and GPU, and no other
     user files. Without it, the instance keeps the app's permissions and is
-    used only to remove network access.
+    used only to remove network access. With `expose_pids`
+    (`flatpak_shows_player_pids()`) Stop can signal the player itself.
     """
     argv = ["flatpak-spawn", *(["--sandbox"] if sandbox else []), "--watch-bus"]
     if sandbox:
@@ -874,6 +911,8 @@ def flatpak_player_argv(
             "--sandbox-flag=share-sound",
             "--sandbox-flag=share-gpu",
         ]
+    if expose_pids:
+        argv.append("--expose-pids")
     if network_blocked:
         argv.append("--no-network")
     for key in sorted(PLAYER_ENV_NAMES):

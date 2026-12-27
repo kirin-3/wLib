@@ -13,7 +13,13 @@ import pytest
 from core import game_sandbox
 from core.host_platform import host_open_env
 from core.web_launch import resolve_web_player
-from core.launcher import Launcher, RunningGame, _close_windows, self_env
+from core.launcher import (
+    Launcher,
+    RunningGame,
+    _close_windows,
+    _web_player_pids,
+    self_env,
+)
 
 
 @pytest.mark.parametrize(
@@ -49,6 +55,7 @@ def game_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr("core.launcher.is_windows", lambda: False)
     monkeypatch.setattr("core.launcher.is_flatpak", lambda: False)
+    monkeypatch.setattr(game_sandbox, "flatpak_shows_player_pids", lambda: True)
     folder = tmp_path / "game"
     folder.mkdir()
     (folder / "index.html").write_text("<html></html>")
@@ -368,6 +375,62 @@ def test_flatpak_sandboxed_uses_sub_sandbox_and_reports_early_exit(
     assert 5 not in Launcher()._running
 
 
+@pytest.mark.parametrize("shown", [True, False])
+@pytest.mark.parametrize(
+    "options", [{"sandbox_enabled": True}, {"block_network": True}]
+)
+def test_flatpak_stop_can_see_a_player_in_its_own_instance(
+    game_dir, monkeypatch, options, shown
+):
+    monkeypatch.setattr("core.launcher.is_flatpak", lambda: True)
+    from core.database import init_db
+
+    init_db()  # the first web-player launch saves a notice flag in settings
+    monkeypatch.setattr(game_sandbox, "flatpak_shows_player_pids", lambda: shown)
+    popen = MagicMock()
+    popen.return_value.pid = 99
+
+    def still_running(timeout=None):
+        if timeout is not None:
+            raise subprocess.TimeoutExpired("flatpak-spawn", timeout)
+        return 0
+
+    popen.return_value.wait.side_effect = still_running
+    launcher = Launcher()
+    with (
+        patch("core.launcher.get_setting", return_value="true"),
+        patch("subprocess.Popen", popen),
+        patch("threading.Thread"),
+    ):
+        page = str(game_dir / "index.html")
+        assert launcher.launch(page, game_id=5, **options)["success"]
+    argv = popen.call_args.args[0]
+    # flatpak-spawn refuses to start with the option when the portal lacks it.
+    assert ("--expose-pids" in argv[: argv.index("--")]) is shown
+    assert launcher._running[5].player_profile == game_sandbox.web_player_folder(5)
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "shown"),
+    [
+        (0, "(<uint32 1>,)\n", True),
+        (0, "(<uint32 3>,)\n", True),
+        (0, "(<uint32 0>,)\n", False),
+        (0, "", False),
+        (1, "", False),
+        (None, "", False),
+    ],
+)
+def test_flatpak_portal_is_asked_for_pids(monkeypatch, code, output, shown):
+    def run(argv, **_kwargs):
+        if code is None:
+            raise FileNotFoundError(argv[0])
+        return subprocess.CompletedProcess(argv, code, output, "")
+
+    monkeypatch.setattr(game_sandbox.subprocess, "run", run)
+    assert game_sandbox.flatpak_shows_player_pids() is shown
+
+
 def test_flatpak_player_argv_network_only_keeps_app_permissions():
     argv = game_sandbox.flatpak_player_argv(
         ["/app/bin/wlib", "--play-web"],
@@ -641,6 +704,62 @@ def test_stop_lets_the_player_write_before_its_wrapper_ends(
     finally:
         with suppress(ProcessLookupError):
             os.killpg(proc.pid, 9)
+
+
+# Like flatpak-spawn: a signal ends it and not the player, which has a session of
+# its own; it ends when the player does.
+_SPAWN = """
+import os, subprocess, sys
+subprocess.Popen(sys.argv[1:], start_new_session=True).wait()
+os._exit(0)
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads /proc")
+@pytest.mark.parametrize("hangs", [False, True])
+def test_stop_reaches_a_player_in_a_flatpak_instance(tmp_path, monkeypatch, hangs):
+    script = tmp_path / "player.py"
+    script.write_text(_PLAYER.format(hangs=hangs))
+    command = [sys.executable, str(script)]
+    monkeypatch.setattr("core.launcher.web_player_command", lambda: command)
+    monkeypatch.setattr("core.launcher.STOP_GRACE_SECONDS", 1.5)
+
+    def start(name):
+        storage = tmp_path / name
+        proc = subprocess.Popen(
+            [sys.executable, "-c", _SPAWN, *command]
+            + ["--root", str(storage), "--profile", str(storage)],
+            start_new_session=True,
+        )
+        return proc, str(storage)
+
+    # The player script writes to its second argument.
+    script.write_text(script.read_text().replace("sys.argv[2]", "sys.argv[4]"))
+    (proc, storage), (other, other_storage) = start("one"), start("two")
+    try:
+        deadline = time.monotonic() + 20
+        while not all(os.path.exists(f"{s}.ready") for s in (storage, other_storage)):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        launcher = Launcher()
+        launcher._running[1] = RunningGame(
+            proc, None, web_player=True, player_profile=storage
+        )
+        assert launcher.stop(1) == {"success": True}
+        # By force, the wrapper gets the signal a moment after the player.
+        assert proc.wait(timeout=20) in ((0, -9) if hangs else (0,))
+        assert os.path.exists(storage) is not hangs
+        while _web_player_pids(proc.pid, storage):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        # The same player with another game stays.
+        assert other.poll() is None
+        assert len(_web_player_pids(other.pid, other_storage)) == 1
+    finally:
+        for player in _web_player_pids(0, storage) + _web_player_pids(0, other_storage):
+            os.kill(player, 9)
+        for wrapper in (proc, other):
+            _ = wrapper.wait(timeout=20)
 
 
 class _WindowsPlayer:
