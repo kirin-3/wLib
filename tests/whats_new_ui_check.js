@@ -14,6 +14,7 @@ async (page) => {
     "wlib-mock-games",
     "wlib-ui-motion",
     "wlib-theme",
+    "wlib-style",
     "wlib-tv-mode",
     "wlib-nav-collapsed",
   ];
@@ -63,10 +64,15 @@ async (page) => {
       await entries().first().waitFor();
       await page.getByTestId("whats-new-not-installed").nth(1).waitFor();
       const versions = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
-      check(versions.slice(0, 5).join() === "2.0.0,1.3.0,1.2.0,1.1.0,1.0.0", `Order: ${versions.join()}`);
+      // The notes of the next release can be in the folder already, so the newest version is not fixed here.
+      const known = versions.indexOf("2.0.0");
+      check(known >= 0 && versions.slice(known, known + 5).join() === "2.0.0,1.3.0,1.2.0,1.1.0,1.0.0", `Order: ${versions.join()}`);
+      const sorted = [...versions].sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+      check(versions.join() === sorted.join(), `Newest first: ${versions.join()}`);
+      const newer = versions.indexOf("1.0.0");
       check(versions.includes("0.4.0") && !versions.includes("0.4.1") && !versions.includes("0.4.3"), `Hotfixes must not show: ${versions.join()}`);
-      check(await page.getByTestId("whats-new-not-installed").count() === 4, "Four newer entries must be not installed");
-      check(await page.getByTestId("whats-new-open-updates").count() === 4, "Newer entries need Open Updates");
+      check(await page.getByTestId("whats-new-not-installed").count() === newer, "Every newer entry must be not installed");
+      check(await page.getByTestId("whats-new-open-updates").count() === newer, "Newer entries need Open Updates");
       const installed = await page.getByTestId("whats-new-installed").evaluate((el) => el.closest("article")?.dataset.version);
       check(installed === "1.0.0", `Installed entry: ${installed}`);
       const open = await page.locator("details[data-testid=whats-new-fixes]").evaluateAll((els) => els.filter((d) => d.open).length);
@@ -100,19 +106,21 @@ async (page) => {
       order.push(await page.evaluate(() => document.activeElement?.tagName + (document.activeElement?.closest("article")?.dataset.version ? `@${document.activeElement.closest("article").dataset.version}` : "")));
       if (order.at(-1).startsWith("SUMMARY")) break;
     }
-    check(order.at(-1) === "SUMMARY@2.0.0", `Tab must reach the first Fixes toggle: ${order.join(" > ")}`);
+    const firstFixes = await page.locator("details[data-testid=whats-new-fixes]").first().evaluate((el) => el.closest("article")?.dataset.version);
+    check(order.at(-1) === `SUMMARY@${firstFixes}`, `Tab must reach the first Fixes toggle: ${order.join(" > ")}`);
     await page.keyboard.press("Enter");
     check(await page.locator("details[data-testid=whats-new-fixes]").first().evaluate((d) => d.open), "Enter must open Fixes");
     await page.keyboard.press("Tab");
     const afterFixes = await page.evaluate(() => document.activeElement?.closest("article")?.dataset.version);
-    check(afterFixes === "1.3.0", `Tab after Fixes must reach the next entry: ${afterFixes}`);
+    const listed = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
+    check(afterFixes === listed[listed.indexOf(firstFixes) + 1], `Tab after Fixes must reach the next entry: ${afterFixes}`);
 
     // 3. Controller: moves reach the Fixes toggle, A opens it.
     phase = "controller";
     await start({ release: "newer", hash: "/whats-new" });
     await entries().first().waitFor();
     await page.evaluate(async () => (await import("/src/utils/inputModality.ts")).setInputModality("controller"));
-    await entries().nth(1).locator("h3").first().focus();
+    await page.locator('[data-testid="whats-new-entry"][data-version="1.3.0"] h3').first().focus();
     let reached = "";
     for (let i = 0; i < 12 && !reached.startsWith("SUMMARY"); i++) {
       await dispatch({ type: "move", direction: "down" });
@@ -128,8 +136,8 @@ async (page) => {
     await entries().first().waitFor();
     await page.waitForTimeout(300);
     const offlineVersions = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
-    check(offlineVersions[0] === "2.0.0" && offlineVersions.includes("1.0.0"), `Offline first entry: ${offlineVersions[0]}`);
-    check(await page.getByTestId("whats-new-not-installed").count() === 4, "Offline page identifies newer bundled notes");
+    check(offlineVersions.includes("2.0.0") && offlineVersions.includes("1.0.0"), `Offline first entry: ${offlineVersions[0]}`);
+    check(await page.getByTestId("whats-new-not-installed").count() === offlineVersions.indexOf("1.0.0"), "Offline page identifies newer bundled notes");
     check(!(await page.getByRole("alert").count()), "Offline page must not show an error");
 
     // 5. Updates card: notes only, See what's new opens the page.
@@ -217,8 +225,41 @@ async (page) => {
     check(!(await toast().count()), "A version without notes must not show the toast");
     check(await seenVersion() === "1.0.1", "A version without notes is still recorded");
 
+    // 9. The notice about the New style: once after the update that brought it.
+    phase = "style-notice";
+    const notice = () => page.locator(".toast", { hasText: "wLib has a new look" });
+    const style = () => page.evaluate(() => document.documentElement.dataset.style);
+    const forget = () => page.evaluate(() => localStorage.removeItem("wlib-style"));
+    await forget();
+    await start({ version: "2.1.0", seen: "2.0.0" });
+    await notice().waitFor();
+    await notice().getByRole("button", { name: "Switch to Classic" }).click();
+    check(await style() === "classic", "The button must turn Classic on");
+    await notice().waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    check(await style() === "ink", "Undo must bring the New style back");
+    await page.reload();
+    await page.getByTestId("sidebar-app-version").waitFor();
+    await page.waitForTimeout(600);
+    check(!(await notice().count()), "Second start must not show the notice");
+
+    phase = "style-notice-not-shown";
+    for (const [name, chosen, options] of [
+      ["a fresh install", null, { version: "2.1.0", seen: "", onboarding: { status: "", step: "welcome" } }],
+      ["a picked style", "ink", { version: "2.1.0", seen: "2.0.0" }],
+      ["a later update", null, { version: "2.2.0", seen: "2.1.0" }],
+    ]) {
+      await forget();
+      if (chosen) await page.evaluate((value) => localStorage.setItem("wlib-style", value), chosen);
+      await start(options);
+      if (options.onboarding) await page.getByRole("button", { name: "Skip setup", exact: true }).click();
+      await page.getByTestId("sidebar-app-version").waitFor();
+      await page.waitForTimeout(600);
+      check(!(await notice().count()), `The notice must not show after ${name}`);
+    }
+
     check(errors.length === 0, `Page errors: ${errors.join("; ")}`);
-    return "PASS: What's new page (order, badges, Fixes, links, light/dark, 800x600, keyboard, controller, offline), Updates card notes, sidebar version link (expanded, collapsed, TV), Settings row, and the update toast cases";
+    return "PASS: What's new page (order, badges, Fixes, links, light/dark, 800x600, keyboard, controller, offline), Updates card notes, sidebar version link (expanded, collapsed, TV), Settings row, the update toast cases, and the notice about the New style";
   } catch (error) {
     throw new Error(`${phase}: ${error}`);
   } finally {

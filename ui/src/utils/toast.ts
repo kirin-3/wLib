@@ -89,6 +89,14 @@ export const setToastHeld = (id: number, held: boolean): void => {
   else startToastTimer(id, toast.timeoutMs);
 };
 
+/** Gives a notice without a timer one after all. */
+export const closeToastIn = (id: number, timeoutMs: number): void => {
+  const toast = toasts.find((item) => item.id === id);
+  if (!toast || toast.timeoutMs !== undefined) return;
+  toast.timeoutMs = timeoutMs;
+  startToastTimer(id, timeoutMs);
+};
+
 export const notifyUndo = (
   message: string,
   undo: () => Promise<void>,
@@ -154,7 +162,11 @@ export const notify = (
   type: ToastType = "info",
   title = "",
   action?: ToastAction,
-  options: { key?: string } = {},
+  options: {
+    key?: string;
+    /** No timer: it stays until the user closes it, as an error does. */
+    stays?: boolean;
+  } = {},
 ): number => {
   closeToastsWithKey(options.key);
   const duplicate = toasts.findIndex((toast) =>
@@ -164,7 +176,7 @@ export const notify = (
     if (replaced) clearToastTimer(replaced.id);
   }
   const id = nextToastId++;
-  const timeoutMs = type === "error" ? undefined : action ? ACTION_TOAST_MS : PLAIN_TOAST_MS;
+  const timeoutMs = type === "error" || options.stays ? undefined : action ? ACTION_TOAST_MS : PLAIN_TOAST_MS;
   toasts.push({ id, key: options.key, type, title, message, action, timeoutMs, held: false });
   if (timeoutMs !== undefined) startToastTimer(id, timeoutMs);
   return id;

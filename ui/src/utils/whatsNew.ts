@@ -40,3 +40,23 @@ export const decideWhatsNew = (input: WhatsNewInput): WhatsNewDecision => {
   const hasNotes = input.notedVersions.some((version) => plain(version) === running);
   return { show: hasNotes, version: running, record: running };
 };
+
+/** The first version with the New style. */
+export const NEW_STYLE_VERSION = "2.1.0";
+
+export interface StyleNoticeInput extends Omit<WhatsNewInput, "notedVersions"> {
+  /** A style was picked on this device, so the user knows where the choice is. */
+  styleChosen: boolean;
+}
+
+/**
+ * Whether this start is the first one with the New style on an install that had
+ * the look before it. It uses the version that decideWhatsNew() records, so it
+ * is true once and never on a fresh install.
+ */
+export const decideStyleNotice = (input: StyleNoticeInput): boolean => {
+  const running = plain(input.running);
+  const seen = plain(input.seen);
+  if (!running || input.styleChosen || isNewerVersion(NEW_STYLE_VERSION, running)) return false;
+  return seen ? isNewerVersion(NEW_STYLE_VERSION, seen) : input.onboardingFinishedAtStart;
+};

@@ -48,7 +48,9 @@ import {
 } from "@tabler/icons-vue";
 import { api, onWebviewReady, type ApiErrorResult, type CloseWorkItem, type DataFolderInfo, type DownloadOffer, type GameRecord } from "./services/api";
 import { APP_RELEASE_EVENT, isNewerVersion } from "./utils/appVersion";
-import { decideWhatsNew } from "./utils/whatsNew";
+import { showStyleNotice } from "./utils/styleNotice";
+import { styleWasChosen } from "./utils/stylePreference";
+import { decideStyleNotice, decideWhatsNew } from "./utils/whatsNew";
 import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
 import { loadStatsEnabled, statsEnabled } from "./composables/useStatsEnabled";
 import { providerForMediaUrl, setNetworkPolicyState } from "./utils/networkPolicy";
@@ -866,8 +868,9 @@ const handleUpdateTrialPlaytimeTick = (event: Event) => {
   );
 };
 
-// One toast after an update to a version with release notes. A fresh install
-// only records the version, and the toast waits until onboarding closes.
+// One toast after an update to a version with release notes, and one after the
+// update that brought the New style. A fresh install only records the version,
+// and the toasts wait until onboarding closes.
 const showWhatsNewNotice = async (
   onboardingState: Promise<OnboardingStateResponse | null>,
   onboardingStarted: Promise<boolean>,
@@ -879,15 +882,16 @@ const showWhatsNewNotice = async (
       api.getSettings(),
     ]);
     if (!state || state.success === false) return;
-    const decision = decideWhatsNew({
+    const start = {
       running: versionInfo?.version || "",
-      notedVersions: bundledNoteVersions(),
       seen: settings?.whats_new_seen_version || "",
       // An existing install without setup status is not a new install.
       onboardingFinishedAtStart:
         state.status === "done" || state.status === "skipped" || state.profile === "existing" || state.profile === "finished",
-    });
-    if (decision.show) {
+    };
+    const decision = decideWhatsNew({ ...start, notedVersions: bundledNoteVersions() });
+    const styleNotice = decideStyleNotice({ ...start, styleChosen: styleWasChosen() });
+    if (decision.show || styleNotice) {
       await onboardingStarted;
       if (onboarding.open.value) {
         await new Promise<void>((resolve) => {
@@ -909,6 +913,7 @@ const showWhatsNewNotice = async (
         run: () => void router.push("/whats-new"),
       });
     }
+    if (styleNotice) showStyleNotice();
   } catch (error) {
     console.error("Could not check the update notice", error);
   }

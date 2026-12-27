@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { decideWhatsNew } from "./whatsNew.ts";
+import { decideStyleNotice, decideWhatsNew, NEW_STYLE_VERSION } from "./whatsNew.ts";
 
 const NOTED = ["1.0.0", "1.1.0", "1.2.0"];
 
@@ -64,4 +64,18 @@ test("no running version does nothing", () => {
     decideWhatsNew({ running: "", notedVersions: NOTED, seen: "", onboardingFinishedAtStart: true }),
     { show: false, version: "", record: "" },
   );
+});
+
+test("the notice about the New style shows once, after the update that brought it", () => {
+  const start = { running: "v2.1.0", seen: "2.0.0", onboardingFinishedAtStart: true, styleChosen: false };
+  assert.equal(NEW_STYLE_VERSION, "2.1.0");
+  assert.equal(decideStyleNotice(start), true);
+  assert.equal(decideStyleNotice({ ...start, running: "v2.3.1" }), true, "the user skipped versions");
+  assert.equal(decideStyleNotice({ ...start, seen: "" }), true, "the last version did not record itself");
+  assert.equal(decideStyleNotice({ ...start, seen: "2.1.0" }), false, "second start");
+  assert.equal(decideStyleNotice({ ...start, running: "v2.2.0", seen: "2.1.0" }), false, "a later update");
+  assert.equal(decideStyleNotice({ ...start, seen: "", onboardingFinishedAtStart: false }), false, "fresh install");
+  assert.equal(decideStyleNotice({ ...start, styleChosen: true }), false, "the style was picked already");
+  assert.equal(decideStyleNotice({ ...start, running: "v2.0.1" }), false, "a version without the New style");
+  assert.equal(decideStyleNotice({ ...start, running: "" }), false);
 });

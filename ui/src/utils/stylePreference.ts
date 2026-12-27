@@ -34,6 +34,15 @@ export const setStylePreference = (value: StylePreference): void => {
   }
 };
 
+/** Whether the user has picked a style on this device. */
+export const styleWasChosen = (): boolean => {
+  try {
+    return localStorage.getItem(STYLE_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+};
+
 // Reads the saved choice and applies it before the app mounts.
 export const loadStylePreference = (): void => {
   try {
