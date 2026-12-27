@@ -3187,11 +3187,30 @@ def _keep_attachments_of_mirrored_games(
     return failed
 
 
-def _prune_held_attachments() -> None:
-    """Drop held attachments once no sync snapshot names their game."""
-    from core.game_attachments import held_attachment_uids, prune_held_attachments
+def _keep_covers_of_mirrored_games(
+    removed: Sequence[tuple[str, str]], created_ids: Sequence[int]
+) -> None:
+    """Hold own covers of games a mirror removed; give them back on re-create.
 
-    if not held_attachment_uids():
+    Like the attachments, no backup or snapshot carries the files.
+    """
+    from core.game_covers import held_cover_uids, hold_cover_file, take_held_covers
+
+    for name, uid in removed:
+        hold_cover_file(name, uid)
+    if created_ids and held_cover_uids():
+        wanted = set(created_ids)
+        take_held_covers(
+            game for game in _local_games() if int(str(game["id"])) in wanted
+        )
+
+
+def _prune_held_files() -> None:
+    """Drop held attachments and covers once no sync snapshot names their game."""
+    from core.game_attachments import held_attachment_uids, prune_held_attachments
+    from core.game_covers import held_cover_uids, prune_held_covers
+
+    if not held_attachment_uids() and not held_cover_uids():
         return
     keep: set[str] = set()
     folder = sync_snapshot_dir()
@@ -3214,6 +3233,7 @@ def _prune_held_attachments() -> None:
             if uid:
                 keep.add(uid)
     prune_held_attachments(keep)
+    prune_held_covers(keep)
 
 
 def _clears_cover_link(
@@ -3414,6 +3434,8 @@ def apply_library_backup(
     updated_ids: list[int] = []
     copied_covers: list[str] = []
     replaced_covers: list[str] = []
+    # Own covers of games that a mirror removed: (file name, sync uid).
+    removed_covers: list[tuple[str, str]] = []
     deleted_uids: dict[int, str] = {}
     snapshot: str | None = None
     # Launch commands this import set: they wait for Allow before they run.
@@ -3791,10 +3813,13 @@ def apply_library_backup(
                         ).fetchone(),
                     )
                     if row is not None:
-                        replaced_covers.append(
-                            str(cast(object, row["cover_local"]) or "")
-                        )
                         deleted_uids[game_id] = str(cast(object, row["sync_uid"]) or "")
+                        removed_covers.append(
+                            (
+                                str(cast(object, row["cover_local"]) or ""),
+                                deleted_uids[game_id],
+                            )
+                        )
                         database.keep_game_number(
                             cursor, deleted_uids[game_id], game_id
                         )
@@ -3865,6 +3890,10 @@ def apply_library_backup(
         prune_sync_snapshots()
 
     _discard_cover_files(replaced_covers)
+    try:
+        _keep_covers_of_mirrored_games(removed_covers, created_ids)
+    except Exception as exc:
+        print(f"[wLib] Failed to keep covers of removed games: {exc}")
     # Until the hold step reports otherwise, keep every removed game's folder.
     unheld_ids: set[int] = set(deleted_uids)
     try:
@@ -3881,9 +3910,9 @@ def apply_library_backup(
             print(f"[wLib] Failed to prune orphan attachments: {exc}")
     if mirror:
         try:
-            _prune_held_attachments()
+            _prune_held_files()
         except Exception as exc:
-            print(f"[wLib] Failed to prune held attachments: {exc}")
+            print(f"[wLib] Failed to prune held files: {exc}")
 
     return {
         "covers_copied": len(copied_covers),
