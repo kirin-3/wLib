@@ -9,6 +9,7 @@ import {
   isCheckPiece,
   isPreviewPiece,
   launchOptionText,
+  launchOptionTicked,
   launchOptionUsable,
   needsCheckAgain,
   pieceFileText,
@@ -93,10 +94,17 @@ test("picked files win over found files and every piece needs one", () => {
 test("launch options", () => {
   assert.equal(launchOptionText({ key: "run_japanese_locale", value: true }), "Run with the Japanese locale");
   assert.equal(launchOptionText({ key: "run_japanese_locale", value: false }), "Run without the Japanese locale");
-  assert.equal(launchOptionText({ key: "launch_target", value: "nw/Game.exe", exists: true }), "Default executable: nw/Game.exe");
+  assert.equal(launchOptionText({ key: "launch_target", value: "Loader.exe", exists: true }), "Default executable: Loader.exe");
+  assert.match(launchOptionText({ key: "launch_target", value: "nw/bin/Game.exe", exists: true }), /mods of nw\/bin, and no longer these/);
   assert.match(launchOptionText({ key: "launch_target", value: "x.exe", exists: false }), /not in the game folder/);
   assert.equal(launchOptionUsable({ key: "launch_target", value: "x.exe", exists: false }), false);
   assert.equal(launchOptionUsable({ key: "run_japanese_locale", value: true }), true);
+  assert.equal(launchOptionTicked({ key: "run_japanese_locale", value: false }), true);
+  assert.equal(launchOptionTicked({ key: "launch_target", value: "Loader.exe", exists: true }), true);
+  assert.equal(launchOptionTicked({ key: "launch_target", value: "x.exe", exists: false }), false);
+  // It can be ticked, but wLib does not choose it.
+  assert.equal(launchOptionUsable({ key: "launch_target", value: "nw/Game.exe", exists: true }), true);
+  assert.equal(launchOptionTicked({ key: "launch_target", value: "nw/Game.exe", exists: true }), false);
 });
 
 test("note for mods without a file hash", () => {
