@@ -177,6 +177,9 @@ function selectedPages(root: NodeStub): string {
 }
 
 async function checkAddGameModal(scenario: "save" | "archive") {
+  const globals = globalThis as Record<string, unknown>;
+  globals.Document = class {};
+  globals.ShadowRoot = class {};
   const addGameCalls: unknown[][] = [];
   const archiveRequests: CustomEvent<InstallArchiveRequest>[] = [];
   const windowListeners: Record<string, Array<(event: Event) => void>> = {};
@@ -184,6 +187,7 @@ async function checkAddGameModal(scenario: "save" | "archive") {
     pywebview: {
       api: {
         get_settings: async () => ({ lc_enabled: false }),
+        get_add_game_values: async () => ({ success: true, values: { title: "Store", tags: "store", coverImage: "https://store/cover" } }),
         lookup_add_game_input: async (query: string) => lookupStub(query),
         get_platform_capabilities: async () => ({
           os: "linux",
@@ -344,6 +348,8 @@ async function checkAddGameModal(scenario: "save" | "archive") {
     const nodes = walkNodes(container);
     const inputs = nodes.filter((node) => node.type === "input");
     assert.ok(inputs.some((input) => input.value === "Summer Witches!"));
+    assert.ok(inputs.some(input => input.value === "https://store/cover"));
+    assert.ok(inputs.some(input => input.value.includes("Married Person")));
     assert.ok(
       !inputs.some((input) => input.value.includes("なつまじょ")),
       "original_title should not be rendered in a visible input",
@@ -469,6 +475,8 @@ async function checkAddGameModal(scenario: "save" | "archive") {
   } finally {
     await server.close();
     delete (globalThis as { window?: unknown }).window;
+    delete globals.Document;
+    delete globals.ShadowRoot;
   }
 }
 
@@ -1463,6 +1471,7 @@ async function mountModal(stubs: StubApi) {
   };
   const archiveRequests = () => events.filter((event) => event.type === "wlib-install-archive") as CustomEvent<InstallArchiveRequest>[];
   return {
+    router,
     root, findById, setInput, key, optionLabels, save, saved, isOpen, error, handoff, archiveRequests,
     cleanup: async () => {
       app.unmount();
@@ -1644,6 +1653,7 @@ const rowStatus = (root: NodeStub) => walkNodes(root)
 test("AddGameModal paste: one game gets both links; cancel writes nothing", async () => {
   const calls: unknown[][] = [];
   const ctx = await mountModal({
+    get_add_game_values: async (keys: string[]) => ({ success: true, values: { tags: keys.join(", ") } }),
     lookup_add_game_input: async () => pasteRowsReply,
     add_game: async (...args: unknown[]) => { calls.push(args); return { success: true, id: 1 }; },
   });
@@ -1669,6 +1679,8 @@ test("AddGameModal paste: one game gets both links; cancel writes nothing", asyn
     await nextTick();
     await pasteConfirm(ctx.root);
     assert.equal(selectedPages(ctx.root), "https://store.steampowered.com/app/1/\nhttps://vndb.org/v2");
+    await sleep(10);
+    assert.equal(ctx.findById("add-game-tags")?.value, "steam:1, vndb:v2");
     assert.equal(calls.length, 0, "one game is saved with the draft, not at once");
     assert.ok(walkNodes(ctx.root).some((node) => String(node.props["aria-label"] ?? "").startsWith("Open bookmark")));
     ctx.setInput(ctx.findById("add-game-title")!, "Pasted game");
@@ -2078,4 +2090,102 @@ test("AddGameModal shows a missing collection, unticks it and saves without it",
   } finally {
     await ctx.cleanup();
   }
+});
+
+const siteReply = { success: true, values: { title: "Store", developer: "Studio", tags: "one, two", rating: "4", coverImage: "https://store/cover" } };
+
+test("store fill keeps typed values and edited tags through a cancelled install", async () => {
+  const ctx = await mountModal({ lookup_add_game_input: lookupStub, get_add_game_values: async () => siteReply });
+  try {
+    ctx.setInput(ctx.findById("add-game-developer")!, "Typed");
+    await enterLookup(ctx.root, "https://vndb.org/v17");
+    await chooseLookup(ctx.root, "identity");
+    assert.equal(ctx.findById("add-game-developer")?.value, "Typed");
+    assert.equal(ctx.findById("add-game-cover")?.value, "https://store/cover");
+    assert.equal(ctx.findById("add-game-tags")?.value, "one, two");
+    ctx.setInput(ctx.findById("add-game-tags")!, "two");
+    const install = walkNodes(ctx.root).find(node => node.type === "button" && textOf(node).includes("Install from archive"))!;
+    await (install.props.onClick as () => Promise<void>)();
+    const seed = ctx.archiveRequests()[0]!.detail.seed!;
+    assert.deepEqual(seed.siteTags, ["one", "two"]);
+    assert.equal(seed.tags, "two");
+    assert.equal(seed.coverImage, "");
+    ctx.handoff(false);
+    await sleep(15);
+    await ctx.save();
+    assert.deepEqual(ctx.saved[0]?.site_tags, ["one", "two"]);
+    assert.equal(ctx.saved[0]?.tags, "two");
+    assert.equal(ctx.saved[0]?.rating, "");
+  } finally { await ctx.cleanup(); }
+});
+
+test("removed store links take their values with them and cannot fill late", async () => {
+  let finish!: (reply: typeof siteReply) => void;
+  const ctx = await mountModal({
+    lookup_add_game_input: lookupStub,
+    get_add_game_values: (keys: string[]) => keys.includes("vndb:v1") ? new Promise(resolve => { finish = resolve; }) : siteReply,
+  });
+  try {
+    for (const id of ["v1", "v2"]) {
+      const url = "https://vndb.org/" + id;
+      await enterLookup(ctx.root, url);
+      await chooseLookup(ctx.root, "identity");
+      if (id === "v2") {
+        finish({ success: true, values: { ...siteReply.values, title: "Late" } });
+        await sleep(10);
+        assert.equal(ctx.findById("add-game-title")?.value, "Store");
+      }
+      const remove = walkNodes(ctx.root).find(node => node.props["data-remove-item"] === "page:" + url)!;
+      await (remove.props.onClick as () => Promise<void>)();
+      assert.equal(ctx.findById("add-game-title")?.value, "");
+      assert.equal(ctx.findById("add-game-tags")?.value, "");
+    }
+  } finally { await ctx.cleanup(); }
+});
+
+test("a selected thread overrides store tags and cover", async () => {
+  const ctx = await mountModal({
+    lookup_add_game_input: lookupStub, get_add_game_values: async () => siteReply,
+    lookup_lc_partner: async () => ({ catalog_entry: { title: "Thread", tags: "thread", coverImage: "https://thread/cover" } }),
+  });
+  try {
+    for (const url of ["https://vndb.org/v2", "https://f95zone.to/threads/123/"]) {
+      await enterLookup(ctx.root, url);
+      await chooseLookup(ctx.root, "identity");
+    }
+    assert.equal(ctx.findById("add-game-tags")?.value, "thread");
+    assert.equal(ctx.findById("add-game-cover")?.value, "https://thread/cover");
+  } finally { await ctx.cleanup(); }
+});
+
+test("a match keeps its title when the catalog has no values for the link", async () => {
+  const candidate = {
+    key: "vndb:v17", title: "Match Title", developer: "Match Studio", sites: ["vndb"], score: 1, f95_url: "", lc_url: "", conflict: null,
+    links: [{ source: "vndb", id: "v17", url: "https://vndb.org/v17" }],
+    identities: [{ key: "vndb:v17", site: "vndb", id: "v17", url: "https://vndb.org/v17" }], selected: "vndb:v17",
+  };
+  const ctx = await mountModal({
+    lookup_add_game_input: async (query: string) => ({ ...(await lookupStub(query)), candidate }),
+    get_add_game_values: async () => ({ success: true, values: {} }),
+  });
+  try {
+    await enterLookup(ctx.root, "https://vndb.org/v17");
+    await chooseLookup(ctx.root, "identity");
+    await sleep(10);
+    assert.equal(ctx.findById("add-game-title")?.value, "Match Title");
+    assert.equal(ctx.findById("add-game-developer")?.value, "Match Studio");
+  } finally { await ctx.cleanup(); }
+});
+
+test("sending the same page again from the extension keeps the store fill", async () => {
+  const ctx = await mountModal({ get_add_game_values: async () => siteReply });
+  try {
+    const links = JSON.stringify([{ source: "vndb", id: "v17", url: "https://vndb.org/v17" }]);
+    for (const n of ["1", "2"]) {
+      await ctx.router.push({ path: "/", query: { action: "import", title: "Page", links, n } });
+      await sleep(15);
+      assert.equal(ctx.findById("add-game-title")?.value, "Page");
+      assert.equal(ctx.findById("add-game-tags")?.value, "one, two", `import ${n}`);
+    }
+  } finally { await ctx.cleanup(); }
 });

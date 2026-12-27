@@ -342,6 +342,7 @@ interface AddGamePayload {
   cleared_fields?: AddGameExtra["cleared_fields"];
   request_id?: string;
   entered_identities?: string[];
+  site_tags?: string[];
   dropped_cover_stage?: string;
   collections?: string[];
 }
@@ -4099,6 +4100,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
         cleared_fields: gameData.cleared_fields,
         request_id: gameData.request_id,
         entered_identities: gameData.entered_identities,
+        site_tags: gameData.site_tags,
         dropped_cover_stage: gameData.dropped_cover_stage,
         collections: gameData.collections,
       },

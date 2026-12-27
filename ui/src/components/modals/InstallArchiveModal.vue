@@ -80,6 +80,7 @@ const versionName = computed({
 const creator = ref("");
 const engine = ref("");
 const coverImage = ref("");
+const siteTags = ref<string[]>();
 const tags = ref<string | string[]>("");
 const rating = ref("");
 const enginePending = ref(false);
@@ -330,6 +331,7 @@ const reset = () => {
   engine.value = "";
   coverImage.value = "";
   tags.value = "";
+  siteTags.value = undefined;
   rating.value = "";
   enginePending.value = false;
   lookupMessage.value = "";
@@ -503,6 +505,7 @@ const lookupDetails = async () => {
     engine.value = fields.engine;
     coverImage.value = info.cover_image || "";
     tags.value = info.tags || "";
+    siteTags.value = undefined;
   } catch (error) {
     if (requestId !== lookupRequestId || !isOpen.value || f95Url.value.trim() !== url) return;
     lookupMessage.value = "Thread details could not be loaded. You can still install using the details above.";
@@ -803,6 +806,8 @@ const install = async (exeRelpath = "") => {
       cover_image: coverImage.value,
       dropped_cover_stage: target.value ? undefined : requestSeed.value?.droppedCoverStage,
       tags: tags.value,
+      site_tags: target.value ? undefined : siteTags.value,
+      cleared_fields: target.value ? undefined : requestSeed.value?.clearedFields,
       rating: rating.value,
       f95_url: adding.value ? "" : f95Url.value.trim(),
       ownership: target.value ? undefined : requestSeed.value?.ownership,
@@ -902,6 +907,7 @@ const seedForm = () => {
     f95Url.value = values.f95Url;
     coverImage.value = values.coverImage;
     tags.value = values.tags;
+    siteTags.value = values.siteTags;
     rating.value = values.rating;
   }
   const requestId = inspectRequestId;

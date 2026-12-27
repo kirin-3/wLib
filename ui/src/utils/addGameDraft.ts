@@ -5,7 +5,7 @@
  * Each descriptive field keeps a layer per origin. The value shown is the
  * first one set in this order:
  *
- *   typed  >  selection  >  extension  >  file
+ *   typed  >  selection  >  extension  >  site  >  file
  *
  * so an edit wins over a selected catalog item, which wins over what the
  * browser extension sent, which wins over a guess from the chosen file.
@@ -18,7 +18,7 @@
  * `remoteVersion`).
  */
 
-export const DRAFT_ORIGINS = ["typed", "selection", "extension", "file"] as const;
+export const DRAFT_ORIGINS = ["typed", "selection", "extension", "site", "file"] as const;
 export type DraftOrigin = (typeof DRAFT_ORIGINS)[number];
 
 export const DRAFT_FIELDS = ["title", "developer", "engine", "tags", "coverImage", "rating", "version"] as const;
@@ -38,7 +38,7 @@ export interface RemoteVersion {
 const VERSION_ORIGINS: ReadonlySet<DraftOrigin> = new Set(["typed", "file"]);
 
 export function emptyLayers(): DraftLayers {
-  return { typed: {}, selection: {}, extension: {}, file: {} };
+  return { typed: {}, selection: {}, extension: {}, site: {}, file: {} };
 }
 
 function cleanLayer(origin: DraftOrigin, values: DraftLayer): DraftLayer {
@@ -68,6 +68,19 @@ export function resolveDraft(layers: DraftLayers): DraftValues {
   for (const field of DRAFT_FIELDS) {
     const origin = fieldOrigin(layers, field);
     values[field] = origin ? (layers[origin][field] ?? "") : "";
+  }
+  return values;
+}
+
+/** Leave automatic details to the first source pass. Only edited site tags need a baseline. */
+export function submittedDraft(layers: DraftLayers): DraftValues & { site_tags?: string[] } {
+  const values = resolveDraft(layers);
+  for (const field of ["tags", "coverImage", "rating"] as const) {
+    if (fieldOrigin(layers, field) === "site") values[field] = "";
+  }
+  if (values.tags.trim() && layers.typed.tags !== undefined && layers.site.tags
+    && fieldOrigin(clearLayer(layers, "typed"), "tags") === "site") {
+    return { ...values, site_tags: layers.site.tags.split(",").map(tag => tag.trim()).filter(Boolean) };
   }
   return values;
 }

@@ -381,6 +381,24 @@ def _checked_collections(
     return names, None
 
 
+def _checked_site_tags(raw: object) -> tuple[list[str], dict[str, object] | None]:
+    from core.source_tags import MAX_TAG_EDITS
+
+    if raw is None:
+        return [], None
+    if isinstance(raw, list):
+        items = cast(list[object], raw)
+        if len(items) <= MAX_TAG_EDITS and all(
+            isinstance(tag, str) and tag.strip() and "," not in tag for tag in items
+        ):
+            return cast(list[str], items), None
+    return [], {
+        "success": False,
+        "error": "The original site tags are not valid.",
+        "error_code": "invalid_site_tags",
+    }
+
+
 def _entered_identity_keys(raw: object) -> list[str] | None:
     if raw is None:
         return []
@@ -1635,6 +1653,7 @@ class LibraryMixin(ApiBase):
         entered_identities: object = None,
         dropped_cover_stage: object = None,
         collections: object = None,
+        site_tags: object = None,
         *,
         fetch_metadata: bool = True,
         match_links: Sequence[Mapping[str, str]] = (),
@@ -1707,6 +1726,7 @@ class LibraryMixin(ApiBase):
                 cleared_fields=cleared_fields,
                 entered_identities=entered_identities,
                 collections=collections,
+                site_tags=site_tags,
                 fetch_metadata=fetch_metadata,
                 match_links=match_links,
             )
@@ -1771,6 +1791,7 @@ class LibraryMixin(ApiBase):
         cleared_fields: object = None,
         entered_identities: object = None,
         collections: object = None,
+        site_tags: object = None,
         fetch_metadata: bool = True,
         match_links: Sequence[Mapping[str, str]] = (),
     ) -> dict[str, object]:
@@ -2130,6 +2151,9 @@ class LibraryMixin(ApiBase):
                     database.add_chosen_collections(attach_id, chosen_collections)
                 game_id = attach_id
             else:
+                original_tags, problem = _checked_site_tags(site_tags)
+                if problem:
+                    return problem
                 game_id = add_game_fn(
                     title,
                     exe_path,
@@ -2159,6 +2183,7 @@ class LibraryMixin(ApiBase):
                     original_title=str(original_title or "").strip(),
                     ownership=parsed_ownership,
                     collections=chosen_collections,
+                    site_tags=original_tags if "tags" not in cleared else [],
                     **(
                         {"personal_bookmarks": validated_bookmarks}
                         if validated_bookmarks is not None

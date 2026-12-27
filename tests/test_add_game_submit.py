@@ -328,3 +328,85 @@ def test_an_attached_game_only_gains_the_collections_ticked_by_hand(
     assert result["success"] is True and result["attached"] is True
     assert result["id"] == existing["id"]
     assert _members(existing["id"]) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "steam:1",
+        [1],
+        ["unknown:1"],
+        ["f95:123"],
+        ["lc:123"],
+        ["steam:x"],
+        ["steam:1"] * 101,
+    ],
+)
+def test_invalid_preview(api: Api, raw: object) -> None:
+    assert api.get_add_game_values(raw)["error_code"] == "invalid_identities"
+
+
+def test_preview_without_catalog(api: Api) -> None:
+    assert api.get_add_game_values(["dlsite:RJ01077714"]) == {
+        "success": True,
+        "values": {},
+    }
+
+
+@pytest.mark.parametrize("bad", ["tag", [False], [""], ["a,b"], ["a"] * 501])
+def test_invalid_site_tags(api: Api, bad: object) -> None:
+    assert _add(api, site_tags=bad)["error_code"] == "invalid_site_tags"
+    assert not get_all_games()
+
+
+@pytest.mark.parametrize("mode", ["edited", "unedited", "cleared", "omitted"])
+def test_site_tag_edits(api: Api, tmp_path: Path, mode: str) -> None:
+    from contextlib import closing
+    from tests.test_source_tags_catalog import _write_catalog
+    from core.sources.service import resolve_games
+
+    with closing(_write_catalog(tmp_path / "catalog.db")) as catalog:
+        fields: dict[str, object] = {}
+        if mode == "edited":
+            fields.update(tags="outdoor, personal", site_tags=["netorare", "outdoor"])
+        elif mode == "cleared":
+            fields.update(cleared_fields={"tags": "netorare, outdoor"})
+        elif mode == "unedited":
+            fields.update(site_tags=[])
+        result = _add(
+            api,
+            links=["https://www.dlsite.com/maniax/work/=/product_id/RJ02.html"],
+            **fields,
+        )
+        assert result["success"], result
+        gid = int(str(result["id"]))
+        if mode != "edited":
+            assert not get_all_games()[0]["tag_edits"]
+        for _ in range(2):
+            resolve_games([gid])
+            row = get_game(gid)
+            assert row
+            expected = {"edited": "outdoor, personal", "cleared": ""}.get(
+                mode, "netorare, outdoor"
+            )
+            assert row["tags"] == expected
+            assert bool(row["tags_user_edited"]) == (mode == "cleared")
+        catalog.execute(
+            "UPDATE dlsite_works SET genres_en='[\"Cuckoldry (Netorare)\"]' WHERE product_id='RJ02'"
+        )
+        catalog.commit()
+        resolve_games([gid])
+        row = get_game(gid)
+        assert row and row["tags"] == {"edited": "personal", "cleared": ""}.get(
+            mode, "netorare"
+        )
+
+
+def test_attach_ignores_site_tags(api: Api) -> None:
+    links = ["https://www.dlsite.com/maniax/work/=/product_id/RJ123.html"]
+    _add(api, links=links, tags="original")
+    result = _add(
+        api, links=links, f95_url="https://f95zone.to/threads/101/", site_tags="invalid"
+    )
+    assert result["attached"]
+    assert get_all_games()[0]["tags"] == "original"

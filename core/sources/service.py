@@ -45,6 +45,7 @@ from core.sources.identity import (
 from core.sources.registry import get_provider
 from core.sources.resolve import (
     apply_choice_detailed,
+    choose,
     decide,
     merge_source_values,
     resolution_write_lock,
@@ -257,6 +258,53 @@ def _catalog_observations(
         AcquisitionPath.CATALOG,
         include_missing=include_missing,
     )
+
+
+def preview_source_values(identities: Sequence[StoreLink]) -> dict[str, str]:
+    """Resolve a new game's selected links against the local catalog only."""
+    if not identities or not _catalog_available():
+        return {}
+    game: dict[str, object] = {"id": 0, "links": identities}
+    with database.settings_snapshot(), game_lookup.catalog_read_batch():
+        settings = _Eligibility.now()
+        refs = sources_for_games_detailed(
+            [game], lc_enabled=settings.lc_enabled, lc_plus=settings.lc_plus
+        )[0].sources
+        withdrawn = game_lookup.unavailable_metadata_sources(
+            [(ref.site, ref.external_id) for ref in refs]
+        )
+        values: dict[str, SourceValues] = {}
+        for ref in refs:
+            if (ref.site, ref.external_id) in withdrawn:
+                continue
+            provider = get_provider(ref.site)
+            if provider is not None:
+                entry = provider.catalog_values([ref]).get(ref.external_id)
+                if entry:
+                    values[ref.site] = entry
+        if not values:
+            return {}
+        chosen = choose(
+            game,
+            refs,
+            values,
+            orders=normalize_field_orders(database.get_setting(FIELD_ORDER_SETTING)),
+        )
+        tags = merge_game_tags(
+            game,
+            refs,
+            values,
+            catalog_on=True,
+            tags_enabled=source_tags_enabled(database.get_setting(SOURCE_TAGS_SETTING)),
+        )
+        return {
+            "title": str(chosen.get("title") or ""),
+            "developer": str(chosen.get("developer") or ""),
+            "engine": str(chosen.get("engine") or ""),
+            "coverImage": str(chosen.get("cover_image_path") or ""),
+            "rating": str(chosen.get("rating") or ""),
+            "tags": str(tags.get("tags") or ""),
+        }
 
 
 def resolve_games(

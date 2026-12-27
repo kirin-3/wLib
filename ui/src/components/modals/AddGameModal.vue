@@ -86,10 +86,13 @@ import {
   createRequestGate,
   deliberateBlanks,
   emptyLayers,
+  fieldOrigin,
+  DRAFT_FIELDS,
   remoteVersion,
   replaceLayer,
   resolveDraft,
   setTyped,
+  submittedDraft,
   type DraftField,
   type DraftLayer,
   type DraftLayers,
@@ -144,6 +147,7 @@ interface AddGamePayload {
   version: string;
   cover_image: string;
   tags: string;
+  site_tags?: string[];
   rating: string;
   developer: string;
   engine: string;
@@ -376,9 +380,10 @@ const draftField = (field: DraftField) => computed<string>({
 // The selection layer: the chosen catalog group, then its thread's catalog entry.
 const candidateValues = ref<DraftLayer>({});
 const threadValues = ref<DraftLayer>({});
-// The chosen group's values count only while one of its identities stays selected.
+const previewSites = new Set(["dlsite", "steam", "vndb", "itch", "ryuugames"]);
+// Store-only selections use the preview layer. Other matches keep their group values.
 const refreshSelection = () => {
-  const group = appliedMatch.value && currentMatch.value ? candidateValues.value : {};
+  const group = currentMatch.value?.selected.some(key => !previewSites.has(key.split(":")[0] ?? "")) ? candidateValues.value : {};
   const thread = replaceLayer(emptyLayers(), "selection", threadValues.value).selection;
   layers.value = replaceLayer(layers.value, "selection", { ...group, ...thread });
 };
@@ -553,7 +558,11 @@ const shownLookup = computed<AddGameLookup | null>(() => {
   const current = target.source === "f95" ? f95Url.value.trim() : normalizeLcThreadUrl(lcUrl.value);
   return current === target.url ? lookup.value : null;
 });
-const lookupText = computed(() => addGameLookupText(shownLookup.value, showPreview.value));
+const lookupText = computed(() => {
+  const fields = DRAFT_FIELDS.filter(field => fieldOrigin(layers.value, field) === "site")
+    .map(field => field === "coverImage" ? "cover" : field);
+  return addGameLookupText(shownLookup.value, showPreview.value, fields);
+});
 const version = draftField("version");
 // The version an extension page sent: a reference, never the installed version.
 const extensionVersion = ref("");
@@ -888,10 +897,11 @@ const parseImportedTags = (rawTags: string): string => {
 // Unsaved input: any value the user can enter differs from the form as it opened.
 const draftKey = () => addGameDraftKey({
   ownership: ownershipUserChosen.value ? ownership.value : "",
-  links: links.value, personalBookmarks: personalBookmarks.value, otherSitePages: otherSitePages.value, title: title.value,
+  links: links.value, personalBookmarks: personalBookmarks.value, otherSitePages: otherSitePages.value,
+  ...resolveDraft(clearLayer(layers.value, "site")),
+  blanks: JSON.stringify(deliberateBlanks(layers.value)),
   originalTitle: originalTitle.value, exePath: exePath.value, f95Url: f95Url.value,
-  lcUrl: lcUrl.value, version: version.value, coverImage: coverImage.value, tags: tags.value,
-  rating: rating.value, developer: developer.value, engine: engine.value,
+  lcUrl: lcUrl.value,
   launchMode: launchMode.value, commandLineArgs: commandLineArgs.value,
   collections: collectionsDraftValue(tickedCollections.value, newGameCollection.value),
 });
@@ -933,7 +943,8 @@ watch(
     if (imported) {
       links.value = readStoreLinks(queryText(query.links));
       // The page's values are the extension layer: edits and selections win over them.
-      layers.value = replaceLayer(emptyLayers(), "extension", {
+      // The store values stay until the links change: the same page can be sent twice.
+      layers.value = replaceLayer({ ...emptyLayers(), site: layers.value.site }, "extension", {
         title: readQueryValue(query.title),
         coverImage: readQueryValue(query.coverImage),
         tags: parseImportedTags(readQueryValue(query.tags)),
@@ -1151,6 +1162,7 @@ const installFromArchive = async () => {
       return;
     }
   }
+  const submitted = submittedDraft(layers.value);
   const seed = {
     ...(droppedCover.value ? { droppedCoverStage: droppedCover.value.stageId } : {}),
     ...(ownershipUserChosen.value ? { ownership: ownership.value } : {}),
@@ -1158,8 +1170,9 @@ const installFromArchive = async () => {
     links: [...links.value, ...submittedSiteLinks.value],
     ...(personalBookmarks.value.length ? { personalBookmarks: personalBookmarks.value.map((item) => ({ ...item })) } : {}),
     title: title.value, version: version.value, creator: developer.value,
-    engine: engine.value, f95Url: f95Url.value, coverImage: coverImage.value,
-    tags: tags.value, rating: rating.value,
+    engine: engine.value, f95Url: f95Url.value, coverImage: submitted.coverImage,
+    tags: submitted.tags, rating: submitted.rating,
+    siteTags: submitted.site_tags, clearedFields: deliberateBlanks(layers.value),
     lcUrl: normalizeLcThreadUrl(lcUrl.value), lcDismissed: dismissedLc.value,
     screenshots: selectedScreenshots.value,
     ...(threadCompleted.value !== undefined ? { threadCompleted: threadCompleted.value } : {}),
@@ -1657,6 +1670,29 @@ const draftIdentities = (includeMatch: boolean) => {
   return items;
 };
 
+const siteGate = createRequestGate();
+const storeKeys = computed(() => {
+  const keys = draftIdentities(true)
+    .filter(({ site }) => previewSites.has(site))
+    .map(({ site, id }) => `${site}:${id}`);
+  return [...new Set(keys)].sort();
+});
+watch([isOpen, () => JSON.stringify(storeKeys.value)], async ([open], _, onCleanup) => {
+  const token = siteGate.begin();
+  onCleanup(() => siteGate.cancel());
+  if (!open) return;
+  const keys = storeKeys.value;
+  // Keep a match usable while the local lookup runs or if the bridge fails.
+  const fromMatch = currentMatch.value?.selected.some(key => keys.includes(key));
+  layers.value = replaceLayer(layers.value, "site", fromMatch ? candidateValues.value : {});
+  if (!keys.length) return;
+  const reply = await api.getAddGameValues(keys).catch(() => null);
+  // Without catalog values for the links, the match keeps its own.
+  if (token.current && reply?.success && Object.values(reply.values ?? {}).some(Boolean)) {
+    layers.value = replaceLayer(layers.value, "site", reply.values ?? {});
+  }
+}, { immediate: true });
+
 const selectIdentity = (identity: AddGameLookupIdentity | { key: string; site: string; id: string; url: string }, candidate: GameMatchCandidate | null) => {
   lookupMessage.value = null;
   listOpen.value = false;
@@ -1969,6 +2005,7 @@ const removeSelected = async (item: SelectedItem) => {
 const save = () => {
   if (!canSave.value || unfinishedInput()) return;
   const blanks = deliberateBlanks(layers.value);
+  const submitted = submittedDraft(layers.value);
   const entered = enteredIdentityKeys();
   archiveLinkError.value = null;
   submittedPages.value = otherSitePages.value;
@@ -1989,9 +2026,10 @@ const save = () => {
     ...(threadAbandoned.value !== undefined ? { thread_abandoned: threadAbandoned.value } : {}),
     ...(threadStatesSeenAt.value ? { thread_states_seen_at: threadStatesSeenAt.value } : {}),
     version: versionToSave(version.value, exePath.value, remote.value.value),
-    cover_image: coverImage.value,
-    tags: tags.value,
-    rating: rating.value,
+    cover_image: submitted.coverImage,
+    tags: submitted.tags,
+    ...(submitted.site_tags ? { site_tags: submitted.site_tags } : {}),
+    rating: submitted.rating,
     developer: developer.value,
     engine: engine.value,
     launch_mode: launchMode.value,

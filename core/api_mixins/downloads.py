@@ -1757,6 +1757,9 @@ class DownloadsMixin(ApiBase):
         # Share normal-add validation without changing the bridge's API surface.
         from core.api_mixins.library import (
             _SiteLinkError,  # pyright: ignore[reportPrivateUsage]
+            _checked_site_tags,  # pyright: ignore[reportPrivateUsage]
+            _cleared_add_fields,  # pyright: ignore[reportPrivateUsage]
+            _keep_cleared_fields,  # pyright: ignore[reportPrivateUsage]
             _checked_collections,  # pyright: ignore[reportPrivateUsage]
             _existing_site_links,  # pyright: ignore[reportPrivateUsage]
             _manual_site_links,  # pyright: ignore[reportPrivateUsage]
@@ -1834,6 +1837,20 @@ class DownloadsMixin(ApiBase):
                 "success": False,
                 "error": "Ownership must be owned, wishlist, or unknown",
                 "error_code": "invalid_ownership",
+            }
+        site_tags, problem = _checked_site_tags(
+            payload.get("site_tags") if game_id is None else None
+        )
+        if problem:
+            return problem
+        cleared = _cleared_add_fields(
+            payload.get("cleared_fields") if game_id is None else None
+        )
+        if cleared is None:
+            return {
+                "success": False,
+                "error": "The cleared fields are not valid.",
+                "error_code": "invalid_cleared_fields",
             }
         # The same goes for the collections of an existing game.
         collections, problem = _checked_collections(
@@ -1954,6 +1971,7 @@ class DownloadsMixin(ApiBase):
                 lc_url=lc_url,
                 ownership=ownership,
                 collections=collections,
+                site_tags=site_tags if "tags" not in cleared else [],
                 lc_dismissed=lc_dismissed
                 if lc_dismissed.isascii() and lc_dismissed.isdigit()
                 else "",
@@ -2023,6 +2041,8 @@ class DownloadsMixin(ApiBase):
         _ = self._download_queue.installed(archive_path)
         self._prune_unused_download_roots()
         installed_id = result.get("game_id")
+        if cleared and isinstance(installed_id, int):
+            _keep_cleared_fields(installed_id, cleared)
         if (
             not adding
             and incoming_links

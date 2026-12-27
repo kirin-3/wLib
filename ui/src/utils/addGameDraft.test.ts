@@ -11,6 +11,7 @@ import {
   replaceLayer,
   resolveDraft,
   setTyped,
+  submittedDraft,
 } from "./addGameDraft.ts";
 
 test("typed values win over selection, extension and file values", () => {
@@ -123,4 +124,21 @@ test("a late selection reply does not undo a newer choice and a typed field", as
   await Promise.all([first, second]);
   assert.equal(resolveDraft(layers).title, "Second");
   assert.equal(resolveDraft(layers).developer, "Typed Dev");
+});
+
+test("store fills outrank file guesses and submit only the fields needed at creation", () => {
+  let layers = replaceLayer(emptyLayers(), "file", { title: "File" });
+  layers = replaceLayer(layers, "site", { title: "Store", developer: "Studio", engine: "RPGM", tags: "one, two", coverImage: "image", rating: "4" });
+  assert.deepEqual(submittedDraft(layers), { title: "Store", developer: "Studio", engine: "RPGM", tags: "", coverImage: "", rating: "", version: "" });
+  layers = setTyped(layers, "coverImage", "");
+  layers = setTyped(layers, "tags", "two, three");
+  assert.deepEqual(deliberateBlanks(layers), { coverImage: "image" });
+  assert.deepEqual(submittedDraft(layers).site_tags, ["one", "two"]);
+  assert.equal(submittedDraft(layers).tags, "two, three");
+  assert.equal(submittedDraft(setTyped(layers, "tags", "")).site_tags, undefined);
+  layers = replaceLayer(layers, "extension", { title: "Page", tags: "page tags" });
+  assert.equal(resolveDraft(layers).title, "Page");
+  assert.equal(submittedDraft(layers).site_tags, undefined);
+  layers = replaceLayer(layers, "selection", { title: "Thread" });
+  assert.equal(resolveDraft(layers).title, "Thread");
 });

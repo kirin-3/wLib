@@ -42,7 +42,8 @@
     "request_id",
     "entered_identities",
     "dropped_cover_stage",
-    "collections"
+    "collections",
+    "site_tags"
   ],
   "add_game_attachment": [
     "game_id",
@@ -389,6 +390,9 @@
     "uid"
   ],
   "forget_removed_games": [],
+  "get_add_game_values": [
+    "identities"
+  ],
   "get_added_game_files": [
     "game_id",
     "target_id"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
-import type { GameOwnership, InstallSourceKind, OldVersionChoice, PartInstallPlan, PersonalBookmark, SourceHint, StoreLink, UpdateOldVersionSetting } from "../services/api";
+import type { AddGameExtra, GameOwnership, InstallSourceKind, OldVersionChoice, PartInstallPlan, PersonalBookmark, SourceHint, StoreLink, UpdateOldVersionSetting } from "../services/api";
 
 export interface InstallArchiveSeed {
   droppedCoverStage?: string;
@@ -23,6 +23,8 @@ export interface InstallArchiveSeed {
   threadStatesSeenAt?: string;
   coverImage: string;
   tags: string | string[];
+  siteTags?: string[] | undefined;
+  clearedFields?: AddGameExtra["cleared_fields"];
   rating: string;
 }
 

@@ -884,6 +884,18 @@ export class MockDiscover {
     const reviewResponse = this.respondMatchReview(method, args, library, building);
     if (reviewResponse !== undefined) return reviewResponse;
     // The Add game lookup answers with the catalog off or loading too.
+    if (method === "get_add_game_values") {
+      const settings = readMockSettings();
+      const keys = new Set(Array.isArray(args[0]) ? args[0] : []);
+      const item = library.catalogEnabled && !building && allMockMatchItems().find((entry) =>
+        (!settings.effective_sources_off.includes("dlsite") && entry.dlsite_ids?.some((id) => keys.has(`dlsite:${id}`))) ||
+        (!settings.effective_sources_off.includes("steam") && entry.steam_id && keys.has(`steam:${entry.steam_id}`)));
+      return { success: true, values: item ? {
+        title: item.title, developer: item.developer || "Demo Studio", engine: item.engine || "RPGM",
+        tags: settings.source_tags_enabled ? "adventure, fantasy" : "", rating: "4.2",
+        coverImage: "https://picsum.photos/seed/wlib-store/600/340",
+      } : {} };
+    }
     if (method === "lookup_add_game_input") {
       return mockLookupAddGameInput(args[0], readMockGames(), library.catalogEnabled, building);
     }

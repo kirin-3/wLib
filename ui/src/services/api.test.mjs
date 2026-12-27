@@ -974,7 +974,7 @@ test("Locale Emulator status methods call their bridge names", async () => {
   }
 });
 
-test("addGame sends the collections as the last argument, after the dropped cover", async () => {
+test("addGame keeps cover and collections positions when appending site tags", async () => {
   const calls = [];
   globalThis.window = { pywebview: { api: { add_game: async (...args) => { calls.push(args); return { success: true, id: 1 }; } } }, dispatchEvent() {} };
   const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
@@ -986,12 +986,13 @@ test("addGame sends the collections as the last argument, after the dropped cove
     await add({ request_id: "r", dropped_cover_stage: "stage" });
     await add({ request_id: "r", collections: ["Backlog"] });
     await add({ request_id: "r", dropped_cover_stage: "stage", collections: [] });
-    // dropped_cover_stage is argument 32 and collections 33 (counted from 0).
+    await add({ request_id: "r", site_tags: ["one"] });
+    await add({ request_id: "r", dropped_cover_stage: "stage", collections: [], site_tags: ["one"] });
     const { readFileSync } = await import("node:fs");
     const surface = JSON.parse(readFileSync(new URL("../../../tests/fixtures/js_api_surface.json", import.meta.url), "utf8"));
     const names = Object.values(surface).find((methods) => methods?.add_game)?.add_game ?? surface.add_game;
-    assert.deepEqual(names.slice(32), ["dropped_cover_stage", "collections"]);
-    assert.deepEqual(calls.map((args) => args.slice(32)), [[], ["stage"], [null, ["Backlog"]], ["stage", []]]);
+    assert.deepEqual(names.slice(32), ["dropped_cover_stage", "collections", "site_tags"]);
+    assert.deepEqual(calls.map((args) => args.slice(32)), [[], ["stage"], [null, ["Backlog"]], ["stage", []], [null, null, ["one"]], ["stage", [], ["one"]]]);
     for (const args of calls) assert.equal(args[30], "r");
   } finally { await server.close(); delete globalThis.window; }
 });

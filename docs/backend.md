@@ -585,11 +585,26 @@ default is the identity the text named. If the group cannot select that
 identity (for example when automatic LC discovery is off), a direct link
 remains usable on its own. `add_game()` rechecks the selection at submit.
 
+`DiscoverMixin.get_add_game_values(identities)` takes a list of up to 100
+exact `site:id` keys for DLsite, VNDB, Steam, itch.io or Ryuugames. Invalid
+input returns `success: false`, `error` and `error_code: "invalid_identities"`.
+It resolves the links and eligible catalog partners locally with the same field
+order and tag settings as a saved game. The reply is `{success: true, values}`.
+Values are strings named `title`, `developer`, `engine`, `coverImage`, `tags`
+(comma-separated) and `rating`. Without usable catalog data, `values` is `{}`.
+
 ### Add game submit
 
 `add_game()` takes more optional bridge arguments after
 `catalog_match` (older callers send none and are unchanged):
 
+- `site_tags`: original store tags when the user edits a preview, up to 500
+  nonempty strings without commas (else `invalid_site_tags`). For a new game,
+  `add_game` and `install_archive` record the difference from the submitted
+  tags in `tag_edits` in the insert transaction. Attachments and existing
+  install targets ignore this list. Untouched store tags, cover and rating
+  are sent empty for the resolver to fill. Clearing all tags uses
+  `cleared_fields` instead, also accepted by the installer for new games.
 - `cleared_fields`: `{field: hidden value}` for fields the user emptied on
   purpose (`title`, `version`, `rating`, `developer`, `engine`, `coverImage`,
   `tags`; else `error_code: "invalid_cleared_fields"`). The add's own catalog

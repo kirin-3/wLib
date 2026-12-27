@@ -1599,6 +1599,8 @@ export interface DownloadQueueStatus extends ApiBasicResponse {
 }
 
 export interface ArchiveInstallOptions extends InstallModeOptions {
+  site_tags?: string[] | undefined;
+  cleared_fields?: AddGameExtra["cleared_fields"];
   /** `part_name` has the thread's current release. */
   part_current?: boolean | undefined;
   /** Start the new part with Play. */
@@ -4590,8 +4592,16 @@ export interface AddGameExtra {
   request_id?: string | undefined;
   /** `site:id` keys the user chose in the shared input; each must still be allowed. */
   entered_identities?: string[] | undefined;
+  site_tags?: string[] | undefined;
   /** The ticked collections, only when they differ from the collection for new games. */
   collections?: string[] | undefined;
+}
+
+export interface AddGameValuesResponse {
+  success: boolean;
+  values?: Partial<Record<"title" | "developer" | "engine" | "coverImage" | "tags" | "rating", string>>;
+  error?: string;
+  error_code?: string;
 }
 
 /** How the shared Add game input was read (`lookup_add_game_input`). */
@@ -5207,7 +5217,8 @@ class ApiService {
           extra.cleared_fields ?? null,
           extra.request_id ?? null,
           extra.entered_identities ?? null,
-          ...(extra.collections ? [extra.dropped_cover_stage || null, extra.collections]
+          ...(extra.site_tags ? [extra.dropped_cover_stage || null, extra.collections ?? null, extra.site_tags]
+            : extra.collections ? [extra.dropped_cover_stage || null, extra.collections]
             : extra.dropped_cover_stage ? [extra.dropped_cover_stage] : []),
         ]
         : catalog_match ? [personal_bookmarks ?? null, catalog_match] :
@@ -6195,6 +6206,10 @@ class ApiService {
   /** Removes a game Discover added for a download that never started; the backend decides. */
   async discardDiscoverGame(gameId: number): Promise<DiscoverDiscardResponse> {
     return this.invoke<DiscoverDiscardResponse>("discard_discover_game", gameId);
+  }
+
+  async getAddGameValues(identities: string[]): Promise<AddGameValuesResponse> {
+    return this.invoke<AddGameValuesResponse>("get_add_game_values", identities);
   }
 
   /** Reads the shared Add game input from local data: links, work codes or a title search. */

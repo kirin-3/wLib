@@ -452,3 +452,51 @@ def test_file_picker_lists_game_files_for_installs_only(
     assert "*.zip" in seen[0] and "*.exe" not in seen[0]
     assert "*.zip" in seen[1] and "*.exe" in seen[1] and "*.html" in seen[1]
     assert ("*.AppImage" in seen[1]) is linux
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_install_site_tags(
+    install_api: tuple[Api, dict[str, object]], existing: bool
+) -> None:
+    from tests.test_source_tags_catalog import _write_catalog
+
+    api, options = install_api
+    if existing:
+        options["game_id"] = database.add_game("Game", "", tags="original")
+        options["site_tags"] = "ignored"
+    else:
+        _write_catalog(Path(database.DB_PATH).parent / "catalog.db").close()
+        options.update(
+            site_tags=["netorare", "outdoor"],
+            links=["https://www.dlsite.com/maniax/work/=/product_id/RJ02.html"],
+        )
+    result = api.install_archive({**options, "tags": "outdoor"})
+    assert result["success"], result
+    assert api.source_resolver.wait_idle()
+    (game,) = database.get_all_games()
+    assert game["tags"] == ("original" if existing else "outdoor")
+    if not existing:
+        assert game["tag_edits"]["removed"] == ["netorare"]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_install_keeps_cleared_fields_empty(
+    install_api: tuple[Api, dict[str, object]], existing: bool
+) -> None:
+    from tests.test_source_tags_catalog import _write_catalog
+
+    api, options = install_api
+    _write_catalog(Path(database.DB_PATH).parent / "catalog.db").close()
+    link = "https://www.dlsite.com/maniax/work/=/product_id/RJ01.html"
+    if existing:
+        options["game_id"] = database.add_game("Game", "")
+    cleared = {"tags": "netorare", "coverImage": "https://example.com/hidden.jpg"}
+    result = api.install_archive(
+        {**options, "links": [link], "cleared_fields": cleared}
+    )
+    assert result["success"], result
+    assert api.source_resolver.wait_idle()
+    (game,) = database.get_all_games()
+    assert bool(game["tags_user_edited"]) is not existing
+    assert bool(game["tags"]) is existing
+    assert bool(game["cover_image_path"]) is existing

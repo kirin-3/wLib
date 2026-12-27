@@ -735,6 +735,7 @@ export class MockBackend {
       case "add_discover_game":
       case "discard_discover_game":
       case "match_game_names":
+      case "get_add_game_values":
       case "lookup_add_game_input":
       case "match_library_games":
       case "apply_game_match":

@@ -339,8 +339,10 @@ export type AddGameLookup =
  * The status line under the thread links. `previewShown`: the game preview shows
  * the engine and version, so a found lookup does not repeat them.
  */
-export function addGameLookupText(lookup: AddGameLookup | null, previewShown = false): string {
-  if (!lookup) return "";
+export function addGameLookupText(lookup: AddGameLookup | null, previewShown = false, siteFields: readonly string[] = []): string {
+  const siteText = siteFields.length ? `Filled ${joinNames(siteFields)} from the catalog.` : "";
+  if (!lookup) return siteText;
+  if (siteText && lookup.state !== "found") return `${addGameLookupText(lookup, previewShown)} ${siteText}`;
   if (lookup.state === "looking") return "Looking up the thread…";
   if (lookup.state === "failed") return "Could not look up this thread in the catalog. You can still save the game.";
   if (lookup.state === "not-found") {
@@ -354,8 +356,9 @@ export function addGameLookupText(lookup: AddGameLookup | null, previewShown = f
     ? []
     : [lookup.engine.trim(), lookup.version.trim() && `latest ${displayVersion(lookup.version)}`].filter(Boolean);
   const detail = facts.length ? ` (${facts.join(", ")})` : "";
-  return lookup.filled.length
-    ? `Filled ${joinNames(lookup.filled)} from the catalog${detail}.`
+  const filled = [...new Set([...lookup.filled, ...siteFields])];
+  return filled.length
+    ? `Filled ${joinNames(filled)} from the catalog${detail}.`
     : `Found in the catalog${detail}. Kept what you entered.`;
 }
 

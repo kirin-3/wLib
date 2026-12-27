@@ -205,6 +205,34 @@ class DiscoverMixin(LibraryMixin):
             "enough": ranking.taste.enough,
         }
 
+    def get_add_game_values(self, identities: object = None) -> dict[str, object]:
+        """Preview selected store links without saving or contacting a site."""
+        from core.sources.service import preview_source_values
+        from core.store_links import StoreLink, link_from_id
+
+        invalid: dict[str, object] = {
+            "success": False,
+            "error": "Choose valid store links.",
+            "error_code": "invalid_identities",
+        }
+        if (
+            not isinstance(identities, list)
+            or len(cast(list[object], identities)) > 100
+        ):
+            return invalid
+        links: list[StoreLink] = []
+        for key in cast(list[object], identities):
+            if not isinstance(key, str) or len(key) > 300:
+                return invalid
+            site, _, external_id = key.partition(":")
+            if site not in {"dlsite", "vndb", "steam", "itch", "ryuugames"}:
+                return invalid
+            link = link_from_id(site, external_id)
+            if not link or link["id"] != external_id:
+                return invalid
+            links.append(link)
+        return {"success": True, "values": preview_source_values(links)}
+
     def lookup_add_game_input(self, query: object = "") -> dict[str, object]:
         """Read the shared Add game input from local data only.
 

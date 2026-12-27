@@ -92,6 +92,9 @@ from core.gallery_choice import (
     normalize_gallery_choice,
 )
 from core.source_tags import (
+    TagEdits,
+    encode_tag_edits,
+    record_user_edit,
     normalize_tag_edits,
     normalize_tag_policy,
     tag_edits_payload,
@@ -3265,6 +3268,7 @@ def add_game(
     personal_bookmarks: object = None,
     ownership: str = "",
     collections: Sequence[str] | None = None,
+    site_tags: Sequence[str] = (),
 ) -> int | None:
     """Insert a game and return its ID.
 
@@ -3347,6 +3351,14 @@ def add_game(
         )
         game_id = cursor.lastrowid
         if game_id is not None:
+            if site_tags:
+                edits = record_user_edit(
+                    site_tags, _tag_list(tags), TagEdits(), site_tags
+                )
+                _ = cursor.execute(
+                    "UPDATE games SET tag_edits = ? WHERE id = ?",
+                    (encode_tag_edits(edits), game_id),
+                )
             # The F95 and LC state rows of the new game, in the same transaction.
             _ = _reconcile_source_state([game_id], conn)
             if user_links:

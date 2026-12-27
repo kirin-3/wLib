@@ -755,3 +755,88 @@ def test_undo_does_not_replace_newly_locked_tags(catalog, monkeypatch):
     locked = _game(game_id)["tags"]
     assert api.undo_game_tag_change(res["undo_token"])["error_code"] == "changed_since"
     assert _game(game_id)["tags"] == locked
+
+
+@pytest.mark.parametrize(
+    "keys,case",
+    [
+        ("dlsite:RJ02", "single"),
+        ("vndb:v77", "single"),
+        ("steam:339800", "single"),
+        ("itch:studio/game", "single"),
+        ("ryuugames:55", "single"),
+        ("dlsite:RJ01", "partners"),
+        ("dlsite:RJ02 vndb:v77", "both"),
+        ("dlsite:RJ02", "withdrawn"),
+        ("dlsite:RJ01", "off"),
+        ("dlsite:RJ01", "order"),
+        ("dlsite:RJ02", "tags_off"),
+        ("dlsite:RJ02", "no_catalog"),
+    ],
+)
+def test_preview_matches_add(catalog: sqlite3.Connection, keys: str, case: str) -> None:
+    from core.sources.service import preview_source_values
+    from core.store_links import link_from_id
+    from core.source_choices import forget_sites_off
+
+    catalog.executescript("""
+        INSERT INTO game_groups(src,id,group_key) VALUES ('vndb','v77','grp-1');
+        INSERT INTO steam_apps(app_id,title,developers,url,first_seen,last_seen)
+        VALUES (339800,'Steam Game','["Studio"]','https://store.steampowered.com/app/339800/','','');
+        INSERT INTO itch_games(id,title,developers,url,first_seen,last_seen)
+        VALUES ('studio/game','Itch Game','["Studio"]','https://studio.itch.io/game','','');
+    """)
+    if case == "withdrawn":
+        catalog.execute(
+            "UPDATE dlsite_works SET removed_at='2026-01-01' WHERE product_id='RJ02'"
+        )
+        catalog.commit()
+    if case == "off":
+        database.update_setting("sources_off", '["f95"]')
+        forget_sites_off()
+    if case == "order":
+        database.update_setting(
+            "metadata_field_order", '{"developer":["vndb","dlsite","f95"]}'
+        )
+    if case == "tags_off":
+        database.update_setting("source_tags_enabled", "false")
+    if case == "no_catalog":
+        database.update_setting("catalog_enabled", "0")
+    links = []
+    for key in keys.split():
+        site, ext = key.split(":")
+        link = link_from_id(site, ext)
+        assert link
+        links.append(link)
+    api = Api()
+    before = database.get_all_games(), database.get_game_source_states([0, 1])
+    preview = preview_source_values(links)
+    assert api.get_add_game_values(keys.split()) == {"success": True, "values": preview}
+    assert before == (database.get_all_games(), database.get_game_source_states([0, 1]))
+    if case in ("withdrawn", "no_catalog"):
+        assert not preview
+    else:
+        assert preview["title"]
+    if case == "partners":
+        assert preview["coverImage"] and "male protagonist" in preview["tags"]
+    if case == "off":
+        assert not preview["coverImage"]
+    if case == "order":
+        assert preview["developer"] == "VN Dev"
+    if case == "tags_off":
+        assert not preview["tags"]
+    result = api.add_game(
+        preview.get("title", "Manual"),
+        "",
+        links=[link["url"] for link in links],
+        fetch_metadata=False,
+    )
+    assert result["success"], result
+    assert api.source_resolver.wait_idle()
+    resolve_games([int(str(result["id"]))])
+    row = _game(int(str(result["id"])))
+    for field in ("title", "developer", "engine", "coverImage", "tags", "rating"):
+        assert str(
+            row["cover_image_path" if field == "coverImage" else field] or ""
+        ) == preview.get(field, "Manual" if field == "title" else "")
+    forget_sites_off()

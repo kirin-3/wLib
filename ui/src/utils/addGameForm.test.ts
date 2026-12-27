@@ -228,6 +228,7 @@ test("catalogFilledNames lists only the fields that changed", () => {
 
 test("addGameLookupText says what the lookup did", () => {
   assert.equal(addGameLookupText(null), "");
+  assert.equal(addGameLookupText(null, true, ["tags", "cover", "rating"]), "Filled tags, cover and rating from the catalog.");
   assert.equal(addGameLookupText({ state: "looking" }), "Looking up the thread…");
   assert.equal(
     addGameLookupText({ state: "found", filled: ["title", "developer", "tags", "cover"], engine: "RPGM", version: "1.07" }),
