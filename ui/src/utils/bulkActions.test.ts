@@ -69,8 +69,11 @@ test("runtime, sandbox, tags and engine snapshots restore previous values", asyn
   await engineSnapshot(g, update)();
   assert.deepEqual(calls, [
     { custom_prefix: "/p", proton_version: "GE" }, { launch_mode: "wine_proton" }, { sandbox_enabled: true },
-    { tags: "a, b", tags_user_edited: false }, { engine: "Unity" },
+    { tags: "a, b", tags_user_edited: false, tag_edits: null }, { engine: "Unity" },
   ]);
+  const edits = { removed: ["c"], added: ["b"], visible: ["a", "b"] };
+  await tagsSnapshot({ ...g, tags_user_edited: true, tag_edits: edits }, update)();
+  assert.deepEqual(calls.at(-1), { tags: "a, b", tags_user_edited: true, tag_edits: edits });
 });
 
 test("bulk save backup skips unavailable games and continues past failures", async () => {
