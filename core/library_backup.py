@@ -3241,8 +3241,11 @@ def _clears_cover_link(
 ) -> bool:
     """True when the other computer has no cover link and this one has only a link.
 
-    A cover path of this computer stays: the file never says anything about it.
+    A cover path of this computer and a link with a temporary access key stay:
+    the file never holds them, so a blank there says nothing about them.
     """
+    from core.artwork import temporary_artwork_url
+
     metadata = _game_section(imported_game, SECTION_METADATA)
     if metadata.get(COVER_CLEARED_KEY) is not True:
         return False
@@ -3252,7 +3255,11 @@ def _clears_cover_link(
             "SELECT cover_image_path FROM games WHERE id = ?", (game_id,)
         ).fetchone(),
     )
-    return row is not None and str(row[0] or "").startswith(("https://", "http://"))
+    return (
+        row is not None
+        and str(row[0] or "").startswith(("https://", "http://"))
+        and not temporary_artwork_url(row[0])
+    )
 
 
 def _changed_commands(

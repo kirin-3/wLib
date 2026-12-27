@@ -78,6 +78,24 @@ def test_a_cover_file_of_one_computer_changes_no_other_cover(pair):
     assert cover(a) == "/home/a/cover.jpg"
 
 
+def test_a_link_with_a_temporary_key_survives_an_edit_on_the_other_computer(pair):
+    a, b, _path = pair
+    signed = LINK + "?token=abc&expires=1"
+    change(b, cover_image_path="")
+    b.sync()
+    a.sync()
+    change(b, cover_image_path=signed)
+    b.sync()
+    a.sync()
+    # The link never leaves its computer, so the other one has no cover link.
+    assert cover(a) == ""
+    change(a, progress="hello")
+    a.sync()
+    b.sync()
+    assert b.game()["progress"] == "hello"
+    assert cover(b) == signed
+
+
 def test_merge_once_keeps_a_link(pair):
     a, b, _path = pair
     change(a, cover_image_path="")
