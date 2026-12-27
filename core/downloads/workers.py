@@ -456,6 +456,19 @@ class HostWorker:
             else:
                 _ = self._parts.pop(job_id, None)
 
+    def _finish_part(self, job_id: str, root: Path) -> None:
+        """Drop a finished job's partial file.
+
+        It became the archive, except when the job wrote a file of its own
+        because another download had this one. When that download was removed
+        and no other job continues from the file, it is of no use.
+        """
+        with self._parts_lock:
+            _, part = self._parts.pop(job_id, ("", ""))
+        if part and roots.is_available(root) and not self._part_shared(root, part):
+            # Refused while another job writes the file.
+            _ = delete_part(part, directory=root)
+
     def _part_shared(self, root: Path, part: str) -> bool:
         """Whether another job continues from this partial file."""
         with self._parts_lock:
@@ -621,12 +634,10 @@ class HostWorker:
                 error = failures.MSG_NEEDS_BROWSER
         elif address:
             job.source["address"] = address
-        # A finished job's partial file became its archive.
-        self._note_part(
-            job.id,
-            root,
-            "" if phase == PHASE_DONE else str(job.source.get("part_file") or ""),
-        )
+        if phase == PHASE_DONE:
+            self._finish_part(job.id, root)
+        else:
+            self._note_part(job.id, root, str(job.source.get("part_file") or ""))
         return WorkerState(
             phase=phase,
             error=error,

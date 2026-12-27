@@ -1436,6 +1436,38 @@ def test_remove_keeps_a_partial_file_that_another_download_continues_from(
     assert _gone(part)
 
 
+@pytest.mark.parametrize("another_waits", [False, True])
+def test_partial_file_of_a_removed_download_goes_when_the_last_one_ends(
+    tmp_path, monkeypatch, another_waits
+):
+    manager, queue, owner, reading, go_on = _held_download(tmp_path, monkeypatch)
+    (part,) = tmp_path.glob("resume-*.part")
+    waiting = ""
+    if another_waits:
+        waiting = owner
+        assert queue.pause(waiting)
+        go_on.set()
+        manager._jobs[waiting].thread.join(5)
+        reading.clear()
+        go_on.clear()
+        owner = _add_host(queue, 3)
+        assert _until(queue, reading.is_set)
+    # The owner writes the shared file, so this download writes one of its own.
+    other = _add_host(queue, 2)
+    own = tmp_path / f"{other}.part"
+    assert _until(queue, own.exists)
+    thread = manager._jobs[owner].thread
+    assert queue.remove(owner)
+    go_on.set()
+    thread.join(5)
+    assert _until(queue, lambda: queue.get(other).state == "ready")
+    if another_waits:
+        assert part.exists()
+        assert queue.remove(waiting)
+    assert _gone(part)
+    assert [path.name for path in tmp_path.iterdir()] == ["game.zip"]
+
+
 def test_only_device_queue_holds_the_resolved_address(
     tmp_path, monkeypatch, capsys, caplog
 ):
