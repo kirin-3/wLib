@@ -215,6 +215,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Game catalog cache | `~/.local/share/wLib/catalog.db` + `catalog.json` | `%LOCALAPPDATA%\wLib\catalog.db` + `catalog.json` |
 | Optional catalog data (device-local, off by default; `<kind>-<sha256>.db` and `packages.json`, temporary `.package-*` downloads) | `~/.local/share/wLib/catalog-packages/` | `%LOCALAPPDATA%\wLib\catalog-packages\` |
 | Local covers | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
+| Local covers of games that a sync removed | `~/.local/share/wLib/covers/held/` | `%LOCALAPPDATA%\wLib\covers\held\` |
 | Remote cover cache | `~/.local/share/wLib/covers/cache/` | `%LOCALAPPDATA%\wLib\covers\cache\` |
 | Generated animated-cover card copies | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |
 | Sandbox storage | `~/.local/share/wLib/sandbox/<game id>/` | `%LOCALAPPDATA%\wLib\sandbox\<game id>\` |

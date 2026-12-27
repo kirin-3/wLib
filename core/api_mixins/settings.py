@@ -887,6 +887,15 @@ class SettingsMixin(ApiBase):
                 }
             folder_pair = folders, canonical
         custom_statuses: list[str] = []
+        # The list the page changed; without it the sent list replaces all.
+        known_statuses: list[str] | None = None
+        raw_known = settings_map.get("custom_play_statuses_known")
+        if isinstance(raw_known, list):
+            known_statuses = [
+                status.strip()
+                for status in cast(list[object], raw_known)
+                if isinstance(status, str)
+            ]
         if "custom_play_statuses" in settings_map:
             raw_statuses = settings_map["custom_play_statuses"]
             if not isinstance(raw_statuses, list):
@@ -1285,6 +1294,7 @@ class SettingsMixin(ApiBase):
                 custom_play_statuses=custom_statuses
                 if "custom_play_statuses" in settings_map
                 else None,
+                known_play_statuses=known_statuses,
             )
             policy_after = current_policy()
             sites_changed = (

@@ -421,6 +421,8 @@ def reclaim_held_attachments(
         pending = pending_holds_by_uid()
     for folder_id in pending.get(uid, ()):
         if folder_id == game_id:
+            # The game has its old number again: the files are in place.
+            _forget_pending_hold(game_id)
             continue
         try:
             _ = hold_game_attachments(folder_id, uid)

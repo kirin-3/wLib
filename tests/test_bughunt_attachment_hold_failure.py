@@ -1,12 +1,13 @@
 """A failed attachment hold after a mirrored deletion must not delete the files."""
 
 import os
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from core import game_attachments
-from core.database import add_game, get_all_games, init_db
+from core.database import add_game, get_all_games, get_connection, init_db
 from core.game_attachments import (
     add_attachment,
     attachments_dir,
@@ -98,7 +99,7 @@ def _restore_last_snapshot() -> None:
 
 def _restored_attachments(gone_id: int, gone_uid: str) -> list[dict[str, object]]:
     restored = next(game for game in get_all_games() if game["sync_uid"] == gone_uid)
-    assert restored["id"] != gone_id
+    assert restored["id"] == gone_id
     return list_attachments(int(restored["id"]))
 
 
@@ -132,6 +133,26 @@ def test_restore_reclaims_files_whose_hold_failed(tmp_path, monkeypatch):
     _restore_last_snapshot()
 
     assert _restored_attachments(gone_id, gone_uid) == [
+        {"name": "guide.pdf", "size": len(PDF)}
+    ]
+    assert os.listdir(attachments_dir(gone_id)) == ["guide.pdf"]
+    assert game_attachments._pending_records() == {}  # pyright: ignore[reportPrivateUsage]
+
+
+def test_restore_under_a_new_number_reclaims_files_whose_hold_failed(
+    tmp_path, monkeypatch
+):
+    """An older wLib removed the game, so nothing remembers its number."""
+    gone_id, keep_uid, gone_uid = _setup(tmp_path)
+
+    _pull_deletion_with_failed_hold(monkeypatch, keep_uid)
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("DELETE FROM removed_game_numbers")
+    _restore_last_snapshot()
+
+    restored = next(game for game in get_all_games() if game["sync_uid"] == gone_uid)
+    assert restored["id"] != gone_id
+    assert list_attachments(int(restored["id"])) == [
         {"name": "guide.pdf", "size": len(PDF)}
     ]
     assert not os.path.exists(attachments_dir(gone_id))

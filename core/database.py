@@ -1021,6 +1021,48 @@ def target_launch_mode(game: Mapping[str, object], exe_path: object) -> str:
     return ""
 
 
+def store_synced_version(
+    cursor: sqlite3.Cursor, game_id: int, version: str, *, keep_files: bool
+) -> bool:
+    """Take the installed version of a sync file or backup for one game.
+
+    With `keep_files` (a sync) a game that is installed here keeps its own
+    version when the other one differs: its files did not change. The other
+    version goes back into the sync file unchanged. Returns True then; False
+    when the caller stores the version as usual.
+    """
+    row = cast(
+        tuple[object, object] | None,
+        cursor.execute(
+            "SELECT exe_path, version FROM games WHERE id = ?", (game_id,)
+        ).fetchone(),
+    )
+    kept = bool(
+        keep_files
+        and row is not None
+        and is_installed_path(row[0])
+        and str(row[1] or "").strip()
+        and not same_version(row[1], version)
+    )
+    _ = cursor.execute(
+        "UPDATE games SET synced_version = ? WHERE id = ?",
+        (version if kept else None, game_id),
+    )
+    return kept
+
+
+def get_synced_versions() -> dict[str, str]:
+    """`games.synced_version` by sync identity, where the files here differ."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[object, object]],
+            conn.execute(
+                "SELECT sync_uid, synced_version FROM games WHERE synced_version IS NOT NULL"
+            ).fetchall(),
+        )
+    return {str(uid): str(version) for uid, version in rows}
+
+
 def _settle_installed_version(
     conn: sqlite3.Connection, game_id: int, gone: str, replacement: str = ""
 ) -> None:
@@ -2611,6 +2653,16 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             at TEXT NOT NULL DEFAULT ''
         )
     """)
+    # The number (games.id) that a game had before a sync or a restored library
+    # copy removed it. Save backups, sandboxes and web player data are kept by
+    # that number. Device-local: never exported or synced, watched by no sync
+    # trigger; older wLib ignores it.
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS removed_game_numbers (
+            uid TEXT PRIMARY KEY,
+            game_id INTEGER NOT NULL
+        )
+    """)
     # Device-local version install and lifecycle history. Additive, never
     # exported or synced, and watched by no sync trigger; older wLib ignores it.
     _ = cursor.execute("""
@@ -2910,6 +2962,10 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # Device-local, never synced: {"exe_path", "version"} while the default
         # target is a part that does not hold the installed release (`version`).
         ("default_part", "TEXT DEFAULT ''"),
+        # Device-local: the installed version that the synced computers share
+        # while the files here are of another one (`version`). NULL: no
+        # difference. The sync file gets this value in place of `version`.
+        ("synced_version", "TEXT"),
         # The default target's own launch mode; "" follows `launch_mode`.
         # Device-local, never synced; exported in backups with the targets.
         ("default_launch_mode", "TEXT NOT NULL DEFAULT ''"),
@@ -3103,6 +3159,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     changed = " OR ".join(
         f"OLD.{column} IS NOT NEW.{column}" for column in SYNC_GAME_COLUMNS
     )
+    # A version set on this computer is the shared one again.
+    _ = cursor.execute("DROP TRIGGER IF EXISTS games_clear_synced_version")
+    _ = cursor.execute("""
+        CREATE TRIGGER games_clear_synced_version AFTER UPDATE OF version ON games
+        WHEN NEW.synced_version IS NOT NULL AND OLD.version IS NOT NEW.version
+        BEGIN UPDATE games SET synced_version = NULL WHERE id = NEW.id; END
+    """)
     # LC's engine "Other" is the engine F95 names "Others". Costs nothing once done.
     _ = cursor.execute("UPDATE games SET engine = 'Others' WHERE engine = 'Other'")
     # Recreate on every start so upgraded databases watch columns added
@@ -4984,6 +5047,32 @@ def delete_game(game_id: int) -> None:
         play_history.retire(cursor, game_id)
         _ = cursor.execute("DELETE FROM games WHERE id = ?", (game_id,))
         conn.commit()
+
+
+def keep_game_number(cursor: sqlite3.Cursor, uid: str, game_id: int) -> None:
+    """Remember the number of a game that a sync or a restored copy removes."""
+    if uid:
+        _ = cursor.execute(
+            "INSERT INTO removed_game_numbers (uid, game_id) VALUES (?, ?) "
+            + "ON CONFLICT(uid) DO UPDATE SET game_id = excluded.game_id",
+            (uid, game_id),
+        )
+
+
+def take_game_number(cursor: sqlite3.Cursor, uid: str) -> int | None:
+    """The number the game with this identity had here, if it is still free."""
+    if not uid:
+        return None
+    row = cast(
+        tuple[int] | None,
+        cursor.execute(
+            "SELECT game_id FROM removed_game_numbers WHERE uid = ? "
+            + "AND NOT EXISTS (SELECT 1 FROM games WHERE id = game_id OR sync_uid = uid)",
+            (uid,),
+        ).fetchone(),
+    )
+    _ = cursor.execute("DELETE FROM removed_game_numbers WHERE uid = ?", (uid,))
+    return None if row is None else int(row[0])
 
 
 def forget_removed_game(uid: str) -> bool:
@@ -7610,6 +7699,27 @@ def get_setting(key: str) -> str | None:
     return read_while_unchanged(("setting", key), read)
 
 
+@contextmanager
+def no_sync_change(conn: sqlite3.Connection) -> Generator[None]:
+    """Writes in this block are no change of the user, so sync uploads nothing.
+
+    For values that wLib works out itself from the sites of a game: every
+    computer has its own sites, catalog and page reads, so two computers that
+    upload them would take turns forever. The caller owns the transaction, which
+    must hold the write lock (`BEGIN IMMEDIATE`), so an edit is never hidden.
+    """
+    key = "sync_local_modified_at"
+    row = cast(
+        tuple[object] | None,
+        conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone(),
+    )
+    yield
+    if row is None:
+        _ = conn.execute("DELETE FROM settings WHERE key = ?", (key,))
+    else:
+        _ = conn.execute("UPDATE settings SET value = ? WHERE key = ?", (row[0], key))
+
+
 def update_setting(key: str, value: str) -> None:
     update_settings({key: value})
 
@@ -7633,20 +7743,53 @@ def lc_plus_effective() -> bool:
     )
 
 
+def _merge_play_statuses(
+    stored: Sequence[str], wanted: Sequence[str], known: Sequence[str]
+) -> list[str]:
+    """`wanted`, plus what changed in `stored` since a page read `known`.
+
+    A stored name that the page did not know stays: a sync brought it. A name
+    that the page only passes along (known, no longer stored) stays gone.
+    """
+    known_keys = {status.casefold() for status in known}
+    stored_keys = {status.casefold() for status in stored}
+    kept = [
+        status
+        for status in wanted
+        if status.casefold() in stored_keys or status.casefold() not in known_keys
+    ]
+    kept_keys = {status.casefold() for status in kept}
+    return kept + [
+        status
+        for status in stored
+        if status.casefold() not in known_keys and status.casefold() not in kept_keys
+    ]
+
+
 def update_settings(
-    values: Mapping[str, str], *, custom_play_statuses: Sequence[str] | None = None
+    values: Mapping[str, str],
+    *,
+    custom_play_statuses: Sequence[str] | None = None,
+    known_play_statuses: Sequence[str] | None = None,
 ) -> None:
-    """Write settings (and optionally the custom play statuses) in one transaction."""
+    """Write settings (and optionally the custom play statuses) in one transaction.
+
+    `known_play_statuses` is the list that the caller changed: statuses that
+    were added or removed by a sync since then stay as they are stored.
+    """
     with closing(get_connection()) as conn:
         if custom_play_statuses is not None:
             _ = conn.execute("BEGIN IMMEDIATE")
+            stored = _read_custom_play_statuses(conn)
+            if known_play_statuses is not None:
+                custom_play_statuses = _merge_play_statuses(
+                    stored,
+                    [str(status).strip() for status in custom_play_statuses],
+                    known_play_statuses,
+                )
             # Match case-insensitively like the reset below, so a case-only rename keeps its games.
             kept = {str(status).strip().casefold() for status in custom_play_statuses}
-            removed = [
-                status
-                for status in _read_custom_play_statuses(conn)
-                if status.casefold() not in kept
-            ]
+            removed = [status for status in stored if status.casefold() not in kept]
             values = {
                 **values,
                 "custom_play_statuses": json.dumps(

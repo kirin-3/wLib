@@ -219,21 +219,26 @@ export const isUpdateSkipped = (
   return !!skipped && skipped === normalizeVersion(game.latest_version);
 };
 
+// A version that the user played or finished on another synced computer, where a
+// newer one is installed (`synced_version`), is not something new here.
+const isSyncedVersion = (game: Pick<GameRecord, "synced_version">, version: string): boolean =>
+  !!game.synced_version && normalizeVersion(game.synced_version) === version;
+
 export const hasUnplayedUpdate = (
-  game: Pick<GameRecord, "exe_path" | "version" | "last_played_version">,
+  game: Pick<GameRecord, "exe_path" | "version" | "last_played_version" | "synced_version">,
 ): boolean => {
   const installed = normalizeVersion(game.version);
   const played = normalizeVersion(game.last_played_version);
-  return isInstalled(game) && !!installed && !!played && installed !== played;
+  return isInstalled(game) && !!installed && !!played && installed !== played && !isSyncedVersion(game, played);
 };
 
 // The installed version differs from the version the user finished. "Differs",
 // not "is newer": free-form version strings can't be ordered reliably.
 export const hasNewSinceFinished = (
-  game: Pick<GameRecord, "version" | "finished_version">,
+  game: Pick<GameRecord, "version" | "finished_version" | "synced_version">,
 ): boolean => {
   const finished = normalizeVersion(game.finished_version);
-  return !!finished && finished !== normalizeVersion(game.version);
+  return !!finished && finished !== normalizeVersion(game.version) && !isSyncedVersion(game, finished);
 };
 
 type ThreadStateGame = Pick<GameRecord, "f95_url" | "lc_url" | "thread_completed" | "thread_onhold" | "thread_abandoned">;

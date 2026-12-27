@@ -2493,6 +2493,8 @@ export interface GameRecord {
   /** When the game was set to Completed; "" when it is not known. */
   completed_at?: string;
   last_played_version?: string;
+  /** Device-local: the installed version that synced computers share while the files here are of `version`; else null. */
+  synced_version?: string | null;
   skipped_version?: string;
   update_checks_off?: boolean;
   /** When a check of this device last read the version, and when one last failed (UTC, "" never). */
@@ -2830,6 +2832,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   torrent_watch_folder?: string;
   torrent_export_warning_accepted?: boolean;
   custom_play_statuses?: string[];
+  /** The list `custom_play_statuses` was made from: what a sync changed since then stays. */
+  custom_play_statuses_known?: string[];
   collections?: string[];
   new_game_collection?: string;
   library_filter_presets?: LibraryFilterPreset[];

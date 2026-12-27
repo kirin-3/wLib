@@ -626,10 +626,18 @@ def _zone_times(record: dict[str, object]) -> dict[str, object]:
     return record
 
 
+# True beside a blank `cover_image_path` when the game has no cover link at all.
+# Without the key (an older wLib, or a cover that only its computer can show)
+# a blank link is unknown and never clears one. Older wLib ignores the key.
+COVER_CLEARED_KEY = "cover_image_cleared"
+
+
 def _portable_metadata(game: Mapping[str, object]) -> dict[str, object]:
     from core.artwork import temporary_artwork_url
 
     metadata = _pick_fields(game, METADATA_FIELDS)
+    if not _coerce_text(metadata.get("cover_image_path")).strip():
+        metadata[COVER_CLEARED_KEY] = True
     if temporary_artwork_url(metadata.get("cover_image_path")):
         metadata["cover_image_path"] = ""
     images = metadata.get("screenshots")
@@ -2121,7 +2129,9 @@ def _insert_game(
     fields: Mapping[str, object],
     *,
     apply_block_network_default: bool = False,
+    game_id: int | None = None,
 ) -> int:
+    """Add a game; `game_id` is the number it had here before, if it had one."""
     insert_fields = dict(fields)
     if (
         "f95_latest_version" not in fields
@@ -2161,9 +2171,12 @@ def _insert_game(
         insert_fields["block_network"] = resolved_network
 
     columns = [field for field in IMPORTABLE_GAME_FIELDS if field in insert_fields]
+    values = tuple(insert_fields[field] for field in columns)
+    if game_id is not None:
+        columns = ["id", *columns]
+        values = (game_id, *values)
     placeholders = ", ".join("?" for _ in columns)
     column_sql = ", ".join(columns)
-    values = tuple(insert_fields[field] for field in columns)
 
     _ = cursor.execute(
         f"INSERT INTO games ({column_sql}) VALUES ({placeholders})",
@@ -2962,9 +2975,13 @@ def import_library_backup(
 
 def build_sync_backup(modified_at: str, device: str) -> dict[str, object]:
     backup = build_library_backup({"sections": SYNC_SECTIONS})
+    synced_versions = database.get_synced_versions()
     # Cover files belong to this machine; only remote cover links can be shared.
     for raw_game in _coerce_sequence(backup.get("games")):
         metadata = _game_section(_coerce_mapping(raw_game), SECTION_METADATA)
+        uid = str(_coerce_mapping(raw_game).get("uid") or "")
+        if uid in synced_versions:
+            metadata["version"] = synced_versions[uid]
         cover = str(metadata.get("cover_image_path") or "")
         if cover and not cover.startswith(("https://", "http://")):
             metadata["cover_image_path"] = ""
@@ -3173,11 +3190,30 @@ def _keep_attachments_of_mirrored_games(
     return failed
 
 
-def _prune_held_attachments() -> None:
-    """Drop held attachments once no sync snapshot names their game."""
-    from core.game_attachments import held_attachment_uids, prune_held_attachments
+def _keep_covers_of_mirrored_games(
+    removed: Sequence[tuple[str, str]], created_ids: Sequence[int]
+) -> None:
+    """Hold own covers of games a mirror removed; give them back on re-create.
 
-    if not held_attachment_uids():
+    Like the attachments, no backup or snapshot carries the files.
+    """
+    from core.game_covers import held_cover_uids, hold_cover_file, take_held_covers
+
+    for name, uid in removed:
+        hold_cover_file(name, uid)
+    if created_ids and held_cover_uids():
+        wanted = set(created_ids)
+        take_held_covers(
+            game for game in _local_games() if int(str(game["id"])) in wanted
+        )
+
+
+def _prune_held_files() -> None:
+    """Drop held attachments and covers once no sync snapshot names their game."""
+    from core.game_attachments import held_attachment_uids, prune_held_attachments
+    from core.game_covers import held_cover_uids, prune_held_covers
+
+    if not held_attachment_uids() and not held_cover_uids():
         return
     keep: set[str] = set()
     folder = sync_snapshot_dir()
@@ -3200,6 +3236,33 @@ def _prune_held_attachments() -> None:
             if uid:
                 keep.add(uid)
     prune_held_attachments(keep)
+    prune_held_covers(keep)
+
+
+def _clears_cover_link(
+    cursor: sqlite3.Cursor, game_id: int, imported_game: Mapping[str, object]
+) -> bool:
+    """True when the other computer has no cover link and this one has only a link.
+
+    A cover path of this computer and a link with a temporary access key stay:
+    the file never holds them, so a blank there says nothing about them.
+    """
+    from core.artwork import temporary_artwork_url
+
+    metadata = _game_section(imported_game, SECTION_METADATA)
+    if metadata.get(COVER_CLEARED_KEY) is not True:
+        return False
+    row = cast(
+        tuple[object] | None,
+        cursor.execute(
+            "SELECT cover_image_path FROM games WHERE id = ?", (game_id,)
+        ).fetchone(),
+    )
+    return (
+        row is not None
+        and str(row[0] or "").startswith(("https://", "http://"))
+        and not temporary_artwork_url(row[0])
+    )
 
 
 def _changed_commands(
@@ -3381,6 +3444,8 @@ def apply_library_backup(
     updated_ids: list[int] = []
     copied_covers: list[str] = []
     replaced_covers: list[str] = []
+    # Own covers of games that a mirror removed: (file name, sync uid).
+    removed_covers: list[tuple[str, str]] = []
     deleted_uids: dict[int, str] = {}
     snapshot: str | None = None
     # Launch commands this import set: they wait for Allow before they run.
@@ -3495,7 +3560,14 @@ def apply_library_backup(
                     if combine_play:
                         for field in database.PLAY_TOTAL_FIELDS:
                             _ = fields.pop(field, None)
-                    if sync and not fields.get("cover_image_path"):
+                    if (
+                        sync
+                        and not fields.get("cover_image_path")
+                        and not (
+                            mirror
+                            and _clears_cover_link(cursor, local_id, imported_game)
+                        )
+                    ):
                         _ = fields.pop("cover_image_path", None)
                     if fields.get("display_server") == "default":
                         # An inherited setting cannot erase an explicit local choice.
@@ -3537,6 +3609,14 @@ def apply_library_backup(
                                     "message": f"{title or 'Game'}: thread URL kept unchanged because another game already uses it.",
                                 }
                             )
+                    if "version" in fields and database.store_synced_version(
+                        cursor,
+                        local_id,
+                        _coerce_text(fields["version"]),
+                        # A restored copy brings its executables along.
+                        keep_files=sync and SECTION_EXECUTABLE_PATHS not in sections,
+                    ):
+                        _ = fields.pop("version")
                     changed_commands = _changed_commands(cursor, local_id, fields)
                     _update_game_row(cursor, local_id, fields)
                     if changed_commands:
@@ -3571,6 +3651,11 @@ def apply_library_backup(
                         cursor,
                         fields,
                         apply_block_network_default=apply_block_network_default,
+                        # Its save backups, sandbox and web player data are
+                        # still in the folders with its old number.
+                        game_id=database.take_game_number(
+                            cursor, valid_uid(imported_game.get("uid"))
+                        ),
                     )
                     if changed_commands:
                         commands_to_review += changed_commands
@@ -3738,10 +3823,16 @@ def apply_library_backup(
                         ).fetchone(),
                     )
                     if row is not None:
-                        replaced_covers.append(
-                            str(cast(object, row["cover_local"]) or "")
-                        )
                         deleted_uids[game_id] = str(cast(object, row["sync_uid"]) or "")
+                        removed_covers.append(
+                            (
+                                str(cast(object, row["cover_local"]) or ""),
+                                deleted_uids[game_id],
+                            )
+                        )
+                        database.keep_game_number(
+                            cursor, deleted_uids[game_id], game_id
+                        )
                     if play_mode != "replace":
                         # After the settings: a file that turns Stats off
                         # already counts for its own removals.
@@ -3809,6 +3900,10 @@ def apply_library_backup(
         prune_sync_snapshots()
 
     _discard_cover_files(replaced_covers)
+    try:
+        _keep_covers_of_mirrored_games(removed_covers, created_ids)
+    except Exception as exc:
+        print(f"[wLib] Failed to keep covers of removed games: {exc}")
     # Until the hold step reports otherwise, keep every removed game's folder.
     unheld_ids: set[int] = set(deleted_uids)
     try:
@@ -3825,9 +3920,9 @@ def apply_library_backup(
             print(f"[wLib] Failed to prune orphan attachments: {exc}")
     if mirror:
         try:
-            _prune_held_attachments()
+            _prune_held_files()
         except Exception as exc:
-            print(f"[wLib] Failed to prune held attachments: {exc}")
+            print(f"[wLib] Failed to prune held files: {exc}")
 
     return {
         "covers_copied": len(copied_covers),

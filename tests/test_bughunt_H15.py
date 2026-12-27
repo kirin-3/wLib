@@ -85,7 +85,7 @@ def test_snapshot_restore_brings_back_attachments_of_a_mirrored_deletion(tmp_pat
     )
 
     restored = next(game for game in get_all_games() if game["sync_uid"] == gone_uid)
-    assert restored["id"] != gone_id
+    assert restored["id"] == gone_id
     assert list_attachments(int(restored["id"])) == [
         {"name": "guide.pdf", "size": len(b"%PDF-1.4\nwalkthrough")}
     ]

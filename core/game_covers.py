@@ -11,12 +11,13 @@ import time
 import os
 import re
 import secrets
+import sqlite3
 import stat
 import tempfile
 from pathlib import Path
 from collections import OrderedDict
 from typing import BinaryIO
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from uuid import uuid4
 
 from core import database, lewdcorner
@@ -32,6 +33,9 @@ from core.image_validation import (
 )
 
 COVER_NAME_RE = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp|gif|avif)\Z")
+# Covers of games that a sync or a restored library copy removed wait here as
+# "<sync uid>.<extension>" while a kept library copy names the game.
+HELD_FOLDER = "held"
 # Device-local copies of LC screenshots in the cover cache folder.
 LC_COPY_RE = re.compile(r"lc-([0-9a-f]{32})\.(jpg|png|webp|gif|avif)\Z")
 LC_KEY_RE = re.compile(r"[0-9a-f]{32}\Z")
@@ -181,6 +185,79 @@ def delete_cover_file(name: object) -> None:
     path = cover_path(name)
     if path is not None:
         path.unlink(missing_ok=True)
+
+
+def held_covers_dir() -> Path:
+    return covers_dir() / HELD_FOLDER
+
+
+def _held_covers() -> dict[str, Path]:
+    """The held covers by the sync uid of their game."""
+    try:
+        entries = list(held_covers_dir().iterdir())
+    except OSError:
+        return {}
+    return {
+        entry.stem: entry for entry in entries if COVER_NAME_RE.fullmatch(entry.name)
+    }
+
+
+def held_cover_uids() -> list[str]:
+    return list(_held_covers())
+
+
+def hold_cover_file(name: object, sync_uid: str) -> None:
+    """Keep the cover of a removed game; without a uid or a file it is deleted."""
+    path = cover_path(name)
+    if path is None:
+        return
+    held = f"{sync_uid}{path.suffix}"
+    if not COVER_NAME_RE.fullmatch(held):
+        delete_cover_file(name)
+        return
+    folder = held_covers_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for extension in COVER_TYPES:
+            (folder / f"{sync_uid}.{extension}").unlink(missing_ok=True)
+        os.replace(path, folder / held)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        print(f"[wLib] Failed to keep the cover of a removed game: {exc}")
+        delete_cover_file(name)
+
+
+def take_held_covers(games: Iterable[Mapping[str, object]]) -> None:
+    """Give games that came back their own covers again."""
+    held = _held_covers()
+    if not held:
+        return
+    for game in games:
+        path = held.get(str(game.get("sync_uid") or ""))
+        if path is None or game.get("cover_local"):
+            continue
+        name = f"{uuid4().hex}{path.suffix}"
+        try:
+            os.replace(path, covers_dir() / name)
+        except OSError as exc:
+            print(f"[wLib] Failed to give a game its cover back: {exc}")
+            continue
+        try:
+            _ = database.set_game_local_cover(int(str(game["id"])), name)
+        except (ValueError, sqlite3.Error):
+            os.replace(covers_dir() / name, path)
+            raise
+
+
+def prune_held_covers(keep_uids: set[str]) -> None:
+    """Delete held covers whose game no kept library copy names."""
+    for uid, path in _held_covers().items():
+        if uid not in keep_uids:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
 
 
 def set_cover(game_id: int, path: str | bytes) -> str:
