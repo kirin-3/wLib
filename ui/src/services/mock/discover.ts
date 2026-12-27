@@ -353,8 +353,8 @@ const reviewRevision = (game: GameRecord): string =>
     [...(game.match_rejections ?? [])].map((key) => key.toLowerCase()).sort(),
   ]);
 
-// The backend's `_download_state()`: the first identity whose provider offers
-// a build. A DLsite work counts while the mock account is connected and has
+// The backend's `_download_state()`: the identities whose providers offer a
+// build, both forum threads or else the first other one. A DLsite work counts while the mock account is connected and has
 // read purchases ("wlib-mock-dlsite", "wlib-mock-dlsite-purchases").
 const mockDownloadState = (
   entry: { lc_tier?: string | null },
@@ -371,6 +371,7 @@ const mockDownloadState = (
   }
   const account = mockDlsiteAccount();
   let reason = "";
+  const offered: { key: string; site: string }[] = [];
   for (const identity of identities) {
     if (settings.effective_sources_off.includes(identity.site)) continue;
     if (identity.site === "lc" && entry.lc_tier === "Premium" && !settings.lc_plus) {
@@ -379,9 +380,13 @@ const mockDownloadState = (
     }
     if (identity.site === "dlsite" && !(account.connected && account.purchases > 0)) continue;
     if (!["f95", "lc", "dlsite", "ryuugames"].includes(identity.site)) continue;
-    return { available: true, reason: "", site: identity.site, identity: identity.key };
+    offered.push(identity);
   }
-  return { available: false, reason };
+  const threads = offered.filter((identity) => identity.site === "f95" || identity.site === "lc");
+  const saved = threads.length ? threads : offered.slice(0, 1);
+  const [first] = saved;
+  if (!first) return { available: false, reason };
+  return { available: true, reason: "", site: first.site, identities: saved.map((identity) => identity.key) };
 };
 
 // The backend's rule (`core/sources/issues.py` `addition_benefits()`), kept

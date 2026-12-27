@@ -4434,9 +4434,10 @@ export interface DiscoverGameDetails extends Omit<DiscoverCard, "sites"> {
   /** Download is offered when available; `reason` explains a disabled one. */
   /**
    * Offered when a provider offers a build (`_download_state()`): `site` is
-   * that provider and `identity` the one identity Download saves.
+   * that provider and `identities` what Download saves for a new game (both
+   * forum threads, or one other identity).
    */
-  download: { available: boolean; reason: string; site?: string; identity?: string };
+  download: { available: boolean; reason: string; site?: string; identities?: string[] };
   /** Identities Wishlist can save (`key` is `site:id`), in site order. */
   identities?: GameMatchIdentity[];
   /** The identity Wishlist saves by default ("" for none). */

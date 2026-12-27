@@ -259,9 +259,11 @@ class DiscoverMixin(LibraryMixin):
         The first provider in provider order that would offer a build once
         the game holds that identity: an F95 thread, an LC thread (a Premium
         one only with LC Plus), a DLsite work the stored account bought (a
-        purchase read on this device) or a Ryuugames post. `identity` is the
-        one identity Download saves, so a non-forum build adds no forum
-        partner. Without one, `reason` says why ("Needs LC Plus") or is "".
+        purchase read on this device) or a Ryuugames post. `identities` are
+        what Download saves: every forum thread that offers a build, so the
+        build picker has both sites, else the one other identity, so a
+        non-forum build adds no forum partner. Without one, `reason` says why
+        ("Needs LC Plus") or is "".
         """
         from core.sources.issues import owned_dlsite_worknos
         from core.update_downloads import download_sites
@@ -305,6 +307,7 @@ class DiscoverMixin(LibraryMixin):
             return {"available": False, "reason": reason}
 
         f95_url, lc_url, links = match_selection.discover_card_links(card)
+        offered: list[dict[str, str]] = []
         for item in match_selection.match_identities(f95_url, lc_url, links):
             site = item["site"]
             if site in off:
@@ -319,13 +322,17 @@ class DiscoverMixin(LibraryMixin):
                     continue
             elif site not in ("f95", "ryuugames"):
                 continue
-            return {
-                "available": True,
-                "reason": "",
-                "site": site,
-                "identity": item["key"],
-            }
-        return {"available": False, "reason": reason}
+            offered.append(item)
+        if not offered:
+            return {"available": False, "reason": reason}
+        threads = [item for item in offered if item["site"] in THREAD_COLUMNS]
+        saved = threads or offered[:1]
+        return {
+            "available": True,
+            "reason": "",
+            "site": saved[0]["site"],
+            "identities": [item["key"] for item in saved],
+        }
 
     def get_discover_game(self, key: object = "") -> dict[str, object]:
         if problem := self._discover_unavailable():

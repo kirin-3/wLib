@@ -22,6 +22,7 @@ from core.api_mixins.base import (
 from core.catalog import CatalogClient
 from core.database import get_game, init_db, update_setting
 from core.downloads.queue import QueueJob
+from core.update_downloads import download_sites
 
 
 @pytest.fixture(autouse=True)
@@ -136,7 +137,7 @@ def test_game_details_prefer_the_f95_overview(tmp_path, monkeypatch) -> None:
         "available": True,
         "reason": "",
         "site": "f95",
-        "identity": "f95:100",
+        "identities": ["f95:100"],
     }
     dlsite = cast(dict[str, object], api.get_discover_game("dlsite:RJ01234567")["game"])
     assert "overview" not in dlsite
@@ -161,8 +162,49 @@ def test_lc_plus_thread_needs_lc_plus(tmp_path, monkeypatch) -> None:
         "available": True,
         "reason": "",
         "site": "lc",
-        "identity": "lc:400",
+        "identities": ["lc:400"],
     }
+
+
+def test_download_saves_both_forum_threads(tmp_path, monkeypatch) -> None:
+    api = _api(
+        tmp_path,
+        monkeypatch,
+        sql="UPDATE lc_threads SET tier = 'Free' WHERE thread_id = 300;",
+    )
+
+    def download() -> dict[str, object]:
+        game = cast(dict[str, object], api.get_discover_game("f95:100")["game"])
+        return cast(dict[str, object], game["download"])
+
+    # "Find LewdCorner threads" is off by default: no LC thread beside F95.
+    assert download()["identities"] == ["f95:100"]
+    update_setting("lc_enabled", "1")
+    # A site that is off is not saved.
+    update_setting("sources_off", '["lc"]')
+    assert download()["identities"] == ["f95:100"]
+    update_setting("sources_off", '["f95"]')
+    assert download() == {
+        "available": True,
+        "reason": "",
+        "site": "lc",
+        "identities": ["lc:300"],
+    }
+    update_setting("sources_off", "[]")
+    both = download()
+    assert both == {
+        "available": True,
+        "reason": "",
+        "site": "f95",
+        "identities": ["f95:100", "lc:300"],
+    }
+    added = api.add_discover_game("f95:100", both["identities"])
+    row = cast(dict[str, object], get_game(cast(int, added["game_id"])))
+    assert row["f95_url"] == "https://f95zone.to/threads/100/"
+    assert row["lc_url"] == "https://lewdcorner.com/threads/300/"
+    # The build picker offers both sites.
+    sites = download_sites(row, lc_enabled=True, lc_plus=False, catalog_tier="Free")
+    assert [item["site"] for item in sites] == ["f95", "lc"]
 
 
 def test_discover_uses_the_library_games_actual_builds(tmp_path, monkeypatch):
@@ -202,10 +244,10 @@ def test_download_follows_build_providers(tmp_path, monkeypatch) -> None:
         "available": True,
         "reason": "",
         "site": "dlsite",
-        "identity": "dlsite:RJ01234567",
+        "identities": ["dlsite:RJ01234567"],
     }
     # Download saves only that identity: no forum partner is added.
-    added = api.add_discover_game("dlsite:RJ01234567", [owned["identity"]])
+    added = api.add_discover_game("dlsite:RJ01234567", owned["identities"])
     game_id = cast(int, added["game_id"])
     assert _links(game_id) == {("dlsite", "RJ01234567")}
     assert not cast(dict[str, object], get_game(game_id))["f95_url"]

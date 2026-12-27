@@ -55,7 +55,7 @@ test("a game not in the library offers Add to wishlist and Download game, and sa
 test("an owned DLsite work offers Download game like a forum thread", () => {
   const actions = discoverActions({
     library: null,
-    download: { available: true, reason: "", site: "dlsite", identity: "dlsite:RJ01" },
+    download: { available: true, reason: "", site: "dlsite", identities: ["dlsite:RJ01"] },
   });
   assert.equal(actions.download.shown, true);
   assert.equal(actions.download.enabled, true);
