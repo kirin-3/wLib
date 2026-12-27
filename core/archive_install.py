@@ -3398,6 +3398,31 @@ def relocate_launch_targets(
     return updated, unmoved
 
 
+def _relocate_targets_of_install(
+    exe_folders: tuple[str, str],
+    install_folders: tuple[str, str],
+    targets: list[dict[str, object]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """relocate_launch_targets() for an update: (old, new) folders of the
+    executable first, then of the whole install for the targets still unmoved.
+
+    A target can be beside the executable's folder (`Extras/Viewer.exe` of a
+    game that starts `Game/Game.exe`).
+    """
+    updated, unmoved = relocate_launch_targets(*exe_folders, targets)
+    by_install, still_unmoved = relocate_launch_targets(*install_folders, targets)
+    result: list[dict[str, object]] = []
+    missing: list[dict[str, object]] = []
+    for before, near, inside in zip(targets, updated, by_install, strict=True):
+        moved = near if near["exe_path"] != before["exe_path"] else inside
+        result.append(moved)
+        if moved["exe_path"] == before["exe_path"] and (
+            before in unmoved or before in still_unmoved
+        ):
+            missing.append(dict(before))
+    return result, missing
+
+
 def _point_missing_at_backup(
     updated: list[dict[str, object]],
     unmoved: list[dict[str, object]],
@@ -4138,20 +4163,46 @@ def part_names_problem(
     return ""
 
 
+# How many folders above an executable a previous path is looked for.
+_MAX_PREVIOUS_FOLDERS = 3
+
+
+def _previous_exe_relpaths(old_exe: str, old_root: str) -> list[str]:
+    """Where a new version can hold the previous launch file, best first.
+
+    The same path inside the install folder comes first. Shorter ends of it
+    follow, for an archive that lost an outer folder. When the executable is
+    directly in `old_root`, that can be a folder below the game's real one (a
+    game that was added by hand), so longer ends of its path follow too.
+    """
+    rel = _relative_inside(old_exe, old_root) if old_exe and old_root else ""
+    if not rel:
+        return []
+    inside = rel.split(os.sep)
+    relpaths = [os.path.join(*inside[start:]) for start in range(len(inside))]
+    if len(inside) == 1:
+        above = _real(old_exe).split(os.sep)[1:]
+        longest = min(len(above), _MAX_PREVIOUS_FOLDERS + 1)
+        relpaths += [os.path.join(*above[-count:]) for count in range(longest, 1, -1)]
+    return relpaths
+
+
 def _pick_exe(
     destination: str,
     old_exe: str = "",
     old_root: str = "",
     preferred_title: str = "",
 ) -> str:
+    """The launch file of a new version: the previous one, or wLib's own choice.
+
+    `old_root` is the folder the previous version was installed into.
+    """
     from core.game_scan import find_launcher
 
-    if old_exe and old_root:
-        rel = _relative_inside(old_exe, old_root)
-        if rel:
-            candidate = os.path.join(destination, rel)
-            if os.path.isfile(candidate):
-                return candidate
+    for rel in _previous_exe_relpaths(old_exe, old_root):
+        candidate = os.path.join(destination, rel)
+        if os.path.isfile(candidate):
+            return candidate
     # Archives often nest the game a few single folders deep (Game/Game v1/...).
     return find_launcher(destination, depth=4, preferred_title=preferred_title)
 
@@ -5314,7 +5365,7 @@ def install_archive(
         elif (
             adding_version or old_root or ("{engine}" in pattern and not engine.strip())
         ):
-            picked_exe = _pick_exe(staging, old_exe, old_root, title)
+            picked_exe = _pick_exe(staging, old_exe, old_install, title)
         if (adding_version or old_root) and not picked_exe:
             # An update never changes the library or the old folder without a
             # launch file: list what the archive holds so the user can choose.
@@ -5665,7 +5716,7 @@ def install_archive(
             if os.path.isfile(candidate):
                 exe_path = candidate
         if not exe_path:
-            exe_path = _pick_exe(destination, old_exe, old_root, title)
+            exe_path = _pick_exe(destination, old_exe, old_install, title)
         # A new game is still added with the details the user entered; the
         # dialog then asks for the executable inside the extracted folder.
         # The same goes for any game without a configured executable.
@@ -5864,8 +5915,10 @@ def install_archive(
                             "exe_path": default_exe,
                         }
                     )
-                updated_targets, unmoved = relocate_launch_targets(
-                    old_root, new_install_dir, target_dicts
+                updated_targets, unmoved = _relocate_targets_of_install(
+                    (old_root, new_install_dir),
+                    (old_install, destination),
+                    target_dicts,
                 )
                 if old_backup:
                     updated_targets, unmoved = _point_missing_at_backup(
