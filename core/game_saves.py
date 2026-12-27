@@ -498,8 +498,10 @@ def detect_save_locations(
         )
 
     # ── 1. Check game directory for common save folders/files ──
+    infolder: list[str] = []
     if game_dir and os.path.isdir(game_dir):
-        for name in infolder_save_dirs(game_dir):
+        infolder = infolder_save_dirs(game_dir)
+        for name in infolder:
             is_www = name == os.path.join("www", "save")
             add(
                 os.path.join(game_dir, name),
@@ -599,7 +601,7 @@ def detect_save_locations(
                         add(candidate, f"Windows ({label})", f"{label}/{entry}")
             except PermissionError:
                 continue
-        return _dedupe(results)
+        return _choose_save_locations(results, infolder)
 
     for base in (
         os.path.join(profile_home, ".config"),
@@ -717,7 +719,30 @@ def detect_save_locations(
                 except PermissionError:
                     continue
 
-    return _dedupe(results)
+    return _choose_save_locations(results, infolder)
+
+
+def _is_nwjs_profile(folder: str) -> bool:
+    """True for the browser profile that NW.js makes for a game."""
+    return os.path.isfile(os.path.join(folder, "Default", "Preferences")) or (
+        os.path.isfile(os.path.join(folder, "User Data", "Default", "Preferences"))
+    )
+
+
+def _choose_save_locations(
+    results: Sequence[SaveLocation], infolder: Collection[str]
+) -> list[SaveLocation]:
+    """The unique locations, without a second one that is no choice.
+
+    RPG Maker MV and MZ save in the game folder (`infolder`) and also leave a
+    browser profile named after the game: that one stays listed only.
+    """
+    unique = _dedupe(results)
+    if infolder:
+        for result in unique:
+            if _is_nwjs_profile(result["path"]):
+                result["eligible"] = False
+    return unique
 
 
 def _dedupe(results: Sequence[SaveLocation]) -> list[SaveLocation]:

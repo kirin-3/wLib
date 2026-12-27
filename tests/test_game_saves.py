@@ -1402,3 +1402,26 @@ def test_saves_are_searched_in_the_prefix_of_the_launch(
     }
     effective, _detected = game_saves.resolve_game_saves_folder(game, 1)
     assert effective == saves.get(found, "")
+
+
+@pytest.mark.parametrize("in_game", [True, False])
+@pytest.mark.parametrize("windows", [True, False])
+def test_the_browser_profile_of_an_rpg_maker_game_is_no_second_choice(
+    tmp_path, windows, in_game
+):
+    game, home = tmp_path / "game", tmp_path / "home"
+    if windows:
+        profile = home / "AppData" / "Local" / "ForestTale"
+        _write(profile / "User Data" / "Default" / "Preferences", "{}")
+    else:
+        profile = home / ".config" / "ForestTale"
+        _write(profile / "Default" / "Preferences", "{}")
+    saves = game / "www" / "save"
+    if in_game:
+        _write(saves / "file1.rpgsave")
+    results = detect_save_locations(
+        str(game / "Game.exe"), "Forest Tale", windows=windows, _profile_home=str(home)
+    )
+    # Other NW.js games can keep their saves in the profile.
+    assert str(profile) in {r["path"] for r in results}
+    assert resolve_effective_folder("", results) == str(saves if in_game else profile)
