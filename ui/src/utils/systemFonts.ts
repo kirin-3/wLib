@@ -12,8 +12,11 @@ export const chineseScript = (languages: readonly string[]): ChineseScript | nul
   return ["hant", "tw", "hk", "mo"].some((part) => first.includes(part)) ? "traditional" : "simplified";
 };
 
+export const isWindows = (userAgent: string): boolean => userAgent.includes("Windows NT");
+
 /** Runs before the app mounts. */
 export const applySystemFonts = (): void => {
+  document.documentElement.toggleAttribute("data-windows", isWindows(navigator.userAgent));
   const script = chineseScript(navigator.languages ?? []);
   if (script) document.documentElement.dataset.chinese = script;
 };

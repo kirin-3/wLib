@@ -257,7 +257,11 @@ html { zoom: var(--ui-scale, 1); }
   --status-archived-text: #fca5a5;
 }
 
-/* ========== LIGHT THEME ========== */
+/* On Windows (utils/systemFonts.ts), monospace is the very thin Courier New. */
+:root[data-windows] {
+  --font-data: Consolas, monospace, var(--font-system);
+}
+
 /* A computer set to Chinese (utils/systemFonts.ts), Simplified or Traditional: Japanese fonts draw some shared
    characters in another way, so Chinese fonts are named there. They have the Japanese letters too. */
 :root[data-chinese='simplified'] {
@@ -267,6 +271,7 @@ html { zoom: var(--ui-scale, 1); }
   --font-system: system-ui, -apple-system, 'Noto Sans CJK TC', 'Noto Sans TC', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'Malgun Gothic', sans-serif;
 }
 
+/* ========== LIGHT THEME ========== */
 .light {
   color-scheme: light;
 
