@@ -527,7 +527,8 @@ def test_tracking_target_differs_from_legacy_latest_site(monkeypatch):
     def fetch(url, site="f95"):  # noqa: ANN001, ANN202
         _ = url
         reads.append(site)
-        return {"success": True, "version": "1.1", "builds": []}
+        version = "1.1" if site == "lc" else "1.2"
+        return {"success": True, "version": version, "builds": []}
 
     monkeypatch.setattr(update_downloads.scraper, "fetch_thread_download_links", fetch)
     service = update_downloads.UpdateDownloads(DownloadManager())

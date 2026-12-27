@@ -1841,14 +1841,14 @@ def _two_forum_game(f95_version="1.2", lc_version="1.2", latest="both"):
 _FORUM_IDS = iter(range(5000, 90_000))
 
 
-def _forum_reads(monkeypatch):
+def _forum_reads(monkeypatch, **versions):
     reads = []
 
     def fetch(url, site="f95"):
         reads.append(site)
         return {
             "success": True,
-            "version": "1.2",
+            "version": versions.get(site, "1.2"),
             "builds": [
                 {
                     "label": label,
@@ -1906,7 +1906,7 @@ def test_game_order_beats_global_order_and_reads_only_the_chosen_site(monkeypatc
 
 def test_legacy_default_and_a_turned_off_preferred_site(monkeypatch):
     game_id = _two_forum_game("1.1", "1.2", latest="lc")
-    _ = _forum_reads(monkeypatch)
+    _ = _forum_reads(monkeypatch, f95="1.1")
     service = UpdateDownloads(DownloadManager())
     automatic = service.get_links(game_id)
     assert automatic["site"] == "lc"
@@ -1982,6 +1982,35 @@ def test_live_version_change_requires_review_in_picker_and_bulk(monkeypatch):
         assert result["review"]["code"] == "different_version"
         assert result["ranking"]["target_version"] == "1.1"
         assert result["sites"][0]["version"] == "1.2"
+
+
+def test_a_matching_live_version_clears_the_stored_review(monkeypatch):
+    # The LC thread was saved after the last update check: no stored version.
+    gid = _two_forum_game("v1.2", "", latest="f95")
+    _forum_reads(monkeypatch)
+    service = UpdateDownloads(DownloadManager())
+    f95 = service.get_links(gid)
+    assert [(s["site"], s["review"]) for s in f95["sites"]] == [
+        ("f95", ""),
+        ("lc", "unknown_version"),
+    ]
+    lc = service.get_links(gid, "lc")
+    assert lc["version"] == "1.2"
+    assert lc["review"] is None
+    assert [
+        (s["site"], s["version"], s["older"], s["review"], s["review_message"])
+        for s in lc["sites"]
+    ] == [("f95", "v1.2", False, "", ""), ("lc", "1.2", False, "", "")]
+
+
+def test_a_matching_live_version_corrects_the_reason_of_the_only_site(monkeypatch):
+    gid = _two_forum_game("1.2", "", latest="f95")
+    database.update_setting("sources_off", '["f95"]')
+    _forum_reads(monkeypatch)
+    result = UpdateDownloads(DownloadManager()).get_links(gid)
+    assert (result["site"], result["review"]) == ("lc", None)
+    assert result["ranking"]["reason_code"] == "tracked"
+    assert result["ranking"]["reason"] == "LewdCorner has the tracked version 1.2."
 
 
 @pytest.mark.parametrize("change", ["target", "thread", "tier"])

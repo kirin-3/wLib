@@ -31,6 +31,7 @@ from core.download_ranking import (
     review_of,
     review_message,
     target_of,
+    tracked_reason,
 )
 from core.downloads import failures
 from core.downloads.hosts import dlsite as dlsite_host
@@ -577,18 +578,33 @@ class UpdateDownloads:
                 "code": result["code"] or None,
                 "error": result["error"] or "Could not load download links",
             }
-        # A freshly read release can disagree with the observation used to
-        # open the picker. Keep the requested target and require review.
+        # The freshly read release replaces the stored observation used to open
+        # the picker, whether it agrees with the requested target or not. A
+        # page without a version replaces it only when that needs review.
         if selected != "dlsite":
             live = result["version"]
             older, code = review_of(
                 selected, live, ranking["target_version"], ranking["target_site"]
             )
-            if code:
+            if code or actionable_remote_version(live):
                 message = review_message(
                     code, selected, live, ranking["target_version"]
                 )
-                decision["review"] = {"code": code, "message": message}
+                decision["review"] = (
+                    {"code": code, "message": message} if code else None
+                )
+                if (
+                    review
+                    and not code
+                    and selected == ranking["recommended"]
+                    and ranking["reason_code"] == "automatic"
+                ):
+                    # The reason said that no site has a verified match.
+                    decision["ranking"] = {
+                        **cast(dict[str, object], decision["ranking"]),
+                        "reason_code": "tracked",
+                        "reason": tracked_reason(selected, ranking["target_version"]),
+                    }
                 for option in sites:
                     if option["site"] == selected:
                         option.update(

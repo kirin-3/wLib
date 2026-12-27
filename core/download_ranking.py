@@ -82,6 +82,10 @@ def _name(site: str) -> str:
     return SITE_NAMES.get(site, site)
 
 
+def tracked_reason(site: str, target: str) -> str:
+    return f"{_name(site)} has the tracked version {target}."
+
+
 def target_of(
     game: Mapping[str, object], versions: Mapping[str, str]
 ) -> tuple[str, str]:
@@ -250,7 +254,7 @@ def rank_download_sites(
             reason = f"{name} opens first by default."
         elif not by_site[recommended]["review"]:
             reason_code = "tracked"
-            reason = f"{name} has the tracked version {target}."
+            reason = tracked_reason(recommended, target)
         else:
             reason_code = "automatic"
             reason = f"{name} is the only site with downloads for this game."
