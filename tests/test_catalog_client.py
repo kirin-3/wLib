@@ -8,6 +8,7 @@ import sys
 import threading
 from collections import namedtuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -390,6 +391,25 @@ def test_newer_snapshot_replaces_the_old_one(tmp_path, server):
     assert client.check(force=True)["updated"] is True
     assert _titles(client) == ["new"]
     assert client.status()["built_at"] == "2026-10-27T17:00:00Z"
+
+
+def test_the_error_of_the_last_check_is_kept_in_every_language(
+    tmp_path, server, in_language
+):
+    manifest = server.publish(tmp_path, "2026-10-27T05:00:00Z")
+    manifest["snapshot"]["sha256"] = "0" * 64
+    server.files["/v1/manifest.json"] = json.dumps(manifest).encode()
+    client = _client(tmp_path)
+    english = client.check()["error"]
+    sidecar = Path(client.sidecar_path)
+    assert json.loads(sidecar.read_text("utf-8"))["last_error"] == english
+    shown = in_language()
+    # As after a restart of wLib: from the file.
+    assert shown(_client(tmp_path).status())["last_error"] == f"⟦{english}⟧"
+    # An older wLib wrote another error and knows no record.
+    data = {**json.loads(sidecar.read_text("utf-8")), "last_error": "timed out"}
+    sidecar.write_text(json.dumps(data), encoding="utf-8")
+    assert shown(_client(tmp_path).status())["last_error"] == "timed out"
 
 
 def test_hash_mismatch_keeps_the_old_catalog(tmp_path, server):

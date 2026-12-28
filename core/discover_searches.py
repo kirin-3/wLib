@@ -21,6 +21,8 @@ import json
 import math
 from typing import NamedTuple, TypedDict, cast
 
+from core.messages import msg
+
 SEARCHES_MAX = 50
 NAME_MAX = 40
 # What `catalog_discover.parse_query()` reads of a search text.
@@ -199,25 +201,25 @@ def encode(saved: SavedSearches) -> str:
 
 
 def _invalid_name(saved: SavedSearches) -> Change:
-    error = f"A name needs 1 to {NAME_MAX} characters"
+    error = msg("discover.saved.name_needs_1_to_characters", limit=NAME_MAX)
     return Change(saved, error, "invalid_name")
 
 
 def _in_use(saved: SavedSearches, name: str) -> Change:
-    return Change(saved, f"The name “{name}” is in use", "name_in_use")
+    return Change(saved, msg("discover.saved.name_in_use", name=name), "name_in_use")
 
 
 def _full(saved: SavedSearches) -> Change:
-    error = f"You can keep at most {SEARCHES_MAX} saved searches"
+    error = msg("discover.saved.can_keep_at_most_saved_searches", limit=SEARCHES_MAX)
     return Change(saved, error, "list_full")
 
 
 def not_found(saved: SavedSearches) -> Change:
-    return Change(saved, "This saved search no longer exists", "not_found")
+    return Change(saved, msg("discover.saved.this_saved_search_no_longer"), "not_found")
 
 
 def _invalid_entry(saved: SavedSearches) -> Change:
-    return Change(saved, "This search cannot be saved", "invalid_entry")
+    return Change(saved, msg("discover.saved.search_cannot_saved"), "invalid_entry")
 
 
 def save(

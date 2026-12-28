@@ -173,7 +173,11 @@ def test_lc_plus_thread_needs_lc_plus(tmp_path, monkeypatch) -> None:
         sql="UPDATE lc_threads SET tier = 'Premium' WHERE thread_id = 400;",
     )
     game = cast(dict[str, object], api.get_discover_game("lc:400")["game"])
-    assert game["download"] == {"available": False, "reason": "Needs LC Plus"}
+    assert game["download"] == {
+        "available": False,
+        "reason": "Needs LC Plus",
+        "download_code": "lc_plus",
+    }
     update_setting("lc_plus_mode", "yes")
     game = cast(dict[str, object], api.get_discover_game("lc:400")["game"])
     assert game["download"] == {

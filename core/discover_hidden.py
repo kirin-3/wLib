@@ -18,6 +18,7 @@ import json
 from collections.abc import Callable
 from typing import Literal, NamedTuple, TypedDict, cast
 
+from core.messages import msg
 from core.tag_keys import developer_key, tag_key
 
 HiddenKind = Literal["game", "developer", "tag"]
@@ -194,12 +195,12 @@ def _find_name(names: list[str], kind: HiddenKind, value: object) -> str:
 
 
 def _invalid(hidden: HiddenList, kind: HiddenKind) -> AddResult:
-    error = f"This {kind} cannot be hidden"
+    error = msg(f"discover.hidden.{kind}_refused")
     return AddResult(hidden, None, False, error, "invalid_entry")
 
 
 def _full(hidden: HiddenList, kinds: str, limit: int) -> AddResult:
-    error = f"The Hidden list is full: it holds at most {limit} {kinds}"
+    error = msg(f"discover.hidden.{kinds}_full", limit=limit)
     return AddResult(hidden, None, False, error, "list_full")
 
 

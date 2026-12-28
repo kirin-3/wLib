@@ -15,9 +15,10 @@ from collections.abc import Callable
 from core import database, discover_searches
 from core.api_mixins.base import ApiBase
 from core.discover_searches import Change, SavedSearches
+from core.messages import msg
 
-_READ_FAILED = "Could not read the saved searches"
-_SAVE_FAILED = "Could not save the change"
+_READ_FAILED = msg("discover.saved.could_not_read_saved_searches")
+_SAVE_FAILED = msg("discover.taste.could_not_save_the_change")
 
 
 def _write(change: Callable[[SavedSearches], SavedSearches]) -> None:

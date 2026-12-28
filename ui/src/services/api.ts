@@ -4541,7 +4541,7 @@ export interface DiscoverGameDetails extends Omit<DiscoverCard, "sites"> {
    * that provider and `identities` what Download saves for a new game (both
    * forum threads, or one other identity).
    */
-  download: { available: boolean; reason: string; site?: string; identities?: string[] };
+  download: { available: boolean; reason: string; download_code?: "lc_plus"; site?: string; identities?: string[] };
   /** Identities Wishlist can save (`key` is `site:id`), in site order. */
   identities?: GameMatchIdentity[];
   /** The identity Wishlist saves by default ("" for none). */

@@ -367,6 +367,8 @@ const reviewRevision = (game: GameRecord): string =>
     [...(game.match_rejections ?? [])].map((key) => key.toLowerCase()).sort(),
   ]);
 
+const needsLcPlus = { available: false, reason: "Needs LC Plus", download_code: "lc_plus" } as const;
+
 // The backend's `_download_state()`: the identities whose providers offer a
 // build, both forum threads or else the first other one. A DLsite work counts while the mock account is connected and has
 // read purchases ("wlib-mock-dlsite", "wlib-mock-dlsite-purchases").
@@ -381,15 +383,15 @@ const mockDownloadState = (
     const [option] = downloadSites(record, { lc_plus: settings.lc_plus, sites_off: settings.effective_sources_off }, tier);
     if (option) return { available: true, reason: "", site: option.site };
     const needsPlus = sourceInUse(record, "lc", settings.effective_sources_off) && tier.toLowerCase() === "premium" && !settings.lc_plus;
-    return { available: false, reason: needsPlus ? "Needs LC Plus" : "" };
+    return needsPlus ? needsLcPlus : { available: false, reason: "" };
   }
   const account = mockDlsiteAccount();
-  let reason = "";
+  let needsPlus = false;
   const offered: { key: string; site: string }[] = [];
   for (const identity of identities) {
     if (settings.effective_sources_off.includes(identity.site)) continue;
     if (identity.site === "lc" && entry.lc_tier === "Premium" && !settings.lc_plus) {
-      reason ||= "Needs LC Plus";
+      needsPlus = true;
       continue;
     }
     if (identity.site === "dlsite" && !(account.connected && account.purchases > 0)) continue;
@@ -399,7 +401,7 @@ const mockDownloadState = (
   const threads = offered.filter((identity) => identity.site === "f95" || identity.site === "lc");
   const saved = threads.length ? threads : offered.slice(0, 1);
   const [first] = saved;
-  if (!first) return { available: false, reason };
+  if (!first) return needsPlus ? needsLcPlus : { available: false, reason: "" };
   return { available: true, reason: "", site: first.site, identities: saved.map((identity) => identity.key) };
 };
 

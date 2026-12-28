@@ -13,12 +13,6 @@ export const DISCOVER_LIBRARY_LABELS: Record<string, string> = {
   wishlisted: t("discover.library.wishlisted"),
 };
 
-/** python-text: the backend's reason for a disabled Download, in plain words. */
-const DOWNLOAD_REASONS: Record<string, string> = {
-  "Needs LC Plus": // i18n-ignore: the reason of core/api_mixins/discover.py
-    t("discover.download.needs_lc_plus"),
-};
-
 /** The library row fields that say which version is installed and which is newer. */
 export type DiscoverLibraryRecord = Pick<GameRecord, "exe_path" | "version" | "latest_version" | "skipped_version" | "play_status" | "update_checks_off">;
 
@@ -117,7 +111,7 @@ export const discoverActions = (
       label: kind === "first" ? t("discover.download.game") : kind === "update" ? t("discover.download.update") : t("discover.download.again"),
       // A new game is added on Download and removed again when no download starts.
       note: available && !game.library ? t("discover.download.adds_the_game") : "",
-      reason: available ? "" : (DOWNLOAD_REASONS[game.download.reason] ?? game.download.reason),
+      reason: available ? "" : game.download.download_code === "lc_plus" ? t("discover.download.needs_lc_plus") : game.download.reason,
     },
     openInLibrary: !!game.library,
     libraryLabel: (state && DISCOVER_LIBRARY_LABELS[state]) ?? "",
@@ -146,9 +140,8 @@ export const discoverLoadError = (result: { error?: string; error_code?: string 
       return { title: t("discover.load_error.catalog_off.title"), detail: t("discover.load_error.catalog_off.detail") };
   }
   const title = t("discover.load_error.other.title");
-  // python-text: core/api_mixins/discover.py says no more than "Could not read the catalog".
-  if (!error || error === "Could not read the catalog") // i18n-ignore: the text of the backend
-    return { title, detail: t("discover.load_error.other.detail") };
+  // The backend had no reason of its own.
+  if (!error || result.error_code === "catalog_unreadable") return { title, detail: t("discover.load_error.other.detail") };
   return { title, detail: t("discover.load_error.other.reason", { error }) };
 };
 

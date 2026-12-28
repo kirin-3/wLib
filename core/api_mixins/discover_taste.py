@@ -15,9 +15,10 @@ from collections.abc import Callable
 from core import catalog_discover, database, discover_taste
 from core.api_mixins.discover import DiscoverMixin
 from core.discover_taste import Change, TasteChoices
+from core.messages import msg
 
-_READ_FAILED = "Could not read your taste"
-_SAVE_FAILED = "Could not save the change"
+_READ_FAILED = msg("discover.taste.could_not_read_your_taste")
+_SAVE_FAILED = msg("discover.taste.could_not_save_the_change")
 
 
 def _reply(change: Callable[[TasteChoices], Change]) -> dict[str, object]:

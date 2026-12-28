@@ -14,11 +14,12 @@ from collections.abc import Callable
 from core import catalog_discover, database, discover_hidden
 from core.api_mixins.discover import DiscoverMixin
 from core.discover_hidden import HIDDEN_KINDS, HiddenEntry, HiddenKind, HiddenList
+from core.messages import msg
 
-_UNKNOWN_GAME = "This game is no longer in the catalog"
-_BAD_KIND = "Unknown kind of Hidden list entry"
-_SAVE_FAILED = "Could not save the Hidden list"
-_READ_FAILED = "Could not read the catalog"
+_UNKNOWN_GAME = msg("add.match_review.game_no_longer_in_catalog")
+_BAD_KIND = msg("internal.discover_hidden.unknown_kind_of_hidden_list_entry")
+_SAVE_FAILED = msg("discover.hidden.could_not_save_hidden_list")
+_READ_FAILED = msg("common.message.could_not_read_catalog")
 
 
 def _kind(value: object) -> HiddenKind | None:
@@ -61,7 +62,9 @@ class DiscoverHiddenMixin(DiscoverMixin):
         try:
             return {"success": True, "hidden": self._discover_hidden_list()}
         except sqlite3.Error as exc:
-            return _failed(str(exc) or "Could not read the Hidden list")
+            return _failed(
+                str(exc) or msg("discover.hidden.could_not_read_hidden_list")
+            )
 
     def hide_in_discover(
         self, kind: object = "", value: object = ""
