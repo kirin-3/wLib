@@ -2588,7 +2588,7 @@ export class MockBackend {
                   { error: "Rate limited by F95Zone; try again later.", error_code: "rate_limited" },
                   { error: "Thread not found; it may have been deleted or moved", error_code: "not_found" },
                   { error: "Login is required to access this thread. The wLib browser extension is not connected; keep the browser where it is installed open and try again.", error_code: "login_required", browser_fallback: "unavailable" },
-                  { error: "[Errno -3] Temporary failure in name resolution", error_code: "scraper_error" },
+                  { error: "[Errno -3] Temporary failure in name resolution", error_code: "network_error" },
                 ];
                 if (Array.isArray(args[0]) || !showErrors) failures.length = 0;
                 results = checkedGames.map((game, index) => ({
