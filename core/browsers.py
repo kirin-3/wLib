@@ -193,12 +193,10 @@ def browser_argv(browser: BrowserInfo, url: str, private: bool = False) -> list[
     if not template:
         if private:
             raise ValueError(
-                msg(
-                    "internal.browsers.has_no_private_window_command", name=browser.name
-                )
+                msg("settings.message.has_no_private_window_command", name=browser.name)
             )
         raise ValueError(
-            msg("internal.browsers.has_no_launch_command", name=browser.name)
+            msg("settings.message.has_no_launch_command", name=browser.name)
         )
 
     argv: list[str] = []

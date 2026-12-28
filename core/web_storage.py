@@ -14,14 +14,16 @@ import struct
 from collections.abc import Collection, Iterator
 from typing import cast
 
+from core.messages import msg
+
 # Where Chromium keeps what a page stores, below the profile's `data` folder.
 _PAGE_FOLDERS = frozenset(
     {
-        "Local Storage",
+        "Local Storage",  # i18n-ignore: names of folders
         "IndexedDB",
         "WebStorage",
-        "File System",
-        "Service Worker",
+        "File System",  # i18n-ignore: names of folders
+        "Service Worker",  # i18n-ignore: names of folders
         "databases",
     }
 )
@@ -111,7 +113,7 @@ def _log_records(data: bytes) -> Iterator[bytes]:
             offset += room
             continue
         if kind not in (_FULL, _FIRST, _MIDDLE, _LAST):
-            raise ValueError("Unknown record in a LevelDB log")
+            raise ValueError(msg("internal.web_storage.unknown_record_in_leveldb_log"))
         if start + length > len(data):
             return
         if kind in (_FULL, _FIRST):
@@ -124,7 +126,7 @@ def _log_records(data: bytes) -> Iterator[bytes]:
 
 def _batch_writes(batch: bytes) -> Iterator[tuple[bytes, bytes | None]]:
     if len(batch) < _BATCH_HEADER.size:
-        raise ValueError("A LevelDB write is too short")
+        raise ValueError(msg("internal.web_storage.leveldb_write_too_short"))
     _sequence, count = cast(tuple[int, int], _BATCH_HEADER.unpack_from(batch))
     offset = _BATCH_HEADER.size
 
@@ -133,7 +135,7 @@ def _batch_writes(batch: bytes) -> Iterator[tuple[bytes, bytes | None]]:
         length = shift = 0
         while True:
             if offset >= len(batch):
-                raise ValueError("A LevelDB write is cut off")
+                raise ValueError(msg("internal.web_storage.leveldb_write_cut_off"))
             byte = batch[offset]
             offset += 1
             length |= (byte & 0x7F) << shift
@@ -142,7 +144,7 @@ def _batch_writes(batch: bytes) -> Iterator[tuple[bytes, bytes | None]]:
                 break
         end = offset + length
         if end > len(batch):
-            raise ValueError("A LevelDB write is cut off")
+            raise ValueError(msg("internal.web_storage.leveldb_write_cut_off"))
         value = batch[offset:end]
         offset = end
         return value
@@ -151,5 +153,5 @@ def _batch_writes(batch: bytes) -> Iterator[tuple[bytes, bytes | None]]:
         kind = batch[offset : offset + 1]
         offset += 1
         if kind not in (b"\x00", b"\x01"):
-            raise ValueError("Unknown write in a LevelDB log")
+            raise ValueError(msg("internal.web_storage.unknown_write_in_leveldb_log"))
         yield text(), text() if kind == b"\x01" else None

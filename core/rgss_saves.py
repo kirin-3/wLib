@@ -930,7 +930,7 @@ def _plain_int(value: object) -> bool:
 
 def _check_int(value: object, low: int, high: int, label: str) -> int:
     if not _plain_int(value):
-        raise InvalidPatch(msg("internal.rgss_saves.must_whole_number", name=label))
+        raise InvalidPatch(msg("tools.message.must_whole_number", name=label))
     number = int(cast(int, value))
     if number < low or number > high:
         raise InvalidPatch(
@@ -998,7 +998,7 @@ def _apply_set_node(
             number = _check_int(value, 0, MAX_GOLD, msg("tools.save_editor.gold_field"))
         else:
             if not _plain_int(value):
-                raise InvalidPatch(msg("internal.rgss_saves.value_must_whole_number"))
+                raise InvalidPatch(msg("tools.message.value_must_whole_number"))
             number = int(cast(int, value))
             if abs(number) > MAX_VARIABLE:
                 raise InvalidPatch(msg("tools.save_editor.number_too_large"))
@@ -1145,7 +1145,7 @@ def _apply_set_actor(
 
     if field == "name":
         if not isinstance(value, str) or not value.strip() or len(value) > MAX_NAME:
-            raise InvalidPatch(msg("internal.rgss_saves.name_must_text_of_1"))
+            raise InvalidPatch(msg("tools.message.name_must_text_of_1"))
         name_node = _raw_ivar(actor, b"@name")
         if not isinstance(name_node, StringNode) or not name_node.is_editable_utf8():
             raise InvalidPatch(msg("tools.message.actors_name_cannot_edited"))
@@ -1238,7 +1238,7 @@ def apply_patches(
 ) -> None:
     """Validate and apply `patches` in order, in place. Raises InvalidPatch."""
     if len(patches) > 20_000:
-        raise InvalidPatch(msg("internal.rgss_saves.too_many_edits_at_once"))
+        raise InvalidPatch(msg("tools.message.too_many_edits_at_once"))
     sections = _extract_sections(dumps, fmt)
     gold_node = _raw_ivar(sections.party, b"@gold")
     for raw in patches:

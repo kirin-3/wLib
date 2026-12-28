@@ -10,6 +10,8 @@ import tempfile
 import zlib
 from pathlib import Path
 
+from core.messages import msg
+
 type VdfValue = str | int | dict[str, VdfValue]
 
 
@@ -20,7 +22,7 @@ def read_vdf(data: bytes) -> dict[str, VdfValue]:
         nonlocal offset
         end = data.find(b"\0", offset)
         if end < 0:
-            raise ValueError("Unterminated VDF string")
+            raise ValueError(msg("internal.steam_shortcuts.unterminated_vdf_string"))
         value = data[offset:end].decode("utf-8", errors="surrogateescape")
         offset = end + 1
         return value
@@ -30,29 +32,33 @@ def read_vdf(data: bytes) -> dict[str, VdfValue]:
         result: dict[str, VdfValue] = {}
         while True:
             if offset >= len(data):
-                raise ValueError("Truncated VDF")
+                raise ValueError(msg("internal.steam_shortcuts.truncated_vdf"))
             kind = data[offset]
             offset += 1
             if kind == 8:
                 return result
             key = cstring()
             if key in result:
-                raise ValueError("Duplicate VDF key")
+                raise ValueError(msg("internal.steam_shortcuts.duplicate_vdf_key"))
             if kind == 0:
                 result[key] = mapping()
             elif kind == 1:
                 result[key] = cstring()
             elif kind == 2:
                 if offset + 4 > len(data):
-                    raise ValueError("Truncated VDF integer")
+                    raise ValueError(
+                        msg("internal.steam_shortcuts.truncated_vdf_integer")
+                    )
                 result[key] = struct.unpack_from("<I", data, offset)[0]
                 offset += 4
             else:
-                raise ValueError(f"Unsupported VDF type: {kind}")
+                raise ValueError(
+                    msg("internal.steam_shortcuts.unsupported_vdf_type", kind=kind)
+                )
 
     result = mapping()
     if offset != len(data):
-        raise ValueError("Trailing VDF data")
+        raise ValueError(msg("internal.steam_shortcuts.trailing_vdf_data"))
     return result
 
 
@@ -61,7 +67,7 @@ def write_vdf(values: dict[str, VdfValue]) -> bytes:
 
     def cstring(value: str) -> None:
         if "\0" in value:
-            raise ValueError("NUL in VDF string")
+            raise ValueError(msg("internal.steam_shortcuts.nul_in_vdf_string"))
         output.extend(value.encode("utf-8", errors="surrogateescape"))
         output.append(0)
 
@@ -162,7 +168,12 @@ def plan(
             continue
         changed = any(
             record.get(key) != wanted.get(key)
-            for key in ("AppName", "Exe", "StartDir", "LaunchOptions")
+            for key in (
+                "AppName",
+                "Exe",  # i18n-ignore: names of the file
+                "StartDir",
+                "LaunchOptions",
+            )
         )
         if changed:
             actions[game_id] = "pending_update" if steam_running else "update"
@@ -223,7 +234,10 @@ def sync_games(
     from core import database, steam_env
 
     if account not in steam_env.accounts(root):
-        return {"success": False, "error": "Steam account not found"}
+        return {
+            "success": False,
+            "error": msg("common.message.steam_account_not_found"),
+        }
     path = root / "userdata" / account / "config/shortcuts.vdf"
     try:
         original = read_file(path)
@@ -232,7 +246,7 @@ def sync_games(
         )
         shortcuts = data.get("shortcuts")
         if not isinstance(shortcuts, dict):
-            raise ValueError("Invalid shortcuts root")
+            raise ValueError(msg("internal.steam_shortcuts.invalid_shortcuts_root"))
         records: dict[int, dict[str, object]] = {}
         keys: dict[int, str] = {}
         for key, value in shortcuts.items():
@@ -243,7 +257,9 @@ def sync_games(
             if exe == str(script) and arg.isdecimal() and int(arg) > 0:
                 game_id = int(arg)
                 if game_id in records:
-                    raise ValueError("Duplicate wLib shortcut for a game")
+                    raise ValueError(
+                        msg("internal.steam_shortcuts.duplicate_wlib_shortcut_for_game")
+                    )
                 records[game_id] = dict(value)
                 keys[game_id] = key
         links = {
@@ -324,7 +340,9 @@ def sync_games(
                     counts["updated"] += 1
                 entry = shortcuts[key]
                 if not isinstance(entry, dict):
-                    raise ValueError("Invalid shortcut entry")
+                    raise ValueError(
+                        msg("internal.steam_shortcuts.invalid_shortcut_entry")
+                    )
                 for field, value in fields.items():
                     entry[field] = str(value)
                 link_updates.append((game_id, app_id, "linked", art_key))
@@ -334,7 +352,7 @@ def sync_games(
             if steam_env.steam_running(root):
                 return {
                     "success": False,
-                    "error": "Steam started during synchronization; retry after it closes",
+                    "error": msg("game.message.steam_started_during_synchronization"),
                 }
             atomic_write(path, write_vdf(data), original)
         grid = path.parent / "grid"
@@ -409,7 +427,9 @@ def sync_games(
         if _attempt >= 2:
             return {
                 "success": False,
-                "error": "Steam changed its shortcuts during synchronization; retry later",
+                "error": msg(
+                    "game.message.steam_changed_shortcuts_during_synchronization"
+                ),
             }
         return sync_games(
             root, account, script, retry_removed=retry_removed, _attempt=_attempt + 1
@@ -448,7 +468,7 @@ def write_art(grid: Path, app_id: int, source: Path | None, old_key: str = "") -
         return key
     image = QImage(str(source))
     if image.isNull():
-        raise ValueError("Could not read cover image")
+        raise ValueError(msg("game.message.could_not_read_cover_image"))
     grid.mkdir(parents=True, exist_ok=True)
 
     def fill(width: int, height: int) -> QImage:
@@ -483,7 +503,7 @@ def write_art(grid: Path, app_id: int, source: Path | None, old_key: str = "") -
         os.close(fd)
         try:
             if not output.save(temp, "PNG"):
-                raise OSError("Could not write Steam artwork")
+                raise OSError(msg("game.message.could_not_write_steam_artwork"))
             os.replace(temp, target)
         finally:
             if os.path.exists(temp):
@@ -499,7 +519,10 @@ def add_wlib(
     from core import database, steam_env
 
     if account not in steam_env.accounts(root):
-        return {"success": False, "error": "Steam account not found"}
+        return {
+            "success": False,
+            "error": msg("common.message.steam_account_not_found"),
+        }
     path = root / "userdata" / account / "config/shortcuts.vdf"
     pending_key = f"steam_wlib_pending_{account}"
     try:
@@ -509,7 +532,7 @@ def add_wlib(
         )
         shortcuts = data.get("shortcuts")
         if not isinstance(shortcuts, dict):
-            raise ValueError("Invalid shortcuts root")
+            raise ValueError(msg("internal.steam_shortcuts.invalid_shortcuts_root"))
         for record in shortcuts.values():
             if (
                 isinstance(record, dict)
@@ -531,7 +554,7 @@ def add_wlib(
             if isinstance(v, dict) and isinstance(v.get("appid"), int)
         }
         if app_id in occupied:
-            raise ValueError("Steam shortcut app ID collision")
+            raise ValueError(msg("game.message.steam_shortcut_app_id_collision"))
         key = str(max((int(k) for k in shortcuts if k.isdecimal()), default=-1) + 1)
         shortcuts[key] = {
             "appid": app_id,
@@ -565,7 +588,7 @@ def add_wlib(
         if _attempt >= 2:
             return {
                 "success": False,
-                "error": "Steam changed its shortcuts while adding wLib; retry later",
+                "error": msg("game.message.steam_changed_shortcuts_while_adding"),
             }
         return add_wlib(root, account, script, icon, _attempt + 1)
     except (OSError, ValueError, TypeError) as exc:

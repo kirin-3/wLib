@@ -478,7 +478,7 @@ def build_view(tree: Mapping[str, object], names: Mapping[str, object]) -> JsonD
 
 def _check_int(value: object, low: int, high: int, label: str) -> int:
     if not _plain_int(value):
-        raise InvalidPatch(msg("internal.rpgm_saves.must_whole_number", name=label))
+        raise InvalidPatch(msg("tools.message.must_whole_number", name=label))
     number = int(cast(int, value))
     if number < low or number > high:
         raise InvalidPatch(
@@ -570,7 +570,7 @@ def _apply_set(tree: JsonDict, patch: Mapping[str, object]) -> None:
         if isinstance(number, float) and not math.isfinite(number):
             raise InvalidPatch(msg("tools.message.number_not_valid"))
         if isinstance(old, int) and not _plain_int(number):
-            raise InvalidPatch(msg("internal.rpgm_saves.value_must_whole_number"))
+            raise InvalidPatch(msg("tools.message.value_must_whole_number"))
         if abs(number) > MAX_VARIABLE:
             raise InvalidPatch(msg("tools.save_editor.number_too_large"))
         value = int(number) if isinstance(old, int) else number
@@ -715,7 +715,7 @@ def _apply_set_actor(
     class_id = record.get("_classId")
     if field == "name":
         if not isinstance(value, str) or not value.strip() or len(value) > MAX_NAME:
-            raise InvalidPatch(msg("internal.rpgm_saves.name_must_text_of_1"))
+            raise InvalidPatch(msg("tools.message.name_must_text_of_1"))
         record["_name"] = value
     elif field == "level":
         _apply_level(
@@ -754,7 +754,7 @@ def apply_patches(
 ) -> None:
     """Validate and apply `patches` in order, in place. Raises InvalidPatch."""
     if len(patches) > 20_000:
-        raise InvalidPatch(msg("internal.rpgm_saves.too_many_edits_at_once"))
+        raise InvalidPatch(msg("tools.message.too_many_edits_at_once"))
     for raw in patches:
         if not isinstance(raw, dict):
             raise InvalidPatch(msg("internal.rpgm_saves.edit_not_valid"))

@@ -1232,16 +1232,14 @@ def build_update_trial(
 def _normalize_launch_target_label(label: object) -> str:
     normalized = str(label or "").strip()
     if not normalized:
-        raise ValueError(msg("internal.database.launch_target_label_required"))
+        raise ValueError(msg("game.message.launch_target_label_required"))
     return normalized
 
 
 def _normalize_launch_target_path(exe_path: object) -> str:
     normalized = str(exe_path or "").strip()
     if not normalized:
-        raise ValueError(
-            msg("internal.database.launch_target_executable_path_required")
-        )
+        raise ValueError(msg("game.message.launch_target_executable_path_required"))
     return normalized
 
 
@@ -4334,7 +4332,7 @@ def get_games_by_ids(game_ids: Sequence[int]) -> list[dict[str, object]]:
     if len(unique) > GAMES_BY_IDS_MAX:
         raise ValueError(
             msg(
-                "internal.database.at_most_games_at_once",
+                "library.message.at_most_games_at_once",
                 number=GAMES_BY_IDS_MAX,
             )
         )

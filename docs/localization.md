@@ -8,7 +8,7 @@ How text gets into `locales/`, and how Python and the page read it. The guide fo
 WLIB_LANGUAGES=1 WLIB_DATA_DIR=~/wlib-dev DEV_MODE=1 uv run python main.py
 ```
 
-All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses text in the code of every file of the page, also of a new one. `tests/test_moved_text.py` does the same for Python. Files whose text is not moved yet are in its list `WAITING`, and their messages are English in every language.
+All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses text in the code of every file of the page, also of a new one. `tests/test_moved_text.py` does the same for Python.
 
 ## The files
 
@@ -38,7 +38,7 @@ All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses
 - A name that `en.json` does not have fails `npm run typecheck`, and in Python the tests. In a release the name shows, and the log has one line.
 - Values go in once and as plain text. Never put a translation into `v-html`.
 - **Not translated:** log files, the copied diagnostics, bug reports, release notes, names of games, tags and sites, and text that the user wrote.
-- Text from Python comes in the language in use and goes in as a value (`{{reason}}`). The page never compares it: Python sends a code beside it, such as `error_code`. Places that still read Python's English have the comment `python-text:`.
+- Text from Python comes in the language in use and goes in as a value (`{{reason}}`). The page never compares it: Python sends a code beside it, such as `error_code`.
 
 ### Messages of Python
 

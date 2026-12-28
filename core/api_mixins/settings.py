@@ -711,7 +711,7 @@ class SettingsMixin(ApiBase):
                     "field": link_text_key,
                     "error": (
                         msg(
-                            "internal.settings.setting_must_at_most_characters",
+                            "settings.message.setting_must_at_most_characters",
                             name=link_text_key,
                             number=_LINK_BROWSER_MAX_LENGTH,
                         )
@@ -722,7 +722,7 @@ class SettingsMixin(ApiBase):
                     "success": False,
                     "field": link_text_key,
                     "error": msg(
-                        "internal.settings.setting_contains_control_characters",
+                        "settings.message.setting_contains_control_characters",
                         name=link_text_key,
                     ),
                 }

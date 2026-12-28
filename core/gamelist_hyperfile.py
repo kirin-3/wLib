@@ -11,6 +11,7 @@ from struct import unpack_from
 from unicodedata import category
 
 from core.backup_format import BackupValidationError
+from core.messages import msg
 
 _SIGNATURE = b"PCS\0"
 _MAX_FILE_SIZE = 256 * 1024 * 1024
@@ -46,7 +47,7 @@ class GameListTable:
 
 def _unsupported() -> BackupValidationError:
     return BackupValidationError(
-        "This Game-List version is not supported.", "unsupported_version"
+        msg("add.external.game_list_version_not_supported"), "unsupported_version"
     )
 
 
@@ -66,7 +67,7 @@ def _wide_text(data: bytes) -> str:
         char == "\ufffd" or (not char.isprintable() and category(char) != "Zs")
         for char in value
     ):
-        raise ValueError("Invalid Game-List text")
+        raise ValueError(msg("internal.gamelist_hyperfile.invalid_game_list_text"))
     return value.strip()
 
 
@@ -193,17 +194,18 @@ def read_gamelist_table(path: Path) -> GameListTable:
         data = _read_file(path)
     except FileNotFoundError as exc:
         raise BackupValidationError(
-            "Game-List library was not found.", "file_not_found"
+            msg("add.external.game_list_library_not_found"), "file_not_found"
         ) from exc
     except OSError as exc:
         raise BackupValidationError(
-            f"Could not read Game-List library: {exc}", "read_failed"
+            msg("add.external.could_not_read_game_list_library", reason=exc),
+            "read_failed",
         ) from exc
     if len(data) > _MAX_FILE_SIZE:
         raise _unsupported()
     if not data.startswith(_SIGNATURE):
         raise BackupValidationError(
-            "The file is not a Game-List library.", "invalid_source"
+            msg("add.external.file_not_game_list_library"), "invalid_source"
         )
 
     max_year = datetime.now().year + 1

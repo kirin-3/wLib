@@ -11,6 +11,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from core.messages import msg
+
 MARSHAL_MAJOR = 4
 MARSHAL_MINOR = 8
 MARSHAL_HEADER = bytes((MARSHAL_MAJOR, MARSHAL_MINOR))
@@ -127,7 +129,9 @@ class StringNode(MarshalNode):
         """Replace the text; raises ValueError if the encoding cannot hold it."""
         encoded = self.encode_text(text)
         if encoded is None:
-            raise ValueError("The text does not fit the string's encoding")
+            raise ValueError(
+                msg("internal.ruby_marshal.text_does_not_fit_strings_encoding")
+            )
         self.data = encoded
 
 
@@ -213,7 +217,9 @@ def _parse_ruby_float(raw: bytes) -> float:
     try:
         text = text_bytes.decode("ascii")
     except UnicodeDecodeError as exc:
-        raise MarshalUnsupported("Invalid float encoding") from exc
+        raise MarshalUnsupported(
+            msg("internal.ruby_marshal.invalid_float_encoding")
+        ) from exc
     if text == "inf":
         return math.inf
     if text == "-inf":
@@ -223,7 +229,9 @@ def _parse_ruby_float(raw: bytes) -> float:
     try:
         return float(text)
     except ValueError as exc:
-        raise MarshalUnsupported(f"Invalid float literal: {text!r}") from exc
+        raise MarshalUnsupported(
+            msg("internal.ruby_marshal.invalid_float_literal", text=repr(text))
+        ) from exc
 
 
 class _Reader:
@@ -254,18 +262,24 @@ class _Reader:
     def _count_node(self) -> None:
         self._nodes_count += 1
         if self._nodes_count > self._max_nodes:
-            raise MarshalUnsupported("Marshal data exceeds the node limit")
+            raise MarshalUnsupported(
+                msg("tools.message.marshal_data_exceeds_node_limit")
+            )
 
     def _read_byte(self) -> int:
         if self.pos >= self._len:
-            raise MarshalUnsupported("Unexpected end of Marshal data")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.unexpected_end_of_marshal_data")
+            )
         value = self._data[self.pos]
         self.pos += 1
         return value
 
     def _read_bytes(self, length: int) -> bytes:
         if length < 0 or length > self._remaining():
-            raise MarshalUnsupported("Marshal length exceeds remaining data")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.marshal_length_exceeds_remaining_data")
+            )
         start = self.pos
         self.pos = start + length
         return self._data[start : self.pos]
@@ -296,7 +310,9 @@ class _Reader:
     def _read_length(self) -> int:
         length = self._read_long()
         if length < 0 or length > self._remaining():
-            raise MarshalUnsupported("Marshal length exceeds remaining data")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.marshal_length_exceeds_remaining_data")
+            )
         return length
 
     def _read_raw_string(self) -> bytes:
@@ -314,7 +330,9 @@ class _Reader:
 
     def _read_symbol(self, depth: int) -> SymbolNode:
         if depth > self._max_depth:
-            raise MarshalUnsupported("Marshal nesting limit exceeded")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.marshal_nesting_limit_exceeded")
+            )
         tag = self._read_byte()
         if tag == ord(":"):
             self._count_node()
@@ -325,19 +343,28 @@ class _Reader:
             self._count_node()
             idx = self._read_long()
             if idx < 0 or idx >= len(self._symbols):
-                raise MarshalUnsupported("Invalid Marshal symbol link")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.invalid_marshal_symbol_link")
+                )
             orig = self._symbols[idx]
             return SymbolNode(orig.name, ivars=orig.ivars)
         if tag == ord("I"):
             next_tag = self._read_byte()
             if next_tag != ord(":"):
-                raise MarshalUnsupported("Expected symbol after ivar marker")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.expected_symbol_after_ivar_marker")
+                )
             self._count_node()
             sym = SymbolNode(self._read_raw_string())
             self._symbols.append(sym)
             sym.ivars = self._read_ivars(depth + 1)
             return sym
-        raise MarshalUnsupported(f"Expected Marshal symbol, got tag 0x{tag:02x}")
+        raise MarshalUnsupported(
+            msg(
+                "internal.ruby_marshal.expected_marshal_symbol_got_tag_0x",
+                tag=f"{tag:02x}",
+            )
+        )
 
     def _read_object(
         self,
@@ -346,7 +373,9 @@ class _Reader:
         pending_ivar: list[list[tuple[SymbolNode, MarshalNode]] | None] | None = None,
     ) -> MarshalNode:
         if depth > self._max_depth:
-            raise MarshalUnsupported("Marshal nesting limit exceeded")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.marshal_nesting_limit_exceeded")
+            )
         tag = self._read_byte()
 
         if tag == ord("0"):
@@ -367,10 +396,14 @@ class _Reader:
             start = self.pos
             sign_byte = self._read_byte()
             if sign_byte not in (ord("+"), ord("-")):
-                raise MarshalUnsupported("Invalid bignum sign")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.invalid_bignum_sign")
+                )
             word_count = self._read_long()
             if word_count < 0 or word_count * 2 > self._remaining():
-                raise MarshalUnsupported("Bignum length exceeds remaining data")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.bignum_length_exceeds_remaining_data")
+                )
             mag_bytes = self._read_bytes(word_count * 2)
             mag = int.from_bytes(mag_bytes, "little", signed=False)
             val = mag if sign_byte == ord("+") else -mag
@@ -398,14 +431,18 @@ class _Reader:
             self._count_node()
             idx = self._read_long()
             if idx < 0 or idx >= len(self._symbols):
-                raise MarshalUnsupported("Invalid Marshal symbol link")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.invalid_marshal_symbol_link")
+                )
             orig = self._symbols[idx]
             return SymbolNode(orig.name, ivars=orig.ivars)
         if tag == ord("@"):
             self._count_node()
             idx = self._read_long()
             if idx < 0 or idx >= len(self._objects):
-                raise MarshalUnsupported("Invalid Marshal object link")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.invalid_marshal_object_link")
+                )
             return LinkNode(self._objects[idx])
         if tag == ord("/"):
             self._count_node()
@@ -492,7 +529,11 @@ class _Reader:
             consumed: list[list[tuple[SymbolNode, MarshalNode]] | None] = [None]
             inner = self._read_object(depth + 1, pending_ivar=consumed)
             if inner.ivars is not None:
-                raise MarshalUnsupported("Duplicate ivar wrapper on Marshal object")
+                raise MarshalUnsupported(
+                    msg(
+                        "internal.ruby_marshal.duplicate_ivar_wrapper_on_marshal_object"
+                    )
+                )
             if consumed[0] is not None:
                 inner.ivars = consumed[0]
             else:
@@ -505,17 +546,30 @@ class _Reader:
             self._objects.append(node)
             return node
         if tag == ord("d"):
-            raise MarshalUnsupported("Marshal data (d) objects are not supported")
-        raise MarshalUnsupported(f"Unsupported Marshal type tag 0x{tag:02x}")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.marshal_data_d_objects_not_supported")
+            )
+        raise MarshalUnsupported(
+            msg(
+                "internal.ruby_marshal.unsupported_marshal_type_tag_0x",
+                tag=f"{tag:02x}",
+            )
+        )
 
     def read_dump(self) -> MarshalNode:
         if self._remaining() < 2:
-            raise MarshalUnsupported("Unexpected end of Marshal header")
+            raise MarshalUnsupported(
+                msg("internal.ruby_marshal.unexpected_end_of_marshal_header")
+            )
         major = self._read_byte()
         minor = self._read_byte()
         if major != MARSHAL_MAJOR or minor != MARSHAL_MINOR:
             raise MarshalUnsupported(
-                f"Unsupported Marshal version {major}.{minor} (expected 4.8)"
+                msg(
+                    "internal.ruby_marshal.unsupported_marshal_version",
+                    major=major,
+                    minor=minor,
+                )
             )
         return self._read_object(0)
 
@@ -529,10 +583,13 @@ def load_all(
 ) -> list[MarshalNode]:
     """Decode one or more back-to-back Ruby Marshal 4.8 dumps from `data`."""
     if not data:
-        raise MarshalUnsupported("Empty Marshal data")
+        raise MarshalUnsupported(msg("internal.ruby_marshal.empty_marshal_data"))
     if len(data) > max_bytes:
         raise MarshalUnsupported(
-            f"Marshal file exceeds the {max_bytes // (1024 * 1024)} MiB size limit"
+            msg(
+                "tools.message.marshal_file_exceeds_mib_size_limit",
+                limit=max_bytes // (1024 * 1024),
+            )
         )
     dumps: list[MarshalNode] = []
     offset = 0
@@ -561,10 +618,13 @@ def load_prefix(
 ) -> list[MarshalNode]:
     """Decode up to the first `count` Ruby Marshal 4.8 dumps from `data`."""
     if not data or count <= 0:
-        raise MarshalUnsupported("Empty Marshal data")
+        raise MarshalUnsupported(msg("internal.ruby_marshal.empty_marshal_data"))
     if len(data) > max_bytes:
         raise MarshalUnsupported(
-            f"Marshal file exceeds the {max_bytes // (1024 * 1024)} MiB size limit"
+            msg(
+                "tools.message.marshal_file_exceeds_mib_size_limit",
+                limit=max_bytes // (1024 * 1024),
+            )
         )
     dumps: list[MarshalNode] = []
     offset = 0
@@ -672,7 +732,9 @@ class _Writer:
         if value > 122:
             byte_len = (value.bit_length() + 7) // 8
             if byte_len > 4:
-                raise MarshalUnsupported("Marshal integer exceeds fixnum range")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.marshal_integer_exceeds_fixnum_range")
+                )
             self._out.append(byte_len)
             self._out.extend(value.to_bytes(byte_len, "little", signed=False))
             return
@@ -685,7 +747,9 @@ class _Writer:
                 self._out.append((-byte_len) & 0xFF)
                 self._out.extend(buf)
                 return
-        raise MarshalUnsupported("Marshal integer exceeds fixnum range")
+        raise MarshalUnsupported(
+            msg("internal.ruby_marshal.marshal_integer_exceeds_fixnum_range")
+        )
 
     def _write_raw_bytes(self, raw: bytes) -> None:
         self._write_long(len(raw))
@@ -832,7 +896,12 @@ class _Writer:
             self._out.append(ord(node.kind))
             self._write_raw_bytes(node.name)
             return
-        raise MarshalUnsupported(f"Cannot encode node type {type(node).__name__}")
+        raise MarshalUnsupported(
+            msg(
+                "internal.ruby_marshal.cannot_encode_node_type",
+                name=type(node).__name__,
+            )
+        )
 
     def _write_node(
         self,
@@ -846,7 +915,9 @@ class _Writer:
         if isinstance(node, LinkNode):
             idx = self._objects.get(id(node.target))
             if idx is None:
-                raise MarshalUnsupported("Dangling Marshal object link")
+                raise MarshalUnsupported(
+                    msg("internal.ruby_marshal.dangling_marshal_object_link")
+                )
             self._out.append(ord("@"))
             self._write_long(idx)
             return
@@ -869,7 +940,9 @@ class _Writer:
 def dump_all(dumps: list[MarshalNode]) -> bytes:
     """Encode one or more Ruby Marshal 4.8 dumps back to bytes."""
     if not dumps:
-        raise MarshalUnsupported("Cannot encode an empty dump list")
+        raise MarshalUnsupported(
+            msg("internal.ruby_marshal.cannot_encode_empty_dump_list")
+        )
     parts: list[bytes] = []
     for root in dumps:
         parts.append(_Writer(_link_targets(root)).write_dump(root))

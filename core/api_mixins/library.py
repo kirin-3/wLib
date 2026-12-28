@@ -655,7 +655,7 @@ class LibraryMixin(ApiBase):
             return {
                 "success": False,
                 "error": msg(
-                    "internal.database.at_most_games_at_once", number=GAMES_BY_IDS_MAX
+                    "library.message.at_most_games_at_once", number=GAMES_BY_IDS_MAX
                 ),
             }
         records = get_games_by_ids(unique)

@@ -17,18 +17,6 @@ from core.translation_files import split_form
 ROOT = Path(__file__).resolve().parents[1]
 ENGLISH = json.loads((ROOT / "locales" / "en.json").read_text(encoding="utf-8"))
 
-# Files whose text is not moved yet, by group of the change.
-WAITING: dict[str, tuple[str, ...]] = {
-    "file formats": (
-        "core/gamelist_hyperfile.py",
-        "core/litedb.py",
-        "core/lzstring.py",
-        "core/ruby_marshal.py",
-        "core/steam_shortcuts.py",
-        "core/web_storage.py",
-        "core/webp_anim.py",
-    ),
-}
 # Files with English on purpose. Each one must have some, or it leaves the list.
 OWN_TEXT = {
     "core/app_log.py": "the log",
@@ -376,12 +364,10 @@ def python_files() -> dict[str, str]:
 
 
 def test_python_has_no_text_of_its_own():
-    waiting = {name for names in WAITING.values() for name in names}
     found = {
         name: texts
         for name, source in python_files().items()
         if name not in OWN_TEXT
-        and name not in waiting
         and (texts := [*direct_texts(source), *glued_messages(source)])
     }
     assert not found, (
@@ -390,17 +376,15 @@ def test_python_has_no_text_of_its_own():
     )
 
 
-def test_the_lists_have_only_files_that_have_text():
+def test_the_list_has_only_files_that_have_text():
     files = python_files()
-    listed = [*OWN_TEXT, *(name for names in WAITING.values() for name in names)]
-    assert len(listed) == len(set(listed))
     empty = [
         name
-        for name in listed
+        for name in OWN_TEXT
         if name not in files
         or not (direct_texts(files[name]) or glued_messages(files[name]))
     ]
-    assert not empty, "Take these files off the list."
+    assert not empty, "Take these files off OWN_TEXT."
 
 
 def test_python_asks_only_for_texts_that_english_has():

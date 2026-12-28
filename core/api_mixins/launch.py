@@ -1424,7 +1424,7 @@ class LaunchMixin(ApiBase):
                 data = source.read_bytes()
                 kind = COVER_TYPES[source.suffix[1:]]
                 if len(data) > MAX_COVER_SIZE:
-                    raise ValueError(msg("internal.launch.cover_too_large"))
+                    raise ValueError(msg("game.message.cover_too_large"))
             except (OSError, KeyError, ValueError):
                 _ = self.steam_sync.finish_conversion(token, None)
                 continue

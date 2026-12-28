@@ -98,7 +98,7 @@ def parse_tag_policy(value: object) -> TagPolicy:
     exclude_items = cast(list[object], raw_exclude)
     if len(exclude_items) > MAX_TAG_EDITS:
         raise TagPolicyError(
-            "invalid_exclude", msg("internal.tag_policy.too_many_excluded_tags")
+            "invalid_exclude", msg("settings.message.too_many_excluded_tags")
         )
     for item in exclude_items:
         if not isinstance(item, str) or len(item) > _MAX_TAG_LENGTH or "," in item:

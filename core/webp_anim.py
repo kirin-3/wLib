@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import struct
 
+from core.messages import msg
+
 MAX_CANVAS = 1 << 24  # 24-bit size fields hold width-1 and height-1
 MAX_DURATION = (1 << 24) - 1
 MAX_LOOP_COUNT = (1 << 16) - 1
@@ -13,18 +15,18 @@ MAX_LOOP_COUNT = (1 << 16) - 1
 def _chunks(data: bytes) -> list[tuple[bytes, bytes]]:
     """(fourcc, payload) pairs of a RIFF/WEBP file; raises ValueError if malformed."""
     if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
-        raise ValueError("Not a WebP image")
+        raise ValueError(msg("internal.webp_anim.not_webp_image"))
     end = min(len(data), struct.unpack("<I", data[4:8])[0] + 8)
     pos = 12
     out: list[tuple[bytes, bytes]] = []
     while pos < end:
         if pos + 8 > end:
-            raise ValueError("Truncated WebP chunk")
+            raise ValueError(msg("internal.webp_anim.truncated_webp_chunk"))
         fourcc = data[pos : pos + 4]
         size = struct.unpack("<I", data[pos + 4 : pos + 8])[0]
         payload = data[pos + 8 : pos + 8 + size]
         if len(payload) != size:
-            raise ValueError("Truncated WebP chunk")
+            raise ValueError(msg("internal.webp_anim.truncated_webp_chunk"))
         out.append((fourcc, payload))
         pos += 8 + size + (size & 1)
     return out
@@ -57,9 +59,9 @@ def _frame_parts(data: bytes) -> tuple[list[bytes], bool]:
                 alpha = alpha or bool(int.from_bytes(payload[1:5], "little") >> 28 & 1)
             parts.append(_chunk(fourcc, payload))
         elif fourcc == b"ANMF":
-            raise ValueError("Frame is already animated")
+            raise ValueError(msg("internal.webp_anim.frame_already_animated"))
     if not has_image:
-        raise ValueError("WebP frame has no image data")
+        raise ValueError(msg("internal.webp_anim.webp_frame_has_no_image_data"))
     return parts, alpha
 
 
@@ -75,11 +77,11 @@ def mux_animated_webp(
     loop_count counts total plays, with 0 meaning infinite playback.
     Each frame covers the whole canvas."""
     if not frames or len(frames) != len(delays_ms):
-        raise ValueError("Frames and delays must match and not be empty")
+        raise ValueError(msg("internal.webp_anim.frames_and_delays_must_match"))
     if not (0 < width <= MAX_CANVAS and 0 < height <= MAX_CANVAS):
-        raise ValueError("Invalid canvas size")
+        raise ValueError(msg("internal.webp_anim.invalid_canvas_size"))
     if not 0 <= loop_count <= MAX_LOOP_COUNT:
-        raise ValueError("Invalid loop count")
+        raise ValueError(msg("internal.webp_anim.invalid_loop_count"))
     body = bytearray()
     any_alpha = False
     for data, delay in zip(frames, delays_ms, strict=True):

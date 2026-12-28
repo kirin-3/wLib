@@ -215,9 +215,7 @@ def _clean(raw: object) -> str:
         raise FolderRefused(NETWORK_MESSAGE, NETWORK_CODE)
     text = os.path.expanduser(text)
     if not os.path.isabs(text):
-        raise FolderRefused(
-            msg("internal.data_folder_check.data_folder_must_absolute_path")
-        )
+        raise FolderRefused(msg("settings.message.data_folder_must_absolute_path"))
     return os.path.abspath(text)
 
 

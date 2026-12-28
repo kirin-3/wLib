@@ -15,6 +15,7 @@ from uuid import UUID
 from typing import cast, final
 
 from core.backup_format import BackupValidationError
+from core.messages import msg
 
 PAGE_SIZE = 4096
 MAX_DOCUMENT_SIZE = 16 * 1024 * 1024
@@ -23,7 +24,7 @@ EMPTY_PAGE = 0xFFFFFFFF
 
 def _invalid() -> BackupValidationError:
     return BackupValidationError(
-        "The file is not a Playnite library.", "invalid_source"
+        msg("add.external.file_not_playnite_library"), "invalid_source"
     )
 
 
@@ -244,7 +245,8 @@ class LiteDBReader:
             _ = cursor.take(12)
             if any(cursor.take(20)):
                 raise BackupValidationError(
-                    "Encrypted Playnite libraries are not supported.", "invalid_source"
+                    msg("add.external.encrypted_playnite_libraries_not_supported"),
+                    "invalid_source",
                 )
             _ = cursor.take(16)
             collections: dict[str, int] = {}
@@ -261,7 +263,7 @@ class LiteDBReader:
                 collections[collection_name] = page_id
             if header[-1]:
                 raise BackupValidationError(
-                    "Close Playnite and try again.", "source_locked"
+                    msg("add.external.close_playnite_and_try_again"), "source_locked"
                 )
             if name.casefold() not in collections:
                 if allow_missing:

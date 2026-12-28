@@ -142,7 +142,7 @@ def thread_urls_match(left: object, right: object) -> bool:
 def validated_thread_url(value: object) -> str:
     url = normalize_thread_url(value)
     if str(value or "").strip() and not url:
-        raise ValueError(msg("internal.lewdcorner.url_not_lewdcorner_thread"))
+        raise ValueError(msg("add.message.url_not_lewdcorner_thread"))
     return url
 
 

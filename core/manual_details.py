@@ -185,7 +185,7 @@ def _split_screenshot_items(value: object) -> list[object]:
         return list(cast(list[object], value))
     raise ManualDetailError(
         "invalid_user_screenshots",
-        msg("internal.manual_details.screenshot_links_must_list_of_http"),
+        msg("game.message.screenshot_links_must_list_of_http"),
     )
 
 
