@@ -42,6 +42,7 @@ from core.downloads.manager import (
 )
 from core.downloads.torrents import MSG_LOW_DISK, TorrentSupervisor
 from core.downloads.transfer import DownloadError, delete_part
+from core.messages import msg
 from core.network_policy import has_explicit_scope
 
 _TORRENT_DETAIL_KEYS = (
@@ -130,7 +131,9 @@ class BrowserWorker:
             )
         if source.get("expired"):
             return WorkerState(
-                PHASE_FAILED, error="No file found after 7 days", can_continue=False
+                PHASE_FAILED,
+                error=msg("downloads.message.no_file_found_after_7_days"),
+                can_continue=False,
             )
         return WorkerState(
             PHASE_NEEDS_USER,
@@ -192,7 +195,9 @@ class TorrentWorker:
         fetch = context.fetch if isinstance(context, TorrentContext) else None
         if fetch is None:
             if self._fetch_for is None:
-                raise DownloadError("Torrent downloads are unavailable in this build")
+                raise DownloadError(
+                    msg("downloads.message.torrent_downloads_unavailable_in_build")
+                )
             fetch = self._fetch_for(self._rpdl_id(job))
         extra_root = (
             {"root": root}
@@ -228,7 +233,9 @@ class TorrentWorker:
             snapshot = None
         if snapshot is None or snapshot.get("stage") == "cancelled":
             if self._fetch_for is None:
-                raise DownloadError("Torrent downloads are unavailable in this build")
+                raise DownloadError(
+                    msg("downloads.message.torrent_downloads_unavailable_in_build")
+                )
             extra_root = (
                 {"root": root}
                 if roots.root_identity(root)
@@ -322,7 +329,10 @@ class TorrentWorker:
             state.phase = PHASE_DONE
         elif stage == "failed":
             state.phase = PHASE_FAILED
-            state.error = str(snapshot.get("error") or "Torrent download failed")
+            state.error = str(
+                snapshot.get("error")
+                or msg("downloads.message.torrent_download_failed")
+            )
         else:
             state.phase = PHASE_STOPPED
         return state
@@ -514,7 +524,7 @@ class HostWorker:
             return
         relink = self._lazy_relink(job, user_action)
         if relink is None:
-            raise DownloadError("Download link is unavailable; reload the picker")
+            raise DownloadError(msg("downloads.message.download_link_unavailable"))
         self._manager.prepare(job.id, relink)
 
     def start(self, job: QueueJob) -> None:

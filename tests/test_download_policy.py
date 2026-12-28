@@ -327,7 +327,7 @@ def test_a_preferred_site_that_is_not_offered_is_explained_and_not_turned_on():
         game,
         [_option("f95", "1.2")],
         policy,
-        unavailable={"lc": "it is turned off in Settings"},
+        unavailable={"lc": "off"},
     )
     assert ranking["recommended"] == "f95"
     assert [site["site"] for site in ranking["sites"]] == ["f95"]
@@ -441,7 +441,7 @@ def test_f95_opens_before_the_primary_source_without_one_latest_site(latest):
 def test_a_tracked_site_that_is_not_offered_is_explained():
     game = {"latest_site": "lc", "latest_version": "1.2"}
     options = [_option("f95", "1.1"), _option("ryuugames", "V1.2")]
-    ranking = _rank(game, options, unavailable={"lc": "it is turned off in Settings"})
+    ranking = _rank(game, options, unavailable={"lc": "off"})
     assert ranking["fallback"] == (
         "LewdCorner has the tracked version, but it is turned off in Settings."
     )
@@ -481,7 +481,7 @@ def test_purchase_preference_promotes_only_an_exact_verified_purchase():
         {"latest_site": ""},
         [_option("f95")],
         prefer,
-        unavailable={"dlsite": "you are not signed in to DLsite"},
+        unavailable={"dlsite": "purchase_signed_out"},
     )
     assert lost["recommended"] == "f95"
     assert lost["fallback"] == (

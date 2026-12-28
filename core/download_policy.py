@@ -30,6 +30,8 @@ import json
 from collections.abc import Mapping
 from typing import NamedTuple, cast
 
+from core.messages import msg
+
 DOWNLOAD_POLICY_SETTING = "download_policy"
 DOWNLOAD_POLICY_COLUMN = "download_policy"
 # The build sites in their switch order (`core.sources.registry`).
@@ -157,27 +159,33 @@ def validate_download_policy(value: object) -> DownloadPolicy:
     that is not in the object stays unset.
     """
     if not isinstance(value, Mapping):
-        raise DownloadPolicyError("invalid_policy", "The download choice is not valid.")
+        raise DownloadPolicyError(
+            "invalid_policy", msg("downloads.message.download_choice_not_valid")
+        )
     raw = cast(Mapping[object, object], value)
     unknown = [key for key in raw if key not in ("order", "prefer_purchases")]
     if unknown:
-        raise DownloadPolicyError("invalid_policy", "The download choice is not valid.")
+        raise DownloadPolicyError(
+            "invalid_policy", msg("downloads.message.download_choice_not_valid")
+        )
     order: tuple[str, ...] | None = None
     if "order" in raw:
         items = raw.get("order")
         if not isinstance(items, list):
             raise DownloadPolicyError(
-                "invalid_policy", "The download order is not valid."
+                "invalid_policy", msg("downloads.message.download_order_not_valid")
             )
         sites: list[str] = []
         for item in cast(list[object], items):
             if not isinstance(item, str) or item not in DOWNLOAD_SITES:
                 raise DownloadPolicyError(
-                    "unknown_site", "A chosen site does not offer downloads."
+                    "unknown_site",
+                    msg("downloads.message.chosen_site_does_not_offer_downloads"),
                 )
             if item in sites:
                 raise DownloadPolicyError(
-                    "duplicate_site", "Each site can be chosen only once."
+                    "duplicate_site",
+                    msg("downloads.message.each_site_can_chosen_only_once"),
                 )
             sites.append(item)
         order = tuple(sites)
@@ -186,7 +194,7 @@ def validate_download_policy(value: object) -> DownloadPolicy:
         flag = raw.get("prefer_purchases")
         if not isinstance(flag, bool):
             raise DownloadPolicyError(
-                "invalid_policy", "The purchase choice is not valid."
+                "invalid_policy", msg("downloads.message.purchase_choice_not_valid")
             )
         prefer = flag
     return DownloadPolicy(order, prefer)

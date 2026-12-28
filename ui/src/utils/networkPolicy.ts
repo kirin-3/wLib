@@ -137,6 +137,7 @@ export function declinedNetworkResult<T>(result: T): T {
     success: false,
     error: t("frame.network.declined"),
     error_code: LOCAL_ONLY_DECLINED_CODE,
+    error_hint: "complete",
   } as T;
 }
 

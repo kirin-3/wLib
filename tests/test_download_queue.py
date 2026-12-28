@@ -1,10 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import threading
 import time
+from contextlib import closing
 
 import pytest
 
-from core.database import init_db, list_download_jobs, update_setting
+from core.database import (
+    get_connection,
+    init_db,
+    list_download_jobs,
+    update_download_job,
+    update_setting,
+)
 from core.downloads import queue_settings
 from core.downloads.queue import (
     ATTENTION,
@@ -29,6 +36,7 @@ from core.downloads.queue import (
     WorkerState,
 )
 from core.downloads.workers import BrowserWorker
+from core.messages import msg
 
 
 class FakeWorker:
@@ -549,6 +557,67 @@ def test_queue_survives_a_restart(worker, clock):
     assert restored.get(a).state == RUNNING and worker2.started == [a]
     assert restored.get(c).state == PAUSED
     assert restored.get(d).state == QUEUED and restored.get(b).state == QUEUED
+
+
+_NO_SPACE = "downloads.message.not_enough_disk_space"
+
+
+def _failed_job(worker, clock):
+    queue = make_queue(worker, clock)
+    job_id = add(queue, 1)
+    worker.fail(job_id, msg(_NO_SPACE, needed=10))
+    queue.tick()
+    assert queue.get(job_id).state == ATTENTION
+    return queue, job_id
+
+
+def test_the_reason_of_a_failed_job_shows_in_the_language_in_use(
+    worker, clock, in_language
+):
+    queue, job_id = _failed_job(worker, clock)
+    english = "Not enough disk space: 10 bytes needed"
+    assert queue.get(job_id).error_text == english
+
+    def reason(source):
+        (job,) = source.status()["jobs"]
+        assert job["error_code"] == "disk" and job["error_hint"] == "disk_space"
+        return job["error_text"]
+
+    # The job failed before the user changed the language.
+    shown = in_language("tr", {_NO_SPACE: "Yer yok: {{needed}} bayt gerekli"})
+    assert shown(reason(queue)) == "Yer yok: 10 bayt gerekli"
+    (row,) = list_download_jobs()
+    assert row["error_text"] == english
+
+    restored = make_queue(FakeWorker(), clock)
+    restored.load()
+    assert shown(reason(restored)) == "Yer yok: 10 bayt gerekli"
+
+    # An older wLib writes `error_text` alone. Its reason is the newer one.
+    update_download_job(job_id, {"error_text": "network error"})
+    restored = make_queue(FakeWorker(), clock)
+    restored.load()
+    assert shown(restored.get(job_id).error_text) == "network error"
+
+    assert restored.retry(job_id)
+    (row,) = list_download_jobs()
+    assert row["error_text"] == row["error_message"] == ""
+
+
+def test_a_job_of_an_older_wlib_shows_its_english_reason(worker, clock, in_language):
+    _queue, job_id = _failed_job(worker, clock)
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("ALTER TABLE download_jobs DROP COLUMN error_message")
+    # The start of the new version, and the one after it.
+    init_db()
+    init_db()
+    (row,) = list_download_jobs()
+    assert row["error_message"] == ""
+    shown = in_language()
+    restored = make_queue(FakeWorker(), clock)
+    restored.load()
+    text = restored.get(job_id).error_text
+    assert shown(text) == text == "Not enough disk space: 10 bytes needed"
 
 
 def test_running_job_starts_first_after_a_restart(worker, clock):

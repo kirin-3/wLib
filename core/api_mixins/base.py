@@ -79,6 +79,7 @@ from core.api_mixins.types import (
     WebviewModule,
     URLResponseContext,
 )
+from core.check_errors import explained
 from core.messages import msg
 
 if TYPE_CHECKING:
@@ -134,12 +135,12 @@ class _UpdateCheckProgress:
 
     def append_result(self, result: dict[str, object]) -> None:
         with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
-            self._api._update_results.append(result)  # pyright: ignore[reportPrivateUsage]
+            self._api._update_results.append(explained(result))  # pyright: ignore[reportPrivateUsage]
 
     def finish_game(self, result: dict[str, object], next_title: str) -> None:
         # One critical section, so a status poll never sees half of it.
         with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
-            self._api._update_results.append(result)  # pyright: ignore[reportPrivateUsage]
+            self._api._update_results.append(explained(result))  # pyright: ignore[reportPrivateUsage]
             self._api._update_checked += 1  # pyright: ignore[reportPrivateUsage]
             self._api._update_current = next_title  # pyright: ignore[reportPrivateUsage]
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from core import database
 from core.api_mixins.base import ApiBase
+from core.messages import msg
 from core.source_choices import sites_off
 from core.sources.registry import get_provider
 from core.sources.tracking import (
@@ -140,12 +141,15 @@ class TrackingMixin(ApiBase):
         """One game's policies, what each source reported and the result."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = database.get_game(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         game["links"] = database.get_game_links(gid)
@@ -177,12 +181,16 @@ class TrackingMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if policy is None or policy == "inherit":
             if not isinstance(role, str) or role not in TRACKING_ROLES:
                 return _error(
                     TrackingPolicyError(
-                        "invalid_role", "Choose version or status tracking."
+                        "invalid_role",
+                        msg("updates.message.choose_version_or_status_tracking"),
                     )
                 )
             name, wanted = role, None
@@ -195,7 +203,7 @@ class TrackingMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         stored, changed = written

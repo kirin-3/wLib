@@ -418,7 +418,8 @@ The device-local download queue that `core/downloads/queue.py` owns. One row per
 | `position` | `INTEGER NOT NULL DEFAULT 0` | Queue order, lowest first (indexed). |
 | `state` | `TEXT NOT NULL` | `preparing`, `queued`, `retry_wait`, `held`, `running`, `paused`, `attention` or `ready`. |
 | `reason` | `TEXT NOT NULL DEFAULT ''` | Extra state detail, such as `game` or `battery` for `held`, or `seed_prompt`. |
-| `error_code`, `error_text` | `TEXT NOT NULL DEFAULT ''` | Failure code from `core/downloads/failures.py` and the original message. |
+| `error_code`, `error_text` | `TEXT NOT NULL DEFAULT ''` | Failure code from `core/downloads/failures.py` and the original message, in English. |
+| `error_message` | `TEXT NOT NULL DEFAULT ''` | JSON. The same message with its name and values (`to_record()` in `core/messages.py`), so that the reason shows in the language in use. When its English text is not `error_text`, an older wLib changed the row, and `error_text` counts. Empty for a text that is no message. Added with `ALTER TABLE`; older versions ignore it. |
 | `source` | `TEXT NOT NULL DEFAULT '{}'` | JSON. Host: the build identity (`site`, `label`, `section`, `platform`, `host`, `part`, plus the mirror's own label `mirror` and `copy`, the count of earlier identical mirrors in the thread). `site` is `f95`, `lc`, `dlsite` or `ryuugames`; a job without it is F95. A DLsite job adds `workno` and `site_id`, and when it is done `archive_parts` (the file names of every part). Torrent: `rpdl_id` and `info_hash`. |
 | `bytes_done`, `bytes_total` | `INTEGER` | Last known progress; `bytes_total` is null when unknown. |
 | `retries`, `retry_at` | `INTEGER`, `REAL` | Automatic network retries used, and the epoch time of the next one. |

@@ -54,7 +54,9 @@ class _Redirect(HTTPRedirectHandler):
         newurl: str,
     ) -> Request | None:
         if not allowed(newurl, self.domains):
-            raise URLError("redirect to an unrelated host refused")
+            raise URLError(
+                "redirect to an unrelated host refused"
+            )  # i18n-ignore: never shown
         try:
             assert_network_allowed(url=newurl)
         except NetworkPolicyBlockedError as exc:
@@ -69,12 +71,12 @@ def open_host(
     user_agent: str = "",
 ) -> HTTPResponse:
     if not allowed(request.full_url, domains):
-        raise URLError("unrelated host refused")
+        raise URLError("unrelated host refused")  # i18n-ignore: never shown
     try:
         assert_network_allowed(url=request.full_url)
     except NetworkPolicyBlockedError as exc:
         raise URLError(exc.message) from exc
-    if user_agent and not request.has_header("User-agent"):
+    if user_agent and not request.has_header("User-agent"):  # i18n-ignore: a header
         request.add_header("User-Agent", user_agent)
     return cast(
         HTTPResponse, build_opener(_Redirect(domains)).open(request, timeout=timeout)

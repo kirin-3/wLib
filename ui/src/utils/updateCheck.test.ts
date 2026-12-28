@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 import {
@@ -9,6 +10,7 @@ import {
   changedInfoOfFinishedRefresh,
   updateCheckAnnouncement,
   updateCheckErrorText,
+  type UpdateCheckErrorInput,
   updateCheckSummary,
   lastCheckText,
   autoCheckHint,
@@ -168,100 +170,36 @@ test("the update-check announcer speaks only when a check starts or ends", () =>
   );
 });
 
+// What core/check_errors.py adds to each error is tested in tests/test_check_errors.py.
+interface CheckErrorCase { result: UpdateCheckErrorInput; fields: UpdateCheckErrorInput; message: string; detail: string }
+const checkErrors = JSON.parse(
+  readFileSync(new URL("../../../tests/fixtures/update_check_errors.json", import.meta.url), "utf8"),
+) as CheckErrorCase[];
+
 test("failed checks get plain words with what to do", () => {
-  const text = (error: string, error_code = "", browser_fallback = "") =>
-    updateCheckErrorText({ error, error_code, browser_fallback });
-  assert.deepEqual(text("HTTP Error 429: Too Many Requests"), {
-    message: "F95Zone limited the number of requests. Try again later.",
-    detail: "HTTP Error 429: Too Many Requests",
-  });
-  assert.deepEqual(text("Rate limited by F95Zone; try again later.", "rate_limited"), {
-    message: "F95Zone limited the number of requests. Try again later.",
-    detail: "",
-  });
-  assert.equal(
-    text("Rate limited by F95Zone; try again in 42 seconds; try again later.", "rate_limited").message,
-    "F95Zone limited the number of requests. Try again in 42 seconds.",
-  );
-  assert.equal(
-    text("Blocked by anti-bot challenge while loading thread. Keep a browser with the wLib extension open and try again.", "blocked", "unavailable").message,
-    "F95Zone showed a browser check. Open a browser with the wLib extension and try again.",
-  );
-  assert.equal(
-    text("Blocked by anti-bot challenge while loading thread. F95Zone is challenging HTTP requests; try again later.", "blocked").message,
-    "F95Zone showed a browser check. Try again later.",
-  );
-  assert.equal(
-    text("Login is required to access this thread. Log in to F95Zone in the browser where the wLib extension is installed.", "login_required").message,
-    "This thread needs an F95Zone login. Log in to F95Zone in the browser with the wLib extension.",
-  );
-  assert.equal(
-    text("Login is required to access this thread", "login_required", "failed").message,
-    "This thread needs an F95Zone login. The wLib extension could not open the thread. Try again.",
-  );
-  assert.equal(
-    text("Thread not found; it may have been deleted or moved", "not_found").message,
-    "F95Zone thread not found. The thread was possibly deleted or moved. Check the thread link of the game.",
-  );
-  assert.deepEqual(text("F95Zone request timed out", "navigation_timeout"), {
-    message: "F95Zone did not answer in time. Try again later.",
-    detail: "",
-  });
-  assert.deepEqual(text("[Errno -2] Name or service not known", "scraper_error"), {
-    message: "wLib could not connect to F95Zone. Check your internet connection and try again.",
-    detail: "[Errno -2] Name or service not known",
-  });
-  assert.deepEqual(text("F95Zone's version checker returned HTTP 502. Try again later.", "server_error"), {
-    message: "F95Zone has a server problem. Try again later.",
-    detail: "F95Zone's version checker returned HTTP 502. Try again later.",
-  });
-  assert.equal(text("F95Zone returned HTTP 403", "scraper_error").detail, "F95Zone returned HTTP 403");
-  assert.equal(
-    text("Could not extract a version from thread", "extract_failed").message,
-    "wLib could not find a version in the thread. Open the thread to see the version.",
-  );
-  // LewdCorner messages are already plain; they keep their words.
-  assert.deepEqual(text("Sign in to LewdCorner in the browser with the wLib extension", "lc_login_required"), {
-    message: "Sign in to LewdCorner in the browser with the wLib extension.",
-    detail: "",
-  });
-  assert.equal(text("Finish the LewdCorner check in your browser", "blocked").message, "Finish the LewdCorner check in your browser.");
-  // Unknown text stays as it is; nothing at all gets a generic reason.
-  assert.deepEqual(text("something odd happened"), { message: "Something odd happened.", detail: "" });
-  assert.equal(text("").message, "The check failed. wLib got no reason. Try again.");
+  for (const { result, fields, message, detail } of checkErrors) {
+    assert.deepEqual(updateCheckErrorText({ ...result, ...fields }), { message, detail }, JSON.stringify(result));
+  }
+});
 
-  // Provider-specific wording when site is given: never name F95Zone for another provider.
-  const ryuuTimeout = updateCheckErrorText({
-    error: "Request timed out",
-    error_code: "timeout",
-    site: "ryuugames",
-  });
-  assert.match(ryuuTimeout.message, /Ryuugames/);
-  assert.doesNotMatch(ryuuTimeout.message, /F95Zone/);
+test("a failed check is explained by its fields, not by the words of the error", () => {
+  let explained = 0;
+  for (const { result, fields, message, detail } of checkErrors) {
+    const raw = (result.error ?? "").replace(/[.]$/, "");
+    if (!raw || message.toLowerCase().startsWith(raw.toLowerCase())) continue;
+    const text = updateCheckErrorText({ ...result, ...fields, error: "⟦Hata⟧" });
+    assert.equal(text.message, message, JSON.stringify(result));
+    assert.equal(text.detail, detail === result.error ? "⟦Hata⟧" : detail, JSON.stringify(result));
+    explained++;
+  }
+  assert.ok(explained > 25);
+});
 
-  const vndb429 = updateCheckErrorText({
-    error: "HTTP 429",
-    error_code: "rate_limited",
-    site: "vndb",
-  });
-  assert.match(vndb429.message, /VNDB/);
-  assert.match(vndb429.message, /kept its stored details/i);
-  assert.doesNotMatch(vndb429.message, /F95Zone/);
-
-  const steam403 = updateCheckErrorText({
-    error: "HTTP 403",
-    error_code: "blocked",
-    site: "steam",
-  });
-  assert.match(steam403.message, /Steam/);
-  assert.match(steam403.message, /kept its stored details/i);
-  assert.doesNotMatch(steam403.message, /F95Zone/);
-
-  // Missing site keeps today's F95 wording.
-  assert.equal(
-    updateCheckErrorText({ error: "timed out", error_code: "navigation_timeout" }).message,
-    "F95Zone did not answer in time. Try again later.",
-  );
+test("another site is not called F95Zone", () => {
+  for (const { result, fields } of checkErrors) {
+    if (!result.site || result.site === "f95") continue;
+    assert.doesNotMatch(updateCheckErrorText({ ...result, ...fields }).message, /F95Zone/);
+  }
 });
 
 test("the status card states the outcome of a check once", () => {
@@ -278,7 +216,7 @@ test("the status card states the outcome of a check once", () => {
   assert.deepEqual(updateCheckSummary({ ...base, outcome: "cancelled", checked: 40 }), {
     tone: "neutral", text: "Update check stopped: 40 of 120 games checked.", reason: null, rawError: "",
   });
-  const failed = updateCheckSummary({ ...base, outcome: "failed", checked: 0, error: "Rate limited by F95Zone; try again later.", errors: 120 });
+  const failed = updateCheckSummary({ ...base, outcome: "failed", checked: 0, error: "Rate limited by F95Zone; try again later.", error_code: "rate_limited", errors: 120 });
   assert.equal(failed?.tone, "danger");
   assert.equal(failed?.text, "Update check failed: 0 of 120 games checked.");
   assert.equal(failed?.reason?.message, "F95Zone limited the number of requests. Try again later.");

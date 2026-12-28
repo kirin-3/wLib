@@ -7,10 +7,12 @@ Link-only store sites (`fanza`, `patreon`, `subscribestar`, `gumroad`,
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast, final
 
 from core import game_lookup
+from core.messages import msg
 from core.sources.base import (
     THREAD_COLUMNS,
     BuildRead,
@@ -191,7 +193,24 @@ class _StoreLinkProvider:
         return game_lookup.source_catalog_values(self.id, ids)
 
 
-DLSITE_BUILD_LABEL = "Your DLsite purchase"
+DLSITE_BUILD_LABEL = msg("downloads.build_label.dlsite")
+
+
+def _ryuugames_build_label(version: str) -> str:
+    if not version:
+        return msg("downloads.build_label.ryuugames")
+    return msg("downloads.build_label.ryuugames_version", version=version)
+
+
+def shown_build_label(site: object, label: str) -> str:
+    """The message of a label that a download keeps in English."""
+    if site == "dlsite" and label == DLSITE_BUILD_LABEL:
+        return DLSITE_BUILD_LABEL
+    if site == "ryuugames":
+        match = re.fullmatch(r"Ryuugames post(?: \((.*)\))?", label)
+        if match:
+            return _ryuugames_build_label(match[1] or "")
+    return label
 
 
 def _dlsite_source_ids(game: Mapping[str, object]) -> tuple[list[str], bool]:
@@ -316,7 +335,11 @@ class DlsiteProvider(_StoreLinkProvider):
             code = "dlsite_expired" if str(exc) == EXPIRED_MESSAGE else "dlsite_failed"
             return build_read_failure(str(exc), code)
         count = len(parts)
-        label = "DLsite" if count == 1 else f"DLsite ({count} files)"
+        label = (
+            "DLsite"
+            if count == 1
+            else msg("downloads.build_label.dlsite_files", count=count)
+        )
         build: dict[str, object] = {
             "label": DLSITE_BUILD_LABEL,
             "section": "",
@@ -396,7 +419,9 @@ class RyuugamesProvider(_StoreLinkProvider):
 
         ref = _own_ryuugames_ref(game)
         if ref is None:
-            return build_read_failure("This game has no Ryuugames post", "no_post")
+            return build_read_failure(
+                msg("updates.message.game_has_no_ryuugames_post"), "no_post"
+            )
         page = ref.url or self.url_for_id(ref.external_id)
         try:
             post = ryuugames.read_post(ref.external_id, page)
@@ -406,12 +431,11 @@ class RyuugamesProvider(_StoreLinkProvider):
             )
         if not post.mirrors:
             return build_read_failure(
-                "This Ryuugames post lists no download. Open the post.",
+                msg("updates.message.ryuugames_post_lists_no_download"),
                 "ryuugames_no_links",
             )
-        label = "Ryuugames post"
         build: dict[str, object] = {
-            "label": f"{label} ({post.version})" if post.version else label,
+            "label": _ryuugames_build_label(post.version),
             "section": "",
             "platform": "windows",
             "kind": "full",

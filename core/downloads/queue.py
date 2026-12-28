@@ -43,6 +43,7 @@ from typing import Protocol, cast, final
 from core.downloads import failures, queue_settings, roots
 from core.downloads.pacing import split_limit
 from core.game_parts import same_part
+from core.messages import msg, read_message, record_text
 from core.network_policy import explicit_network_scope, provider_display_name
 from core.source_choices import BUILTIN_PROVIDER_ORDER, local_only, site_enabled
 
@@ -164,6 +165,7 @@ class QueueJob:
             "reason": self.reason,
             "error_code": self.error_code,
             "error_text": self.error_text,
+            "error_message": record_text(self.error_text),
             "source": json.dumps(self.source, separators=(",", ":"), sort_keys=True),
             "bytes_done": self.bytes_done,
             "bytes_total": self.bytes_total,
@@ -191,7 +193,9 @@ class QueueJob:
             position=_int(row.get("position")),
             reason=str(row.get("reason") or ""),
             error_code=str(row.get("error_code") or ""),
-            error_text=str(row.get("error_text") or ""),
+            error_text=read_message(
+                str(row.get("error_text") or ""), row.get("error_message")
+            ),
             source=cast(dict[str, object], source) if isinstance(source, dict) else {},
             bytes_done=_int(row.get("bytes_done")),
             bytes_total=_opt_int(row.get("bytes_total")),
@@ -405,6 +409,8 @@ class DownloadQueue:
     def _save(self, job: QueueJob, *fields: str) -> None:
         job.updated_at = self._clock()
         row = job.row()
+        if "error_text" in fields:
+            fields = (*fields, "error_message")
         values = {key: row[key] for key in (*fields, "updated_at")}
         self._store.update(job.id, values)
 
@@ -462,7 +468,9 @@ class DownloadQueue:
             if self._on_change is not None:
                 self._on_change()
         except Exception as exc:
-            _log(f"a queue listener failed: {type(exc).__name__}")
+            _log(
+                f"a queue listener failed: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
 
     def _renumber(self) -> None:
         ordered = self._ordered()
@@ -531,7 +539,7 @@ class DownloadQueue:
     def _fail_provider_disabled(self, job: QueueJob, site: str) -> None:
         self._permitted_jobs.discard(job.id)
         job.error_code = "provider_disabled"
-        job.error_text = f"{provider_display_name(site)} is turned off in Settings."
+        job.error_text = msg("add.lookup.site_off", site=provider_display_name(site))
         job.retry_at = None
         self._set_state(job, ATTENTION)
         self._save(job, "error_code", "error_text", "retry_at")
@@ -576,7 +584,9 @@ class DownloadQueue:
             try:
                 self.tick()
             except Exception as exc:  # A tick must never kill the thread silently.
-                _log(f"queue tick failed: {type(exc).__name__}")
+                _log(
+                    f"queue tick failed: {type(exc).__name__}"
+                )  # i18n-ignore: for the log
             with self._lock:
                 if self._closing or not self._needs_tick():
                     self._thread = None
@@ -981,7 +991,9 @@ class DownloadQueue:
             try:
                 worker.set_speed_share(share, limited)
             except Exception as exc:
-                _log(f"could not set the {kind} speed share: {type(exc).__name__}")
+                _log(
+                    f"could not set the {kind} speed share: {type(exc).__name__}"
+                )  # i18n-ignore: for the log
 
     # --- public: adding ---------------------------------------------------
 
@@ -1012,32 +1024,36 @@ class DownloadQueue:
     ) -> QueueJob:
         """Add a job at the end (or in the place of `replaces`) and prepare it."""
         if kind not in self._workers:
-            raise QueueError("Unknown download kind")
+            raise QueueError(msg("internal.queue.unknown_download_kind"))
         site = (
             str(source.get("site") or ("f95" if kind == "host" else "")).strip().lower()
         )
         if site in BUILTIN_PROVIDER_ORDER and not site_enabled(site):
             raise QueueError(
-                f"{provider_display_name(site)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(site))
             )
         if kind != BROWSER_KIND and local_only() and not allow_network_once:
-            raise QueueError("Local only is enabled on this device.")
+            raise QueueError(msg("common.message.local_only_enabled_on_device"))
         with self._lock:
             replaced = self._jobs.get(replaces) if replaces else None
             if replaces and replaced is None:
-                raise QueueError("The download to replace was not found")
+                raise QueueError(msg("downloads.message.download_to_replace_not_found"))
             if replaced is not None and replaced.game_id != game_id:
-                raise QueueError("The download to replace is for a different game")
+                raise QueueError(
+                    msg("downloads.message.download_to_replace_for_different_game")
+                )
             if replaced is not None and is_mod_job(replaced) != is_mod_source(source):
-                raise QueueError("The download to replace is not the same kind")
+                raise QueueError(
+                    msg("downloads.message.download_to_replace_not_same_kind")
+                )
             if any(
                 job is not replaced and _blocks(job, game_id, source)
                 for job in self._jobs.values()
             ):
                 raise QueueError(
-                    "This mod is already in the downloads"
+                    msg("downloads.message.mod_already_in_downloads")
                     if is_mod_source(source)
-                    else "This game is already in the downloads"
+                    else msg("downloads.message.game_already_in_downloads")
                 )
             # The same build and mirror again resumes the old partial file.
             # Workers add their own keys (part_file, archive) to the old source.
@@ -1172,20 +1188,20 @@ class DownloadQueue:
         """The body of start_now. Call with the lock held."""
         job = self._jobs.get(job_id)
         if job is None:
-            raise QueueError("The download was not found")
+            raise QueueError(msg("downloads.message.download_not_found"))
         if job.kind == BROWSER_KIND or job.state not in (
             QUEUED,
             RETRY_WAIT,
             HELD,
             PAUSED,
         ):
-            raise QueueError("The download cannot start now")
+            raise QueueError(msg("downloads.message.download_cannot_start_now"))
         if disabled := self._disabled_site_for(job):
             raise QueueError(
-                f"{provider_display_name(disabled)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(disabled))
             )
         if local_only() and not allow_network_once:
-            raise QueueError("Local only is enabled on this device.")
+            raise QueueError(msg("common.message.local_only_enabled_on_device"))
         if allow_network_once:
             self._permitted_jobs.add(job.id)
         job.user_action = True
@@ -1397,7 +1413,9 @@ class DownloadQueue:
             try:
                 self._worker(job).forget(job)
             except Exception as exc:
-                _log(f"forget failed for a {job.kind} job: {type(exc).__name__}")
+                _log(
+                    f"forget failed for a {job.kind} job: {type(exc).__name__}"
+                )  # i18n-ignore: for the log
         if jobs:
             self.poke()
         return len(jobs)
@@ -1428,7 +1446,7 @@ class DownloadQueue:
             self._worker(job).remove(job, keep_partial=keep_partial)
         except Exception as exc:
             _log(
-                f"could not delete the data of a {job.kind} download: {type(exc).__name__}"
+                f"could not delete the data of a {job.kind} download: {type(exc).__name__}"  # i18n-ignore: for the log
             )
 
     def installed(self, path: str) -> list[str]:
@@ -1737,6 +1755,8 @@ class DownloadQueue:
             "position": job.position,
             "error_code": job.error_code,
             "error_text": job.error_text,
+            "error_hint": failures.hint(job.error_text),
+            "error_detail": failures.file_type_detail(job.error_text),
             "bytes_done": job.bytes_done,
             "bytes_total": job.bytes_total,
             "speed": job.speed,
@@ -1835,7 +1855,9 @@ class DownloadQueue:
         try:
             state = self._worker(job).snapshot(job)
         except Exception as exc:
-            _log(f"could not read a restored {job.kind} download: {type(exc).__name__}")
+            _log(
+                f"could not read a restored {job.kind} download: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
             return False
         if state.phase != PHASE_DONE:
             return False
@@ -1888,7 +1910,9 @@ class DownloadQueue:
             try:
                 worker.cleanup([job for job in saved if job.kind == worker.kind])
             except Exception as exc:
-                _log(f"{worker.kind} staging cleanup failed: {type(exc).__name__}")
+                _log(
+                    f"{worker.kind} staging cleanup failed: {type(exc).__name__}"
+                )  # i18n-ignore: for the log
         with self._lock:
             self._permitted_jobs.clear()
             self._limit_kib = queue_settings.limit_kib()
@@ -1916,7 +1940,7 @@ class DownloadQueue:
                     alive = worker.restore(job)
                 except Exception as exc:
                     _log(
-                        f"could not restore a {job.kind} download: {type(exc).__name__}"
+                        f"could not restore a {job.kind} download: {type(exc).__name__}"  # i18n-ignore: for the log
                     )
                     alive = False
                 if not alive:
@@ -1954,7 +1978,7 @@ class DownloadQueue:
                     adopted.extend(worker.unclaimed(claimed))
                 except Exception as exc:
                     _log(
-                        f"could not adopt {worker.kind} downloads: {type(exc).__name__}"
+                        f"could not adopt {worker.kind} downloads: {type(exc).__name__}"  # i18n-ignore: for the log
                     )
             adopted.sort(key=lambda job: job.created_at)
             last = max((job.position for job in self._jobs.values()), default=-1)
@@ -1994,7 +2018,9 @@ class QueueStore:
         try:
             return database.list_download_jobs()
         except (OSError, sqlite3.Error) as exc:
-            _log(f"could not read the download queue: {type(exc).__name__}")
+            _log(
+                f"could not read the download queue: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
             return []
 
     def insert(self, row: Mapping[str, object]) -> None:
@@ -2003,7 +2029,9 @@ class QueueStore:
         try:
             database.insert_download_job(row)
         except (OSError, sqlite3.Error) as exc:
-            _log(f"could not save a download: {type(exc).__name__}")
+            _log(
+                f"could not save a download: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
 
     def update(self, job_id: str, values: Mapping[str, object]) -> None:
         from core import database
@@ -2011,7 +2039,9 @@ class QueueStore:
         try:
             _ = database.update_download_job(job_id, values)
         except (OSError, sqlite3.Error) as exc:
-            _log(f"could not save a download: {type(exc).__name__}")
+            _log(
+                f"could not save a download: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
 
     def reorder(self, job_ids: list[str]) -> None:
         from core import database
@@ -2019,7 +2049,9 @@ class QueueStore:
         try:
             database.reorder_download_jobs(job_ids)
         except (OSError, sqlite3.Error) as exc:
-            _log(f"could not save the download order: {type(exc).__name__}")
+            _log(
+                f"could not save the download order: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
 
     def delete(self, job_id: str) -> None:
         from core import database
@@ -2027,7 +2059,9 @@ class QueueStore:
         try:
             _ = database.delete_download_job(job_id)
         except (OSError, sqlite3.Error) as exc:
-            _log(f"could not remove a download: {type(exc).__name__}")
+            _log(
+                f"could not remove a download: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
 
 
 _PUBLIC_SOURCE_KEYS = (
@@ -2046,7 +2080,12 @@ _PUBLIC_SOURCE_KEYS = (
 
 
 def _public_source(job: QueueJob) -> dict[str, object]:
-    return {key: job.source[key] for key in _PUBLIC_SOURCE_KEYS if key in job.source}
+    from core.sources.registry import shown_build_label
+
+    source = {key: job.source[key] for key in _PUBLIC_SOURCE_KEYS if key in job.source}
+    if label := source.get("label"):
+        source["label"] = shown_build_label(source.get("site"), str(label))
+    return source
 
 
 def _free_space_for_root(root: Path) -> int:

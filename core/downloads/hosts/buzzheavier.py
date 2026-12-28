@@ -12,6 +12,7 @@ from urllib.request import Request
 from core.downloads.network import cloudflare_refusal, open_host
 
 from core.downloads.transfer import DownloadError, FileInfo, open_range
+from core.messages import msg
 
 
 def urlopen(request: Request, timeout: int = 30, user_agent: str = "") -> object:
@@ -29,17 +30,17 @@ def matches(url: str) -> bool:
 
 def classify_error(status: int, body: str = "") -> str:
     if status == 403 and "cf-mitigated" in body.lower():
-        return "blocked by a challenge"
+        return msg("downloads.message.blocked_by_challenge")
     if status in (404, 410):
-        return "link expired or removed"
+        return msg("downloads.message.link_expired_or_removed")
     if status == 429:
-        return "transfer quota or rate limit reached"
-    return "network error"
+        return msg("downloads.message.transfer_quota_or_rate_limit_reached")
+    return msg("common.message.network_error")
 
 
 def probe(url: str, share_url: str = "", user_agent: str = "") -> FileInfo:
     if not matches(url) or not matches(share_url):
-        raise DownloadError("unsupported Buzzheavier link")
+        raise DownloadError(msg("downloads.message.unsupported_buzzheavier_link"))
     try:
         response = cast(
             HTTPResponse,
@@ -51,14 +52,14 @@ def probe(url: str, share_url: str = "", user_agent: str = "") -> FileInfo:
         )
     except HTTPError as exc:
         if cloudflare_refusal(exc):
-            raise DownloadError("blocked by a challenge") from exc
+            raise DownloadError(msg("downloads.message.blocked_by_challenge")) from exc
         raise DownloadError(
             classify_error(
                 exc.code, "cf-mitigated" if exc.headers.get("cf-mitigated") else ""
             )
         ) from exc
     except (URLError, OSError) as exc:
-        raise DownloadError("network error") from exc
+        raise DownloadError(msg("common.message.network_error")) from exc
     disposition = response.headers.get_filename()
     name = disposition or unquote(urlsplit(url).path.rsplit("/", 1)[-1])
     length = response.headers.get("Content-Length", "")

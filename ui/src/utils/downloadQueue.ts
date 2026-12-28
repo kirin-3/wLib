@@ -2,7 +2,7 @@
 // Pure helpers for the Downloads page, the sidebar entry and the download
 // status on a game. The backend reports states and failure codes; the words
 // and the actions live here.
-import { formatFixed, t, tCountPlain } from "../i18n/index.ts";
+import { endSentence, formatFixed, t, tCountPlain } from "../i18n/index.ts";
 import { lcDownloadFailureMessage, needsExtensionSwitch } from "./updateDownloads.ts";
 import type {
   DownloadFailureCode,
@@ -235,13 +235,6 @@ function stoppedAt(job: DownloadQueueJob): string {
   return "";
 }
 
-/** python-text: the backend names the type: "File type not supported: wLib cannot install .apk files". */
-function fileTypeSentence(errorText: string): string {
-  const detail = errorText.replace(/^file type not supported:?\s*/i, "").replace(/\.$/, "");
-  if (!detail) return t("downloads.queue.wlib_cannot_install_this_type");
-  return `${detail.startsWith("wLib") ? detail : detail.charAt(0).toUpperCase() + detail.slice(1)}.`;
-}
-
 const sentences = (...parts: string[]): string => parts.filter(Boolean).join(" ");
 
 /** The cause in plain words and the actions that fit it. */
@@ -262,14 +255,14 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
   const another: FailureAction = "another";
   const code: DownloadFailureCode | "" = job.error_code;
   const at = stoppedAt(job);
-  const text = job.error_text.toLowerCase(); // python-text: the site that needs a sign-in, and an old extension
+  const hint = job.error_hint ?? "";
   if (job.reason === "browser_check" && !code) {
     return { sentence: t("downloads.failure.continues_after", { state: stateText(job) }), actions: ["remove"] };
   }
-  const lcMessage = lcDownloadFailureMessage(job.error_text, job.source.site);
+  const lcMessage = lcDownloadFailureMessage(job.error_text, hint, job.source.site);
   if (lcMessage || code === "permission") {
     const actions: FailureAction[] = ["retry", another, "remove"];
-    if (needsExtensionSwitch(job.error_text, code, job.source.site)) actions.unshift("extension");
+    if (needsExtensionSwitch(hint, code)) actions.unshift("extension");
     return { sentence: lcMessage || t("downloads.queue.allow_buzzheavier_downloads"), actions };
   }
   switch (code) {
@@ -298,7 +291,7 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
         actions: [another, "remove"],
       };
     case "file_type":
-      return { sentence: fileTypeSentence(job.error_text), actions: [another, "remove"] };
+      return { sentence: job.error_detail || t("downloads.queue.wlib_cannot_install_this_type"), actions: [another, "remove"] };
     case "disk": {
       const needed = job.bytes_total ? Math.max(0, job.bytes_total - job.bytes_done) : null;
       const amounts = needed !== null && freeBytes !== null ? t("downloads.failure.disk_amounts", { needed: formatSize(needed), free: formatSize(freeBytes) }) : "";
@@ -312,12 +305,12 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
         actions: ["settings", "retry", "remove"],
       };
     case "sign_in":
-      if (torrent || text.includes("rpdl")) return { sentence: t("downloads.queue.sign_in_to_rpdl"), actions: ["settings", "retry", another, "remove"] };
-      if (text.includes("f95zone")) return { sentence: t("downloads.queue.sign_in_to_f95zone"), actions: ["retry", another, "remove"] };
+      if (torrent || hint === "rpdl_sign_in") return { sentence: t("downloads.queue.sign_in_to_rpdl"), actions: ["settings", "retry", another, "remove"] };
+      if (hint === "f95_sign_in") return { sentence: t("downloads.queue.sign_in_to_f95zone"), actions: ["retry", another, "remove"] };
       return { sentence: t("downloads.queue.file_host_account_needs"), actions: ["settings", "retry", another, "remove"] };
     case "extension":
       return {
-        sentence: text.startsWith("update the wlib extension")
+        sentence: hint === "old_extension"
           ? t("downloads.queue.update_the_wlib_extension")
           : t("downloads.queue.open_a_browser"),
         actions: ["retry", another, "remove"],
@@ -331,7 +324,7 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
     case "engine":
       return { sentence: t("downloads.queue.torrent_engine_stopped_retry"), actions: ["retry", another, "remove"] };
     default:
-      return { sentence: sentences(job.error_text ? `${job.error_text}.` : t("downloads.failure.failed"), at).replace(/\.\.$/, "."), actions: ["retry", another, "remove"] };
+      return { sentence: sentences(job.error_text ? endSentence(job.error_text) : t("downloads.failure.failed"), at), actions: ["retry", another, "remove"] };
   }
 }
 

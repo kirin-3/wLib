@@ -20,6 +20,7 @@ from urllib.request import Request
 from core.network_policy import open_game_request as urlopen
 
 from core import extension_bridge, lewdcorner
+from core.messages import msg
 from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
 from core.store_links import StoreLink, parse_store_link
 from .f95_rating import attribute as _attribute
@@ -161,7 +162,7 @@ def _run_paced_f95_request[T](
             # Every further request would be refused too and extends the ban.
             raise _F95RequestError(
                 "rate_limited",
-                f"Rate limited by F95Zone; try again in {int(wait) + 1} seconds",
+                msg("updates.message.rate_limited_by_f95zone_2", seconds=int(wait) + 1),
             )
         if _f95_last_request_finished is not None:
             remaining = get_request_interval_seconds() - (
@@ -241,7 +242,7 @@ def _urllib_f95_get(url: str) -> tuple[int, str]:
             return exc.code, _decode_body(body, exc.headers.get_content_charset())
     except TimeoutError as exc:
         raise _F95RequestError(
-            "navigation_timeout", "F95Zone request timed out"
+            "navigation_timeout", msg("updates.message.f95zone_request_timed_out")
         ) from exc
     except URLError as exc:
         code = (
@@ -293,7 +294,7 @@ def _f95_get_via_extension(url: str) -> tuple[int, str]:
         extension_bridge.record_fetch_outcome(
             response.status,
             signed_in,
-            "Cloudflare challenge"
+            "Cloudflare challenge"  # i18n-ignore: for the log
             if signed_in is None
             and _CLOUDFLARE_CHALLENGE_RE.search(response.body[:65536])
             else "",
@@ -429,7 +430,7 @@ class Scraper:
     def _extract_version_from_title(self, title: object) -> str:
         # Keep these rules aligned with extractGameInfo() in extension/content.js.
         if not isinstance(title, str):
-            return "Unknown"
+            return "Unknown"  # i18n-ignore: no version
         stripped = title.strip()
         while True:
             leading = re.match(r"^\[([^\]]+)\]\s*", stripped)
@@ -451,12 +452,12 @@ class Scraper:
         if bare := bare_title_version(title):
             return bare[0]
         if len(brackets) >= 2:
-            return brackets[0].strip() or "Unknown"
-        return "Unknown"
+            return brackets[0].strip() or "Unknown"  # i18n-ignore: no version
+        return "Unknown"  # i18n-ignore: no version
 
     def _normalize_checker_version(self, raw: object) -> str:
         if not isinstance(raw, str):
-            return "Unknown"
+            return "Unknown"  # i18n-ignore: no version
         return self._extract_version_from_title(f"_ [{raw.strip()}] [_]")
 
     def _extract_version_from_post(self, html: str) -> str:
@@ -482,7 +483,7 @@ class Scraper:
             match = re.search(pattern, _text(html), re.I)
             if match:
                 return _trim_post_version(match.group(1))
-        return "Unknown"
+        return "Unknown"  # i18n-ignore: no version
 
     def _normalize_cover_image_url(self, url: object) -> str:
         if not isinstance(url, str):
@@ -702,28 +703,34 @@ class Scraper:
         )
         combined = f"{page_title}\n{page_html}"
         if status == 429:
-            return {"code": "rate_limited", "error": "Rate limited by F95Zone"}
+            return {
+                "code": "rate_limited",
+                "error": msg("updates.message.rate_limited_by_f95zone"),
+            }
         # A reply can quote XenForo's "not found" text; only a page without
         # the thread heading is the error page itself.
-        if status == 404 or (
-            not has_thread_heading
-            and any(
-                marker in combined
-                for marker in (
-                    "requested thread could not be found",
-                    "requested page could not be found",
+        if (
+            status == 404
+            or (
+                not has_thread_heading
+                and any(
+                    marker in combined
+                    for marker in (
+                        "requested thread could not be found",  # i18n-ignore: words of the pages
+                        "requested page could not be found",  # i18n-ignore: words of the pages
+                    )
                 )
             )
         ):
             return {
                 "code": "not_found",
-                "error": "Thread not found; it may have been deleted or moved",
+                "error": "Thread not found; it may have been deleted or moved",  # i18n-ignore: words of the pages
             }
         challenge_markers = (
-            "just a moment",
-            "checking your browser",
-            "verify you are human",
-            "attention required",
+            "just a moment",  # i18n-ignore: words of the pages
+            "checking your browser",  # i18n-ignore: words of the pages
+            "verify you are human",  # i18n-ignore: words of the pages
+            "attention required",  # i18n-ignore: words of the pages
             "cf-challenge",
             "challenge-platform",
         )
@@ -735,12 +742,16 @@ class Scraper:
         ):
             return {
                 "code": "blocked",
-                "error": "Blocked by anti-bot challenge while loading thread",
+                "error": "Blocked by anti-bot challenge while loading thread",  # i18n-ignore: words of the pages
             }
-        login_title_markers = ("log in", "login", "sign in")
+        login_title_markers = (
+            "log in",
+            "login",
+            "sign in",
+        )  # i18n-ignore: words of the pages
         login_body_markers = (
-            "you must be logged-in",
-            "you must be logged in",
+            "you must be logged-in",  # i18n-ignore: words of the pages
+            "you must be logged in",  # i18n-ignore: words of the pages
             'action="/login/login"',
         )
         # Login walls render outside the posts, and their page shell can carry
@@ -765,7 +776,7 @@ class Scraper:
         ):
             return {
                 "code": "login_required",
-                "error": "Login is required to access this thread",
+                "error": msg("updates.message.login_required_to_access_thread"),
             }
         return None
 
@@ -790,7 +801,9 @@ class Scraper:
         thread_completed = flags.completed
         title = self._thread_title(h1, html)
         if not title:
-            return self._error("title_not_found", "Could not find thread title")
+            return self._error(
+                "title_not_found", msg("updates.message.could_not_find_thread_title")
+            )
         starter, wrapper = self._starter_post(html)
         version = self._extract_version_from_title(title)
         if self._is_non_actionable_version(version):
@@ -929,7 +942,7 @@ class Scraper:
             if status != 200:
                 return self._error(
                     "scraper_error",
-                    f"F95Zone returned HTTP {status}",
+                    msg("updates.message.f95zone_returned_http", status=status),
                     http_status=status,
                 )
             from core.game_lookup import f95_thread_cover
@@ -1001,7 +1014,10 @@ class Scraper:
                 return {
                     thread_id: self._error(
                         "server_error",
-                        f"F95Zone's version checker returned HTTP {status}. Try again later.",
+                        msg(
+                            "updates.message.f95zones_version_checker_returned_http",
+                            status=status,
+                        ),
                         http_status=status,
                     )
                     for thread_id in ids
@@ -1027,7 +1043,9 @@ class Scraper:
             return {
                 thread_id: self._error(
                     "scraper_error",
-                    "F95Zone's version checker gave an unexpected reply. Try again later.",
+                    msg(
+                        "updates.message.f95zones_version_checker_gave_unexpected_reply"
+                    ),
                 )
                 for thread_id in ids
             }
@@ -1059,7 +1077,8 @@ class Scraper:
             thread_id = extract_thread_id(url)
             if not thread_id:
                 result = self._error(
-                    "invalid_url", "A valid F95Zone thread URL is required"
+                    "invalid_url",
+                    msg("updates.message.valid_f95zone_thread_url_required"),
                 )
             else:
                 if thread_id not in by_id:
@@ -1077,7 +1096,9 @@ class Scraper:
                             **page_result,
                             "success": False,
                             "code": "extract_failed",
-                            "error": "Could not extract a version from thread",
+                            "error": msg(
+                                "updates.message.could_not_extract_version_from_thread"
+                            ),
                             "version": "",
                         }
                     by_id[thread_id] = page_result
@@ -1103,7 +1124,9 @@ class Scraper:
     def get_thread_metadata(self, url: str) -> ScraperResult:
         thread_id = extract_thread_id(url)
         if not thread_id:
-            return self._error("invalid_url", "A valid F95Zone thread URL is required")
+            return self._error(
+                "invalid_url", msg("updates.message.valid_f95zone_thread_url_required")
+            )
         return self._get_page(thread_id)
 
 
@@ -1117,13 +1140,15 @@ def f95_get_bytes(url: str, max_bytes: int) -> bytes:
             urlopen(request, timeout=30, context=ssl.create_default_context()),
         ) as response:
             if response.status != 200:
-                raise ValueError("Cover request did not return HTTP 200")
+                raise ValueError(
+                    msg("updates.message.cover_request_did_not_return_http")
+                )
             data = response.read(max_bytes + 1)
             if len(data) > max_bytes:
-                raise ValueError("The image is larger than 20 MiB.")
+                raise ValueError(msg("game.screenshots.image_is_larger_than_20"))
             length = str(response.headers.get("Content-Length") or "")
             if length.isdigit() and int(length) != len(data):
-                raise ValueError("The cover download was cut off")
+                raise ValueError(msg("common.message.cover_download_cut_off"))
             return data
 
     return _run_paced_f95_request(transport, background=True)
@@ -1148,7 +1173,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
                 error={
                     "success": False,
                     "code": "invalid_url",
-                    "error": "Invalid LewdCorner thread URL",
+                    "error": msg("updates.message.invalid_lewdcorner_thread_url"),
                 },
             )
         thread_id = lewdcorner.extract_thread_id(thread)
@@ -1166,7 +1191,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
                 error={
                     "success": False,
                     "code": "lc_extension_unavailable",
-                    "error": "Open a browser with the wLib extension and turn on its LewdCorner switch",
+                    "error": msg("common.message.open_browser_with_wlib_extension"),
                 },
             )
         from core import lewdcorner_plus
@@ -1183,7 +1208,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
             error={
                 "success": False,
                 "code": "invalid_url",
-                "error": "Invalid F95Zone thread URL",
+                "error": msg("updates.message.invalid_f95zone_thread_url"),
             },
         )
     try:
@@ -1199,7 +1224,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
             error={
                 "success": False,
                 "code": "extension_unavailable",
-                "error": "Open a browser with the wLib extension",
+                "error": msg("updates.message.open_browser_with_wlib_extension_2"),
             },
         )
     try:
@@ -1212,7 +1237,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
             error={
                 "success": False,
                 "code": "extension_unavailable",
-                "error": "Open a browser with the wLib extension and try again",
+                "error": msg("updates.message.open_browser_with_wlib_extension"),
             },
         )
     except _F95RequestError as exc:
@@ -1231,7 +1256,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
             error={
                 "success": False,
                 "code": "scraper_error",
-                "error": f"F95Zone returned HTTP {status}",
+                "error": msg("updates.message.f95zone_returned_http", status=status),
             },
         )
     return _ThreadPageRead(ok=True, thread_id=thread_id, status=status, html=html)
@@ -1265,9 +1290,10 @@ def _fetch_lc_thread_download_links(url: str) -> dict[str, object]:
     page_read = _read_thread_page(url, site="lc")
     if not page_read.ok:
         return dict(
-            page_read.error or {"success": False, "error": "Could not read thread"}
+            page_read.error
+            or {"success": False, "error": msg("updates.message.could_not_read_thread")}
         )
-    login = "Sign in to LewdCorner in your browser"
+    login = msg("downloads.picker.sign_in_to_lewdcorner")
     try:
         page = lewdcorner.parse_thread_page(
             page_read.html, page_read.status, for_downloads=True
@@ -1275,8 +1301,8 @@ def _fetch_lc_thread_download_links(url: str) -> dict[str, object]:
     except lewdcorner.LcUpdateError as exc:
         message = {
             "lc_login_required": login,
-            "lc_plus_required": "This is an LC Plus thread. Use F95Zone or an LC Plus account.",
-            "lc_extract_failed": "Could not read download links from LewdCorner",
+            "lc_plus_required": msg("downloads.picker.this_is_an_lc_plus"),
+            "lc_extract_failed": msg("updates.message.could_not_read_download_links"),
         }.get(exc.code, str(exc))
         return {"success": False, "code": exc.code, "error": message}
     result = parse_download_links(page_read.html, "lc", page_version=page.version)
@@ -1306,7 +1332,8 @@ def fetch_thread_download_links(
     page_read = _read_thread_page(f95_url, site="f95")
     if not page_read.ok:
         return dict(
-            page_read.error or {"success": False, "error": "Could not read thread"}
+            page_read.error
+            or {"success": False, "error": msg("updates.message.could_not_read_thread")}
         )
     html = page_read.html
     thread_id = page_read.thread_id
@@ -1328,7 +1355,7 @@ def fetch_thread_download_links(
         return {
             "success": False,
             "code": "login_required",
-            "error": "Sign in to F95Zone in your browser",
+            "error": msg("updates.message.sign_in_to_f95zone_in_browser"),
         }
     builds = result["builds"]
     count = sum(len(build["mirrors"]) for build in builds)
@@ -1359,11 +1386,12 @@ def fetch_thread_changelog(
     page_read = _read_thread_page(url, site=site)
     if not page_read.ok:
         return dict(
-            page_read.error or {"success": False, "error": "Could not read thread"}
+            page_read.error
+            or {"success": False, "error": msg("updates.message.could_not_read_thread")}
         )
 
     if site == "lc":
-        login = "Sign in to LewdCorner in your browser"
+        login = msg("downloads.picker.sign_in_to_lewdcorner")
         signed_out_readable = False
         try:
             _ = lewdcorner.parse_thread_page(
@@ -1385,8 +1413,10 @@ def fetch_thread_changelog(
             else:
                 message = {
                     "lc_login_required": login,
-                    "lc_plus_required": "This is an LC Plus thread. Use F95Zone or an LC Plus account.",
-                    "lc_extract_failed": "Could not read the changelog from LewdCorner",
+                    "lc_plus_required": msg("downloads.picker.this_is_an_lc_plus"),
+                    "lc_extract_failed": msg(
+                        "updates.message.could_not_read_changelog_from_lewdcorner"
+                    ),
                 }.get(exc.code, str(exc))
                 return {"success": False, "code": exc.code, "error": message}
         cl_ok, parsed = _parse_changelog_safe(page_read.html, "lc", page_read.thread_id)
@@ -1394,7 +1424,9 @@ def fetch_thread_changelog(
             return {
                 "success": False,
                 "code": "lc_extract_failed",
-                "error": "Could not read the changelog from LewdCorner",
+                "error": msg(
+                    "updates.message.could_not_read_changelog_from_lewdcorner"
+                ),
             }
         if isinstance(parsed, ParsedChangelog) and parsed.signed_out:
             return {"success": False, "code": "lc_login_required", "error": login}
@@ -1406,20 +1438,20 @@ def fetch_thread_changelog(
         return {
             "success": False,
             "code": "login_required",
-            "error": "Sign in to F95Zone in your browser",
+            "error": msg("updates.message.sign_in_to_f95zone_in_browser"),
         }
     cl_ok, parsed = _parse_changelog_safe(page_read.html, "f95", page_read.thread_id)
     if not cl_ok:
         return {
             "success": False,
             "code": "scraper_error",
-            "error": "Could not read the changelog from F95Zone",
+            "error": msg("updates.message.could_not_read_changelog_from_f95zone"),
         }
     if isinstance(parsed, ParsedChangelog) and parsed.signed_out:
         return {
             "success": False,
             "code": "login_required",
-            "error": "Sign in to F95Zone in your browser",
+            "error": msg("updates.message.sign_in_to_f95zone_in_browser"),
         }
     return {"success": True, "changelog": parsed}
 

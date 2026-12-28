@@ -10,6 +10,7 @@ import pytest
 pytest.importorskip("libtorrent")
 
 from core.downloads import torrent_helper as th  # noqa: E402
+from core.messages import to_record  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
@@ -100,6 +101,7 @@ def test_flush_timeout_drops_torrent_and_reports_error(
         {
             "event": "error",
             "message": th.MSG_FLUSH_TIMEOUT,
+            "record": to_record(th.MSG_FLUSH_TIMEOUT),
             "id": "j",
             "code": "flush_timeout",
         }

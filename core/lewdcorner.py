@@ -11,6 +11,7 @@ from typing import Literal, NamedTuple, cast, final, override
 from urllib.parse import urlsplit
 
 from core.f95zone import ThreadPrefixFlags, normalize_prefix_label, thread_prefix_flags
+from core.messages import msg
 from core.versions import compare_versions, normalize_version
 
 LC_HOSTS = frozenset({"lewdcorner.com", "www.lewdcorner.com"})
@@ -31,14 +32,14 @@ LC_ENGINE_PREFIXES = (
     "Unity",
     "Unreal Engine",
     "WebGL",
-    "Wolf RPG",
+    "Wolf RPG",  # i18n-ignore: names of engines
     "Godot",
     "ADRIFT",
     "Tads",
-    "Other",
+    "Other",  # i18n-ignore: names of engines
 )
 # LC's engine "Other" is the engine F95 names "Others".
-_ENGINE_NAMES = {"Other": "Others"}
+_ENGINE_NAMES = {"Other": "Others"}  # i18n-ignore: names of engines
 _ENGINES = {
     normalize_prefix_label(name): _ENGINE_NAMES.get(name, name)
     for name in LC_ENGINE_PREFIXES
@@ -141,14 +142,14 @@ def thread_urls_match(left: object, right: object) -> bool:
 def validated_thread_url(value: object) -> str:
     url = normalize_thread_url(value)
     if str(value or "").strip() and not url:
-        raise ValueError("The URL is not a LewdCorner thread")
+        raise ValueError(msg("internal.lewdcorner.url_not_lewdcorner_thread"))
     return url
 
 
 def normalize_mode(value: object) -> str:
     mode = str(value or "").strip().lower()
     if mode not in {"", "on", "off"}:
-        raise ValueError("Invalid LewdCorner mode")
+        raise ValueError(msg("internal.lewdcorner.invalid_lewdcorner_mode"))
     return mode
 
 
@@ -317,12 +318,14 @@ def usable_catalog_entry(entry: Mapping[str, object]) -> bool:
 
 
 LC_UPDATE_ERRORS = {
-    "lc_extension_unavailable": "Connect the browser extension to check LewdCorner Plus games",
-    "lc_login_required": "Sign in to LewdCorner in the browser with the wLib extension",
-    "lc_plus_required": "LewdCorner Plus access is required to check this thread",
-    "lc_extract_failed": "Could not read the latest version from LewdCorner",
-    "not_found": "LewdCorner thread not found",
-    "blocked": "Finish the LewdCorner check in your browser",
+    "lc_extension_unavailable": msg(
+        "updates.message.connect_browser_extension_to_check_lewdcorner"
+    ),
+    "lc_login_required": msg("updates.message.sign_in_to_lewdcorner_in_browser"),
+    "lc_plus_required": msg("updates.message.lewdcorner_plus_access_required_to_check"),
+    "lc_extract_failed": msg("updates.message.could_not_read_latest_version"),
+    "not_found": msg("updates.message.lewdcorner_thread_not_found"),
+    "blocked": msg("downloads.picker.finish_the_lewdcorner_check"),
 }
 
 

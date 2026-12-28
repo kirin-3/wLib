@@ -2,7 +2,7 @@
 // "Additional files" in the game picker: each extra's mirror has its own action,
 // which adds a mod download and keeps the picker open.
 import { t } from "../i18n/index.ts";
-import type { UpdateBuild, UpdateMirror } from "../services/api";
+import type { DownloadErrorHint, UpdateBuild, UpdateMirror } from "../services/api";
 import { downloadFailureMessage, downloadsInApp, type HostPlatform } from "./updateDownloads.ts";
 
 /** What a row's button does: an in-app mod download, or the mod browser flow. */
@@ -19,12 +19,12 @@ export const IDLE_ROW: ExtraRowStatus = { state: "idle" };
 
 /** The row's state once its start answers. A refusal or error keeps the reason. */
 export async function settleExtraStart(
-  request: Promise<{ success?: boolean | undefined; error?: string | undefined }>,
+  request: Promise<{ success?: boolean | undefined; error?: string | undefined; error_hint?: DownloadErrorHint | undefined }>,
 ): Promise<ExtraRowStatus> {
   try {
     const response = await request;
     if (response.success) return { state: "added" };
-    return { state: "failed", message: downloadFailureMessage(response.error || t("downloads.extra.could_not_start_download")) };
+    return { state: "failed", message: downloadFailureMessage(response.error || t("downloads.extra.could_not_start_download"), response.error_hint) };
   } catch (e) {
     return { state: "failed", message: downloadFailureMessage(e instanceof Error ? e.message : String(e)) };
   }

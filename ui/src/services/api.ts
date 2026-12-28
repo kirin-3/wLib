@@ -189,10 +189,28 @@ export interface ApiErrorResult {
   mock?: boolean;
 }
 
+/** What the error of a download is about (`hint()` in core/downloads/failures.py). */
+export type DownloadErrorHint =
+  | "" | "lc_check" | "lc_sign_in" | "lc_downloads_off" | "lc_plus" | "lc_switch" | "complete" | "disk_space"
+  | "not_saved" | "quota" | "buzzheavier_off" | "rpdl_sign_in" | "f95_sign_in" | "sign_in" | "timed_out"
+  | "challenge" | "open_in_browser" | "old_extension" | "extension";
+
+/** What core/check_errors.py read in the error of an update check. */
+export interface UpdateCheckErrorFields {
+  /** The HTTP status that the error names. */
+  http_status?: number;
+  /** The seconds that F95Zone asked wLib to wait. */
+  retry_after?: number;
+  /** `error_code` is `run_failed`: why, without "Update check failed". */
+  error_reason?: string;
+}
+
 export interface ApiBasicResponse {
   success?: boolean;
   error?: string;
   error_code?: string;
+  /** For the download calls. */
+  error_hint?: DownloadErrorHint;
   mock?: boolean;
   code?: string;
 }
@@ -903,7 +921,7 @@ export interface GameModNotice {
   complete: boolean;
 }
 
-export interface UpdateCheckResponse extends ApiBasicResponse {
+export interface UpdateCheckResponse extends ApiBasicResponse, UpdateCheckErrorFields {
   latest_site?: GameRecord["latest_site"];
   note?: string;
   skipped?: boolean;
@@ -971,7 +989,7 @@ export interface BulkUpdateStartResponse extends ApiBasicResponse {
   delay_seconds?: number;
 }
 
-export interface BulkUpdateResultItem {
+export interface BulkUpdateResultItem extends UpdateCheckErrorFields {
   latest_site?: GameRecord["latest_site"];
   note?: string;
   id: number;
@@ -1008,7 +1026,7 @@ export interface RefreshInfoPrevious {
   user_f95_tags?: string;
 }
 
-export interface UpdateStatusResponse extends ApiBasicResponse {
+export interface UpdateStatusResponse extends ApiBasicResponse, UpdateCheckErrorFields {
   running: boolean;
   outcome?: "idle" | "running" | "completed" | "cancelled" | "failed";
   cancelling?: boolean;
@@ -1561,6 +1579,9 @@ export interface DownloadQueueJob {
   position: number;
   error_code: DownloadFailureCode | "";
   error_text: string;
+  error_hint?: DownloadErrorHint;
+  /** `file_type`: why wLib cannot install this type of file, as a sentence. */
+  error_detail?: string;
   bytes_done: number;
   bytes_total: number | null;
   /** Bytes per second while running. */

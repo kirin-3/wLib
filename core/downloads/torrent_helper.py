@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, TextIO, cast, final
 from urllib.parse import urlsplit
 
+from core.messages import msg, to_record
+
 STATUS_INTERVAL = 1.0
 AUTOSAVE_INTERVAL = 300.0
 SHUTDOWN_WAIT = 8.0
@@ -37,12 +39,12 @@ FLUSH_WAIT = 10.0
 FLUSH_GIVE_UP = 300.0
 EXIT_ENGINE_MISSING = 3
 
-MSG_UNAVAILABLE = "Torrent downloads are unavailable in this build"
-MSG_UNSAFE = "The torrent has unsafe file paths"
-MSG_BAD_TORRENT = "The torrent file is not valid"
-MSG_BAD_COMMAND = "Bad command"
-MSG_TORRENT_ERROR = "The torrent reported an error"
-MSG_FLUSH_TIMEOUT = "The downloaded files could not be written to disk"
+MSG_UNAVAILABLE = msg("downloads.message.torrent_downloads_unavailable_in_build")
+MSG_UNSAFE = msg("downloads.message.torrent_has_unsafe_file_paths")
+MSG_BAD_TORRENT = msg("downloads.message.torrent_file_not_valid")
+MSG_BAD_COMMAND = msg("internal.torrent_helper.bad_command")
+MSG_TORRENT_ERROR = msg("downloads.message.torrent_reported_error")
+MSG_FLUSH_TIMEOUT = msg("downloads.message.downloaded_files_could_not_written")
 
 # How many ports to try before the helper runs without incoming connections.
 LISTEN_TRIES = 5
@@ -51,6 +53,11 @@ if TYPE_CHECKING:
     import libtorrent as lt_types
 
 Emit = Callable[[dict[str, object]], None]
+
+
+def _error_event(message: str) -> dict[str, object]:
+    """English, and the message with its name for the language of the app."""
+    return {"event": "error", "message": message, "record": to_record(message)}
 
 
 def redact_tracker(url: str) -> str:
@@ -252,7 +259,7 @@ class Engine:
             self._error(job_id, MSG_BAD_COMMAND)
 
     def _error(self, job_id: str, message: str, code: str = "") -> None:
-        event: dict[str, object] = {"event": "error", "message": message}
+        event = _error_event(message)
         if job_id:
             event["id"] = job_id
         if code:
@@ -274,7 +281,7 @@ class Engine:
                 else None
             )
             if not isinstance(info, dict):
-                raise ValueError("no info")
+                raise ValueError(msg("internal.torrent_helper.no_info"))
         except (OSError, ValueError, RuntimeError):
             self._error(job_id, MSG_BAD_TORRENT, "bad_torrent")
             return
@@ -547,10 +554,10 @@ def run(stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
         try:
             parsed = cast(object, json.loads(line))
         except ValueError:
-            emit({"event": "error", "message": MSG_BAD_COMMAND})
+            emit(_error_event(MSG_BAD_COMMAND))
             continue
         if not isinstance(parsed, dict):
-            emit({"event": "error", "message": MSG_BAD_COMMAND})
+            emit(_error_event(MSG_BAD_COMMAND))
             continue
         command = cast(dict[str, object], parsed)
         name = command.get("cmd")
@@ -559,13 +566,7 @@ def run(stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
                 try:
                     engine = Engine(emit, command)
                 except ImportError:
-                    emit(
-                        {
-                            "event": "error",
-                            "message": MSG_UNAVAILABLE,
-                            "code": "engine_missing",
-                        }
-                    )
+                    emit({**_error_event(MSG_UNAVAILABLE), "code": "engine_missing"})
                     return EXIT_ENGINE_MISSING
             emit({"event": "ready", "port": engine.port})
         elif name == "shutdown":
@@ -574,6 +575,6 @@ def run(stdin: TextIO | None = None, stdout: TextIO | None = None) -> int:
             emit({"event": "bye"})
             return 0
         elif engine is None:
-            emit({"event": "error", "message": MSG_BAD_COMMAND})
+            emit(_error_event(MSG_BAD_COMMAND))
         else:
             engine.handle(command)

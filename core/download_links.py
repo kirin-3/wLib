@@ -190,24 +190,24 @@ _PASSWORD_DENY = frozenset(
         "null",
         "empty",
         "nothing",
-        "no password",
-        "no pass",
-        "no pwd",
-        "not required",
-        "not needed",
+        "no password",  # i18n-ignore: words of the pages
+        "no pass",  # i18n-ignore: words of the pages
+        "no pwd",  # i18n-ignore: words of the pages
+        "not required",  # i18n-ignore: words of the pages
+        "not needed",  # i18n-ignore: words of the pages
         "unprotected",
-        "see below",
-        "see above",
+        "see below",  # i18n-ignore: words of the pages
+        "see above",  # i18n-ignore: words of the pages
         "below",
         "above",
-        "in spoiler",
+        "in spoiler",  # i18n-ignore: words of the pages
         "spoiler",
-        "check spoiler",
-        "check below",
-        "in thread",
-        "in comments",
-        "in description",
-        "in post",
+        "check spoiler",  # i18n-ignore: words of the pages
+        "check below",  # i18n-ignore: words of the pages
+        "in thread",  # i18n-ignore: words of the pages
+        "in comments",  # i18n-ignore: words of the pages
+        "in description",  # i18n-ignore: words of the pages
+        "in post",  # i18n-ignore: words of the pages
         "tbd",
         "unknown",
         "нет",
@@ -474,7 +474,7 @@ def _title_version(html: str) -> str:
     for bracket in cast(list[str], re.findall(r"\[([^\]]+)\]", title)):
         if version and normalize_version(bracket) == normalize_version(version):
             return bracket.strip()
-    return version or "Unknown"
+    return version or "Unknown"  # i18n-ignore: no version, as the update check says it
 
 
 def _lc_version(html: str) -> str:
@@ -1094,7 +1094,7 @@ def parse_download_links(
     for index, (typ, value, attrs) in enumerate(events):
         if typ == "hidden_link" and active and site == "lc":
             return {
-                "version": "Unknown",
+                "version": "Unknown",  # i18n-ignore: no version, as the update check says it
                 "signed_in": False,
                 "builds": [],
                 "archive_password": "",
@@ -1189,7 +1189,9 @@ def parse_download_links(
                             h = _with_part(h, pending_part)
                             h.section, h.section_kind = pending_part, scope_kind
                         pending_part = ""
-                    h.label = f"{h.label}/{line}" if glue and h.label else line
+                    h.label = (
+                        f"{h.label}/{line}" if glue and h.label else line
+                    )  # i18n-ignore: names of the page
                 else:
                     pending_part = ""
                     h = replace(
@@ -1258,10 +1260,12 @@ def parse_download_links(
                 part = pending_part
                 part_linked = True
             elif anchor_part:
-                part = f"Part {int(anchor_part.group(1))}"
+                part = f"Part {int(anchor_part.group(1))}"  # i18n-ignore: saved as the part of the game
             else:
                 part = ""
-            build_label = h.label or h.section or "Unknown"
+            build_label = (
+                h.label or h.section or "Unknown"
+            )  # i18n-ignore: saved with the download
             key = (build_label, h.section, platform, kind)
             # "Compressed" below "Part 4" and below "Part 3" are two builds.
             build = next(

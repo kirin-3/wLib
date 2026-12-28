@@ -16,6 +16,7 @@ from core import database
 from core.database import is_archived
 from core.f95_tags import fill_empty_f95_tags, split_tags
 from core.f95zone import normalize_thread_url
+from core.messages import msg
 from core.metadata_locks import is_field_locked
 from core.sources.identity import F95_NOT_TURNED_OFF_SQL, f95_off_marker
 from core.source_tags import (
@@ -306,41 +307,37 @@ def build_scraper_error(
 
     if code == "blocked":
         if browser_fallback == "unavailable":
-            result["error"] = (
-                f"{message}. Keep a browser with the wLib extension open and try again."
+            result["error"] = msg(
+                "updates.message.keep_browser_with_wlib_extension_open", reason=message
             )
         elif browser_fallback == "failed":
-            result["error"] = (
-                f"{message}. Open F95Zone in that browser, complete any "
-                "check it shows, and try again."
+            result["error"] = msg(
+                "updates.message.open_f95zone_in_browser_complete_any", reason=message
             )
         elif browser_fallback is None:
-            result["error"] = (
-                f"{message}. F95Zone is challenging HTTP requests; try again later."
+            result["error"] = msg(
+                "updates.message.f95zone_challenging_http_requests", reason=message
             )
     elif code == "login_required":
         if browser_fallback == "unavailable":
-            result["error"] = (
-                f"{message}. The wLib browser extension is not connected; "
-                "keep the browser where it is installed open and try again."
+            result["error"] = msg(
+                "updates.message.wlib_browser_extension_not_connected", reason=message
             )
         elif browser_fallback == "logged_out":
-            result["error"] = (
-                f"{message}. The wLib extension loaded it without an F95Zone "
-                "login. Log in to F95Zone in that browser and keep an "
-                "F95Zone tab open."
+            result["error"] = msg(
+                "updates.message.wlib_extension_loaded_without_f95zone_login",
+                reason=message,
             )
         elif browser_fallback == "failed":
-            result["error"] = (
-                f"{message}. The wLib extension could not load it; try again."
+            result["error"] = msg(
+                "updates.message.wlib_extension_could_not_load", reason=message
             )
         else:
-            result["error"] = (
-                f"{message}. Log in to F95Zone in the browser where the wLib "
-                "extension is installed."
+            result["error"] = msg(
+                "updates.message.log_in_to_f95zone_in_browser", reason=message
             )
     elif code == "rate_limited":
-        result["error"] = f"{message}; try again later."
+        result["error"] = msg("updates.message.try_again_later", reason=message)
     return result
 
 

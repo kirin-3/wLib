@@ -21,6 +21,7 @@ from core.network_policy import request_allowed
 from core.source_choices import site_enabled
 from core.api_mixins.types import GameRecord
 from core.f95zone import extract_thread_id
+from core.messages import msg
 from core.sources.base import (
     CheckError,
     CheckOptions,
@@ -407,7 +408,9 @@ class F95VersionChecker:
                 # Same guidance as a single check, so the results list
                 # says what to do about blocked and login pages.
                 callback_error = str(
-                    build_scraper_error(result_dict, "Update check failed")["error"]
+                    build_scraper_error(
+                        result_dict, msg("library.update_check.update_check_failed")
+                    )["error"]
                 )
             f95_version_state = (
                 classify_failure(
@@ -459,7 +462,9 @@ class F95VersionChecker:
                         winner = str(saved.get("latest_version") or "")
                         wishlisted = database.is_game_wishlisted(saved)
                 except Exception as exc:
-                    callback_error = f"Failed to save update data: {exc}"
+                    callback_error = msg(
+                        "updates.message.failed_to_save_update_data", reason=exc
+                    )
                     callback_error_code = "db_write_failed"
                 # A page fallback already read the thread; store what it
                 # found for this game too, not only wishlist prefixes.
@@ -499,7 +504,9 @@ class F95VersionChecker:
                     except Exception:
                         pass
             elif result_dict.get("success"):
-                callback_error = "Could not extract a version from thread"
+                callback_error = msg(
+                    "updates.message.could_not_extract_version_from_thread"
+                )
                 callback_error_code = "extract_failed"
 
             # A page fallback may have read the thread even when its
@@ -679,7 +686,11 @@ class F95VersionChecker:
             batch_error_payload = {}
 
         if batch_error_payload and f95_checked == 0 and bool(games_with_url):
-            message = str(batch_error_payload.get("error", "Batch update check failed"))
+            message = str(
+                batch_error_payload.get(
+                    "error", msg("updates.message.batch_update_check_failed")
+                )
+            )
             code = str(batch_error_payload.get("code", "batch_failed"))
             raw_fb = batch_error_payload.get("browser_fallback")
             fallback = (

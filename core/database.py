@@ -2703,6 +2703,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             reason TEXT NOT NULL DEFAULT '',
             error_code TEXT NOT NULL DEFAULT '',
             error_text TEXT NOT NULL DEFAULT '',
+            error_message TEXT NOT NULL DEFAULT '',
             source TEXT NOT NULL DEFAULT '{}',
             bytes_done INTEGER NOT NULL DEFAULT 0,
             bytes_total INTEGER,
@@ -2716,6 +2717,19 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_download_jobs_position ON download_jobs(position)"
     )
+    # `error_text` is English, which older versions show. This is the same
+    # message with its name, so that it shows in the language in use.
+    download_job_columns = {
+        str(row[1])
+        for row in cast(
+            list[tuple[object, ...]],
+            cursor.execute("PRAGMA table_info(download_jobs)").fetchall(),
+        )
+    }
+    if "error_message" not in download_job_columns:
+        _ = cursor.execute(
+            "ALTER TABLE download_jobs ADD COLUMN error_message TEXT NOT NULL DEFAULT ''"
+        )
     # Device-local cache of per-source values and non-F95/LC version state
     # (core/sources/). Rebuilt from the catalog; never exported or synced.
     _ = cursor.execute("""
@@ -8856,6 +8870,7 @@ DOWNLOAD_JOB_COLUMNS = (
     "reason",
     "error_code",
     "error_text",
+    "error_message",
     "source",
     "bytes_done",
     "bytes_total",

@@ -7,6 +7,8 @@ import hashlib
 from dataclasses import dataclass
 from typing import cast
 
+from core.messages import msg
+
 Value = int | bytes | list["Value"] | dict[bytes, "Value"]
 
 
@@ -29,7 +31,7 @@ def _decode(
     data: bytes, pos: int, depth: int, spans: dict[bytes, tuple[int, int]] | None
 ) -> tuple[Value, int]:
     if depth > 64 or pos >= len(data):
-        raise ValueError("bad bencode")
+        raise ValueError(msg("internal.bencode.bad_bencode"))
     ch = data[pos : pos + 1]
     if ch == b"i":
         end = data.index(b"e", pos)
@@ -47,7 +49,7 @@ def _decode(
         while data[pos : pos + 1] != b"e":
             key, pos = _decode(data, pos, depth + 1, None)
             if not isinstance(key, bytes):
-                raise ValueError("bad bencode")
+                raise ValueError(msg("internal.bencode.bad_bencode"))
             start = pos
             value, pos = _decode(data, pos, depth + 1, None)
             if spans is not None:
@@ -59,21 +61,21 @@ def _decode(
         length = int(data[pos:colon])
         end = colon + 1 + length
         if end > len(data):
-            raise ValueError("bad bencode")
+            raise ValueError(msg("internal.bencode.bad_bencode"))
         return data[colon + 1 : end], end
-    raise ValueError("bad bencode")
+    raise ValueError(msg("internal.bencode.bad_bencode"))
 
 
 def _file_tree_size(tree: Value | None, depth: int = 0) -> tuple[int, int]:
     """Total length and file count of a v2 `file tree`; an empty key holds a file's own fields."""
     if depth > 64 or not isinstance(tree, dict) or not tree:
-        raise ValueError("bad torrent")
+        raise ValueError(msg("internal.bencode.bad_torrent"))
     size = count = 0
     for key, node in tree.items():
         if key == b"":
             length = node.get(b"length") if isinstance(node, dict) else None
             if not isinstance(length, int) or length < 0:
-                raise ValueError("bad torrent")
+                raise ValueError(msg("internal.bencode.bad_torrent"))
             size, count = size + length, count + 1
         else:
             sub_size, sub_count = _file_tree_size(node, depth + 1)
@@ -87,10 +89,10 @@ def parse_torrent(data: bytes) -> TorrentMeta:
         spans: dict[bytes, tuple[int, int]] = {}
         top, end = _decode(data, 0, 0, spans)
         if end != len(data) or not isinstance(top, dict):
-            raise ValueError("bad torrent")
+            raise ValueError(msg("internal.bencode.bad_torrent"))
         info = top.get(b"info")
         if not isinstance(info, dict) or b"info" not in spans:
-            raise ValueError("bad torrent")
+            raise ValueError(msg("internal.bencode.bad_torrent"))
         start, stop = spans[b"info"]
         name = info.get(b"name")
         files = info.get(b"files")
@@ -104,13 +106,13 @@ def parse_torrent(data: bytes) -> TorrentMeta:
             for entry in cast(list[Value], files):
                 length = entry.get(b"length") if isinstance(entry, dict) else None
                 if not isinstance(length, int):
-                    raise ValueError("bad torrent")
+                    raise ValueError(msg("internal.bencode.bad_torrent"))
                 size += length
             count = len(files)
         else:
             length = info.get(b"length")
             if not isinstance(length, int):
-                raise ValueError("bad torrent")
+                raise ValueError(msg("internal.bencode.bad_torrent"))
             size, count = length, 1
         v2_hash = hashlib.sha256(data[start:stop]).hexdigest() if v2 else ""
         return TorrentMeta(
@@ -124,7 +126,7 @@ def parse_torrent(data: bytes) -> TorrentMeta:
             info_hash_v2=v2_hash,
         )
     except (IndexError, ValueError) as exc:
-        raise ValueError("bad torrent") from exc
+        raise ValueError(msg("internal.bencode.bad_torrent")) from exc
 
 
 def trackers(data: bytes) -> list[str]:
@@ -136,9 +138,9 @@ def trackers(data: bytes) -> list[str]:
     try:
         top, _end = _decode(data, 0, 0, None)
     except (IndexError, ValueError) as exc:
-        raise ValueError("bad torrent") from exc
+        raise ValueError(msg("internal.bencode.bad_torrent")) from exc
     if not isinstance(top, dict):
-        raise ValueError("bad torrent")
+        raise ValueError(msg("internal.bencode.bad_torrent"))
     found: list[str] = []
 
     def add(value: Value) -> None:
