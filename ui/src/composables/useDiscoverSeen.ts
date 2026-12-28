@@ -3,6 +3,7 @@
 // after each change, so the page loads its results again: the Undo can come
 // after the page was left and opened again.
 import { computed, ref } from "vue";
+import { t } from "../i18n/index.ts";
 import { api, type DiscoverSeenResponse } from "../services/api";
 import { discoverSeenMessage } from "../utils/discoverSeen";
 import { notify, notifyError, notifyUndo } from "../utils/toast";
@@ -20,7 +21,7 @@ function fail(result: DiscoverSeenResponse, message: string): void {
 async function restore(until: string, previous: string): Promise<void> {
   const result = await api.restoreDiscoverSeen(until, previous);
   if (!result.success) {
-    fail(result, "Could not bring back the new games.");
+    fail(result, t("discover.seen.could_not_bring_back"));
     return;
   }
   revision.value += 1;
@@ -37,7 +38,7 @@ async function markSeen(until: string): Promise<boolean> {
   marking.value = false;
   const { since, previous } = result;
   if (!result.success || !since) {
-    fail(result, "Could not mark the games as seen.");
+    fail(result, t("discover.seen.could_not_mark_the_games"));
     return false;
   }
   revision.value += 1;

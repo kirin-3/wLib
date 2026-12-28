@@ -15,14 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "9. Discover": [
-    "components/discover/DiscoverCard.vue", "components/discover/HiddenListDialog.vue", "components/discover/SavedSearchRow.vue",
-    "components/discover/SearchNameField.vue", "components/discover/TasteDialog.vue", "components/modals/DiscoverGameModal.vue",
-    "composables/useDiscoverHidden.ts", "composables/useDiscoverSearches.ts", "composables/useDiscoverSeen.ts", "composables/useDiscoverTaste.ts",
-    "composables/useDiscoverWishlist.ts", "composables/useSavedSearchActions.ts", "utils/discoverActions.ts", "utils/discoverCardMenu.ts",
-    "utils/discoverFacts.ts", "utils/discoverHidden.ts", "utils/discoverSearches.ts", "utils/discoverSeen.ts", "utils/discoverTaste.ts",
-    "utils/discoverView.ts", "views/DiscoverView.vue",
-  ],
   "10. Storage, sync, backup, setup, extension, diagnostics, what's new": [
     "components/ExtensionInstallSteps.vue", "components/LibrarySyncPanel.vue", "components/onboarding/ImportStep.vue",
     "components/onboarding/OnboardingOverlay.vue", "components/onboarding/OnboardingStepRail.vue", "components/onboarding/SourcesStep.vue",

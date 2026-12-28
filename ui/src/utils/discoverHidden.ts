@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Hidden list of Discover: menu items, message texts, filter clean-up, the
 // focus target after a hide, and the rows of the Hidden list window.
+import { formatNumber, t, tCountPlain } from "../i18n/index.ts";
 import type {
   DiscoverHiddenEntry,
   DiscoverHiddenGame,
@@ -8,7 +9,7 @@ import type {
   DiscoverHiddenList,
   DiscoverHiddenReason,
 } from "../services/api";
-import { developerKey, discoverTagKey, type DiscoverViewState } from "./discoverView.ts";
+import { developerKey, discoverCountLabel, discoverTagKey, type DiscoverViewState } from "./discoverView.ts";
 
 export const EMPTY_HIDDEN_LIST: DiscoverHiddenList = { games: [], developers: [], tags: [] };
 
@@ -25,9 +26,9 @@ export interface HideableCard {
 }
 
 const unhideLabel = (reason: DiscoverHiddenReason, reasons: readonly DiscoverHiddenReason[]): string => {
-  if (reason.kind !== "game") return `Unhide ${reason.kind} “${reason.label}”`;
+  if (reason.kind !== "game") return t(`discover.hide.unhide.${reason.kind}`, { name: reason.label });
   // Two entries can hold listings of one game that the catalog joined later.
-  return reasons.filter((item) => item.kind === "game").length > 1 ? `Unhide game “${reason.label}”` : "Unhide this game";
+  return reasons.filter((item) => item.kind === "game").length > 1 ? t("discover.hide.unhide_game", { name: reason.label }) : t("discover.hide.unhide_this_game");
 };
 
 /**
@@ -43,11 +44,11 @@ export const discoverHideItems = (card: HideableCard): HideMenuItem[] => {
       if (reason.kind === kind) items.push({ id: `unhide-${index}`, label: unhideLabel(reason, reasons) });
     });
   unhide("game");
-  if (!items.length) items.push({ id: "hide-game", label: "Hide this game" });
+  if (!items.length) items.push({ id: "hide-game", label: t("discover.hide.hide_this_game") });
   const shown = developerKey(card.developer);
   unhide("developer");
   if (shown && !reasons.some((reason) => reason.kind === "developer" && developerKey(reason.value) === shown)) {
-    items.push({ id: "hide-developer", label: `Hide developer “${card.developer}”` });
+    items.push({ id: "hide-developer", label: t("discover.hide.hide_developer", { name: card.developer }) });
   }
   unhide("tag");
   return items;
@@ -59,8 +60,8 @@ export const hiddenReasonOf = (card: HideableCard, id: string): DiscoverHiddenRe
 
 /** "Hidden: this game, developer Studio X, tag netorare" for a dimmed card. */
 export const hiddenReasonText = (reasons: readonly DiscoverHiddenReason[]): string => {
-  const names = reasons.map((reason) => (reason.kind === "game" ? "this game" : `${reason.kind} ${reason.label}`));
-  return [...new Set(names)].join(", ");
+  const names = reasons.map((reason) => (reason.kind === "game" ? t("discover.hidden_by.game") : t(`discover.hidden_by.${reason.kind}`, { name: reason.label })));
+  return [...new Set(names)].join(t("common.list_separator"));
 };
 
 // --- Messages ---------------------------------------------------------------------
@@ -69,18 +70,17 @@ export const hiddenEntryName = (entry: DiscoverHiddenEntry): string => (typeof e
 /** What `unhideInDiscover` takes for an entry. */
 export const hiddenEntryValue = (entry: DiscoverHiddenEntry): string => (typeof entry === "string" ? entry : entry.ids[0] ?? "");
 
-const named = (kind: DiscoverHiddenKind, name: string): string =>
-  kind === "game" ? name : `${kind === "developer" ? "Developer" : "Tag"} “${name}”`;
-export const gamesText = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "game" : "games"}`;
+export const gamesText = (count: number): string => discoverCountLabel(count);
 
 /** After a hide: the entry, and for a developer or tag how many games it matches. */
 export const hideMessage = (kind: DiscoverHiddenKind, entry: DiscoverHiddenEntry, matched: number, added = true): string => {
-  const name = named(kind, hiddenEntryName(entry));
-  if (!added) return `${name} is already on the Hidden list.`;
-  return kind === "game" ? `${name} is hidden in Discover.` : `${name} is hidden in Discover (${gamesText(matched)}).`;
+  const name = hiddenEntryName(entry);
+  if (!added) return t(`discover.hidden_message.already.${kind}`, { name });
+  if (kind === "game") return t("discover.hidden_message.hidden.game", { name });
+  return tCountPlain(`discover.hidden_message.hidden.${kind}`, matched, { name, number: formatNumber(matched, undefined, "en-US") });
 };
 export const unhideMessage = (kind: DiscoverHiddenKind, entry: DiscoverHiddenEntry): string =>
-  `${named(kind, hiddenEntryName(entry))} is no longer on the Hidden list.`;
+  t(`discover.hidden_message.no_longer.${kind}`, { name: hiddenEntryName(entry) });
 
 // --- Filters ------------------------------------------------------------------------
 
@@ -155,11 +155,11 @@ export const hiddenListRows = (
   if (kind === "game" || !words.length) return entries;
   const known = new Set(hiddenEntries(hidden, kind).map((entry) => keyOf(kind, hiddenEntryName(entry))));
   const rows = entries.length
-    ? [{ key: "heading:list", type: "heading" as const, name: "On the Hidden list", detail: "" }, ...entries]
+    ? [{ key: "heading:list", type: "heading" as const, name: t("discover.hidden_list.on_the_list"), detail: "" }, ...entries]
     : [];
-  rows.push({ key: "heading:catalog", type: "heading", name: "In the catalog", detail: "" });
+  rows.push({ key: "heading:catalog", type: "heading", name: t("discover.hidden_list.in_the_catalog"), detail: "" });
   if (results === "error" || !results?.length) {
-    const note = results === "error" ? "Could not search the catalog. Change the search to try again." : results ? `No ${kind}s found in the catalog` : "Searching…";
+    const note = results === "error" ? t("discover.hidden_list.search_failed") : results ? (kind === "tag" ? t("discover.hidden_list.no_tags_found") : t("discover.hidden_list.no_developers_found")) : t("discover.searching");
     rows.push({ key: "note", type: "note", name: note, detail: "" });
     return rows;
   }

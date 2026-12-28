@@ -13,7 +13,8 @@ async page => {
   const LANGUAGES = 'wlib-mock-languages', TEXTS = 'wlib-mock-language-texts', FILE = 'wlib-mock-translation-file', CHOICE = 'wlib-mock-translation-choice';
   const SETTINGS = 'wlib-mock-settings', SAVE_FAIL = 'wlib-mock-save-settings-fail';
   const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-mock-smart-collections', 'wlib-library-view-state', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion',
-    'wlib-mock-platform', 'wlib-mock-decensor', 'wlib-mock-mods', 'wlib-mock-recipes', 'wlib-mock-scan-games', 'wlib-mock-dlsite', 'wlib-mock-update-errors', 'wlib-mock-changelog', 'wlib-mock-rpdl', 'wlib-mock-app-version', 'wlib-mock-app-release', 'wlib-mock-app-update', 'wlib-mock-browser-download-rows', 'wlib-mock-download-demo'];
+    'wlib-mock-platform', 'wlib-mock-decensor', 'wlib-mock-mods', 'wlib-mock-recipes', 'wlib-mock-scan-games', 'wlib-mock-dlsite', 'wlib-mock-update-errors', 'wlib-mock-changelog', 'wlib-mock-rpdl', 'wlib-mock-app-version', 'wlib-mock-app-release', 'wlib-mock-app-update', 'wlib-mock-browser-download-rows', 'wlib-mock-download-demo',
+    'wlib-mock-discover-languages', 'wlib-mock-discover-searches', 'wlib-mock-discover-hidden', 'wlib-mock-discover-taste', 'discover.view'];
   const wanted = new URL(url).searchParams.get('check')?.split(',') ?? null;
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
@@ -120,23 +121,25 @@ async page => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), shown = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = node.textContent.trim(), parent = node.parentElement;
-      if (!text || !isShown(parent) || parent.closest('svg, style, textarea, .release-notes-md')) continue;
+      if (!text || !isShown(parent) || parent.closest('svg, style, textarea, .release-notes-md, .cover-placeholder-initials')) continue;
       count += 1;
       if (notMoved(text)) add('not from locales', parent, text);
-      if (parent.closest('.sr-only, .stats-grid, option')) continue;
+      if (parent.closest('.sr-only, .discover-skip, .stats-grid, option')) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1);
       if (!boxes.length || !text.includes('[')) continue;
       if (boxes.every(box => onTop(parent, box))) shown.push({ parent, text, boxes });
+      let clipped = false;
       for (let box = parent; box && box !== root; box = box.parentElement) {
         const style = getComputedStyle(box);
         if (style.overflowX === 'visible') continue;
+        clipped = true;
         const area = box.getBoundingClientRect();
         if (!/auto|scroll/.test(style.overflowX) && boxes.some(({ left, right }) => right > area.right + 1 || left < area.left - 1) && !hinted(box, text)) add(style.textOverflow === 'ellipsis' ? 'shortened' : 'cut', parent, text);
         break;
       }
-      if (boxes.some(box => box.right > innerWidth + 1) && !scrolls(parent)) add('outside', parent, text);
+      if (!clipped && boxes.some(box => box.right > innerWidth + 1) && !scrolls(parent)) add('outside', parent, text);
     }
     for (const el of root.querySelectorAll('[title], [aria-label], [placeholder], [aria-description], [aria-valuetext], [alt]')) {
       if (!isShown(el)) continue;
@@ -453,6 +456,55 @@ async page => {
       ],
     }, {
       path: '/downloads', store: { 'wlib-mock-games': [] }, steps: [['no downloads', () => page.locator('main h2').first().waitFor()]],
+    }],
+    discover: [{
+      path: '/discover', store: { 'wlib-mock-games': [], 'wlib-mock-discover-languages': '', 'wlib-mock-discover-searches': { searches: [{ name: 'Qsearch', search: '', filters: { statuses: ['ongoing'] } }], default: 'Qsearch' } },
+      own: ['Qsearch'],
+      steps: [
+        ['cards', () => page.locator('[data-discover-key]').first().waitFor()],
+        ['filters', async () => {
+          await page.locator('.discover-chips .filter-clear').click().catch(() => {});
+          if (await page.locator('.discover-filters').getAttribute('aria-hidden') === 'true') await page.getByRole('button', { name: say('discover.page.filters'), exact: true }).first().click();
+          await page.locator('#discover-filter-languages .filter-pill, #discover-filter-languages button').first().click();
+          await page.locator('#discover-filter-status button').first().click();
+          await page.locator('#discover-filter-tags button').first().click();
+        }],
+        ['chips', async () => {
+          if (await page.locator('.filters-backdrop').count()) await press('discover.page.close_filters');
+        }],
+        ['menu of a card', async () => {
+          await page.locator('.discover-chips > .filter-clear').click();
+          await page.locator('[data-discover-key]').first().click({ button: 'right' });
+          await page.getByRole('menu').waitFor();
+        }],
+        ['a game', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('[data-discover-key]').first().click();
+          await page.getByRole('dialog').locator('.discover-sections').waitFor();
+        }],
+        ['Hidden list', async () => {
+          await page.keyboard.press('Escape');
+          await press('discover.page.hidden_list');
+          await page.getByRole('dialog').waitFor();
+        }],
+        ['Hidden list, search', async () => {
+          await page.locator('#hidden-tab-tag').click();
+          await page.locator('.hidden-search').fill('a');
+          await page.waitForTimeout(500);
+        }],
+        ['your taste', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('.discover-toolbar select').selectOption('for_you');
+          await press('discover.page.your_taste');
+          await page.getByRole('dialog').waitFor();
+          await page.waitForTimeout(500);
+        }],
+        ['nothing found', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('.discover-toolbar-search input').fill('zzzz');
+          await page.locator('.discover-state').waitFor();
+        }],
+      ],
     }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },

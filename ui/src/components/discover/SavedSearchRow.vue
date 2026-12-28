@@ -9,6 +9,7 @@ import { IconDots, IconStarFilled } from "@tabler/icons-vue";
 import ContextMenu from "../ContextMenu.vue";
 import SearchNameField from "./SearchNameField.vue";
 import { usePageHold } from "../../composables/usePageResume";
+import { t } from "../../i18n";
 import type { DiscoverSavedSearch, DiscoverSavedSearches } from "../../services/api";
 import { savedSearchMenuItems, type ActiveSavedSearch, type SavedSearchAction } from "../../utils/discoverSearches";
 import type { Direction } from "../../utils/controllerInput";
@@ -29,7 +30,7 @@ const pillOf = (name: string) => row.value?.querySelector<HTMLElement>(`[data-sa
 const isActive = (item: DiscoverSavedSearch) => props.active?.name === item.name;
 const isChanged = (item: DiscoverSavedSearch) => isActive(item) && props.active?.changed === true;
 const hint = (item: DiscoverSavedSearch) =>
-  isChanged(item) ? "Go back to the saved search" : isActive(item) ? "Clear this search" : "Load this search";
+  isChanged(item) ? t("discover.saved.go_back_to_the_saved") : isActive(item) ? t("discover.saved.clear_this_search") : t("discover.saved.load_this_search");
 
 // The active pill can be outside the visible part, such as the default at the start.
 watch(() => props.active?.name, async (name) => {
@@ -122,9 +123,9 @@ usePageHold(() => (menu.value ? "the menu of a saved search is open" : ""));
 </script>
 
 <template>
-  <div ref="row" class="saved-searches" role="group" aria-label="Saved searches">
+  <div ref="row" class="saved-searches" role="group" :aria-label="t('discover.saved.saved_searches')">
     <template v-for="item in saved.searches" :key="item.name">
-      <SearchNameField v-if="renaming === item.name" label="New name" :name="item.name" :submit="submitName" @cancel="cancelRename" />
+      <SearchNameField v-if="renaming === item.name" :label="t('discover.saved.new_name')" :name="item.name" :submit="submitName" @cancel="cancelRename" />
       <span v-else class="saved-search" :class="{ 'saved-search--active': isActive(item) }">
         <button
           type="button"
@@ -138,17 +139,17 @@ usePageHold(() => (menu.value ? "the menu of a saved search is open" : ""));
         >
           <IconStarFilled v-if="item.name === saved.default" class="saved-search-star" aria-hidden="true" />
           <bdi>{{ item.name }}</bdi>
-          <span v-if="item.name === saved.default" class="sr-only">, default</span>
+          <span v-if="item.name === saved.default" class="sr-only">{{ t("discover.saved.default") }}</span>
           <span v-if="isChanged(item)" class="saved-search-dot" aria-hidden="true"></span>
-          <span v-if="isChanged(item)" class="sr-only">, changed</span>
+          <span v-if="isChanged(item)" class="sr-only">{{ t("discover.saved.changed") }}</span>
         </button>
         <button
           v-if="isActive(item)"
           type="button"
           class="saved-search-more"
           aria-haspopup="menu"
-          :aria-label="`Actions for ${item.name}`"
-          title="Actions"
+          :aria-label="t('discover.saved.actions', { item: item.name })"
+          :title="t('discover.saved.actions_hint')"
           @click="openMenu(item.name, $event)"
         >
           <IconDots class="w-4 h-4" aria-hidden="true" />

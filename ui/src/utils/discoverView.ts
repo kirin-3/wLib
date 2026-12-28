@@ -3,7 +3,9 @@
 // device across restarts), and the search text and scroll position (kept only
 // while the app runs). None of this is exported or synced; saved searches are
 // (discoverSearches.ts).
+import { formatNumber, t, tCountPlain } from "../i18n/index.ts";
 import type { DiscoverAdded, DiscoverCard, DiscoverLanguageOption, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverStatusResponse, DiscoverTagOption } from "../services/api";
+import { engineLabel } from "./engines.ts";
 import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 import {
   filterValueState,
@@ -28,35 +30,40 @@ export const DISCOVER_SITES: { key: DiscoverSite; label: string }[] = [
   { key: "animesharing", label: "Anime-Sharing" },
 ];
 export const DISCOVER_STATUSES: { key: DiscoverStatus; label: string }[] = [
-  { key: "ongoing", label: "Ongoing" },
-  { key: "completed", label: "Completed" },
-  { key: "onhold", label: "On hold" },
-  { key: "abandoned", label: "Abandoned" },
+  { key: "ongoing", label: t("common.thread_state.ongoing") },
+  { key: "completed", label: t("common.thread_state.completed") },
+  { key: "onhold", label: t("common.thread_state.on_hold") },
+  { key: "abandoned", label: t("common.thread_state.abandoned") },
 ];
 export const DISCOVER_SORTS: { key: DiscoverSort; label: string }[] = [
-  { key: "updated", label: "Latest update" },
-  { key: "rating", label: "Highest rated" },
-  { key: "released", label: "Latest release" },
-  { key: "added", label: "Recently added" },
-  { key: "title", label: "Title A–Z" },
-  { key: "for_you", label: "For you" },
+  { key: "updated", label: t("discover.sort.latest_update") },
+  { key: "rating", label: t("discover.sort.highest_rated") },
+  { key: "released", label: t("discover.sort.latest_release") },
+  { key: "added", label: t("discover.sort.recently_added") },
+  { key: "title", label: t("discover.sort.title") },
+  { key: "for_you", label: t("discover.sort.for_you") },
 ];
 /** The toolbar button and its chip. It hides installed and wishlisted library games. */
-export const HIDE_LIBRARY_LABEL = "Hide library games";
+export const HIDE_LIBRARY_LABEL = t("discover.filter.hide_library_games");
 /** The toolbar button and its chip: games added since the user last marked all as seen. */
-export const NEW_GAMES_LABEL = "New games";
+export const NEW_GAMES_LABEL = t("discover.filter.new_games");
 export const DISCOVER_RATING_STEPS = ["", "3.5", "4.0", "4.5"] as const;
 export type DiscoverRatingStep = (typeof DISCOVER_RATING_STEPS)[number];
 
-/** The languages of the filter: the same names as `LANGUAGES` in core/discover_languages.py. */
-export const DISCOVER_LANGUAGES: readonly string[] = [
+/** The languages of the filter, as they are saved: the same names as `LANGUAGES` in core/discover_languages.py. */
+export const DISCOVER_LANGUAGES = [ // i18n-ignore: values of the filter; discoverLanguageLabel() has the texts
   "Arabic", "Basque", "Belarusian", "Bosnian", "Bulgarian", "Catalan", "Chinese", "Croatian", "Czech", "Danish", "Dutch",
   "English", "Esperanto", "Estonian", "Filipino", "Finnish", "French", "Galician", "German", "Greek", "Hebrew", "Hindi",
   "Hungarian", "Indonesian", "Irish", "Italian", "Japanese", "Kazakh", "Korean", "Latvian", "Lithuanian", "Macedonian", "Malay",
   "Norwegian", "Persian", "Polish", "Portuguese", "Romanian", "Russian", "Serbian", "Slovak", "Slovenian", "Spanish", "Swedish",
   "Tamil", "Thai", "Turkish", "Ukrainian", "Urdu", "Vietnamese",
-];
-export const UNKNOWN_LANGUAGE_LABEL = "Include games with unknown language";
+] as const;
+type DiscoverLanguage = (typeof DISCOVER_LANGUAGES)[number];
+const isDiscoverLanguage = (name: string): name is DiscoverLanguage => (DISCOVER_LANGUAGES as readonly string[]).includes(name);
+/** The name of a language in the language of the page; a name wLib does not know stays as it is. */
+export const discoverLanguageLabel = (name: string): string =>
+  isDiscoverLanguage(name) ? t(`discover.language.${name.toLowerCase() as Lowercase<DiscoverLanguage>}`) : name;
+export const UNKNOWN_LANGUAGE_LABEL = t("discover.filter.include_unknown_language");
 
 /** The filter pane's sections, in pane order. Each one folds on its heading. */
 export const DISCOVER_FILTER_SECTIONS = ["sources", "status", "rating", "engines", "languages", "tags"] as const;
@@ -392,21 +399,23 @@ const STATUS_LABELS = Object.fromEntries(DISCOVER_STATUSES.map((status) => [stat
  */
 export const discoverFilterChips = (state: DiscoverViewState): DiscoverFilterChip[] => {
   const chips: DiscoverFilterChip[] = [];
-  const add = (kind: DiscoverFilterKind, value: string, name: string, what: string, excluded = false) =>
+  const add = (kind: DiscoverFilterKind, value: string, name: string, what: "source" | "status" | "engine" | "language" | "developer" | "tag" | "", excluded = false) =>
     chips.push({
       kind,
       value,
       label: excluded ? `−${name}` : name,
-      removeLabel: `Remove filter: ${[excluded ? "excluded" : "", what, name].filter(Boolean).join(" ")}`,
+      removeLabel: excluded && (what === "source" || what === "tag")
+        ? t(`discover.chip.remove_excluded.${what}`, { name })
+        : what ? t(`discover.chip.remove.${what}`, { name }) : t("discover.chip.remove.other", { name }),
       excluded,
       key: `${kind}:${excluded ? "not:" : ""}${value}`,
     });
   for (const site of state.includeSites) add("site", site, SITE_LABELS[site], "source");
   for (const site of state.excludeSites) add("site", site, SITE_LABELS[site], "source", true);
   for (const status of state.statuses) add("status", status, STATUS_LABELS[status], "status");
-  if (state.minRating) add("rating", state.minRating, `F95 rating ${state.minRating}+`, "");
-  for (const engine of state.includeEngines) add("engine", engine, engine, "engine");
-  for (const language of state.includeLanguages) add("language", language, language, "language");
+  if (state.minRating) add("rating", state.minRating, t("discover.chip.rating", { rating: state.minRating }), "");
+  for (const engine of state.includeEngines) add("engine", engine, engineLabel(engine), "engine");
+  for (const language of state.includeLanguages) add("language", language, discoverLanguageLabel(language), "language");
   for (const developer of state.includeDevelopers) add("developer", developer, developer, "developer");
   for (const tag of state.includeTags) add("tag", tag, tag, "tag");
   for (const tag of state.excludeTags) add("tag", tag, tag, "tag", true);
@@ -462,26 +471,27 @@ export const describeDiscoverNoResults = (
   const shown = typed.length > 48 ? `${typed.slice(0, 47).trimEnd()}…` : typed;
   const names = chips.slice(0, limit).map((chip) => chip.label);
   const more = chips.length - names.length;
-  const list = more > 0 ? `${names.join(", ")} and ${more} more` : names.join(", ");
-  const filters = chips.length ? `${chips.length === 1 ? "Filter" : "Filters"} on: ${list}.` : "";
+  const joined = names.join(t("common.list_separator"));
+  const list = more > 0 ? t("discover.no_results.list_and_more", { list: joined, number: more }) : joined;
+  const filters = chips.length ? tCountPlain("discover.no_results.filters_on", chips.length, { list }) : "";
   const hidden = hiddenTotal > 0
-    ? `${hiddenTotal.toLocaleString("en-US")} hidden ${hiddenTotal === 1 ? "game matches" : "games match"}.`
+    ? tCountPlain("discover.no_results.hidden", hiddenTotal, { number: formatNumber(hiddenTotal, undefined, "en-US") })
     : "";
   // A search for a game the user has finds nothing under "For you".
-  const owned = forYou ? "The sort “For you” leaves out games from your library." : "";
+  const owned = forYou ? t("discover.no_results.for_you") : "";
   const detail = [hidden, filters].filter(Boolean).join(" ");
   const withOwned = (text: string) => [text, owned].filter(Boolean).join(" ");
   if (shown) {
     return {
-      title: `No games match “${shown}”`,
-      detail: withOwned(detail || "Check the spelling, or search by original title or developer."),
+      title: t("discover.no_results.search", { search: shown }),
+      detail: withOwned(detail || t("discover.no_results.check_the_spelling")),
     };
   }
   if (chips.length === 1 && chips[0]?.kind === "newOnly") {
-    const later = "New ones appear here after a catalog update.";
-    return { title: "No new games", detail: withOwned([hidden, later].filter(Boolean).join(" ")) };
+    const later = t("discover.no_results.new_ones_later");
+    return { title: t("discover.no_results.no_new_games"), detail: withOwned([hidden, later].filter(Boolean).join(" ")) };
   }
-  return { title: chips.length ? "No games match your filters" : "No games to show", detail: withOwned(detail) };
+  return { title: chips.length ? t("discover.no_results.filters") : t("discover.no_results.no_games"), detail: withOwned(detail) };
 };
 
 /**
@@ -525,18 +535,20 @@ export const discoverQueryKey = (query: DiscoverQuery): string => JSON.stringify
 
 /** "1 game", "12,345 games". */
 export const discoverCountLabel = (total: number): string =>
-  `${total.toLocaleString("en-US")} ${total === 1 ? "game" : "games"}`;
+  tCountPlain("discover.count.games", total, { number: formatNumber(total, undefined, "en-US") });
 
 /** "12 hidden" beside the count, or "" when no hidden game matches. */
 export const discoverHiddenLabel = (hiddenTotal: number): string =>
-  hiddenTotal > 0 ? `${hiddenTotal.toLocaleString("en-US")} hidden` : "";
+  hiddenTotal > 0 ? t("discover.count.hidden", { number: formatNumber(hiddenTotal, undefined, "en-US") }) : "";
 
 /**
  * The filter drawer's main button: "Show 1 game", "Show 12,345 games". While
  * the count is not known (a search runs or failed) it is "Show games".
  */
 export const discoverShowGamesLabel = (total: number, known: boolean): string =>
-  known ? `Show ${discoverCountLabel(total)}` : "Show games";
+  known
+    ? tCountPlain("discover.filter.show_count", total, { number: formatNumber(total, undefined, "en-US") })
+    : t("discover.filter.show_games");
 
 export interface DiscoverResultsInput {
   /** A page request is running. */

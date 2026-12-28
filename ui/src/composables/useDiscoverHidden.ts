@@ -4,6 +4,7 @@
 // Undo. `revision` goes up after each change, so the page loads its results
 // again.
 import { computed, ref, shallowRef } from "vue";
+import { t } from "../i18n/index.ts";
 import {
   api,
   type DiscoverHiddenEntry,
@@ -48,7 +49,7 @@ async function restore(kind: DiscoverHiddenKind, entry: DiscoverHiddenEntry): Pr
     apply(answer);
     return answer;
   });
-  if (!result.success) notifyError(result.error || "Could not put the entry back on the Hidden list.");
+  if (!result.success) notifyError(result.error || t("discover.hide.could_not_put_the_entry"));
 }
 
 async function removeEntry(kind: DiscoverHiddenKind, value: string) {
@@ -61,7 +62,7 @@ async function removeEntry(kind: DiscoverHiddenKind, value: string) {
 
 async function undoHide(kind: DiscoverHiddenKind, value: string): Promise<void> {
   const result = await removeEntry(kind, value);
-  if (!result.success) notifyError(result.error || "Could not undo the hide.");
+  if (!result.success) notifyError(result.error || t("discover.hide.could_not_undo_the_hide"));
 }
 
 /** Hide a game (`value` is its card key), a developer or a tag. True when it is on the list. */
@@ -72,7 +73,7 @@ async function hide(kind: DiscoverHiddenKind, value: string): Promise<boolean> {
     return answer;
   });
   if (!result.success || result.entry === undefined) {
-    notifyError(result.error || `Could not hide this ${kind}.`);
+    notifyError(result.error || t(`discover.hide.could_not_hide.${kind}`));
     return false;
   }
   const entry = result.entry;
@@ -87,7 +88,7 @@ async function hide(kind: DiscoverHiddenKind, value: string): Promise<boolean> {
 async function unhide(kind: DiscoverHiddenKind, value: string): Promise<boolean> {
   const result = await removeEntry(kind, value);
   if (!result.success) {
-    notifyError(result.error || "Could not change the Hidden list.");
+    notifyError(result.error || t("discover.hide.could_not_change_the_hidden"));
     return false;
   }
   const removed = result.removed;

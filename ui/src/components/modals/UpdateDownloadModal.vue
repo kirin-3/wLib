@@ -418,7 +418,7 @@ async function copyArchivePassword() {
             <span>{{ versionLine.label }}</span>
             <span class="font-mono">
               <template v-if="versionLine.from">
-                <span class="whitespace-nowrap">{{ versionLine.from }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only">{{ t("downloads.picker.to") }} </span></span>
+                <span class="whitespace-nowrap">{{ versionLine.from }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only">{{ t("downloads.picker.to") }}{{ " " }}</span></span>
                 <span class="version-new font-semibold">{{ versionLine.to }}</span>
               </template>
               <span v-else class="version-only">{{ versionLine.to }}</span>

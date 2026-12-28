@@ -1645,7 +1645,7 @@ usePageResume("updates", () => {
 
         <ul v-if="mutedResults.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">
           <li v-for="result in mutedResults" :key="`muted-${result.id}`">
-            <span class="font-medium">{{ result.title }}</span> · {{ result.archived ? t("updates.page.archived_not_shown") : t("updates.page.checks_off_not_shown") }}<template v-if="result.latest_version"> {{ t("updates.page.latest_version_of", { version: result.latest_version }) }}</template>
+            <span class="font-medium">{{ result.title }}</span> · {{ result.archived ? t("updates.page.archived_not_shown") : t("updates.page.checks_off_not_shown") }}<template v-if="result.latest_version">{{ " " }}{{ t("updates.page.latest_version_of", { version: result.latest_version }) }}</template>
           </li>
         </ul>
         <ul v-if="gamesWithNotes.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">

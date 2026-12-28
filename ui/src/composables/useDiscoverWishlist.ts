@@ -4,6 +4,7 @@
 // when this call created the game), refreshes the library and fires
 // `wlib-refresh-library` so Discover refreshes its cards. Callers keep their
 // own focus, announcement and error display.
+import { t } from "../i18n/index.ts";
 import { api } from "../services/api";
 import { gamesStore } from "./useGamesStore";
 import { notify, notifyError, notifyUndo } from "../utils/toast";
@@ -35,11 +36,11 @@ export function useDiscoverWishlist(options: WishlistOptions = {}) {
   ): Promise<void> => {
     const result = await api.discardDiscoverGame(gameId);
     if (!result.success) {
-      notifyError(result.error || `Could not remove ${title} from your wishlist.`);
+      notifyError(result.error || t("discover.wishlist.could_not_remove", { title }));
       return;
     }
     if (!result.removed) {
-      notify(`${title} stays in your library: it has a download or game files now.`, "info");
+      notify(t("discover.wishlist.stays_in_your_library", { title }), "info");
       return;
     }
     await refreshLibrary();
@@ -57,8 +58,8 @@ export function useDiscoverWishlist(options: WishlistOptions = {}) {
     selected?: string[],
   ): Promise<WishlistResult> => {
     const result = await api.addDiscoverGame(key, selected);
-    if (!result.success) return { added: false, error: result.error || "Could not add the game." };
-    const message = `${title} is on your wishlist.`;
+    if (!result.success) return { added: false, error: result.error || t("discover.wishlist.could_not_add_the_game") };
+    const message = t("discover.wishlist.is_on_your_wishlist", { title });
     if (result.created === true && typeof result.game_id === "number") {
       const gameId = result.game_id;
       notifyUndo(message, () => undoWishlist(gameId, title, onUndone));

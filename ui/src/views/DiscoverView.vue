@@ -48,9 +48,11 @@ import { discoverCountText } from "../utils/discoverTaste";
 import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
 import { dismissToast, notifyError, notifyUndo } from "../utils/toast";
+import { engineLabel } from "../utils/engines";
 import { discoverFilterView, dropFilter, filterMessage, focusIsFree, handOverFilter, takeFilter, type FilterLink } from "../utils/filterLinks";
 import { useFiltersPane } from "../composables/useFiltersPane";
 import { useEventListener } from "../composables/useEventListener";
+import { formatDate, formatFixed, formatList, formatNumber, t, tCountPlain } from "../i18n";
 import { modalStack } from "../utils/modalKeyboard";
 import { onRadioGroupKeydown } from "../utils/radioGroup";
 import { isSearchShortcut } from "../utils/searchShortcut";
@@ -101,6 +103,7 @@ import {
   discoverSession,
   discoverShowGamesLabel,
   discoverTagKey,
+  discoverLanguageLabel,
   discoverLanguageList,
   discoverTagList,
   excludeSite,
@@ -221,18 +224,18 @@ const tasteUnknown = computed(() => forYou.value && cardsSort.value === "for_you
 // The sites the catalog covers, and the date of the installed catalog.
 const subtitle = computed(() => {
   const names = DISCOVER_SITES.map((site) => site.label);
-  const sites = `Games from ${names.slice(0, -1).join(", ")} and ${names.at(-1)}.`;
+  const sites = t("discover.page.games_from", { sites: formatList(names) });
   const built = status.value?.built_at ? new Date(status.value.built_at) : null;
   if (!built || Number.isNaN(built.getTime())) return sites;
-  return `${sites} Catalog from ${built.toLocaleDateString(undefined, { dateStyle: "medium" })}.`;
+  return `${sites} ${t("discover.page.catalog_from", { date: formatDate(built, { dateStyle: "medium" }) })}`;
 });
 // The full search hint needs about 23rem; a phone-width window gets the short one.
 const windowWidth = useWindowCssWidth();
 // TV mode puts the search and the controls on one row, so the search gets the short hint.
 const searchPlaceholder = computed(() =>
-  windowWidth.value < 480 || tvModeActive.value ? "Search title or developer…" : "Search by title, original title or developer…",
+  windowWidth.value < 480 || tvModeActive.value ? t("discover.page.search_title_or_developer") : t("discover.page.search_by_title_original_title"),
 );
-const filtersButtonLabel = computed(() => (filterCount.value > 0 ? `Filters, ${filterCount.value} active` : "Filters"));
+const filtersButtonLabel = computed(() => (filterCount.value > 0 ? t("discover.page.filters_active", { filter_count: filterCount.value }) : t("discover.page.filters")));
 const query = computed(() => discoverQuery(usableView.value, search.value, 0, showHidden.value));
 const queryKey = computed(() => discoverQueryKey(query.value));
 
@@ -272,7 +275,7 @@ const clearSection = (section: DiscoverFilterSection) => {
   });
 };
 /** "No filters on", "1 filter on", "3 filters on". */
-const filtersOnLabel = (count: number) => (count === 0 ? "No filters on" : count === 1 ? "1 filter on" : `${count} filters on`);
+const filtersOnLabel = (count: number) => (count === 0 ? t("discover.page.no_filters") : tCountPlain("discover.page.filters_on", count));
 
 // The filter pane: beside the cards in wide windows (its open state is saved),
 // a drawer over them in narrow ones, as in the Library.
@@ -320,7 +323,7 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
     // error is a database message that means nothing to the user.
     const known = result.error_code === "not_ready" || result.error_code === "catalog_off";
     if (!known && result.error) console.warn("Discover search failed:", result.error);
-    loadError.value = known && result.error ? result.error : "Could not search the catalog";
+    loadError.value = known && result.error ? result.error : t("discover.page.could_not_search_the_catalog");
     loadErrorOffset.value = offset;
     focusFirstResult = false;
     if (known) void refreshStatus();
@@ -822,12 +825,12 @@ useControllerActions(scope, {
   // Menu opens the focused card's actions menu, as in the Library.
   menu: () => (document.activeElement as HTMLElement | null)?.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true })),
   hints: () => [
-    { button: "A", label: (document.activeElement as HTMLElement | null)?.closest("[data-discover-key]") ? "Preview" : "Select" },
-    { button: "X", label: filtersShown.value ? "Hide filters" : "Filters" },
-    { button: "Menu", label: "Actions" },
-    { button: "B", label: "Back" },
-    { button: "Y", label: "Search" },
-    { button: "LT/RT", label: "Page" },
+    { button: "A", label: (document.activeElement as HTMLElement | null)?.closest("[data-discover-key]") ? t("frame.controller.preview") : t("frame.controller.select") },
+    { button: "X", label: filtersShown.value ? t("frame.controller.hide_filters") : t("frame.controller.filters") },
+    { button: "Menu", label: t("frame.controller.actions") }, // i18n-ignore: a button of the controller
+    { button: "B", label: t("frame.controller.back") },
+    { button: "Y", label: t("frame.controller.search") },
+    { button: "LT/RT", label: t("frame.controller.page") },
   ],
 });
 // The open drawer is a dialog, so the page's scope does not reach into it.
@@ -835,7 +838,7 @@ useControllerActions(scope, {
 const filtersDrawerScope = computed(() => (filtersAsDrawer.value && filtersDrawerOpen.value ? filtersPane.value : null));
 useControllerActions(filtersDrawerScope, {
   play: () => { void showGames(); },
-  hints: () => [{ button: "A", label: "Select" }, { button: "X", label: "Show games" }, { button: "B", label: "Close filters" }],
+  hints: () => [{ button: "A", label: t("frame.controller.select") }, { button: "X", label: t("frame.controller.show_games") }, { button: "B", label: t("frame.controller.close_filters") }],
 });
 
 // A change to some library games does not change the catalog or the "in
@@ -1016,7 +1019,7 @@ const cardMenuFallback = () => cardElement(null, cardMenu.value?.card.key);
 const { addToWishlist } = useDiscoverWishlist();
 const openThread = async (url: string) => {
   const result = await api.openInBrowser(url);
-  if (!result.success) notifyError(result.error || "Could not open the page.");
+  if (!result.success) notifyError(result.error || t("discover.page.could_not_open_the_page"));
 };
 const chooseCardMenuItem = async (id: string) => {
   const menu = cardMenu.value;
@@ -1103,8 +1106,8 @@ useKeptScroll("discover", () => scroller.value);
     <!-- Keyboard: skip past the open filter pane. Hidden until Tab focuses
          them; controller moves skip them (data-controller-skip). -->
     <div v-if="skipLinksShown" class="discover-skip-links">
-      <button type="button" class="discover-skip" data-controller-skip @click="skipToSearch">Skip to search</button>
-      <button v-if="results.body === 'cards' && games.length" type="button" class="discover-skip" data-controller-skip @click="skipToGames">Skip to games</button>
+      <button type="button" class="discover-skip" data-controller-skip @click="skipToSearch">{{ t("discover.page.skip_to_search") }}</button>
+      <button v-if="results.body === 'cards' && games.length" type="button" class="discover-skip" data-controller-skip @click="skipToGames">{{ t("discover.page.skip_to_games") }}</button>
     </div>
     <!-- Filters: a pane beside the cards in wide windows, a drawer over them in narrow ones. -->
     <div v-if="ready && filtersAsDrawer && filtersDrawerOpen" class="filters-backdrop" aria-hidden="true" @click="closeFiltersDrawer"></div>
@@ -1116,7 +1119,7 @@ useKeptScroll("discover", () => scroller.value);
       :role="filtersAsDrawer ? 'dialog' : undefined"
       :aria-modal="filtersAsDrawer && filtersShown ? 'true' : undefined"
       :aria-labelledby="filtersAsDrawer ? 'discover-filters-title' : undefined"
-      :aria-label="filtersAsDrawer ? undefined : 'Discover filters'"
+      :aria-label="filtersAsDrawer ? undefined : t('discover.page.discover_filters')"
       :tabindex="filtersAsDrawer ? -1 : undefined"
       :class="
         filtersAsDrawer
@@ -1126,8 +1129,8 @@ useKeptScroll("discover", () => scroller.value);
     >
       <div v-if="filtersBuilt" class="discover-filters-scroll h-full flex flex-col overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
         <div v-if="filtersAsDrawer" class="filters-drawer-head">
-          <h2 id="discover-filters-title" class="filters-drawer-title">Filters</h2>
-          <button type="button" class="ui-icon-btn filters-drawer-close" aria-label="Close filters" title="Close filters" @click="closeFiltersDrawer">
+          <h2 id="discover-filters-title" class="filters-drawer-title">{{ t("discover.page.filters") }}</h2>
+          <button type="button" class="ui-icon-btn filters-drawer-close" :aria-label="t('discover.page.close_filters')" :title="t('discover.page.close_filters')" @click="closeFiltersDrawer">
             <IconX class="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
@@ -1142,7 +1145,7 @@ useKeptScroll("discover", () => scroller.value);
               class="filter-clear ui-action-btn"
               :aria-disabled="filterCount === 0"
               @click="clearFilters(false)"
-            >Clear all</button>
+            >{{ t("discover.page.clear_all") }}</button>
           </div>
           <!-- The same section look as the Library's filter pane: the label
                beside each heading says how the picked values combine, and the
@@ -1157,15 +1160,15 @@ useKeptScroll("discover", () => scroller.value);
                 @click="toggleSection('sources')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-sources-label">Sources</span>
+                <span id="discover-filter-sources-label">{{ t("discover.page.sources") }}</span>
               </button>
-              <span class="filter-rule" title="Shows games from any included source and from none of the excluded ones">any of</span>
+              <span class="filter-rule" :title="t('discover.page.shows_games_from_any_included')">{{ t("discover.page.any") }}</span>
               <button
                 v-if="discoverSectionCounts(usableView).sources"
                 type="button"
                 class="filter-clear filter-clear--icon"
-                aria-label="Clear source filters"
-                title="Clear source filters"
+                :aria-label="t('discover.page.clear_source_filters')"
+                :title="t('discover.page.clear_source_filters')"
                 @click="clearSection('sources')"
               >
                 <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -1193,22 +1196,22 @@ useKeptScroll("discover", () => scroller.value);
                 @click="toggleSection('status')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-status-label">Status</span>
+                <span id="discover-filter-status-label">{{ t("discover.page.status") }}</span>
               </button>
-              <span class="filter-rule" title="Shows games with any of the picked statuses">any of</span>
+              <span class="filter-rule" :title="t('discover.page.shows_games_with_any')">{{ t("discover.page.any") }}</span>
               <button
                 v-if="sectionCounts.status"
                 type="button"
                 class="filter-clear filter-clear--icon"
-                aria-label="Clear status filters"
-                title="Clear status filters"
+                :aria-label="t('discover.page.clear_status_filters')"
+                :title="t('discover.page.clear_status_filters')"
                 @click="clearSection('status')"
               >
                 <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
             <div v-show="view.sections.status" id="discover-filter-status" class="mt-2">
-              <p id="discover-filter-status-hint" class="filter-section-note mb-2.5">Counts are for the whole catalog.</p>
+              <p id="discover-filter-status-hint" class="filter-section-note mb-2.5">{{ t("discover.page.counts_are_for_the_whole") }}</p>
               <div class="discover-pill-list" role="group" aria-labelledby="discover-filter-status-label" aria-describedby="discover-filter-status-hint">
                 <FilterPill
                   v-for="option in DISCOVER_STATUSES"
@@ -1235,28 +1238,28 @@ useKeptScroll("discover", () => scroller.value);
                 @click="toggleSection('rating')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-rating-label">F95 rating</span>
+                <span id="discover-filter-rating-label">{{ t("discover.page.f95_rating") }}</span>
               </button>
-              <span class="filter-rule" title="Shows games with a rating of at least this value. Click the picked value again to show all games">one of</span>
+              <span class="filter-rule" :title="t('discover.page.shows_games_with_a_rating')">{{ t("discover.page.one") }}</span>
               <button
                 v-if="sectionCounts.rating"
                 type="button"
                 class="filter-clear filter-clear--icon"
-                aria-label="Clear rating filter"
-                title="Clear rating filter"
+                :aria-label="t('discover.page.clear_rating_filter')"
+                :title="t('discover.page.clear_rating_filter')"
                 @click="clearSection('rating')"
               >
                 <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
             <div v-show="view.sections.rating" id="discover-filter-rating" class="mt-2">
-              <p id="discover-filter-rating-hint" class="filter-section-note mb-2.5">The star score on each card. Games with few reviews score closer to average.</p>
+              <p id="discover-filter-rating-hint" class="filter-section-note mb-2.5">{{ t("discover.page.star_score_on_each_card") }}</p>
               <div class="discover-pill-list" role="group" aria-labelledby="discover-filter-rating-label" aria-describedby="discover-filter-rating-hint">
                 <FilterPill
                   v-for="step in ratingSteps"
                   :key="step"
                   :label="`${step}+`"
-                  :title="`Rating of ${step} or higher`"
+                  :title="t('discover.page.rating_of_or_higher', { step })"
                   :state="view.minRating === step ? 'include' : 'neutral'"
                   @activate="toggleRating(step)"
                 />
@@ -1273,15 +1276,15 @@ useKeptScroll("discover", () => scroller.value);
                 @click="toggleSection('engines')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-engine-label">Engines</span>
+                <span id="discover-filter-engine-label">{{ t("discover.page.engines") }}</span>
               </button>
-              <span class="filter-rule" title="Shows games made with any of the picked engines">any of</span>
+              <span class="filter-rule" :title="t('discover.page.shows_games_made_with_any')">{{ t("discover.page.any") }}</span>
               <button
                 v-if="sectionCounts.engines"
                 type="button"
                 class="filter-clear filter-clear--icon"
-                aria-label="Clear engine filters"
-                title="Clear engine filters"
+                :aria-label="t('discover.page.clear_engine_filters')"
+                :title="t('discover.page.clear_engine_filters')"
                 @click="clearSection('engines')"
               >
                 <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -1291,7 +1294,7 @@ useKeptScroll("discover", () => scroller.value);
               <FilterPill
                 v-for="engine in filterOptions.engines"
                 :key="engine.name"
-                :label="engine.name"
+                :label="engineLabel(engine.name)"
                 :count="engine.count"
                 :state="view.includeEngines.includes(engine.name) ? 'include' : 'neutral'"
                 @activate="view = toggleEngine(view, engine.name)"
@@ -1308,15 +1311,15 @@ useKeptScroll("discover", () => scroller.value);
                 @click="toggleSection('languages')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-languages-label">Languages</span>
+                <span id="discover-filter-languages-label">{{ t("discover.page.languages") }}</span>
               </button>
-              <span class="filter-rule" title="Shows games available in any of the picked languages">any of</span>
+              <span class="filter-rule" :title="t('discover.page.shows_games_available_in_any')">{{ t("discover.page.any") }}</span>
               <button
                 v-if="sectionCounts.languages"
                 type="button"
                 class="filter-clear filter-clear--icon"
-                aria-label="Clear language filters"
-                title="Clear language filters"
+                :aria-label="t('discover.page.clear_language_filters')"
+                :title="t('discover.page.clear_language_filters')"
                 @click="clearSection('languages')"
               >
                 <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -1327,7 +1330,7 @@ useKeptScroll("discover", () => scroller.value);
                 <FilterPill
                   v-for="language in languageList.shown"
                   :key="language.name"
-                  :label="language.name"
+                  :label="discoverLanguageLabel(language.name)"
                   :count="language.count"
                   :state="view.includeLanguages.includes(language.name) ? 'include' : 'neutral'"
                   @activate="view = toggleLanguage(view, language.name)"
@@ -1342,7 +1345,7 @@ useKeptScroll("discover", () => scroller.value);
                 @click="showAllLanguages = !showAllLanguages"
               >
                 <IconChevronDown class="discover-tags-more-icon" :class="{ 'discover-tags-more-icon--up': showAllLanguages }" aria-hidden="true" />
-                {{ showAllLanguages ? "Show fewer" : `Show all (${languageList.total})` }}
+                {{ showAllLanguages ? t("discover.page.show_fewer") : t("discover.page.show_all", { total: formatFixed(languageList.total) }) }}
               </button>
               <label v-if="sectionCounts.languages" class="discover-unknown-language mt-3">
                 <span class="relative inline-flex shrink-0">
@@ -1355,7 +1358,7 @@ useKeptScroll("discover", () => scroller.value);
                   />
                   <span class="ui-toggle"></span>
                 </span>
-                <span>{{ UNKNOWN_LANGUAGE_LABEL }} ({{ unknownLanguageCount.toLocaleString("en-US") }})</span>
+                <span>{{ t("discover.filter.unknown_language_count", { label: UNKNOWN_LANGUAGE_LABEL, number: formatNumber(unknownLanguageCount, undefined, "en-US") }) }}</span>
               </label>
             </div>
           </section>
@@ -1369,12 +1372,12 @@ useKeptScroll("discover", () => scroller.value);
                 @click="toggleSection('tags')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-tags-label">Tags</span>
+                <span id="discover-filter-tags-label">{{ t("discover.page.tags") }}</span>
               </button>
               <div
                 class="filter-match-switch"
                 role="radiogroup"
-                aria-label="Tag match mode"
+                :aria-label="t('discover.page.tag_match_mode')"
                 data-controller-group
                 @keydown="onRadioGroupKeydown"
               >
@@ -1386,7 +1389,7 @@ useKeptScroll("discover", () => scroller.value);
                   :aria-checked="view.tagMatch === 'all'"
                   :tabindex="view.tagMatch === 'all' ? 0 : -1"
                   @click="view = { ...view, tagMatch: 'all' }"
-                >All of</button>
+                >{{ t("discover.page.all") }}</button>
                 <button
                   type="button"
                   role="radio"
@@ -1395,22 +1398,22 @@ useKeptScroll("discover", () => scroller.value);
                   :aria-checked="view.tagMatch === 'any'"
                   :tabindex="view.tagMatch === 'any' ? 0 : -1"
                   @click="view = { ...view, tagMatch: 'any' }"
-                >Any of</button>
+                >{{ t("discover.page.any_button") }}</button>
               </div>
               <button
                 v-if="sectionCounts.tags"
                 type="button"
                 class="filter-clear filter-clear--icon"
-                aria-label="Clear tag filters"
-                title="Clear tag filters"
+                :aria-label="t('discover.page.clear_tag_filters')"
+                :title="t('discover.page.clear_tag_filters')"
                 @click="clearSection('tags')"
               >
                 <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
             <div v-show="view.sections.tags" id="discover-filter-tags" class="mt-2">
-              <p id="discover-filter-tags-hint" class="filter-section-note mb-2.5">F95Zone and LewdCorner tags.</p>
-              <input v-model="tagSearch" data-page-kept type="search" aria-label="Search all tags" placeholder="Search all tags…" class="discover-input w-full rounded-lg px-3 py-2 text-xs mb-3" />
+              <p id="discover-filter-tags-hint" class="filter-section-note mb-2.5">{{ t("discover.page.f95zone_and_lewdcorner_tags") }}</p>
+              <input v-model="tagSearch" data-page-kept type="search" :aria-label="t('discover.page.search_all_tags')" :placeholder="t('discover.page.search_all_tags_placeholder')" class="discover-input w-full rounded-lg px-3 py-2 text-xs mb-3" />
               <div id="discover-filter-tag-list" class="discover-pill-list" role="group" aria-labelledby="discover-filter-tags-label" aria-describedby="discover-filter-tags-hint">
                 <FilterPill
                   v-for="tag in tagList.shown"
@@ -1419,7 +1422,7 @@ useKeptScroll("discover", () => scroller.value);
                   :count="tag.count"
                   :color="hiddenTags.has(discoverTagKey(tag.name)) ? undefined : colorForTag(tag.name)"
                   :state="tagPillState(view, tag.name, hiddenTags)"
-                  :title="hiddenTags.has(discoverTagKey(tag.name)) ? 'On your Hidden list. Click to open the list.' : undefined"
+                  :title="hiddenTags.has(discoverTagKey(tag.name)) ? t('discover.page.on_your_hidden_list_click') : undefined"
                   excludable
                   class="tag-pill"
                   :data-tag="tag.name"
@@ -1428,7 +1431,7 @@ useKeptScroll("discover", () => scroller.value);
                   @contextmenu="openTagColorPicker($event, tag.name)"
                   @keydown="onTagPillKeydown($event, tag.name)"
                 />
-                <p v-if="!tagList.shown.length" class="text-xs italic" style="color: var(--text-muted)">No matching tags</p>
+                <p v-if="!tagList.shown.length" class="text-xs italic" style="color: var(--text-muted)">{{ t("discover.page.no_matching_tags") }}</p>
               </div>
               <button
                 v-if="tagList.foldable"
@@ -1439,7 +1442,7 @@ useKeptScroll("discover", () => scroller.value);
                 @click="showAllTags = !showAllTags"
               >
                 <IconChevronDown class="discover-tags-more-icon" :class="{ 'discover-tags-more-icon--up': showAllTags }" aria-hidden="true" />
-                {{ showAllTags ? "Show fewer" : `Show all (${tagList.total})` }}
+                {{ showAllTags ? t("discover.page.show_fewer") : t("discover.page.show_all", { total: formatFixed(tagList.total) }) }}
               </button>
             </div>
           </section>
@@ -1451,7 +1454,7 @@ useKeptScroll("discover", () => scroller.value);
             class="ui-card-btn filters-drawer-foot-btn"
             :aria-disabled="filterCount === 0"
             @click="clearFilters(false)"
-          >Clear all</button>
+          >{{ t("discover.page.clear_all") }}</button>
           <button
             type="button"
             class="ui-card-btn ui-card-btn--primary filters-drawer-foot-btn filters-drawer-show"
@@ -1472,7 +1475,7 @@ useKeptScroll("discover", () => scroller.value);
         <div class="discover-header-row">
           <h2 class="ui-page-heading text-3xl font-bold tracking-tight shrink-0" style="color: var(--text-primary)">
             <IconCompass class="ui-page-heading-icon" />
-            <span>Discover</span>
+            <span>{{ t("discover.page.discover") }}</span>
           </h2>
           <p class="discover-subtitle text-sm" aria-hidden="true" :title="subtitle">{{ subtitle }}</p>
           <p class="sr-only">{{ subtitle }}</p>
@@ -1480,18 +1483,18 @@ useKeptScroll("discover", () => scroller.value);
       </header>
 
       <div v-if="catalogOff || notInstalled" class="discover-state rounded-xl p-6 max-w-xl" role="status">
-        <p class="font-semibold">{{ catalogOff ? "The game catalog is turned off." : "The game catalog is not downloaded yet." }}</p>
+        <p class="font-semibold">{{ catalogOff ? t("discover.page.game_catalog_is_turned_off") : t("discover.page.game_catalog_is_not_downloaded") }}</p>
         <p class="text-sm mt-2" style="color: var(--text-secondary)">
           {{ catalogOff
-            ? "Discover shows the games in the wLib game catalog. Turn on the catalog in Settings to use Discover."
-            : "wLib downloads it in the background. To get it now, open the catalog settings and click Check again." }}
+            ? t("discover.page.discover_shows_the_games")
+            : t("discover.page.wlib_downloads") }}
         </p>
-        <button type="button" class="ui-setup-btn mt-4 px-4 py-2 rounded-lg text-sm font-semibold" data-controller-primary @click="router.push('/settings#catalog')">Open catalog settings</button>
+        <button type="button" class="ui-setup-btn mt-4 px-4 py-2 rounded-lg text-sm font-semibold" data-controller-primary @click="router.push('/settings#catalog')">{{ t("discover.page.open_catalog_settings") }}</button>
       </div>
 
       <div v-else-if="status === null || building" class="discover-state rounded-xl p-6 max-w-xl flex items-center gap-3" role="status">
         <IconLoader2 class="w-5 h-5 animate-spin shrink-0" aria-hidden="true" />
-        <span>{{ status === null ? "Loading Discover…" : "Getting the catalog ready for Discover. This takes a few seconds…" }}</span>
+        <span>{{ status === null ? t("discover.page.loading_discover") : t("discover.page.getting_the_catalog_ready") }}</span>
       </div>
 
       <template v-else>
@@ -1503,18 +1506,18 @@ useKeptScroll("discover", () => scroller.value);
               v-model="search"
               data-page-kept
               type="text"
-              aria-label="Search the catalog"
+              :aria-label="t('discover.page.search_the_catalog')"
               :placeholder="searchPlaceholder"
               class="discover-input w-full rounded-lg pl-10 pr-10 py-2 text-sm focus:outline-none"
             />
-            <button v-if="search" type="button" aria-label="Clear search" class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm" @click="search = ''; searchInput?.focus()">
+            <button v-if="search" type="button" :aria-label="t('discover.page.clear_search')" class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm" @click="search = ''; searchInput?.focus()">
               <IconX class="w-4 h-4" />
             </button>
           </div>
           <div class="discover-toolbar-controls">
             <label class="flex items-center gap-2 text-sm">
-              <span style="color: var(--text-secondary)">Sort</span>
-              <select v-model="sortChoice" data-page-kept aria-label="Sort by" class="discover-input rounded-lg px-3 py-2 text-sm">
+              <span style="color: var(--text-secondary)">{{ t("discover.page.sort") }}</span>
+              <select v-model="sortChoice" data-page-kept :aria-label="t('discover.page.sort_label')" class="discover-input rounded-lg px-3 py-2 text-sm">
                 <option v-for="sort in usableDiscoverSorts(dates)" :key="sort.key" :value="sort.key">{{ sort.label }}</option>
               </select>
             </label>
@@ -1523,7 +1526,7 @@ useKeptScroll("discover", () => scroller.value);
               type="button"
               class="discover-toolbar-btn ui-action-btn ui-hover-surface"
               :aria-pressed="view.newOnly"
-              title="Show only games added to the catalog since you last marked all as seen"
+              :title="t('discover.page.show_only_games_added')"
               @click="view.newOnly = !view.newOnly"
             >
               {{ NEW_GAMES_LABEL }}
@@ -1535,7 +1538,7 @@ useKeptScroll("discover", () => scroller.value);
               class="discover-toolbar-btn ui-action-btn ui-hover-surface"
               :aria-pressed="forYou || view.hideLibrary"
               :aria-disabled="forYou || undefined"
-              :title="forYou ? '“For you” never shows games from your library' : 'Hide all games already in your library'"
+              :title="forYou ? t('discover.page.for_you_never_shows_games') : t('discover.page.hide_all_games_already')"
               @click="forYou || (view.hideLibrary = !view.hideLibrary)"
             >
               {{ HIDE_LIBRARY_LABEL }}
@@ -1546,11 +1549,11 @@ useKeptScroll("discover", () => scroller.value);
               class="discover-toolbar-btn ui-action-btn relative ui-hover-surface"
               :aria-expanded="filtersShown"
               :aria-label="filtersButtonLabel"
-              :title="filtersShown ? 'Hide filters' : 'Show filters'"
+              :title="filtersShown ? t('discover.page.hide_filters') : t('discover.page.show_filters')"
               @click="toggleFilters"
             >
               <IconFilterFilled class="ui-action-icon" />
-              <span>Filters</span>
+              <span>{{ t("discover.page.filters") }}</span>
               <span v-if="filterCount > 0" aria-hidden="true" class="discover-filter-count absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-(--radius-full) px-1 text-xs font-bold tabular-nums flex items-center justify-center">{{ filterCount }}</span>
             </button>
           </div>
@@ -1575,7 +1578,7 @@ useKeptScroll("discover", () => scroller.value);
         <div class="discover-count-row shrink-0" :class="{ 'discover-count-row--quiet': results.body === 'error' }">
           <p class="discover-count text-sm" role="status" aria-live="polite">
             <template v-if="results.body === 'error'"></template>
-            <template v-else-if="results.searching">Searching…</template>
+            <template v-else-if="results.searching">{{ t("discover.page.searching") }}</template>
             <template v-else>{{ countText }}</template>
           </p>
           <IconLoader2 v-if="refreshCue" class="discover-count-spinner" aria-hidden="true" />
@@ -1587,11 +1590,11 @@ useKeptScroll("discover", () => scroller.value);
               type="button"
               class="discover-count-btn ui-action-btn ui-hover-surface"
               :aria-disabled="!canMarkSeen"
-              :title="added.any || !added.until ? 'Marks every new game of the catalog, not only the shown ones' : 'The catalog has no new games'"
+              :title="added.any || !added.until ? t('discover.page.marks_every_new_game') : t('discover.page.catalog_has_no_new_games')"
               @click="markAllSeen"
             >
               <IconChecks class="ui-action-icon" aria-hidden="true" />
-              Mark all as seen
+              {{ t("discover.page.mark_all_as_seen") }}
             </button>
             <button
               v-if="forYou"
@@ -1599,11 +1602,11 @@ useKeptScroll("discover", () => scroller.value);
               type="button"
               class="discover-count-btn ui-action-btn ui-hover-surface"
               aria-haspopup="dialog"
-              title="See and change what “For you” looks for"
+              :title="t('discover.page.see_and_change_what')"
               @click="tasteOpen = true"
             >
               <IconSparkles class="ui-action-icon" aria-hidden="true" />
-              Your taste
+              {{ t("discover.page.your_taste") }}
             </button>
             <button
               v-if="hiddenTotal > 0 || showHidden"
@@ -1611,24 +1614,24 @@ useKeptScroll("discover", () => scroller.value);
               type="button"
               class="discover-count-btn ui-action-btn ui-hover-surface"
               :aria-pressed="showHidden"
-              title="Show the hidden games that match, dimmed"
+              :title="t('discover.page.show_the_hidden_games')"
               @click="toggleShowHidden"
-            >Show hidden</button>
+            >{{ t("discover.page.show_hidden") }}</button>
             <button
               ref="hiddenListButton"
               type="button"
               class="discover-count-btn ui-action-btn ui-hover-surface"
               aria-haspopup="dialog"
-              title="See and change what Discover leaves out"
+              :title="t('discover.page.see_and_change_what_discover')"
               @click="openHiddenList()"
             >
               <IconEyeOff class="ui-action-icon" aria-hidden="true" />
-              Hidden list
+              {{ t("discover.page.hidden_list") }}
             </button>
           </div>
         </div>
 
-        <div v-if="filterChips.length || canSaveSearch" ref="chipRow" class="discover-chips mb-4 shrink-0" role="group" aria-label="Active filters">
+        <div v-if="filterChips.length || canSaveSearch" ref="chipRow" class="discover-chips mb-4 shrink-0" role="group" :aria-label="t('discover.page.active_filters')">
           <button
             v-for="(chip, index) in filterChips"
             :key="chip.key"
@@ -1643,28 +1646,28 @@ useKeptScroll("discover", () => scroller.value);
             <span class="filter-chip-label">{{ chip.label }}</span>
             <IconX class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           </button>
-          <button v-if="filterChips.length" type="button" class="filter-clear ui-action-btn" @click="clearFilters()">Clear all</button>
-          <SearchNameField v-if="saveSearchOpen" label="Name of the saved search" :submit="savedSearches.saveAs" @cancel="closeSaveSearch" />
+          <button v-if="filterChips.length" type="button" class="filter-clear ui-action-btn" @click="clearFilters()">{{ t("discover.page.clear_all") }}</button>
+          <SearchNameField v-if="saveSearchOpen" :label="t('discover.page.name_of_the_saved_search')" :submit="savedSearches.saveAs" @cancel="closeSaveSearch" />
           <button
             v-else-if="canSaveSearch"
             ref="saveSearchButton"
             type="button"
             class="discover-count-btn ui-action-btn ui-hover-surface"
-            title="Save the current search, filters and sort under a name"
+            :title="t('discover.page.save_the_current_search_filters')"
             @click="saveSearchOpen = true"
-          >Save search</button>
+          >{{ t("discover.page.save_search") }}</button>
         </div>
 
         <!-- "For you" with too few games to know the user's taste. -->
         <div v-if="tasteUnknown" class="discover-state rounded-xl p-6 max-w-xl mb-4 shrink-0" data-testid="taste-unknown">
           <div role="status">
-            <p class="font-semibold discover-state-title">wLib does not know your taste yet</p>
-            <p class="text-sm mt-2 discover-state-detail">“For you” needs at least 5 games with tags in your library. You can also pick the tags you like yourself. Until then, the highest rated games are first.</p>
+            <p class="font-semibold discover-state-title">{{ t("discover.page.wlib_does_not_know") }}</p>
+            <p class="text-sm mt-2 discover-state-detail">{{ t("discover.page.for_you_needs_at_least") }}</p>
           </div>
           <div class="discover-state-actions mt-4">
             <button type="button" class="ui-setup-btn px-4 py-2 rounded-lg text-sm font-semibold" aria-haspopup="dialog" @click="tasteOpen = true">
               <IconSparkles class="ui-action-icon" aria-hidden="true" />
-              Your taste
+              {{ t("discover.page.your_taste") }}
             </button>
           </div>
         </div>
@@ -1672,7 +1675,7 @@ useKeptScroll("discover", () => scroller.value);
         <div v-if="results.body === 'error'" class="discover-state rounded-xl p-6 max-w-xl">
           <div role="alert">
             <p class="font-semibold discover-state-title">{{ loadError }}</p>
-            <p class="text-sm mt-2 discover-state-detail">Your search and filters stay as they are. If this keeps happening, restart wLib.</p>
+            <p class="text-sm mt-2 discover-state-detail">{{ t("discover.page.your_search_and_filters_stay") }}</p>
           </div>
           <div class="discover-state-actions mt-4">
             <button
@@ -1684,7 +1687,7 @@ useKeptScroll("discover", () => scroller.value);
             >
               <IconLoader2 v-if="retrying" class="ui-action-icon discover-retry-spinner" aria-hidden="true" />
               <IconRefresh v-else class="ui-action-icon" aria-hidden="true" />
-              {{ retrying ? "Trying again…" : "Try again" }}
+              {{ retrying ? t("discover.page.trying_again") : t("common.button.try_again") }}
             </button>
           </div>
         </div>
@@ -1703,7 +1706,7 @@ useKeptScroll("discover", () => scroller.value);
               @click="clearSearch"
             >
               <IconX class="ui-action-icon" aria-hidden="true" />
-              Clear search
+              {{ t("discover.page.clear_search") }}
             </button>
             <button
               v-if="filterCount"
@@ -1713,7 +1716,7 @@ useKeptScroll("discover", () => scroller.value);
               @click="clearFilters()"
             >
               <IconFilterFilled class="ui-action-icon" aria-hidden="true" />
-              Clear filters
+              {{ t("discover.page.clear_filters") }}
             </button>
             <button
               v-if="hiddenTotal && !showHidden"
@@ -1723,7 +1726,7 @@ useKeptScroll("discover", () => scroller.value);
               @click="showHiddenResults"
             >
               <IconEyeOff class="ui-action-icon" aria-hidden="true" />
-              Show hidden
+              {{ t("discover.page.show_hidden") }}
             </button>
           </div>
         </div>
@@ -1750,8 +1753,8 @@ useKeptScroll("discover", () => scroller.value);
         <!-- A next page failed: the loaded cards stay, the error goes under them. -->
         <div v-if="results.moreError" class="discover-state rounded-xl p-6 max-w-xl mb-12 shrink-0">
           <div role="alert">
-            <p class="font-semibold discover-state-title">Could not load more games</p>
-            <p class="text-sm mt-2 discover-state-detail">The games above stay. If this keeps happening, restart wLib.</p>
+            <p class="font-semibold discover-state-title">{{ t("discover.page.could_not_load_more_games") }}</p>
+            <p class="text-sm mt-2 discover-state-detail">{{ t("discover.page.games_above_stay") }}</p>
           </div>
           <div class="discover-state-actions mt-4">
             <button
@@ -1762,7 +1765,7 @@ useKeptScroll("discover", () => scroller.value);
             >
               <IconLoader2 v-if="retrying" class="ui-action-icon discover-retry-spinner" aria-hidden="true" />
               <IconRefresh v-else class="ui-action-icon" aria-hidden="true" />
-              {{ retrying ? "Trying again…" : "Try again" }}
+              {{ retrying ? t("discover.page.trying_again") : t("common.button.try_again") }}
             </button>
           </div>
         </div>
@@ -1927,6 +1930,8 @@ useKeptScroll("discover", () => scroller.value);
    filter pane (LibraryView.vue): the toggle, the match rule and a Clear button. */
 .filter-section-head {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.375rem;
   min-height: 2.25rem;
