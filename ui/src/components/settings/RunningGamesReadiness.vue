@@ -5,7 +5,9 @@
      page and its groups; nothing here calls the backend. -->
 <script setup lang="ts">
 import { IconAlertTriangle, IconCircleCheck, IconCircleDashed, IconLoader2 } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import type { OptionalToolsSummary, ReadinessTarget, WindowsReadiness } from "../../utils/settingsReadiness";
+import TText from "../TText.vue";
 
 defineProps<{
   /** Launch commands from a backup wait for review: no game starts. */
@@ -19,22 +21,21 @@ const emit = defineEmits<{ go: [target: ReadinessTarget] }>();
 
 <template>
   <div class="readiness" data-testid="settings-readiness">
-    <h4 id="settings-readiness-heading" class="readiness-title">Setup</h4>
+    <h4 id="settings-readiness-heading" class="readiness-title">{{ t("settings.readiness.setup") }}</h4>
     <div role="status" aria-labelledby="settings-readiness-heading">
     <ul class="readiness-list">
       <li v-if="blocked" class="readiness-item" data-readiness-blocked>
         <IconAlertTriangle class="readiness-icon readiness-icon--warn" aria-hidden="true" />
         <span class="min-w-0">
-          <strong class="readiness-strong">Games are blocked.</strong> Launch commands from a backup wait for your review.
-          <button type="button" class="ui-card-btn ui-card-btn--link ui-card-btn--inline readiness-action" data-readiness-review
-            @click="emit('go', 'launch-commands')">Review commands</button>
+          <TText name="settings.readiness.games_are_blocked_launch_commands"><template #strong="{ text }"><strong class="readiness-strong">{{ text }}</strong></template><template #button="{ text }"><button type="button" class="ui-card-btn ui-card-btn--link ui-card-btn--inline readiness-action" data-readiness-review
+            @click="emit('go', 'launch-commands')">{{ text }}</button></template></TText>
         </span>
       </li>
       <li v-if="windows" class="readiness-item">
         <!-- No green check while nothing can start. -->
         <IconCircleDashed v-if="blocked" class="readiness-icon" aria-hidden="true" />
         <IconCircleCheck v-else class="readiness-icon readiness-icon--ok" aria-hidden="true" />
-        <span>Linux, Ren'Py and HTML games: nothing to set up.</span>
+        <span>{{ t("settings.readiness.linux_ren_py_and_html") }}</span>
       </li>
       <li v-if="windows" class="readiness-item" :data-readiness-windows="windows.tone">
         <IconLoader2 v-if="windows.tone === 'checking'" class="readiness-icon animate-spin" aria-hidden="true" />
@@ -52,7 +53,7 @@ const emit = defineEmits<{ go: [target: ReadinessTarget] }>();
         <IconCircleDashed v-else class="readiness-icon" aria-hidden="true" />
         <span class="min-w-0">
           {{ optional.text }}
-          <span v-if="optional.missing.length" class="readiness-muted">Not installed: {{ optional.missing.join(", ") }}. Games run without them.</span>
+          <span v-if="optional.missing.length" class="readiness-muted">{{ t("settings.readiness.missing_tools", { tools: optional.missing.join(t("common.list_separator")) }) }}</span>
         </span>
       </li>
     </ul>

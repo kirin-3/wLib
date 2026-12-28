@@ -4,7 +4,7 @@
  * core/metadata_preferences.py). Pure: no api, no Vue.
  */
 
-import { t } from "../i18n/index.ts";
+import { t, type TextName } from "../i18n/index.ts";
 
 export const ORDERABLE_FIELDS = [
   "title",
@@ -49,11 +49,11 @@ export const PROVIDER_NAMES: Record<string, string> = {
 export const FIELD_ORDER_LABELS = Object.fromEntries(ORDERABLE_FIELDS.map((field) => [field, t(`common.field.${field}`)])) as Record<OrderField, string>;
 
 /** Settings groups: what the field describes. */
-export const FIELD_ORDER_GROUPS: readonly { label: string; fields: readonly OrderField[] }[] = [
-  { label: t("settings.field_sources.group_names"), fields: ["title", "original_title", "developer"] },
-  { label: t("settings.field_sources.group_about"), fields: ["overview", "language", "engine"] },
-  { label: t("settings.field_sources.group_cover"), fields: ["cover_image_path", "rating"] },
-];
+export const FIELD_ORDER_GROUPS: readonly { name: TextName; label: string; fields: readonly OrderField[] }[] = ([
+  { name: "settings.field_sources.group_names", fields: ["title", "original_title", "developer"] },
+  { name: "settings.field_sources.group_about", fields: ["overview", "language", "engine"] },
+  { name: "settings.field_sources.group_cover", fields: ["cover_image_path", "rating"] },
+] as const).map((group) => ({ ...group, label: t(group.name) }));
 
 // The providers that can give each field (core/sources/fields.py).
 const CAPABLE: Record<OrderField, readonly string[]> = {

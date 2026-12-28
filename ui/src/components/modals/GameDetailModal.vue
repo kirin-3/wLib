@@ -8936,6 +8936,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .launch-target-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -8943,9 +8944,10 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   padding: 0.55rem 0.6rem;
 }
 
+/* Long buttons, as in other languages, go below the name. */
 .launch-target-main {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 8rem;
 }
 
 .launch-target-form {
@@ -9042,9 +9044,9 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .launch-target-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-  flex-shrink: 0;
 }
 
 .launch-target-action,
@@ -9119,8 +9121,11 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 @media (max-width: 768px) {
   .launch-target-row {
-    flex-direction: column;
+    flex-flow: column;
     align-items: stretch;
+  }
+  .launch-target-main {
+    flex-basis: auto;
   }
 
   .launch-target-form {
@@ -9129,7 +9134,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
   .launch-target-actions {
     justify-content: flex-start;
-    flex-wrap: wrap;
   }
 
   .launch-target-form-actions {

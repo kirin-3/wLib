@@ -160,8 +160,11 @@ async page => {
     const nameOf = el => el.getAttribute('aria-label') || el.textContent.trim() || el.id;
     for (const { el, box } of controls) if ((box.right > innerWidth + 1 || box.left < -1) && !scrolls(el)) add('control outside', el, nameOf(el));
     const top = controls.filter(({ el, box }) => onTop(el, box)).map(({ el, box }) => ({ el, box: seen(el, box) }));
+    // A control that scrolls under a bar that stays in place does not lie on the controls of the bar.
+    const bar = el => { for (let at = el; at && at !== root; at = at.parentElement) if (getComputedStyle(at).position === 'sticky') return at; return null; };
     for (let i = 0; i < top.length; i += 1) for (let j = i + 1; j < top.length; j += 1) {
       const [x, y] = meet(top[i].box, top[j].box);
+      if (x > 3 && y > 3 && bar(top[i].el) !== bar(top[j].el)) continue;
       if (x > 3 && y > 3 && !top[i].el.contains(top[j].el) && !top[j].el.contains(top[i].el)) add('controls overlap', top[i].el, `${nameOf(top[i].el)} / ${nameOf(top[j].el)}`);
     }
     return { found, count };
@@ -316,6 +319,21 @@ async page => {
         ],
       },
     ],
+    settings: ['linux', 'windows'].map(platform => ({
+      path: '/settings', store: { 'wlib-mock-platform': platform, 'wlib-mock-games': libraryGames },
+      own: ['Backlog', 'qev', 'Ctrl+F', 'Ctrl+N', 'Shift+F10', 'KiB/s', 'MiB/s', 'KiB', 'MiB', 'English', '~/Downloads', '/path/to/0x52_URM.rpa', '/home/me/', 'mount-saves.sh', 'backup.sh', 'C:\\Scripts\\mount-saves.bat', 'game_dir', 'game_exe',
+        'WLIB_GAME_ID', 'WLIB_GAME_TITLE', 'WLIB_GAME_VERSION', 'WLIB_GAME_DIR', 'WLIB_GAME_EXE', 'WLIB_PLAY_SECONDS'],
+      steps: ['library', 'downloads', 'running-games', 'sources', 'appearance', 'steam', 'advanced'].map(section => [section, async () => {
+        await page.locator('[data-settings-group]').first().waitFor({ state: 'attached' });
+        // In the wide window a button for each section, in the narrow one a list.
+        await page.evaluate(section => {
+          for (const closed of document.querySelectorAll(`#${section} .settings-group-toggle[aria-expanded="false"]`)) closed.click();
+          for (const closed of document.querySelectorAll(`#${section} details:not([open]) > summary`)) closed.click();
+        }, section);
+        await page.waitForTimeout(300);
+        await page.evaluate(section => document.getElementById(section)?.scrollIntoView(), section);
+      }]),
+    })),
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {
@@ -369,6 +387,34 @@ async page => {
     }
   };
 
+  /** Each row of Settings is found by its English label and group while the page has another language. */
+  const checkSettingsSearch = async () => {
+    part = 'the search in Settings';
+    for (const key of keys) await set(key, null);
+    for (const [key, value] of Object.entries({ [SETTINGS]: { onboarding: 'done' }, [LANGUAGES]: languages, [TEXTS]: testTexts, 'wlib-ui-motion': 'off' })) await set(key, value);
+    const rows = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-settings-row]')].map(row => [row.dataset.settingsRow, [
+      row.querySelector('[data-row-label], .settings-row-label, label, h4, h5')?.textContent.trim() ?? '', row.closest('[data-settings-group]')?.querySelector('[data-group-title]')?.textContent.trim() ?? '',
+    ]])));
+    await start('/settings');
+    await page.waitForTimeout(1500);
+    const inEnglish = await rows();
+    await start('/settings', '?lang=en-XA');
+    await page.waitForTimeout(1500);
+    const missing = await page.evaluate(async rows => {
+      const field = document.getElementById('settings-search-desktop'), missing = [];
+      for (const [row, words] of Object.entries(rows)) for (const typed of words) {
+        if (!typed) continue;
+        field.value = typed.replace(':', ''); field.dispatchEvent(new Event('input'));
+        await new Promise(done => setTimeout(done, 30));
+        const found = document.querySelector(`[data-settings-row="${CSS.escape(row)}"]`);
+        if (!found?.checkVisibility()) missing.push(`${row}: ${typed}`);
+      }
+      return missing;
+    }, inEnglish);
+    check(Object.keys(inEnglish).length > 90, `Only ${Object.keys(inEnglish).length} rows`);
+    check(!missing.length, `The search does not find: ${missing.join('; ')}`);
+  };
+
   try {
     page.setDefaultTimeout(8000);
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -380,6 +426,7 @@ async page => {
       for (const area of wanted) {
         check(Object.hasOwn(AREAS, area), `There is no area "${area}"`);
         await checkArea(area);
+        if (area === 'settings') await checkSettingsSearch();
       }
       check(!all.length, `\n${all.slice(0, 80).join('\n')}`);
       check(!errors.length, `Errors in the page: ${errors.join('\n')}`);

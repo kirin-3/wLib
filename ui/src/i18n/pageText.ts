@@ -8,7 +8,7 @@ import ts from "typescript";
 export const NAMES = [
   "wLib",
   // Sites and stores
-  "F95Zone", "LewdCorner", "DLsite", "VNDB", "Ryuugames", "Anime-Sharing", "Steam", "itch.io", "Patreon", "Discord", "GitHub", "SubscribeStar", "Ko-fi", "Gumroad", "Fanza", "DMM",
+  "F95Zone", "LewdCorner", "DLsite", "VNDB", "Ryuugames", "Anime-Sharing", "Steam Linux Runtime", "Steam Deck", "Steam", "itch.io", "Patreon", "Discord", "GitHub", "SubscribeStar", "Ko-fi", "Gumroad", "Fanza", "DMM",
   // Engines
   "Ren'Py", "RPG Maker", "RPGM", "Unity", "Unreal Engine", "Godot", "Flash", "Java", "HTML", "WebGL", "Wolf RPG", "Tads", "RAGS", "QSP", "ADRIFT", "Twine", "EasyRPG", "NW.js",
   // Systems and tools
@@ -52,7 +52,7 @@ const forDevelopers = (node: ts.Node): boolean => {
   let shown = false, inStatement = false;
   for (let at: ts.Node | undefined = node, before: ts.Node | undefined; at; before = at, at = at.parent) {
     // The reasons why a page stays loaded go to the log (core/page_unload.py).
-    if (ts.isCallExpression(at) && /^usePage(Hold|Resume)$/.test(at.expression.getText())) return true;
+    if (ts.isCallExpression(at) && /^(usePage(Hold|Resume)|useSettingsGroupLoad)$/.test(at.expression.getText())) return true;
     if (inStatement) continue;
     if (ts.isBinaryExpression(at) && at.right === before && /^(\|\||\?\?)$/.test(at.operatorToken.getText())) shown = true;
     if (ts.isCallExpression(at) && /^console\.\w+$/.test(at.expression.getText())) return true;

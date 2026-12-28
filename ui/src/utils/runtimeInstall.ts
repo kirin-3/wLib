@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What Settings says about a cancelled Winetricks or RTP install.
+import { t } from "../i18n/index.ts";
 import type { RuntimeInstallStatus } from "../services/api";
 
 /** The note under a cancelled install, or "" when there is nothing to say. */
 export function cancelledInstallNote(status: RuntimeInstallStatus, defaultPrefix: string): string {
   if (status.running || !status.cancelled) return "";
-  if (!status.prefix_changed) return "Cancelled before anything was installed.";
-  const partly = `Cancelled. The Wine prefix${status.prefix ? ` ${status.prefix}` : ""} can be partly changed.`;
+  if (!status.prefix_changed) return t("settings.runtime_installers.cancelled_before_anything_was_installed");
+  const partly = status.prefix ? t("settings.runtime_installers.cancelled_the_wine_prefix", { prefix: status.prefix }) : t("settings.runtime_installers.cancelled_the_wine_prefix_can_be_partly");
   return canInstallAgain(status, defaultPrefix)
-    ? `${partly} To finish it, run the install again.`
+    ? `${partly} ${t("settings.runtime_installers.to_finish_run_again")}`
     // Started from a game with its own prefix: the button here installs somewhere else.
-    : `${partly} To finish it, run the install again from the place where you started it.`;
+    : `${partly} ${t("settings.runtime_installers.to_finish_run_there")}`;
 }
 
 /** The button of this page repeats the cancelled install: same prefix, and it changed something. */

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref } from "vue";
+import { t } from "../i18n/index.ts";
 
 export const TEXT_SIZE_STORAGE_KEY = "wlib-text-size";
 
 export const TEXT_SIZE_OPTIONS = [
-  { value: "small", label: "Small", px: 14 },
-  { value: "default", label: "Default", px: 16 },
-  { value: "large", label: "Large", px: 18 },
-  { value: "xlarge", label: "Extra large", px: 20 },
+  { value: "small", label: t("settings.appearance.small"), px: 14 },
+  { value: "default", label: t("settings.appearance.default"), px: 16 },
+  { value: "large", label: t("settings.appearance.large"), px: 18 },
+  { value: "xlarge", label: t("settings.appearance.extra_large"), px: 20 },
 ] as const;
 
 export type TextSizeValue = (typeof TEXT_SIZE_OPTIONS)[number]["value"];

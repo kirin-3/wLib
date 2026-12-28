@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The folder pattern for installed games. Same rules as build_destination() in
 // core/archive_install.py: a token that wLib does not know is left out of the path.
+import { formatList, t } from "../i18n/index.ts";
 
 export const DEFAULT_FOLDER_PATTERN = "{creator}/{title}/{version}";
 export const FOLDER_TOKENS = ["creator", "title", "version", "engine"] as const;
@@ -12,18 +13,15 @@ const withoutKnownTokens = (part: string): string =>
 export const unknownFolderTokens = (pattern: string): string[] =>
   [...new Set(pattern.split(/[/\\]+/).flatMap((part) => withoutKnownTokens(part).match(/\{[^{}]*\}/g) ?? []))];
 
-const joinNames = (names: readonly string[]): string =>
-  names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-
 /** What is wrong with the pattern and which tokens it can have, or "". `inUse`: also what installs do with it. */
 export const folderPatternError = (pattern: string, inUse = false): string => {
   const unknown = unknownFolderTokens(pattern);
   if (!unknown.length) return "";
-  const valid = joinNames(FOLDER_TOKENS.map((token) => `{${token}}`));
-  return `wLib does not know ${joinNames(unknown)}${inUse ? ", so new installs leave it out" : ""}. Use only ${valid}.`;
+  const valid = formatList(FOLDER_TOKENS.map((token) => `{${token}}`));
+  return inUse ? t("settings.folder_pattern.wlib_does_not_know", { parts: formatList(unknown), valid }) : t("settings.folder_pattern.wlib_does_not_know_use", { parts: formatList(unknown), valid });
 };
 
-const SAMPLES = { creator: "Caribdis", title: "Eternum", version: "0.8", engine: "Ren'Py" };
+const SAMPLES = { creator: "Caribdis", title: "Eternum", version: "0.8", engine: "Ren'Py" }; // i18n-ignore: names of an example
 const MAX_IMPORT_LEVELS = 6;
 const MAX_TOKEN_USES = 2;
 
@@ -38,14 +36,14 @@ export const importPatternError = (pattern: string): string => {
   if (unknown) return unknown;
   const levels = importLevels(pattern);
   const used = levels.flatMap((level) => level.match(/\{(?:creator|title|version|engine)\}/g) ?? []);
-  if (!used.includes("{title}")) return "The pattern needs {title}.";
+  if (!used.includes("{title}")) return t("settings.folder_pattern.pattern_needs_title");
   for (const token of FOLDER_TOKENS) {
-    if (used.filter((name) => name === `{${token}}`).length > MAX_TOKEN_USES) return `Use {${token}} at most twice.`;
+    if (used.filter((name) => name === `{${token}}`).length > MAX_TOKEN_USES) return t("settings.folder_pattern.use_at_most_twice", { part: `{${token}}` });
   }
-  if (levels.length > MAX_IMPORT_LEVELS) return `The pattern can have at most ${MAX_IMPORT_LEVELS} folder levels.`;
+  if (levels.length > MAX_IMPORT_LEVELS) return t("settings.folder_pattern.pattern_can_have_at_most", { max_import_levels: MAX_IMPORT_LEVELS });
   for (const level of levels) {
     const pair = /(\{(?:creator|title|version|engine)\})(\{(?:creator|title|version|engine)\})/.exec(level);
-    if (pair) return `Put text between ${pair[1]} and ${pair[2]}, so wLib can tell them apart.`;
+    if (pair) return t("settings.folder_pattern.put_text_between", { first: pair[1], second: pair[2] });
   }
   return "";
 };

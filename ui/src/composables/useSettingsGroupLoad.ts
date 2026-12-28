@@ -3,6 +3,7 @@
 // presses Retry on the Settings page. Without this a group that failed once kept
 // its fields disabled until the page was opened again.
 import { inject, onMounted, ref, watch, type InjectionKey, type Ref } from "vue";
+import { t, tEnglish, type TextName } from "../i18n";
 import { onWebviewReady } from "../services/api";
 
 export interface SettingsLoadSignal {
@@ -17,7 +18,8 @@ export const settingsLoadSignal: InjectionKey<SettingsLoadSignal> = Symbol("sett
  * `load` throws when it cannot load. Retry calls it again only while the group
  * has not loaded, so it never replaces something that the user typed.
  */
-export function useSettingsGroupLoad(title: string, load: () => Promise<void>) {
+export function useSettingsGroupLoad(name: TextName, load: () => Promise<void>) {
+  const title = t(name);
   const page = inject(settingsLoadSignal, null);
   const loaded = ref(false);
   const failed = ref(false);
@@ -31,7 +33,7 @@ export function useSettingsGroupLoad(title: string, load: () => Promise<void>) {
       failed.value = false;
       page?.report(title, true);
     } catch (error) {
-      console.error(`Could not load the ${title} settings`, error);
+      console.error(`Could not load the ${tEnglish(name)} settings`, error);
       failed.value = true;
       page?.report(title, false);
     } finally {

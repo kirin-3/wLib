@@ -42,7 +42,7 @@ export function noteController(id?: string): void {
 }
 
 type Part = string | { symbol: "Cross" | "Circle" | "Square" | "Triangle" | "Options" };
-const playstation = new Map<string, Part>([
+const playstation = new Map<string, Part>([ // i18n-ignore: ids of the symbols that are drawn
   ["A", { symbol: "Cross" }], ["B", { symbol: "Circle" }],
   ["X", { symbol: "Square" }], ["Y", { symbol: "Triangle" }],
   ["LB", "L1"], ["RB", "R1"], ["LT", "L2"], ["RT", "R2"],

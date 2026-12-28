@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { t, tCountPlain } from "../i18n/index.ts";
 import type {
   BulkUpdateResultItem,
   CheckSourceFailure,
@@ -50,10 +51,10 @@ const SITE_PAGES: Record<string, string> = {
 };
 
 const healthAction = (site: string, state: SourceHealthState): SiteHealthAction | null => {
-  if (state === "extension_required") return { label: "Set up the extension", route: "/extension" };
+  if (state === "extension_required") return { label: t("common.source_health.set_up_the_extension"), route: "/extension" };
   if (state !== "sign_in_required" && state !== "browser_check") return null;
   const url = SITE_PAGES[site];
-  return url ? { label: `Open ${siteLabel(site)}`, url } : { label: "Open the Extension page", route: "/extension" };
+  return url ? { label: t("common.source_health.open", { site: siteLabel(site) }), url } : { label: t("common.source_health.open_the_extension_page"), route: "/extension" };
 };
 
 const PROVIDER_INDEX = new Map<string, number>(
@@ -73,10 +74,10 @@ const parseIsoMs = (iso: string | null | undefined): number | null => {
 export const formatWaitSeconds = (seconds: number): string => {
   const clamped = Math.max(1, Math.ceil(seconds));
   if (clamped < 60) {
-    return `${clamped} ${clamped === 1 ? "second" : "seconds"}`;
+    return tCountPlain("common.source_health.seconds", clamped);
   }
   const minutes = Math.ceil(clamped / 60);
-  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  return tCountPlain("common.source_health.minutes", minutes);
 };
 
 export const formatHealthTime = (iso: string | null | undefined): string => {
@@ -100,20 +101,20 @@ export const sourceStateText = (
       const retryMs = parseIsoMs(retryAt);
       if (retryMs !== null && retryMs > nowMs) {
         const wait = formatWaitSeconds((retryMs - nowMs) / 1000);
-        return `${name} limited requests. Try again in ${wait}.`;
+        return t("common.source_health.limited_requests_try_again", { name, wait });
       }
-      return `${name} limited requests. Try again later.`;
+      return t("common.source_health.limited_requests_try_again_later", { name });
     }
     case "sign_in_required":
-      return `Sign in to ${name} in the browser with the wLib extension and try again.`;
+      return t("common.source_health.sign", { name });
     case "extension_required":
-      return `Connect the wLib browser extension to check ${name} and try again.`;
+      return t("common.source_health.connect_the_wlib_browser_extension", { name });
     case "browser_check":
-      return `${name} showed a browser check. Open ${name} in your browser, complete the check, and try again.`;
+      return t("common.source_health.showed_a_browser_check_open", { name });
     case "unreachable":
-      return `${name} did not answer. Check your internet connection and try again later.`;
+      return t("common.source_health.did_not_answer_check", { name });
     case "server_error":
-      return `${name} has a server problem. Try again later.`;
+      return t("common.source_health.has_a_server_problem_try", { name });
   }
 };
 
@@ -247,15 +248,15 @@ export const retryDisabledReason = (
   nowMs = Date.now(),
 ): string => {
   if (running) {
-    return "An update check is already running.";
+    return t("common.source_health.update_check_is_already_running");
   }
   if (line.retryGameIds.length === 0) {
-    return "None of the affected games are in your library.";
+    return t("common.source_health.none_of_the_affected_games");
   }
   const retryMs = parseIsoMs(line.retryAt);
   if (retryMs !== null && retryMs > nowMs) {
     const wait = formatWaitSeconds((retryMs - nowMs) / 1000);
-    return `${line.siteName} asked wLib to wait. Try again in ${wait}.`;
+    return t("common.source_health.asked_wlib_to_wait_try", { site_name: line.siteName, wait });
   }
   return "";
 };

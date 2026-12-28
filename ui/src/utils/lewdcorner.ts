@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { t } from "../i18n/index.ts";
+import { formatDateTime, t } from "../i18n/index.ts";
 import type { DownloadSite, DownloadSiteOption, GameRecord, LcPlusCheck, LcPlusTier } from "../services/api";
 
 import { sourceInUse } from "./gameSources.ts";
@@ -100,9 +100,11 @@ export function defaultDownloadSite(
   return offered[0] || "";
 }
 
-/** "Detected: Plus / Standard / Not detected yet" for the LC Plus setting in Auto. */
-export function lcPlusDetectedText(tier: LcPlusTier): string {
-  return tier === "plus" ? t("frame.lewdcorner.detected_plus") : tier === "standard" ? t("frame.lewdcorner.detected_standard") : t("frame.lewdcorner.not_detected_yet");
+/** "Detected: Plus / Standard / Not detected yet" for the LC Plus setting in Auto, with the time of the check when it is known. */
+export function lcPlusDetectedText(tier: LcPlusTier, checkedAt = ""): string {
+  const detected = tier === "plus" ? t("frame.lewdcorner.detected_plus") : tier === "standard" ? t("frame.lewdcorner.detected_standard") : t("frame.lewdcorner.not_detected_yet");
+  const checked = lcPlusCheckedAt(checkedAt);
+  return checked ? t("frame.lewdcorner.checked_at", { detected, when: checked }) : detected;
 }
 
 /** Why "Check again" is disabled, or "" when it can run. */
@@ -114,7 +116,7 @@ export function lcPlusCheckReason(check: LcPlusCheck, lcEnabled: boolean): strin
 }
 
 /** When the tier was last checked, in the user's locale; "" when never. */
-export function lcPlusCheckedAt(value: string, locale?: string): string {
+export function lcPlusCheckedAt(value: string): string {
   const time = value ? Date.parse(value) : NaN;
-  return Number.isNaN(time) ? "" : new Date(time).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(time) ? "" : formatDateTime(new Date(time), { dateStyle: "medium", timeStyle: "short" });
 }

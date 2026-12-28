@@ -2,6 +2,7 @@
 // Settings that live on other pages. Settings search shows them as links, so a
 // search such as "check interval" or "dropbox" does not end in nothing. They show
 // only in search results. Each one names a control that exists on that page.
+import { foldForSearch, searchWords, t } from "../i18n/index.ts";
 import { settingsSearchTerms } from "./settingsSearch.ts";
 import { SITE_SETTINGS_ROUTE } from "./extensionSiteSettings.ts";
 
@@ -16,74 +17,38 @@ export interface SettingsPointer {
   /** The words that find it. A search word matches the start of a keyword. */
   keywords: string;
   route: string;
-  /** The page that opens, for "Open …". */
-  page: string;
+  /** "Open …" with the name of the page. */
+  open: string;
 }
 
-export const SETTINGS_POINTERS: readonly SettingsPointer[] = [
-  {
-    id: "update-checks", title: "Automatic update checks", line: "How often wLib checks your games by itself, from every start to never.",
-    keywords: "automatic update updates check checks interval frequency schedule how often every start daily weekly monthly catalog only",
-    route: `/updates${UPDATE_SETTINGS_HASH}`, page: "Update settings",
-  },
-  {
-    id: "update-notifications", title: "Desktop notifications", line: "A desktop message when an update check finds something.",
-    keywords: "desktop notification notifications notify alert alerts message popup update updates",
-    route: `/updates${UPDATE_SETTINGS_HASH}`, page: "Update settings",
-  },
-  {
-    id: "sync", title: "Library sync", line: "Share your library and the Synced settings through a folder, Dropbox or Google Drive.",
-    keywords: "library sync synced synchronize synchronise dropbox google drive gdrive cloud devices share encrypt encryption passphrase",
-    route: "/sync", page: "Sync",
-  },
-  {
-    id: "export", title: "Export the library", line: "Save your library and settings to a backup file, with a passphrase if you want.",
-    keywords: "export library backup back up file json encrypt passphrase save settings",
-    route: "/import-export#export", page: "Import / Export",
-  },
-  {
-    id: "import", title: "Import a backup", line: "Read a backup file into this library.",
-    keywords: "import library backup restore file json",
-    route: "/import-export#import", page: "Import / Export",
-  },
-  {
-    id: "import-app", title: "Import from another app", line: "Bring in games from another game manager.",
-    keywords: "import another app manager migrate move f95checker atlas",
-    route: "/import-export#external", page: "Import / Export",
-  },
-  {
-    id: "extension", title: "Browser extension", line: "Install it, see its connection and remove allowed browsers.",
-    keywords: "browser extension addon add-on pairing pair port connection firefox chrome allowed",
-    route: "/extension", page: "Extension",
-  },
-  {
-    id: "extension-sites", title: "Sites in the browser extension", line: "How to turn on LewdCorner, DLsite, Steam and other sites in the extension.",
-    keywords: "extension sites permission permissions",
-    route: SITE_SETTINGS_ROUTE, page: "Extension",
-  },
-  {
-    id: "storage", title: "Storage and cleanup", line: "See what uses disk space, and delete files that you do not need.",
-    keywords: "storage disk space usage free cleanup clean up size scan",
-    route: "/storage", page: "Storage",
-  },
-  {
-    id: "tag-colors", title: "Tag colors", line: "In the library filters, right-click a tag. In a game's details, select a tag.",
-    keywords: "tag tags color colors colour colours",
-    route: "/", page: "Library",
-  },
-  {
-    id: "library-view", title: "Library layout and card size", line: "Use the View menu at the top of the library.",
-    keywords: "library layout view grid list compact banner card cards size sort order",
-    route: "/", page: "Library",
-  },
-];
+const POINTERS = [
+  { id: "update-checks", name: "update_checks", route: `/updates${UPDATE_SETTINGS_HASH}`, open: "update_settings" },
+  { id: "update-notifications", name: "update_notifications", route: `/updates${UPDATE_SETTINGS_HASH}`, open: "update_settings" },
+  { id: "sync", name: "sync", route: "/sync", open: "sync" },
+  { id: "export", name: "export", route: "/import-export#export", open: "import_export" },
+  { id: "import", name: "import", route: "/import-export#import", open: "import_export" },
+  { id: "import-app", name: "import_app", route: "/import-export#external", open: "import_export" },
+  { id: "extension", name: "extension", route: "/extension", open: "extension" },
+  { id: "extension-sites", name: "extension_sites", route: SITE_SETTINGS_ROUTE, open: "extension" },
+  { id: "storage", name: "storage", route: "/storage", open: "storage" },
+  { id: "tag-colors", name: "tag_colors", route: "/", open: "library" },
+  { id: "library-view", name: "library_view", route: "/", open: "library" },
+] as const;
+export const SETTINGS_POINTERS: readonly SettingsPointer[] = POINTERS.map(({ id, name, route, open }) => ({
+  id,
+  route,
+  title: t(`settings.elsewhere.${name}.title`),
+  line: t(`settings.elsewhere.${name}.line`),
+  keywords: searchWords(`settings.elsewhere.${name}.keywords`, `settings.elsewhere.${name}.title`),
+  open: t(`settings.elsewhere.open_${open}`),
+}));
 
 /** The pointers for a search, in list order. Every word must match; one or two letters are too few. */
 export const matchPointers = (query: string): SettingsPointer[] => {
   const terms = settingsSearchTerms(query);
   if (terms.join("").length < 3) return [];
   return SETTINGS_POINTERS.filter((pointer) => {
-    const words = pointer.keywords.split(" ");
+    const words = foldForSearch(pointer.keywords).split(" ");
     return terms.every((term) => words.some((word) => word.startsWith(term)));
   });
 };

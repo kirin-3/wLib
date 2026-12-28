@@ -53,7 +53,7 @@ const slots = useSlots();
 const uid = useId();
 const ids = computed(() => {
   const base = props.controlId ?? uid;
-  return { label: props.labelId ?? `${base}-label`, help: props.helpId ?? `${base}-help`, error: `${base}-save-error` };
+  return { label: props.labelId ?? `${base}-label`, help: props.helpId ?? `${base}-help`, error: `${base}-save-error` }; // i18n-ignore: ids of elements
 });
 // Long help: the control is described by the main sentences, the rest is only on the page.
 const helpParts = computed(() => splitHelp(props.help));

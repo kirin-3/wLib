@@ -12,6 +12,7 @@ import { api, type FieldOrderPreviewResponse, type FieldOrderRow } from "../../s
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
 import { useEventListener } from "../../composables/useEventListener";
+import { formatFixed, searchWords, t, tCountPlain } from "../../i18n";
 import { useSettingsRowVisibility } from "../../utils/settingsVisibility";
 import {
   FIELD_ORDER_GROUPS,
@@ -69,7 +70,7 @@ const forAllChanges = computed(() => {
 const load = async () => {
   try {
     const result = await api.getMetadataFieldOrders();
-    if (!result.success) throw new Error(result.error || "Could not load field orders");
+    if (!result.success) throw new Error(result.error || t("settings.field_order.could_not_load_field_orders"));
     rows.value = result.fields ?? [];
     loadError.value = "";
   } catch (error) {
@@ -77,14 +78,14 @@ const load = async () => {
   }
 };
 
-const { loaded, failed } = useSettingsGroupLoad("Field sources", async () => {
+const { loaded, failed } = useSettingsGroupLoad("settings.field_sources.title", async () => {
   await load();
   if (loadError.value) throw new Error(loadError.value);
 });
 const groupSummary = computed(() => {
   const custom = rows.value.filter((row) => !row.automatic).length;
   return loadingSummary(loaded.value, failed.value)
-    ?? { text: custom ? `${custom} of ${rows.value.length} fields use your order` : "Automatic", attention: false };
+    ?? { text: custom ? t("settings.field_order.of_fields_use_your_order", { custom, number: formatFixed(rows.value.length) }) : t("settings.field_order.automatic"), attention: false };
 });
 // Sync and imports can change the orders: read them again.
 useEventListener(window, "wlib-field-orders-changed", () => void load());
@@ -122,7 +123,7 @@ const runPreview = async (field: OrderField) => {
   try {
     const result = await api.previewMetadataFieldOrder(field, storedOrder(field, draft.value));
     if (generation !== previewGeneration) return;
-    if (!result.success) throw new Error(result.error || "Could not preview the order");
+    if (!result.success) throw new Error(result.error || t("settings.field_order.could_not_preview_the_order"));
     preview.value = result;
   } catch (error) {
     if (generation !== previewGeneration) return;
@@ -152,7 +153,7 @@ const offerUndo = (message: string, token: string | undefined) => {
   if (!token) return;
   notifyUndo(message, async () => {
     const result = await api.undoMetadataFieldOrder(token);
-    if (!result.success) throw new Error(result.error || "Could not undo the change");
+    if (!result.success) throw new Error(result.error || t("frame.undo_change_failed"));
     rows.value = result.fields ?? rows.value;
   });
 };
@@ -168,7 +169,7 @@ const apply = async (field: OrderField) => {
   let token: string | undefined;
   const saved = await statuses[field].run(async () => {
     const result = await api.setMetadataFieldOrder(field, order);
-    if (!result.success) throw new Error(result.error || "Could not save the order");
+    if (!result.success) throw new Error(result.error || t("settings.field_order.could_not_save_the_order"));
     rows.value = result.fields ?? rows.value;
     token = result.undo_token;
   }, () => apply(field));
@@ -176,7 +177,7 @@ const apply = async (field: OrderField) => {
   if (!saved) return;
   await closeSaved(field);
   const label = FIELD_ORDER_LABELS[field];
-  offerUndo(order.length ? `${label} order saved.` : `${label} uses the automatic order again.`, token);
+  offerUndo(order.length ? t("settings.field_order.order_saved", { label }) : t("settings.field_order.uses_the_automatic_order_again", { label }), token);
 };
 
 const applyToAll = async (field: OrderField) => {
@@ -186,14 +187,14 @@ const applyToAll = async (field: OrderField) => {
   let token: string | undefined;
   const saved = await statuses[field].run(async () => {
     const result = await api.setMetadataFieldOrders(orders);
-    if (!result.success) throw new Error(result.error || "Could not save the orders");
+    if (!result.success) throw new Error(result.error || t("settings.field_order.could_not_save_the_orders"));
     rows.value = result.fields ?? rows.value;
     token = result.undo_token;
   }, () => applyToAll(field));
   busy.value = false;
   if (!saved) return;
   await closeSaved(field);
-  offerUndo(`All ${ORDERABLE_FIELDS.length} fields use this order now.`, token);
+  offerUndo(t("settings.field_order.all_fields_use_this_order", { number: formatFixed(ORDERABLE_FIELDS.length) }), token);
 };
 
 const resetAll = async () => {
@@ -201,13 +202,13 @@ const resetAll = async () => {
   let token: string | undefined;
   const saved = await resetAllStatus.run(async () => {
     const result = await api.resetMetadataFieldOrders();
-    if (!result.success) throw new Error(result.error || "Could not reset the orders");
+    if (!result.success) throw new Error(result.error || t("settings.field_order.could_not_reset_the_orders"));
     rows.value = result.fields ?? rows.value;
     token = result.undo_token;
   });
   busy.value = false;
   if (!saved) {
-    notify(saveErrorText(resetAllStatus.error.value), "error", "Could not reset the field orders", { label: "Try again", run: () => void resetAll() });
+    notify(saveErrorText(resetAllStatus.error.value), "error", t("settings.field_order.could_not_reset_the_field"), { label: t("settings.field_order.try_again"), run: () => void resetAll() });
     return;
   }
   if (open.value) statuses[open.value].clear();
@@ -215,40 +216,39 @@ const resetAll = async () => {
   dropPreview();
   // The button goes away when every field is automatic.
   await focusIfLost(() => document.querySelector<HTMLElement>("#field-sources .settings-group-toggle"));
-  offerUndo("Every field uses the automatic order again.", token);
+  offerUndo(t("settings.field_order.every_field_uses_the_automatic"), token);
 };
 
 const previewText = (result: FieldOrderPreviewResponse | null): string => {
   if (!result) return "";
   const changed = result.changed ?? 0;
   const kept = result.kept ?? 0;
-  const games = (count: number) => `${count} ${count === 1 ? "game" : "games"}`;
-  const head = changed ? `Changes this field in ${games(changed)}.` : "No game shows a different value.";
-  return kept ? `${head} ${games(kept)} ${kept === 1 ? "keeps" : "keep"} your own value.` : head;
+  const head = changed ? tCountPlain("settings.field_order.changes_games", changed) : t("settings.field_order.no_game_shows_a_different");
+  return kept ? `${head} ${tCountPlain("settings.field_order.games_keep", kept)}` : head;
 };
 
 usePageHold(() => (open.value && draftChanged.value ? "a site order is not saved" : ""));
 </script>
 
 <template>
-  <SettingsGroup id="field-sources" title="Field sources" :summary="groupSummary.text" :attention="groupSummary.attention"
-    data-keywords="field order priority prefer">
+  <SettingsGroup id="field-sources" :title="t('settings.field_sources.title')" :summary="groupSummary.text" :attention="groupSummary.attention"
+    :data-keywords="searchWords('settings.field_sources.keywords', 'settings.field_sources.title')">
     <template #actions>
-      <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="field-orders-reset-all" aria-label="Reset all to automatic: Field sources"
-        :disabled="busy" @click="resetAll">Reset all to automatic</button>
+      <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="field-orders-reset-all" :aria-label="t('settings.field_sources.reset_all_to_automatic_field')"
+        :disabled="busy" @click="resetAll">{{ t("settings.field_sources.reset_all_to_automatic") }}</button>
       <SettingsHelpLink page="Sources-and-Metadata" anchor="field-sources" />
     </template>
     <template #description>
-      Pick which site each field comes from first. A game's own choice and its primary source still come first. Values you typed, copied or locked never change.
+      {{ t("settings.field_sources.pick_which_site_each_field") }}
     </template>
     <p v-if="loadError" data-settings-row="field-order-error" data-settings-bound
       v-show="settingsRowVisible('field-order-error')" class="text-xs" role="alert" style="color: var(--danger-text)">
-      Could not load the field orders. {{ loadError }}
+      {{ t("settings.field_order_error.could_not_load_the_field", { load_error: loadError }) }}
     </p>
     <template v-for="group in FIELD_ORDER_GROUPS" :key="group.label">
       <SettingRow v-for="field in group.fields" :key="field"
         :data-settings-row="`field-order-${field}`" data-settings-bound
-        :data-keywords="`field order priority source prefer ${group.label} ${FIELD_ORDER_LABELS[field]} ${field}`"
+        :data-keywords="`${searchWords('settings.field_order.row_keywords', group.name, `common.field.${field}`)} ${group.label} ${FIELD_ORDER_LABELS[field]} ${field}`"
         v-show="settingsRowVisible(`field-order-${field}`)" :data-testid="`field-order-${field}`"
         layout="stacked" :label="`${group.label}: ${FIELD_ORDER_LABELS[field]}`" :label-id="`field-order-${field}-label`"
         :help="orderSummary(field, stored(field))" :help-id="`field-order-${field}-summary`"
@@ -256,16 +256,16 @@ usePageHold(() => (open.value && draftChanged.value ? "a site order is not saved
         <template #actions>
           <button type="button" class="ui-card-btn" :aria-expanded="open === field"
             :aria-controls="open === field ? `field-order-${field}-panel` : undefined"
-            :aria-label="`${open === field ? 'Close' : 'Change order'}: ${group.label}: ${FIELD_ORDER_LABELS[field]}`" :aria-describedby="`field-order-${field}-summary`"
+            :aria-label="open === field ? t('settings.field_order.close_field', { group: group.label, field: FIELD_ORDER_LABELS[field] }) : t('settings.field_order.change_field', { group: group.label, field: FIELD_ORDER_LABELS[field] })" :aria-describedby="`field-order-${field}-summary`"
             :data-testid="`field-order-${field}-toggle`" :disabled="!rows.length || busy" @click="toggle(field)">
-            {{ open === field ? "Close" : "Change order" }}
+            {{ open === field ? t("common.button.close") : t("settings.field_sources.change_order") }}
           </button>
         </template>
         <div v-if="open === field" :id="`field-order-${field}-panel`" class="field-order-panel space-y-3">
           <SourceOrderEditor :order="draft" :names="PROVIDER_NAMES" :off="offSites(field)" :disabled="busy"
             :labelledby="`field-order-${field}-label`" @update:order="editDraft(field, $event)" />
           <p class="text-xs" role="status" :data-testid="`field-order-${field}-preview`" style="color: var(--text-secondary)">
-            <template v-if="previewing">Checking your library…</template>
+            <template v-if="previewing">{{ t("settings.field_sources.checking_your_library") }}</template>
             <template v-else-if="draftChanged">{{ previewText(preview) }}</template>
           </p>
           <ul v-if="draftChanged && preview?.samples?.length" class="field-order-samples text-xs">
@@ -274,11 +274,11 @@ usePageHold(() => (open.value && draftChanged.value ? "a site order is not saved
             </li>
           </ul>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="ui-card-btn ui-card-btn--primary" :data-testid="`field-order-${field}-apply`" :aria-label="`Apply: ${group.label}: ${FIELD_ORDER_LABELS[field]}`"
-              :disabled="!draftChanged || busy || previewing || !preview" @click="apply(field)">Apply</button>
-            <button type="button" class="ui-card-btn" :aria-label="`Use automatic order: ${group.label}: ${FIELD_ORDER_LABELS[field]}`" :disabled="busy" @click="editDraft(field, effectiveOrder(field, []))">Use automatic order</button>
+            <button type="button" class="ui-card-btn ui-card-btn--primary" :data-testid="`field-order-${field}-apply`" :aria-label="t('settings.field_sources.apply', { group: group.label, field: FIELD_ORDER_LABELS[field] })"
+              :disabled="!draftChanged || busy || previewing || !preview" @click="apply(field)">{{ t("common.button.apply") }}</button>
+            <button type="button" class="ui-card-btn" :aria-label="t('settings.field_sources.use_automatic_order', { group: group.label, field: FIELD_ORDER_LABELS[field] })" :disabled="busy" @click="editDraft(field, effectiveOrder(field, []))">{{ t("settings.field_sources.use_automatic_order_button") }}</button>
             <button type="button" class="ui-card-btn" :data-testid="`field-order-${field}-apply-all`"
-              :disabled="!forAllChanges || busy" @click="applyToAll(field)">Use this order for all fields</button>
+              :disabled="!forAllChanges || busy" @click="applyToAll(field)">{{ t("settings.field_sources.use_this_order_for_all") }}</button>
           </div>
         </div>
       </SettingRow>

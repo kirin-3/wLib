@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
+
 /** Option labels and private-window availability for Settings -> Open links in. */
 
 export interface LinkBrowserItem {
@@ -21,12 +23,12 @@ export interface PrivateWindowState {
 
 export const systemDefaultBrowserLabel = (defaultName: string): string => {
   const cleaned = defaultName.trim();
-  return cleaned ? `System default (${cleaned})` : "System default";
+  return cleaned ? t("settings.link_browser.system_default_named", { cleaned }) : t("settings.link_browser.system_default");
 };
 
 export const missingBrowserLabel = (savedId: string, savedName: string): string => {
   const label = savedName.trim() || savedId.trim();
-  return `${label} (not installed)`;
+  return t("settings.link_browser.not_installed", { label });
 };
 
 export const buildLinkBrowserOptions = (
@@ -82,14 +84,14 @@ export const privateWindowAvailability = (
     if (!defaultBrowser) {
       return {
         available: false,
-        reason: "System default browser could not be identified. Choose a browser above to use a private window.",
+        reason: t("settings.link_browser.system_default_browser_could"),
       };
     }
     if (!defaultBrowser.supports_private) {
-      const label = defaultBrowser.name || defaultName.trim() || "This browser";
+      const label = defaultBrowser.name || defaultName.trim() || t("settings.link_browser.this_browser");
       return {
         available: false,
-        reason: `${label} has no private window option.`,
+        reason: t("settings.link_browser.has_no_private_window_option", { label }),
       };
     }
     return { available: true, reason: "" };
@@ -100,13 +102,13 @@ export const privateWindowAvailability = (
     const label = savedName.trim() || trimmedSelected;
     return {
       available: false,
-      reason: `${label} is not installed. Choose another browser above.`,
+      reason: t("settings.link_browser.is_not_installed_choose_another", { label }),
     };
   }
   if (!chosen.supports_private) {
     return {
       available: false,
-      reason: `${chosen.name} has no private window option.`,
+      reason: t("settings.link_browser.has_no_private_window_option", { label: chosen.name }),
     };
   }
   return { available: true, reason: "" };

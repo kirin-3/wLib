@@ -10,10 +10,12 @@ import { api, type TrackingPolicyResponse, type TrackingRole, type TrackingRoleP
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
 import { useEventListener } from "../../composables/useEventListener";
+import { lowerInEnglish, searchWords, t } from "../../i18n";
 import { useSettingsRowVisibility } from "../../utils/settingsVisibility";
 import {
   TRACKING_ROLES,
   TRACKING_ROLE_LABELS,
+  TRACKING_ROLE_NAMES,
   trackingOptionValue,
   trackingOptions,
   trackingPolicySummary,
@@ -40,8 +42,8 @@ const statuses: Record<TrackingRole, ReturnType<typeof useSaveStatus>> = {
 const resetStatus = useSaveStatus();
 
 const HELP: Record<TrackingRole, string> = {
-  version: "Where a game's latest version comes from. Updates, skips and downloads use it.",
-  status: "Where Completed, On hold and Abandoned come from.",
+  version: t("settings.tracking.where_a_games_latest_version"),
+  status: t("settings.tracking.where_completed_on_hold"),
 };
 
 const policyOf = (role: TrackingRole): TrackingRolePolicy => response.value?.policy?.[role] ?? AUTOMATIC;
@@ -54,7 +56,7 @@ const offNames = (role: TrackingRole): string[] =>
 const load = async () => {
   try {
     const result = await api.getTrackingPolicy();
-    if (!result.success) throw new Error(result.error || "Could not load update tracking");
+    if (!result.success) throw new Error(result.error || t("settings.tracking.could_not_load_update_tracking"));
     response.value = result;
     loadError.value = "";
   } catch (error) {
@@ -62,14 +64,14 @@ const load = async () => {
   }
 };
 
-const { loaded, failed } = useSettingsGroupLoad("Update tracking", async () => {
+const { loaded, failed } = useSettingsGroupLoad("settings.update_tracking.title", async () => {
   await load();
   if (loadError.value) throw new Error(loadError.value);
 });
 const groupSummary = computed(() => loadingSummary(loaded.value, failed.value) ?? {
   text: anyCustom.value
     ? TRACKING_ROLES.map((role) => `${TRACKING_ROLE_LABELS[role]}: ${trackingPolicySummary(policyOf(role), role)}`).join(" · ")
-    : "Automatic",
+    : t("settings.tracking.automatic"),
   attention: false,
 });
 // Sync and imports can change the policy: read it again.
@@ -82,7 +84,7 @@ const save = async (role: TrackingRole, policy: TrackingRolePolicy, again: () =>
   let previous: TrackingRolePolicy | null = null;
   const saved = await statuses[role].run(async () => {
     const result = await api.setTrackingPolicy(role, policy);
-    if (!result.success) throw new Error(result.error || "Could not save the choice");
+    if (!result.success) throw new Error(result.error || t("settings.tracking.could_not_save_the_choice"));
     response.value = { ...response.value, ...result };
     const before = result.previous;
     previous = before && "mode" in before ? (before as TrackingRolePolicy) : null;
@@ -97,9 +99,9 @@ const choose = async (role: TrackingRole, value: string) => {
   const previous = await save(role, option.policy, () => choose(role, value));
   if (!previous) return;
   const label = TRACKING_ROLE_LABELS[role];
-  notifyUndo(`${label}: ${trackingPolicySummary(option.policy, role).toLowerCase()}.`, async () => {
+  notifyUndo(t("settings.tracking.now", { role: label, choice: lowerInEnglish(trackingPolicySummary(option.policy, role)) }), async () => {
     const result = await api.setTrackingPolicy(role, previous as TrackingRolePolicy);
-    if (!result.success) throw new Error(result.error || "Could not undo the change");
+    if (!result.success) throw new Error(result.error || t("frame.undo_change_failed"));
     response.value = { ...response.value, ...result };
   });
 };
@@ -109,13 +111,13 @@ const resetAll = async () => {
   let previous: Record<TrackingRole, TrackingRolePolicy> | null = null;
   const saved = await resetStatus.run(async () => {
     const result = await api.resetTrackingPolicy();
-    if (!result.success) throw new Error(result.error || "Could not reset update tracking");
+    if (!result.success) throw new Error(result.error || t("settings.tracking.could_not_reset_update_tracking"));
     response.value = { ...response.value, ...result };
     previous = (result.previous ?? null) as Record<TrackingRole, TrackingRolePolicy> | null;
   });
   busy.value = false;
   if (!saved) {
-    notify(saveErrorText(resetStatus.error.value), "error", "Could not reset update tracking", { label: "Try again", run: () => void resetAll() });
+    notify(saveErrorText(resetStatus.error.value), "error", t("settings.tracking.could_not_reset_update_tracking"), { label: t("settings.tracking.try_again"), run: () => void resetAll() });
     return;
   }
   for (const role of TRACKING_ROLES) statuses[role].clear();
@@ -123,10 +125,10 @@ const resetAll = async () => {
   await focusIfLost(() => document.querySelector<HTMLElement>("#update-tracking .settings-group-toggle"));
   const before = previous as Record<TrackingRole, TrackingRolePolicy> | null;
   if (!before) return;
-  notifyUndo("Update tracking is automatic again.", async () => {
+  notifyUndo(t("settings.tracking.update_tracking_is_automatic_again"), async () => {
     for (const role of TRACKING_ROLES) {
       const result = await api.setTrackingPolicy(role, before[role]);
-      if (!result.success) throw new Error(result.error || "Could not undo the change");
+      if (!result.success) throw new Error(result.error || t("frame.undo_change_failed"));
       response.value = { ...response.value, ...result };
     }
   });
@@ -134,24 +136,23 @@ const resetAll = async () => {
 </script>
 
 <template>
-  <SettingsGroup id="update-tracking" title="Update tracking" :summary="groupSummary.text" :attention="groupSummary.attention"
-    data-keywords="update tracking version status completed abandoned prefer source follow">
+  <SettingsGroup id="update-tracking" :title="t('settings.update_tracking.title')" :summary="groupSummary.text" :attention="groupSummary.attention"
+    :data-keywords="searchWords('settings.update_tracking.keywords', 'settings.update_tracking.title')">
     <template #actions>
-      <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="tracking-reset-all" aria-label="Reset to automatic: Update tracking"
-        :disabled="busy" @click="resetAll">Reset to automatic</button>
+      <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="tracking-reset-all" :aria-label="t('settings.update_tracking.reset_to_automatic_update_tracking')"
+        :disabled="busy" @click="resetAll">{{ t("settings.update_tracking.reset_to_automatic") }}</button>
       <SettingsHelpLink page="Updates" anchor="choose-where-updates-and-status-come-from" />
     </template>
     <template #description>
-      Choose which site gives each game's version and development status, apart from the field sources. A game's own choice
-      comes first. A change sends no request and is never reported as an update.
+      {{ t("settings.update_tracking.choose_which_site_gives_each") }}
     </template>
     <p v-if="loadError" data-settings-row="tracking-error" data-settings-bound
       v-show="settingsRowVisible('tracking-error')" class="text-xs" role="alert" style="color: var(--danger-text)">
-      Could not load update tracking. {{ loadError }}
+      {{ t("settings.tracking_error.could_not_load_update_tracking", { load_error: loadError }) }}
     </p>
     <SettingRow v-for="role in TRACKING_ROLES" :key="role"
       :data-settings-row="`tracking-${role}`" data-settings-bound
-      :data-keywords="`update tracking ${TRACKING_ROLE_LABELS[role]} prefer source follow f95zone lewdcorner ryuugames vndb`"
+      :data-keywords="searchWords(`settings.tracking.${role}.keywords`, TRACKING_ROLE_NAMES[role])"
       v-show="settingsRowVisible(`tracking-${role}`)" :data-testid="`tracking-${role}`"
       :label="TRACKING_ROLE_LABELS[role]" :control-id="`tracking-${role}-select`" :help="HELP[role]"
       :save-state="statuses[role].state.value" :save-error="statuses[role].error.value" :save-retry="statuses[role].retry.value">
@@ -165,7 +166,7 @@ const resetAll = async () => {
       </select>
       <template v-if="offNames(role).length" #after>
         <p class="text-xs" style="color: var(--text-muted)" :data-testid="`tracking-${role}-off`">
-          Off on this device, so skipped here: {{ offNames(role).join(", ") }}.
+          {{ t("settings.tracking.off_here", { sites: offNames(role).join(t("common.list_separator")) }) }}
         </p>
       </template>
     </SettingRow>

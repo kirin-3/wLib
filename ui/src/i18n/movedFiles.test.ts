@@ -15,22 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "6. Settings": [
-    "components/CatalogSettings.vue", "components/CompanionToolsSettings.vue", "components/FileHostAccounts.vue",
-    "components/LaunchCommandVariables.vue", "components/LocaleEmulatorSettings.vue", "components/SandboxSettings.vue",
-    "components/SourceOrderEditor.vue", "components/SteamSettings.vue", "components/TorrentSettings.vue", "components/UmuSettings.vue",
-    "components/settings/AutoSaveBackupSettings.vue", "components/settings/DataFolderSetting.vue", "components/settings/DownloadSourceSettings.vue",
-    "components/settings/EasyRpgSettings.vue", "components/settings/FieldOrderSettings.vue", "components/settings/LaunchCommandSettings.vue",
-    "components/settings/RunnerScriptsSetting.vue", "components/settings/RunnerSetting.vue", "components/settings/RunningGamesReadiness.vue",
-    "components/settings/SaveBackupFolderSetting.vue", "components/settings/SettingRow.vue", "components/settings/SettingsHelpLink.vue",
-    "components/settings/SiteHealthLine.vue", "components/settings/ToolInstallHint.vue", "components/settings/TrackingSettings.vue",
-    "composables/useGamescopeSettings.ts", "utils/catalog.ts", "utils/controllerButtons.ts", "utils/dataFolder.ts", "utils/displayServer.ts",
-    "utils/extensionSiteSettings.ts", "utils/folderPattern.ts", "utils/linkBrowser.ts", "utils/localeEmulator.ts", "utils/loginEntry.ts",
-    "utils/networkPolicy.ts", "utils/renderingMode.ts", "utils/rpgmakerRunner.ts", "utils/runtimeInstall.ts", "utils/saveBackupFolder.ts",
-    "utils/settingsPointers.ts", "utils/settingsReadiness.ts", "utils/settingsScope.ts", "utils/settingsSummary.ts", "utils/sourceHealth.ts",
-    "utils/steam.ts", "utils/stylePreference.ts", "utils/textSizePreference.ts", "utils/torrentSettings.ts",
-    "views/SettingsView.vue",
-  ],
   "7. Add, import, install": [
     "components/DlsitePurchasesPanel.vue", "components/ExternalImportPanel.vue", "components/FindLinksReviewDialog.vue",
     "components/MatchIdentityPicker.vue", "components/modals/AddGameModal.vue", "components/modals/AddGamePartDialog.vue",

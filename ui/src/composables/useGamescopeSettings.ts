@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { reactive, ref } from "vue";
+import { t } from "../i18n/index.ts";
 import { api, type GamescopeSettings, type GamescopeStatus } from "../services/api";
 import { argsError, fpsLimitError, normalizeResolution, resolutionError } from "../utils/gamescope";
 import { notifyError } from "../utils/toast";
@@ -66,7 +67,7 @@ export function useGamescopeSettings() {
     delete errors[key];
     const saved = await saveStatus.run(async () => {
       const result = await api.saveSettings({ [key]: value });
-      if (!result.success) throw new Error(result.error || "Unknown error");
+      if (!result.success) throw new Error(result.error || t("frame.unknown_error"));
     }, () => {
       if (key in drafts) drafts[key as GamescopeTextField] = String(value ?? "");
       return save(key, value);
@@ -107,7 +108,7 @@ export function useGamescopeSettings() {
       status.value = await api.getGamescopeStatus(refresh);
     } catch (error) {
       checkFailed.value = true;
-      notifyError(`Could not check for gamescope: ${String(error)}`);
+      notifyError(t("settings.gamescope.could_not_check_for_gamescope", { reason: String(error) }));
     } finally {
       checking.value = false;
     }

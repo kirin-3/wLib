@@ -1,42 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Texts of Settings, "Data folder", and the hand-over to the Sync page.
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { DataFolderInfo, DataFolderPlan } from "../services/api";
 import type { ConfirmOptions } from "./confirm.ts";
 import { formatBytes } from "./gameFiles.ts";
 
-const EXPOSED = " This folder does not limit its files to you: other users of this computer may be able to read your saved logins.";
+const EXPOSED = t("settings.data_folder.exposed");
+const sentences = (...texts: string[]) => texts.filter(Boolean).join(" ");
 
 /** The question before wLib restarts with another data folder. */
 export const dataFolderQuestion = (plan: Pick<DataFolderPlan, "action" | "target" | "bytes" | "exposed">): ConfirmOptions => {
   const exposed = plan.exposed ? EXPOSED : "";
   if (plan.action === "use") {
     return {
-      title: "Use the library in this folder?",
+      title: t("settings.data_folder.data_folder_question.title"),
       message:
-        `${plan.target} already holds a wLib library. wLib restarts with that library. `
-        + `It copies and merges nothing, and your current data stays where it is.${exposed}`,
-      confirmLabel: "Use it and restart",
+        sentences(t("settings.data_folder.use_message", { folder: plan.target }), exposed),
+      confirmLabel: t("settings.data_folder.data_folder_question.confirm_button"),
     };
   }
   return {
-    title: "Move wLib's data?",
+    title: t("settings.data_folder.data_folder_question.move_wlibs_data"),
     message:
-      `wLib closes, moves ${formatBytes(plan.bytes)} to ${plan.target}, and starts again. `
-      + `It checks the copy before it uses the new folder, and deletes the old copy only after that.${exposed}`,
-    confirmLabel: "Move and restart",
+      sentences(t("settings.data_folder.move_message", { size: formatBytes(plan.bytes), folder: plan.target }), exposed),
+    confirmLabel: t("settings.data_folder.data_folder_question.move_and_restart"),
   };
 };
 
 /** Where files of the old folder are left; "" when there are none. */
 export const dataFolderLeftText = (info: Pick<DataFolderInfo, "left_in" | "left" | "left_count" | "left_kept">): string => {
   if (!info.left_in || info.left_count < 1) return "";
-  if (info.left_kept) return `Another wLib used the library in ${info.left_in} in the meantime, so wLib left that folder as it is.`;
-  const names = info.left.slice(0, 3).join(", ");
+  if (info.left_kept) return t("settings.data_folder.another_wlib_used_the_library", { left_in: info.left_in });
+  const names = info.left.slice(0, 3).join(t("common.list_separator"));
   const more = info.left_count - Math.min(3, info.left.length);
-  return (
-    `wLib could not delete ${info.left_count} ${info.left_count === 1 ? "file" : "files"} in ${info.left_in}`
-    + `${names ? ` (${names}${more > 0 ? `, and ${more} more` : ""})` : ""}. It tries again at the next start.`
-  );
+  const values = { folder: info.left_in, names, more };
+  if (names && more > 0) return tCountPlain("settings.data_folder.left_names_more", info.left_count, values);
+  if (names) return tCountPlain("settings.data_folder.left_names", info.left_count, values);
+  return tCountPlain("settings.data_folder.left", info.left_count, values);
 };
 
 /** What the start after a change says; null when there is nothing to say. */
@@ -46,15 +46,15 @@ export const dataFolderToast = (
   const left = dataFolderLeftText(info);
   switch (info.result) {
     case "done":
-      return { title: "Data folder changed", message: [`wLib's data is now in ${info.path}.`, left].filter(Boolean).join(" "), type: left ? "info" : "success" };
+      return { title: t("settings.data_folder.data_folder_toast.title"), message: [t("settings.data_folder.wlibs_data_is_now", { path: info.path }), left].filter(Boolean).join(" "), type: left ? "info" : "success" };
     case "used":
-      return { title: "Data folder changed", message: `wLib now uses the library in ${info.path}.`, type: "success" };
+      return { title: t("settings.data_folder.data_folder_toast.title"), message: t("settings.data_folder.data_folder_toast.message", { path: info.path }), type: "success" };
     case "cancelled":
-      return { title: "Move cancelled", message: [`wLib's data stays in ${info.path}.`, left].filter(Boolean).join(" "), type: "info" };
+      return { title: t("settings.data_folder.data_folder_toast.move_cancelled"), message: [t("settings.data_folder.wlibs_data_stays", { path: info.path }), left].filter(Boolean).join(" "), type: "info" };
     case "failed":
-      return { title: "Data folder not changed", message: [info.error, `wLib still uses ${info.path}.`, left].filter(Boolean).join(" "), type: "error" };
+      return { title: t("settings.data_folder.data_folder_toast.data_folder_not_changed"), message: [info.error, t("settings.data_folder.wlib_still_uses", { path: info.path }), left].filter(Boolean).join(" "), type: "error" };
     default:
-      return left ? { title: "Old data folder", message: left, type: "info" } : null;
+      return left ? { title: t("settings.data_folder.data_folder_toast.old_data_folder"), message: left, type: "info" } : null;
   }
 };
 

@@ -146,7 +146,7 @@ export function localOnlyConfirmPrompt(action: string, detail = ""): LocalOnlyCo
   return {
     title: t("frame.network.title"),
     message: [question, detail.trim(), rest].filter(Boolean).join(" "),
-    confirmLabel: "Allow once",
-    cancelLabel: "Cancel",
+    confirmLabel: t("settings.network.local_only_confirm_prompt.confirm_button"),
+    cancelLabel: t("common.button.cancel"),
   };
 }

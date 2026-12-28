@@ -115,7 +115,7 @@ const problems = computed(() => (file.value?.problems ?? []).map(({ line, name, 
   ? t("settings.translation_file.at_line_of_text", { line, name, problem: message })
   : t("settings.translation_file.at_line", { line, problem: message }))));
 
-const { loaded } = useSettingsGroupLoad(t("settings.language.label"), async () => {
+const { loaded } = useSettingsGroupLoad("settings.language.label", async () => {
   const settings = await api.getSettings();
   if (!settings) throw new Error("Settings response was empty");
   const known = settings.languages ?? [];
@@ -140,7 +140,7 @@ watch(loaded, async () => {
   <template v-if="languages.length">
     <SettingRow
       data-settings-row="appearance-language" data-settings-bound
-      :data-keywords="searchWords('settings.appearance_language.keywords')"
+      :data-keywords="searchWords('settings.appearance_language.keywords', 'settings.language.label')"
       v-show="settingsRowVisible('appearance-language')"
       :label="t('settings.language.label')" control-id="settings-language" :help="t('settings.language.help')"
       :save-state="languageStatus.state.value" :save-error="languageStatus.error.value" :save-retry="languageStatus.retry.value"
@@ -158,7 +158,7 @@ watch(loaded, async () => {
     </SettingRow>
 
     <SettingRow
-      data-settings-row="appearance-translation-file" data-settings-bound :data-keywords="searchWords('settings.appearance_translation_file.keywords')"
+      data-settings-row="appearance-translation-file" data-settings-bound :data-keywords="searchWords('settings.appearance_translation_file.keywords', 'settings.translation_file.label')"
       v-show="settingsRowVisible('appearance-translation-file')" layout="stacked"
       :label="t('settings.translation_file.label')" :help="t('settings.translation_file.help')"
     >

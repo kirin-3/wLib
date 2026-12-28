@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { SaveBackupMovePlan, SaveBackupMoveStatus } from "../services/api";
 import type { ConfirmOptions } from "./confirm.ts";
 import { formatBytes } from "./gameFiles.ts";
@@ -7,22 +8,21 @@ import { formatBytes } from "./gameFiles.ts";
 export const backupMoveQuestion = (plan: Pick<SaveBackupMovePlan, "available" | "count" | "bytes" | "folder">): ConfirmOptions | null => {
   if (!plan.available) {
     return {
-      title: "Switch without moving the backups?",
+      title: t("settings.save_backups.backup_move_question.title"),
       message:
-        "The current save backup folder is not available, so its backups cannot be moved. "
-        + "wLib does not delete them, but it lists them again only when you choose that folder again.",
-      confirmLabel: "Switch",
+        t("settings.save_backups.switch_message"),
+      confirmLabel: t("settings.save_backups.backup_move_question.confirm_button"),
     };
   }
   if (plan.count < 1) return null;
-  const backups = `${plan.count} save backup${plan.count === 1 ? "" : "s"} (${formatBytes(plan.bytes)})`;
+  const values = { size: formatBytes(plan.bytes), folder: plan.folder };
   return {
-    title: "Move save backups?",
+    title: t("settings.save_backups.backup_move_question.move_save_backups"),
     message:
-      `wLib moves ${backups} to ${plan.folder || "its data folder"}. `
-      + "It checks each copy before it deletes the old one. "
-      + "Until the move ends, you cannot back up, import or restore saves.",
-    confirmLabel: "Move",
+      plan.folder
+        ? tCountPlain("settings.save_backups.move_message", plan.count, values)
+        : tCountPlain("settings.save_backups.move_home_message", plan.count, values),
+    confirmLabel: t("common.button.move"),
   };
 };
 
@@ -33,16 +33,16 @@ export const backupMoveText = (
   switch (status.phase) {
     case "copying": {
       const percent = status.total > 0 ? Math.min(100, Math.floor((status.done / status.total) * 100)) : 100;
-      return { text: `Moving save backups… ${formatBytes(status.done)} of ${formatBytes(status.total)}`, percent };
+      return { text: t("settings.save_backups.moving_save_backups", { done: formatBytes(status.done), total: formatBytes(status.total) }), percent };
     }
     case "cleaning":
-      return { text: "Deleting the old copies…", percent: null };
+      return { text: t("settings.save_backups.deleting_the_old_copies"), percent: null };
     case "undoing":
-      return { text: "Removing the new copies…", percent: null };
+      return { text: t("settings.save_backups.removing_the_new_copies"), percent: null };
     case "recovering":
-      return { text: "Finishing an earlier move…", percent: null };
+      return { text: t("settings.save_backups.finishing_an_earlier_move"), percent: null };
     default:
-      return { text: "Checking the save backups…", percent: null };
+      return { text: t("settings.save_backups.checking_the_save_backups"), percent: null };
   }
 };
 
@@ -58,15 +58,15 @@ export const backupMoveToast = (
     case "failed":
       return rowVisible
         ? null
-        : { title: "Save backups not moved", message: `${end.error} The old folder is still in use.`.trim(), type: "error" };
+        : { title: t("settings.save_backups.backup_move_toast.title"), message: t("settings.save_backups.old_folder_is_still", { reason: end.error }).trim(), type: "error" };
     case "cancelled":
-      return { title: "Move cancelled", message: "The save backups stay in the old folder.", type: "info" };
+      return { title: t("settings.save_backups.backup_move_toast.move_cancelled"), message: t("settings.save_backups.backup_move_toast.message"), type: "info" };
     case "done":
       return {
-        title: "Save backup folder changed",
+        title: t("settings.save_backups.backup_move_toast.save_backup_folder_changed"),
         message: end.pending
-          ? "New save backups go there. Some old copies are still in the old folder. wLib deletes them at the next start."
-          : "New save backups go there.",
+          ? t("settings.save_backups.backup_move_toast.new_save_backups_go_there_some")
+          : t("settings.save_backups.backup_move_toast.new_save_backups_go_there"),
         type: "success",
       };
     default:

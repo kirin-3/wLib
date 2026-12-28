@@ -9,6 +9,7 @@ import PathStatus from "../PathStatus.vue";
 import SettingRow from "./SettingRow.vue";
 import type { FieldSaveState } from "../../composables/useFieldAutosave";
 import type { SaveRetry } from "../../composables/useSaveStatus";
+import { t } from "../../i18n";
 import { api, type RunnerInfo } from "../../services/api";
 import { CUSTOM_RUNNER, isRunnerPath, runnerChoiceOf, runnerChoices } from "../../utils/settingsReadiness";
 import { errorReason, notifyError } from "../../utils/toast";
@@ -74,33 +75,33 @@ const browse = async () => {
     // A detected build closes the path field, and the Browse button with it.
     if (!browseButton.value) select.value?.focus({ preventScroll: true });
   } catch (error) {
-    notifyError(errorReason(error), "Could not open the file picker");
+    notifyError(errorReason(error), t("settings.runner.could_not_open_the_file"));
   }
 };
 defineExpose({ commit });
 </script>
 
 <template>
-  <SettingRow layout="stacked" label="Default runner (Wine / Proton)" control-id="settings-proton-runner"
-    help="Runs Windows games. Automatic uses System Wine, or UMU-Proton when Wine is not installed. GE-Proton (latest) may check for updates when a game starts."
+  <SettingRow layout="stacked" :label="t('settings.runner.default_runner_wine_proton')" control-id="settings-proton-runner"
+    :help="t('settings.runner.runs_windows_games_automatic_uses')"
     :save-state="saveState" :save-error="saveError" :save-retry="saveRetry">
     <select id="settings-proton-runner" ref="select" class="settings-input w-full" :value="choice" :disabled="disabled"
       data-settings-field="protonPath" @change="choose">
       <option v-for="option in choices" :key="option.value" :value="option.value">{{ option.label }}</option>
     </select>
     <div v-if="choice === CUSTOM_RUNNER" class="mt-3">
-      <label for="settings-proton-path" class="settings-field-label">Path to the wine or proton program</label>
+      <label for="settings-proton-path" class="settings-field-label">{{ t("settings.runner.path_to_the_wine") }}</label>
       <div class="settings-field-line">
         <input id="settings-proton-path" ref="pathField" v-model="draft" type="text" class="settings-input font-mono"
-          data-settings-field="protonPath" placeholder="/usr/bin/wine" autocomplete="off" spellcheck="false"
+          data-settings-field="protonPath" :placeholder="t('settings.runner.usr_bin_wine')" autocomplete="off" spellcheck="false"
           :aria-describedby="customOpen && !draft.trim() ? 'settings-proton-path-note' : undefined"
           :disabled="disabled" @blur="onBlur" @keydown.enter.prevent="commit" />
-        <button ref="browseButton" type="button" class="ui-card-btn" aria-label="Browse for the wine or proton program" :disabled="disabled" @click="browse">
-          <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse
+        <button ref="browseButton" type="button" class="ui-card-btn" :aria-label="t('settings.runner.browse_for_the_wine')" :disabled="disabled" @click="browse">
+          <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("common.button.browse") }}
         </button>
       </div>
       <PathStatus :path="draft" kind="runner" />
-      <p v-if="customOpen && !draft.trim()" id="settings-proton-path-note" class="text-xs mt-1" style="color: var(--text-secondary)">Enter a path or choose Browse. The runner does not change until then.</p>
+      <p v-if="customOpen && !draft.trim()" id="settings-proton-path-note" class="text-xs mt-1" style="color: var(--text-secondary)">{{ t("settings.runner.enter_a_path_or_choose") }}</p>
     </div>
     <slot />
   </SettingRow>

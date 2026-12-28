@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref } from "vue";
+import { t } from "../i18n/index.ts";
 
 /** The look of the app: "ink" is shown as New, "classic" is the look before it. Light and dark work in both. */
 export type StylePreference = "ink" | "classic";
@@ -10,8 +11,8 @@ export const STYLE_ATTRIBUTE = "data-style";
 export const stylePreference = ref<StylePreference>("ink");
 
 export const STYLE_OPTIONS: readonly { value: StylePreference; label: string }[] = [
-  { value: "ink", label: "New" },
-  { value: "classic", label: "Classic" },
+  { value: "ink", label: t("settings.appearance.new") },
+  { value: "classic", label: t("settings.appearance.classic") },
 ];
 
 // No saved choice, or one this version does not know = New.

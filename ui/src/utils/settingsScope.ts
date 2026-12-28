@@ -4,13 +4,14 @@
 // holds the truth for every row, and tests/test_settings_scope.py compares it
 // with the backend key lists. The page marks a section, then only the groups and
 // rows that differ from what is around them.
+import { t } from "../i18n/index.ts";
 import scopeData from "./settingsScope.json" with { type: "json" };
 
 export type SettingsScope = "synced" | "device";
 
 export const SETTINGS_SCOPE_LABEL: Readonly<Record<SettingsScope, string>> = {
-  synced: "Synced",
-  device: "This device",
+  synced: t("settings.scope.synced"),
+  device: t("settings.scope.this_device"),
 };
 
 export interface ScopedRow {

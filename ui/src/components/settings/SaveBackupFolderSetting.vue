@@ -7,6 +7,7 @@ import { computed, nextTick, onUnmounted, ref, useTemplateRef } from "vue";
 import { IconFolderOpen } from "@tabler/icons-vue";
 import SettingRow from "./SettingRow.vue";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
+import { searchWords, t } from "../../i18n";
 import { api, type SaveBackupMoveStatus } from "../../services/api";
 import { confirmAction } from "../../utils/confirm";
 import { backupMoveQuestion, backupMoveText, backupMoveView } from "../../utils/saveBackupFolder";
@@ -36,11 +37,11 @@ const progress = computed(() => (status.value ? backupMoveText(status.value) : n
 
 const read = async (): Promise<SaveBackupMoveStatus> => {
   const result = await api.getSaveBackupMoveStatus();
-  if (!result || result.success === false || !("running" in result)) throw new Error(result?.error || "Could not read the save backup folder.");
+  if (!result || result.success === false || !("running" in result)) throw new Error(result?.error || t("settings.save_backups.could_not_read_the_save"));
   return result;
 };
 
-const { loaded } = useSettingsGroupLoad("Save backup folder", async () => {
+const { loaded } = useSettingsGroupLoad("settings.save_backup_folder.label", async () => {
   status.value = await read();
   draft.value = status.value.folder;
   if (status.value.running) {
@@ -67,7 +68,7 @@ const showResult = (current: SaveBackupMoveStatus) => {
   if (current.result === "failed") {
     // The path stays in the field, so the user can correct it.
     refused = draft.value;
-    error.value = current.error || "The save backups were not moved.";
+    error.value = current.error || t("settings.save_backups.save_backups_were_not_moved");
     return;
   }
   draft.value = current.folder;
@@ -109,12 +110,12 @@ const change = async (path: string) => {
   answer();
   try {
     const plan = await api.planSaveBackupMove(path);
-    if (plan.success === false || !("count" in plan)) throw new Error(plan.error || "wLib cannot use this folder.");
+    if (plan.success === false || !("count" in plan)) throw new Error(plan.error || t("settings.save_backups.wlib_cannot_use_this_folder"));
     if (plan.same) return reset();
     const question = backupMoveQuestion(plan);
     if (question && !(await confirmAction(question))) return reset();
     const started = await api.startSaveBackupMove(path, !plan.available);
-    if (!started?.success) throw new Error(started?.error || "Could not change the folder.");
+    if (!started?.success) throw new Error(started?.error || t("settings.save_backups.could_not_change_the_folder"));
     status.value = await read();
     if (status.value.running) {
       poll();
@@ -152,7 +153,7 @@ const browse = async () => {
     // The same folder again makes this device's folder there, when it is gone.
     if (path !== folder.value || missing.value) await change(path);
   } catch (cause) {
-    notifyError(errorReason(cause), "Could not open the folder picker");
+    notifyError(errorReason(cause), t("settings.save_backups.could_not_open_the_folder"));
   }
 };
 const undoEdit = () => {
@@ -178,40 +179,40 @@ usePageHold(() => (status.value && draft.value !== folder.value ? "a backup fold
 <template>
   <SettingRow
     data-settings-row="save-backup-folder" data-settings-bound
-    data-keywords="save backup folder location drive move sync syncthing nas"
+    :data-keywords="searchWords('settings.save_backup_folder.keywords', 'settings.save_backup_folder.label')"
     v-show="settingsRowVisible('save-backup-folder')"
-    layout="stacked" label="Save backup folder" control-id="settings-save-backup-folder"
-    help="wLib stores the save backups of this device in a 'wLib save backups' folder here. Each device gets its own folder with the computer's name in it. Leave empty to use the wLib data folder."
+    layout="stacked" :label="t('settings.save_backup_folder.label')" control-id="settings-save-backup-folder"
+    :help="t('settings.save_backup_folder.help')"
   >
     <div class="settings-field-line">
       <input
         id="settings-save-backup-folder" ref="field" data-page-kept v-model="draft" type="text" class="settings-input font-mono"
-        placeholder="Auto" autocomplete="off" spellcheck="false"
+        :placeholder="t('settings.save_backup_folder.auto')" autocomplete="off" spellcheck="false"
         :disabled="!loaded || running" :readonly="asking" :aria-invalid="!!error"
         :aria-describedby="error ? 'save-backup-folder-error' : missing ? 'save-backup-folder-missing' : undefined"
         @blur="onBlur" @keydown.enter.prevent="commit" @keydown.esc.stop.prevent="undoEdit"
       />
       <button
-        type="button" class="ui-card-btn" aria-label="Browse for the save backup folder" @mousedown="clicking = true"
+        type="button" class="ui-card-btn" :aria-label="t('settings.save_backup_folder.browse_for_the_save_backup')" @mousedown="clicking = true"
         :disabled="!loaded || running" @click="browse"
-      ><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse</button>
-      <button v-if="error" type="button" class="ui-card-btn" aria-label="Cancel: Save backup folder" @mousedown="clicking = true" @click="undoEdit">Cancel</button>
+      ><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("common.button.browse") }}</button>
+      <button v-if="error" type="button" class="ui-card-btn" :aria-label="t('settings.save_backup_folder.cancel_save_backup_folder')" @mousedown="clicking = true" @click="undoEdit">{{ t("common.button.cancel") }}</button>
     </div>
 
     <div v-if="running && progress" class="mt-3" data-testid="save-backup-move">
       <div class="flex flex-wrap items-center justify-between gap-2 text-xs" style="color: var(--text-secondary)">
-        <span role="status">{{ cancelling ? "Cancelling…" : progress.text }}</span>
-        <button v-if="status?.can_cancel" ref="cancelButton" type="button" class="ui-card-btn" :disabled="cancelling" @click="cancelMove">Cancel move</button>
+        <span role="status">{{ cancelling ? t("settings.save_backup_folder.cancelling") : progress.text }}</span>
+        <button v-if="status?.can_cancel" ref="cancelButton" type="button" class="ui-card-btn" :disabled="cancelling" @click="cancelMove">{{ t("settings.save_backup_folder.cancel_move") }}</button>
       </div>
-      <div v-if="progress.percent !== null" class="backup-move-track mt-1.5" role="progressbar" aria-label="Moving save backups" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progress.percent">
+      <div v-if="progress.percent !== null" class="backup-move-track mt-1.5" role="progressbar" :aria-label="t('settings.save_backup_folder.moving_save_backups')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progress.percent">
         <div class="backup-move-bar" :style="{ width: `${progress.percent}%` }"></div>
       </div>
     </div>
     <p v-if="error" id="save-backup-folder-error" role="alert" class="save-status-error mt-2">
-      {{ error }} {{ folder ? `wLib still uses ${folder}.` : "wLib still uses its data folder." }}
+      {{ error }} {{ folder ? t("settings.save_backup_folder.wlib_still_uses", { folder }) : t("settings.save_backup_folder.wlib_still_uses_its_data") }}
     </p>
     <p v-if="missing" id="save-backup-folder-missing" role="status" class="text-xs mt-2" style="color: var(--warning-text)">
-      Save backup folder not available. New save backups fail until you connect the drive or choose another folder.
+      {{ t("settings.save_backup_folder.save_backup_folder_not_available") }}
     </p>
   </SettingRow>
 </template>

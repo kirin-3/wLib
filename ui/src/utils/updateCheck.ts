@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { t, type TextName } from "../i18n/index.ts";
 import type {
   GameTracking,
   RefreshInfoPrevious,
@@ -386,9 +387,10 @@ export const catalogOnlyNote = (frequency: string, catalogEnabled: boolean): str
 
 export const TRACKING_ROLES: readonly TrackingRole[] = ["version", "status"];
 
+export const TRACKING_ROLE_NAMES = { version: "common.version.name", status: "updates.tracking.development_status" } satisfies Record<TrackingRole, TextName>;
 export const TRACKING_ROLE_LABELS: Record<TrackingRole, string> = {
-  version: "Version",
-  status: "Development status",
+  version: t(TRACKING_ROLE_NAMES.version),
+  status: t("updates.tracking.development_status"),
 };
 
 /** The providers of each role, in built-in order (`core/tracking_policy.py`). */

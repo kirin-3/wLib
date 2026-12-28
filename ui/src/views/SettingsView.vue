@@ -29,7 +29,7 @@ import { repeatChange, saveErrorText } from "../utils/saveError";
 import { CLOSE_BEHAVIOR_EVENT, CLOSE_BEHAVIOR_OPTIONS, noTrayText, normalizeCloseBehavior } from "../utils/closeRequest";
 import { loginEntryNotes, loginSwitchDisabled } from "../utils/loginEntry";
 import type { CloseBehavior, LcPlusMode, LcPlusStatus, LoginEntryState, SettingsPayload, SourceProvider } from "../services/api";
-import { lcPlusCheckedAt, lcPlusCheckReason, lcPlusDetectedText } from "../utils/lewdcorner";
+import { lcPlusCheckReason, lcPlusDetectedText } from "../utils/lewdcorner";
 import { mergeSettingsFields } from "../utils/settingsMerge";
 import { readPresetsForSave, type CollectionTabKind, type LibraryFilterPreset } from "../utils/libraryViewState";
 import { confirmAction } from "../utils/confirm";
@@ -142,14 +142,16 @@ import UmuSettings from "../components/UmuSettings.vue";
 import CatalogSettings from "../components/CatalogSettings.vue";
 import SteamSettings from "../components/SteamSettings.vue";
 import FileHostAccounts from "../components/FileHostAccounts.vue";
+import TText from "../components/TText.vue";
 import TorrentSettings from "../components/TorrentSettings.vue";
+import { foldForSearch, formatFixed, searchWords, t, tCountPlain, type TextName } from "../i18n";
 import { MAX_ACTIVE_DOWNLOADS, clampLimitKib, limitInMebibytes } from "../utils/downloadQueue";
 import type { SandboxStatus } from "../services/api";
 
 const coverAnimationOptions = [
-  { value: "always", label: "Always" },
-  { value: "hover", label: "On hover" },
-  { value: "never", label: "Never" },
+  { value: "always", label: t("settings.page.always") },
+  { value: "hover", label: t("settings.page.on_hover") },
+  { value: "never", label: t("settings.page.never") },
 ] as const;
 
 const RPGMAKER_LINUX_REPO_URL =
@@ -211,14 +213,14 @@ const offerFolderUndo = async () => {
   const done = removedFolders.filter(({ path }) => !saved.includes(path) && !libraryFolders.value.includes(path));
   removedFolders = removedFolders.filter((folder) => !done.includes(folder) && !libraryFolders.value.includes(folder.path));
   for (const { path, index } of done) {
-    notifyUndo(`Removed ${path} from the library folders. Files stay on disk.`, async () => {
+    notifyUndo(t("settings.page.removed_from_the_library_folders", { path }), async () => {
       // Add it to the folders of now: they can have changed since, also on another page.
       const now = await api.getSettings();
       const folders = [...(now.library_folders ?? [])];
       if (!folders.includes(path)) folders.splice(Math.min(index, folders.length), 0, path);
       const folder = now.library_folder || path;
       const result = await api.saveSettings({ library_folder: folder, library_folders: folders });
-      if (!result.success) throw new Error(result.error || "Could not add the folder again.");
+      if (!result.success) throw new Error(result.error || t("settings.page.could_not_add_the_folder"));
       window.dispatchEvent(new CustomEvent(LIBRARY_FOLDERS_RESTORED, { detail: { folder, folders } }));
     });
   }
@@ -236,13 +238,13 @@ useEventListener(window, LIBRARY_FOLDERS_RESTORED, (event) => {
   void refreshFolderStatus();
 });
 const lcSettings = [
-  { key: "lc_enabled", label: "Find LewdCorner threads", description: "Find LewdCorner threads for your games in the catalog and show the LewdCorner thread field. Games that already have an LC thread use it either way." },
+  { key: "lc_enabled", label: t("settings.page.find_lewdcorner_threads"), words: searchWords("settings.lewdcorner.keywords", "settings.page.find_lewdcorner_threads"), description: t("settings.page.find_lewdcorner_threads_for_your_games") },
 ] as const;
 // Save one payload at once and show "Saving…", "Saved" or the error on the row's status.
 // `again` is what "Try again" does after a failure (the whole change, not only the request).
 const saveNow = (status: ReturnType<typeof useSaveStatus>, payload: SettingsPayload, again: () => unknown) => status.run(async () => {
   const result = await api.saveSettings(payload);
-  if (!result || result.success === false) throw new Error(result?.error || "Unknown error");
+  if (!result || result.success === false) throw new Error(result?.error || t("frame.unknown_error"));
 }, again);
 // "Add tags from LC, DLsite, VNDB, Steam and itch.io": on by default; a change merges every game's tags again.
 const sourceTagsEnabled = ref(true);
@@ -477,10 +479,10 @@ const checkLcPlus = async () => {
   try {
     const result = await api.checkLcPlus();
     applyLcPlus(result);
-    if (!result.success) lcPlusMessage.value = result.error || "Could not check LC Plus.";
-    else if (result.checked_without_result) lcPlusMessage.value = "LC Plus could not be checked. Set LC Plus to Yes or No if you know it.";
+    if (!result.success) lcPlusMessage.value = result.error || t("settings.page.lc_plus_not_checked");
+    else if (result.checked_without_result) lcPlusMessage.value = t("settings.page.lc_plus_could");
   } catch (error) {
-    lcPlusMessage.value = `Could not check LC Plus: ${String(error)}`;
+    lcPlusMessage.value = t("settings.page.lc_plus_not_checked_reason", { reason: String(error) });
   } finally {
     lcPlusChecking.value = false;
   }
@@ -516,7 +518,7 @@ const checkToolsAgain = async (switchId: string) => {
     await loadPerformanceTools(true);
     await gamescope.loadStatus();
     toolCheckFailed.value = gamescope.checkFailed.value;
-  } catch (error) { toolCheckFailed.value = true; notifyError(errorReason(error), "Could not check for the tools"); }
+  } catch (error) { toolCheckFailed.value = true; notifyError(errorReason(error), t("settings.page.could_not_check")); }
   finally { checkingTools.value = false; }
   // Found: the install block and its button are gone, so the switch gets the focus.
   await focusIfLost(() => document.getElementById(switchId));
@@ -603,7 +605,7 @@ const saveLoginEntry = async (event: Event) => {
   const enabled = input.checked;
   const saved = await loginEntryStatus.run(async () => {
     const result = await api.setLoginEntry(enabled);
-    if (result.success === false) throw new Error(result.error || "Unknown error");
+    if (result.success === false) throw new Error(result.error || t("frame.unknown_error"));
   }, repeatChange(event, saveLoginEntry));
   await loadLoginEntry();
   if (!saved) input.checked = loginEntry.value?.enabled === true;
@@ -735,9 +737,9 @@ const savePerformanceTool = async (tool: "gamemode" | "mangohud", event: Event) 
 const openPrefixTool = async (tool: "winecfg" | "winetricks") => {
   try {
     const result = await api.openWinePrefixTool(tool, prefixPath.value, protonPath.value);
-    if (!result.success) throw new Error(result.error || "Unknown error");
-    notify(`Opening ${tool === "winecfg" ? "Winecfg" : "Winetricks"}…`, "success");
-  } catch (error) { notifyError(errorReason(error), `Could not open ${tool === "winecfg" ? "Winecfg" : "Winetricks"}`); }
+    if (!result.success) throw new Error(result.error || t("frame.unknown_error"));
+    notify(tool === "winecfg" ? t("settings.page.opening_winecfg") : t("settings.page.opening_winetricks"), "success");
+  } catch (error) { notifyError(errorReason(error), tool === "winecfg" ? t("settings.page.could_not_open_winecfg") : t("settings.page.could_not_open_winetricks")); }
 };
 // Save backups to keep per game: a preset, or "custom" with its own number.
 const keepChoice = ref("all");
@@ -773,7 +775,7 @@ const installError = ref("");
 const downloadingProton = ref(false);
 const protonError = ref("");
 const protonNote = ref("");
-const PROTON_CANCELLED = "Cancelled. Nothing was installed, and the default runner did not change.";
+const PROTON_CANCELLED = t("settings.page.cancelled_nothing_was_installed");
 const installingRtps = ref(false);
 const rtpError = ref("");
 const ceInstalled = ref(false);
@@ -814,10 +816,10 @@ provide(settingsLoadSignal, {
   attempt: loadAttempt,
   report: (title, ok) => { if (ok) failedGroups.delete(title); else failedGroups.add(title); },
 });
-const RUNNING_GAMES_GROUP = "Running games";
+const RUNNING_GAMES_GROUP = t("settings.running_games.running_games");
 const runningGamesFailed = computed(() => failedGroups.has(RUNNING_GAMES_GROUP));
 const loadProblem = computed(() => settingsLoadError.value ||
-  (failedGroups.size ? `Could not load these settings: ${[...failedGroups].join(", ")}. The others work.` : ""));
+  (failedGroups.size ? t("settings.page.some_not_loaded", { groups: [...failedGroups].join(t("common.list_separator")) }) : ""));
 const retryButton = useTemplateRef<HTMLButtonElement>("retryButton");
 // The line goes away when everything loaded: give the focus of its button to the search field.
 watch(loadProblem, (problem) => {
@@ -852,7 +854,7 @@ const defaultRpgmakerLinuxRunnerStatus: RpgmakerLinuxRunnerStatus = {
   path: "",
   source: "",
   configured_path: "",
-  error: "RPG Maker Linux runner is not installed or configured.",
+  error: t("settings.page.rpgmaker_linux_runner"),
   mkxpz: { installed: false, path: "" },
   installable: {
     supported: false,
@@ -930,8 +932,8 @@ const startRpgmakerRunnerInstall = async (target: "runner" | "mkxpz") => {
   if (rpgmakerRunnerInstallStatus.value.running) return;
   const initialStage =
     target === "runner"
-      ? "Starting RPG Maker Linux runner installation"
-      : "Starting mkxp-z installation";
+      ? t("settings.page.starting_rpgmaker_linux_runner")
+      : t("settings.page.starting_mkxp_z_installation");
   rpgmakerRunnerInstallStatus.value = {
     success: true,
     running: true,
@@ -954,7 +956,7 @@ const startRpgmakerRunnerInstall = async (target: "runner" | "mkxpz") => {
         stage: "",
         done: 0,
         total: 0,
-        error: res?.error || "Installation failed.",
+        error: res?.error || t("settings.page.installation_failed"),
       };
       return;
     }
@@ -979,13 +981,13 @@ const rpgmakerRunnerOptional = computed(() => !rpgmakerLinuxRunnerStatus.value.a
   && !rpgmakerLinuxRunnerStatus.value.configured_path && !rpgmakerLinuxRunnerPath.value.trim());
 const rpgmakerLinuxRunnerStatusText = computed(() => {
   if (rpgmakerLinuxRunnerStatus.value.available) {
-    const detected = `Detected: ${rpgmakerLinuxRunnerStatus.value.path}`;
+    const detected = t("settings.page.detected", { path: rpgmakerLinuxRunnerStatus.value.path });
     // A stale saved path falls back to discovery and reports why.
     return rpgmakerLinuxRunnerStatus.value.error
       ? `${detected}. ${rpgmakerLinuxRunnerStatus.value.error}`
       : detected;
   }
-  return rpgmakerLinuxRunnerStatus.value.error || "Not detected";
+  return rpgmakerLinuxRunnerStatus.value.error || t("settings.page.not_detected");
 });
 
 // The setup summary at the top of Running games (Linux only). It reads the
@@ -1027,36 +1029,36 @@ const formSummary = computed(() => loadingSummary(settingsLoaded.value && !setti
 const performanceSummary = computed(() => {
   if (formSummary.value) return formSummary.value;
   const tools = performanceOptions.value;
-  if (tools.some(tool => tool.installed === null)) return runningGamesFailed.value || gamescope.checkFailed.value ? "Could not load" : "Checking…";
+  if (tools.some(tool => tool.installed === null)) return runningGamesFailed.value || gamescope.checkFailed.value ? t("settings.page.could_not_load") : t("settings.page.checking");
   const enabled = [gamemodeEnabled.value, mangohudEnabled.value, gamescope.values.gamescope_enabled];
   const active = tools.filter((tool, i) => tool.installed && enabled[i]);
-  if (active.length) return active.map(tool => tool.name).join(", ") + " on";
-  return tools.some(tool => tool.installed) ? "All off" : "No tools installed";
+  if (active.length) return t("settings.page.tools_on", { tools: active.map(tool => tool.name).join(t("common.list_separator")) });
+  return tools.some(tool => tool.installed) ? t("settings.page.all_off") : t("settings.page.no_tools_installed");
 });
 const runnerSummary = computed(() => {
   if (formSummary.value) return formSummary.value;
-  if (windowsSetup.value.action?.target === "wine-proton") return "Runner path not found";
-  if (windowsSetup.value.usesProton === null) return runningGamesFailed.value ? "Could not load" : "Checking…";
+  if (windowsSetup.value.action?.target === "wine-proton") return t("settings.page.runner_path_not_found");
+  if (windowsSetup.value.usesProton === null) return runningGamesFailed.value ? t("settings.page.could_not_load") : t("settings.page.checking");
   const runner = savedValues.value.protonPath || (windowsSetup.value.usesProton ? "UMU-Proton" : "wine");
   return runnerLabel(runner, availableRunners.value);
 });
 const engineSummary = computed(() => {
   if (formSummary.value) return formSummary.value;
-  const mod = savedValues.value.urmPath ? "URM file set" : "No URM file";
+  const mod = savedValues.value.urmPath ? t("settings.page.urm_file_set") : t("settings.page.no_urm_file");
   if (!platformCapabilities.value.rpgmaker_linux) return mod;
-  if (rpgmakerRunnerUi.value.installing) return "Installing…";
-  return (rpgmakerLinuxRunnerStatus.value.available ? "RPG Maker runner ready" : "No RPG Maker runner") + " · " + mod;
+  if (rpgmakerRunnerUi.value.installing) return t("settings.page.installing");
+  return (rpgmakerLinuxRunnerStatus.value.available ? t("settings.page.rpgmaker_runner_ready") : t("settings.page.no_rpgmaker_runner")) + " · " + mod;
 });
 const optionalTools = computed(() => {
   const tools = [...performanceOptions.value];
   if (platformCapabilities.value.rpgmaker_linux) {
     const known = settingsLoaded.value && !settingsLoadError.value;
     tools.push(
-      { name: "RPG Maker runner", installed: known ? rpgmakerLinuxRunnerStatus.value.available : null },
+      { name: t("settings.page.rpgmaker_runner"), installed: known ? rpgmakerLinuxRunnerStatus.value.available : null },
       { name: "mkxp-z", installed: known ? rpgmakerRunnerUi.value.mkxpzInstalled : null },
     );
   }
-  if (platformCapabilities.value.sandbox) tools.push({ name: "Sandbox tool", installed: sandboxLoaded.value ? sandboxStatus.value?.status === "ready" : null });
+  if (platformCapabilities.value.sandbox) tools.push({ name: t("settings.page.sandbox_tool"), installed: sandboxLoaded.value ? sandboxStatus.value?.status === "ready" : null });
   return optionalToolsSummary(tools);
 });
 // Jump to the group that does the next step, and focus its main button or field.
@@ -1346,7 +1348,7 @@ const reloadPersisted = async (submitted: ReturnType<typeof formValues>) => {
     })().finally(() => { persistedRead = null; });
   }
   const data = await persistedRead;
-  if (!data) throw new Error("Settings were saved but could not be reloaded.");
+  if (!data) throw new Error(t("settings.page.not_reloaded"));
   const current = formValues();
   const focused = (document.activeElement as HTMLElement | null)?.dataset.settingsField as keyof typeof current | undefined;
   applySettings(data);
@@ -1357,20 +1359,20 @@ const reloadPersisted = async (submitted: ReturnType<typeof formValues>) => {
 
 
 const themeOptions: { value: ThemePreference; label: string }[] = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
+  { value: "system", label: t("settings.page.system") },
+  { value: "light", label: t("settings.page.light") },
+  { value: "dark", label: t("settings.page.dark") },
 ];
 
 // Swatch colors mirror the preset values in style.css for each theme.
 const accentOptions: { value: AccentPreset; label: string; dark: string; light: string }[] = [
-  { value: "pink", label: "Pink", dark: "#ff4f93", light: "#c01a5e" },
-  { value: "magenta", label: "Magenta", dark: "#d152d1", light: "#b93ab9" },
-  { value: "violet", label: "Violet", dark: "#a78bfa", light: "#7c3aed" },
-  { value: "blue", label: "Blue", dark: "#60a5fa", light: "#2563eb" },
-  { value: "cyan", label: "Cyan", dark: "#22d3ee", light: "#0e7490" },
-  { value: "rose", label: "Rose", dark: "#fb7185", light: "#e11d48" },
-  { value: "orange", label: "Orange", dark: "#fb923c", light: "#c2410c" },
+  { value: "pink", label: t("settings.page.pink"), dark: "#ff4f93", light: "#c01a5e" },
+  { value: "magenta", label: t("settings.page.magenta"), dark: "#d152d1", light: "#b93ab9" },
+  { value: "violet", label: t("settings.page.violet"), dark: "#a78bfa", light: "#7c3aed" },
+  { value: "blue", label: t("settings.page.blue"), dark: "#60a5fa", light: "#2563eb" },
+  { value: "cyan", label: t("settings.page.cyan"), dark: "#22d3ee", light: "#0e7490" },
+  { value: "rose", label: t("settings.page.rose"), dark: "#fb7185", light: "#e11d48" },
+  { value: "orange", label: t("settings.page.orange"), dark: "#fb923c", light: "#c2410c" },
 ];
 
 // Keyboard arrows select immediately. Controller movement still navigates
@@ -1404,12 +1406,15 @@ const onAccentColorInput = (event: Event, save: boolean): void => {
   else previewAccentPreference(value);
 };
 
+// i18n-ignore: paths and an option as they are typed
+const EXAMPLES = { downloads: "~/Downloads", urm: "/path/to/0x52_URM.rpa", gamescope: "--hdr-enabled" } as const;
+
 const shortcuts = [
-  { keys: ["/", "Ctrl+F"], action: "Search the library, Discover or settings" },
-  { keys: ["Ctrl+N"], action: "Add a game" },
-  { keys: ["Enter"], action: "Open the focused game" },
-  { keys: ["Shift+F10"], action: "Game actions menu" },
-  { keys: ["Esc"], action: "Close a window or menu, or go back" },
+  { keys: ["/", "Ctrl+F"], action: t("settings.page.search_the_library_discover") },
+  { keys: ["Ctrl+N"], action: t("settings.page.add_a_game") },
+  { keys: [t("settings.page.enter")], action: t("settings.page.open_the_focused_game") },
+  { keys: ["Shift+F10"], action: t("settings.page.game_actions_menu") },
+  { keys: [t("settings.page.esc")], action: t("settings.page.close_a_window_or_menu") },
 ];
 
 const toggleLogging = async () => {
@@ -1483,7 +1488,7 @@ const loadSettings = async () => {
       ? await api.getProtonDownloadStatus()
       : null;
     const data = await api.getSettings();
-    if (!data) throw new Error("Settings response was empty");
+    if (!data) throw new Error(t("settings.page.empty_answer"));
     const current = formValues();
     applySettings(data);
     resetAutosaveBaselines();
@@ -1496,9 +1501,7 @@ const loadSettings = async () => {
     console.error("Failed to load settings", e);
     // Saving the default/empty form would be dangerous.
     settingsLoadError.value =
-      "Could not load settings: " +
-      (e instanceof Error ? e.message : String(e)) +
-      ". Retry before changing them.";
+      t("settings.page.not_loaded", { reason: e instanceof Error ? e.message : String(e) });
   } finally {
     settingsLoaded.value = true;
     settingsLoading.value = false;
@@ -1546,7 +1549,7 @@ const browsePrefix = async () => {
     }
   } catch (e) {
     console.error("Browse prefix error", e);
-    notifyError("Error browsing directory: " + String(e));
+    notifyError(t("settings.page.error_browsing_directory", { reason: String(e) }));
   }
 };
 
@@ -1555,7 +1558,7 @@ const browseLibraryFolder = async () => {
     const p = await api.browseDirectory(libraryFolder.value || "");
     if (p) {
       if (libraryFolders.value.includes(p)) {
-        notifyError("That folder is already a library folder.");
+        notifyError(t("settings.page.that_folder_is_already"));
         return;
       }
       libraryFolders.value = [...libraryFolders.value, p];
@@ -1564,7 +1567,7 @@ const browseLibraryFolder = async () => {
     }
   } catch (e) {
     console.error("Browse library folder error", e);
-    notifyError("Error browsing directory: " + String(e));
+    notifyError(t("settings.page.error_browsing_directory", { reason: String(e) }));
   }
 };
 
@@ -1577,7 +1580,7 @@ const browseDownloadsFolder = async () => {
     }
   } catch (e) {
     console.error("Browse downloads folder error", e);
-    notifyError("Error browsing directory: " + String(e));
+    notifyError(t("settings.page.error_browsing_directory", { reason: String(e) }));
   }
 };
 
@@ -1590,7 +1593,7 @@ const browseInAppDownloadFolder = async () => {
     }
   } catch (e) {
     console.error("Browse in-app download folder error", e);
-    notifyError("Error browsing directory: " + String(e));
+    notifyError(t("settings.page.error_browsing_directory", { reason: String(e) }));
   }
 };
 
@@ -1605,7 +1608,7 @@ const browseRpgmakerLinuxRunner = async () => {
     }
   } catch (e) {
     console.error("Browse RPG Maker Linux runner error", e);
-    notifyError("Error browsing file: " + String(e));
+    notifyError(t("settings.page.error_browsing_file", { reason: String(e) }));
   }
 };
 
@@ -1613,10 +1616,10 @@ const openExternalPage = async (url: string) => {
   try {
     const result = await api.openInBrowser(url);
     if (result && result.success === false) {
-      notifyError(result.error || "Could not open link in your browser.");
+      notifyError(result.error || t("settings.page.could_not_open_link"));
     }
   } catch (error) {
-    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
+    notifyError(error instanceof Error ? error.message : t("settings.page.could_not_open_link"));
   }
 };
 const openRpgmakerLinuxRepo = () => openExternalPage(RPGMAKER_LINUX_REPO_URL);
@@ -1666,7 +1669,7 @@ const pollProtonDownload = async () => {
       downloadingProton.value = false;
       protonDownload.value = null;
     }
-    protonError.value = "Could not read the GE-Proton download status: " + String(e);
+    protonError.value = t("settings.page.could_not_read_the_ge_proton", { reason: String(e) });
   }
 };
 
@@ -1682,17 +1685,17 @@ const coverCacheError = ref("");
 const loadCoverCache = async () => {
   try {
     const result = await api.getCoverCacheStatus();
-    if (!result.success) throw new Error(result.error || "Could not read cover cache");
+    if (!result.success) throw new Error(result.error || t("settings.page.could_not_read_cover_cache"));
     coverCache.value = { count: result.count || 0, bytes: result.bytes || 0 };
   } catch (error) { coverCacheError.value = String(error); }
 };
 const deleteCachedCovers = async () => {
-  if (!(await confirmAction({ title: "Delete cached covers?", message: "wLib deletes the cover copies it downloaded, and downloads them again after the next start. Covers that you set yourself stay.", confirmLabel: "Delete", danger: true }))) return;
+  if (!(await confirmAction({ title: t("settings.page.delete_cached_covers.title"), message: t("settings.page.delete_cached_covers.message"), confirmLabel: t("common.button.delete"), danger: true }))) return;
   coverCacheBusy.value = true;
   coverCacheError.value = "";
   try {
     const result = await api.purgeCoverCache();
-    if (!result.success) throw new Error(result.error || "Could not delete the cached covers.");
+    if (!result.success) throw new Error(result.error || t("settings.page.could_not_delete_the_cached"));
     await loadCoverCache();
   } catch (error) { coverCacheError.value = String(error); }
   finally { coverCacheBusy.value = false; }
@@ -1704,7 +1707,7 @@ const downloadProton = async () => {
   protonError.value = "";
   protonNote.value = "";
   // Cancel works from the first status on: before that the backend may not know the download yet.
-  protonDownload.value = { running: true, stage: "Starting", done: 0, total: 0, cancellable: false };
+  protonDownload.value = { running: true, stage: t("settings.page.starting"), done: 0, total: 0, cancellable: false };
   protonRequestPending = true;
   startProtonDownloadPolling();
   try {
@@ -1717,12 +1720,12 @@ const downloadProton = async () => {
       savedValues.value = { ...savedValues.value, protonPath: result.path };
       protonSave.resetSaved(result.path);
       protonError.value = "";
-      notify(`${runnerLabel(result.path, availableRunners.value)} is installed and is now the default runner.`, "success");
+      notify(t("settings.page.is_installed_and_is_now", { runner: runnerLabel(result.path, availableRunners.value) }), "success");
       void umuSettings.value?.refresh();
     } else if (result?.cancelled) {
       protonNote.value = PROTON_CANCELLED;
     } else {
-      protonError.value = result?.error || "Failed to download Proton.";
+      protonError.value = result?.error || t("settings.page.failed_to_download_proton");
     }
   } catch (e) {
     protonError.value = String(e);
@@ -1742,8 +1745,8 @@ const cancelProton = async () => {
   try {
     const result = await api.cancelProtonDownload();
     // The download can end just before the click; the next status then says how.
-    if (!result.success && !result.error_code) throw new Error(result.error || "Unknown error");
-  } catch (e) { notifyError("Could not cancel the GE-Proton download: " + (e instanceof Error ? e.message : String(e))); }
+    if (!result.success && !result.error_code) throw new Error(result.error || t("frame.unknown_error"));
+  } catch (e) { notifyError(t("settings.page.download_not_cancelled", { reason: e instanceof Error ? e.message : String(e) })); }
 };
 
 const installRtps = async () => {
@@ -1756,7 +1759,7 @@ const installRtps = async () => {
       await pollInstallStatus();
       startPolling();
     } else {
-      rtpError.value = result?.error || "Unknown error occurred";
+      rtpError.value = result?.error || t("settings.page.unknown_error_occurred");
       installingRtps.value = false;
     }
   } catch (e) {
@@ -1771,9 +1774,9 @@ const installDeps = async () => {
   if (installingDeps.value || dllsInstalled.value) return;
   const prefix = installPrefix.value || prefixPath.value;
   if (!(await confirmAction({
-    title: "Install the Winetricks fix?",
-    message: `This takes 30 minutes or more. You can cancel it, but then the prefix can be partly changed. Keep wLib open until it is done. It installs in ${prefix ? `the default Wine prefix, ${prefix}` : "the default Wine prefix"}.`,
-    confirmLabel: "Install",
+    title: t("settings.page.install_deps.title"),
+    message: prefix ? t("settings.page.install_deps.message", { prefix }) : t("settings.page.install_deps.this_takes_30_minutes_or_more"),
+    confirmLabel: t("common.button.install"),
   })) || installingDeps.value) return;
   installingDeps.value = true;
   installError.value = "";
@@ -1784,7 +1787,7 @@ const installDeps = async () => {
       await pollInstallStatus();
       startPolling();
     } else {
-      installError.value = result?.error || "Unknown error occurred";
+      installError.value = result?.error || t("settings.page.unknown_error_occurred");
       installingDeps.value = false;
     }
   } catch (e) {
@@ -1801,8 +1804,8 @@ const cancelInstall = async (job: RuntimeInstallJob) => {
   progress.value = { ...progress.value, cancelling: true };
   try {
     const result = await api.cancelRuntimeInstall(job);
-    if (!result.success && !result.error_code) throw new Error(result.error || "Unknown error");
-  } catch (e) { notifyError("Could not cancel the install: " + (e instanceof Error ? e.message : String(e))); }
+    if (!result.success && !result.error_code) throw new Error(result.error || t("frame.unknown_error"));
+  } catch (e) { notifyError(t("settings.page.install_not_cancelled", { reason: e instanceof Error ? e.message : String(e) })); }
   // The status says when the processes ended, and what is true now.
   await pollInstallStatus();
 };
@@ -1833,7 +1836,7 @@ const downloadCe = async () => {
       ceInstalled.value = true;
       cePath.value = result.path || "";
     } else {
-      ceError.value = result?.error || "Unknown error occurred";
+      ceError.value = result?.error || t("settings.page.unknown_error_occurred");
     }
   } catch (e) {
     ceError.value = String(e);
@@ -1881,12 +1884,12 @@ const makeField = <T,>(value: import("vue").Ref<T>, payload: (value: T) => Setti
     for (const key of keys) Object.assign(baseline, { [key]: current[key] });
     const body = payload(submitted);
     const result = await api.saveSettings(body);
-    if (!result?.success) throw new Error(result?.error || "Could not save setting.");
+    if (!result?.success) throw new Error(result?.error || t("settings.save_failed"));
     persistedGeneration++;
     onSaved?.(submitted);
     const persisted = await reloadPersisted(baseline);
     if (body.library_folders && persisted.library_folders.length < body.library_folders.length) {
-      notifyError("A duplicate folder was removed: that folder is already a library folder.");
+      notifyError(t("settings.page.duplicate_folder_was_removed"));
     }
     if (after && !pageDisposed) await after();
     return canonical(savedValues.value);
@@ -1936,7 +1939,7 @@ onBeforeRouteLeave(() => {
   runnerSetting.value?.commit();
   for (const field of autosaves) {
     void field.commit().then(() => {
-      if (field.state.value === "error") notifyError(saveErrorText(field.error.value), "Could not save a setting");
+      if (field.state.value === "error") notifyError(saveErrorText(field.error.value), t("settings.page.could_not_save_a_setting"));
     });
   }
 });
@@ -1964,7 +1967,7 @@ const removeStatus = async (name: string) => {
   try {
     await gamesStore.refresh();
     const count = gamesStore.games.value.filter((game) => game.play_status?.toLowerCase() === name.toLowerCase()).length;
-    if (!(await confirmAction({ title: 'Remove status', message: `Remove '${name}'? This resets ${count} game${count === 1 ? '' : 's'} to Not started.`, confirmLabel: 'Remove', danger: true }))) return;
+    if (!(await confirmAction({ title: t("settings.page.remove_status.title"), message: tCountPlain("settings.page.remove_status.message", count, { name }), confirmLabel: t("common.button.remove"), danger: true }))) return;
     customStatuses.value = customStatuses.value.filter((status) => status !== name);
     statusError.value = "";
     void statusesSave.commit();
@@ -2042,12 +2045,12 @@ const followNewGameCollection = (from: string, to: string) => {
 const addCollection = async () => {
   const name = newCollectionName.value.trim();
   if (!name) {
-    collectionError.value = "Enter a collection name.";
+    collectionError.value = t("settings.page.enter_a_collection_name");
     return;
   }
   const result = await api.createCollection(name);
   if (!result.success) {
-    collectionError.value = result.error || "Could not create the collection.";
+    collectionError.value = result.error || t("settings.page.could_not_create_the_collection");
     return;
   }
   applyCollectionsResult(result);
@@ -2086,11 +2089,11 @@ const readSmartCollections = async (): Promise<boolean> => {
 
 const validateSmartRename = (oldName: string, rawName: string): string => {
   const name = rawName.trim();
-  if (!name || name.length > 40) return "Collection names must contain 1–40 characters";
+  if (!name || name.length > 40) return t("settings.page.collection_names_must_contain");
   const key = name.toLowerCase();
-  if (key === "all") return "'All' is reserved for the library-wide tab";
+  if (key === "all") return t("settings.page.all_is_reserved");
   if (collectionList.value.some((entry) => entry.toLowerCase() === key)) {
-    return `A collection named '${name}' already exists`;
+    return t("settings.page.collection_named_already_exists", { name });
   }
   const oldKey = oldName.toLowerCase();
   if (
@@ -2098,7 +2101,7 @@ const validateSmartRename = (oldName: string, rawName: string): string => {
       (preset) => preset.name.toLowerCase() === key && preset.name.toLowerCase() !== oldKey,
     )
   ) {
-    return `A collection named '${name}' already exists`;
+    return t("settings.page.collection_named_already_exists", { name });
   }
   return "";
 };
@@ -2114,11 +2117,11 @@ const commitCollectionRename = async () => {
   }
   if (kind === "smart") {
     if (!(await readSmartCollections())) {
-      collectionError.value = "Could not load smart collections. Try again.";
+      collectionError.value = t("settings.page.could_not_load_smart_collections");
       return;
     }
     const error = collectionIndex("smart", oldName) === -1
-      ? `The smart collection '${oldName}' no longer exists`
+      ? t("settings.page.smart_collection_no_longer_exists", { old_name: oldName })
       : validateSmartRename(oldName, newName);
     if (error) {
       collectionError.value = error;
@@ -2130,7 +2133,7 @@ const commitCollectionRename = async () => {
     );
     const result = await api.saveLibraryFilterPresets(next);
     if (!result.success) {
-      collectionError.value = result.error || "Could not rename the smart collection.";
+      collectionError.value = result.error || t("settings.page.could_not_rename_the_smart");
       return;
     }
     const index = collectionIndex("smart", oldName);
@@ -2140,7 +2143,7 @@ const commitCollectionRename = async () => {
   }
   const result = await api.renameCollection(oldName, newName);
   if (!result.success) {
-    collectionError.value = result.error || "Could not rename the collection.";
+    collectionError.value = result.error || t("settings.page.could_not_rename_the_collection");
     return;
   }
   const index = collectionIndex("manual", oldName);
@@ -2165,7 +2168,7 @@ const moveCollection = async (name: string, offset: -1 | 1) => {
   next[target] = moved;
   const result = await api.reorderCollections(next);
   if (!result.success) {
-    collectionError.value = result.error || "Could not move the collection.";
+    collectionError.value = result.error || t("settings.page.could_not_move_the_collection");
     return;
   }
   applyCollectionsResult(result);
@@ -2175,7 +2178,7 @@ const moveCollection = async (name: string, offset: -1 | 1) => {
 
 const moveSmartCollection = async (name: string, offset: -1 | 1) => {
   if (!(await readSmartCollections())) {
-    collectionError.value = "Could not load smart collections. Try again.";
+    collectionError.value = t("settings.page.could_not_load_smart_collections");
     return;
   }
   const index = smartCollectionList.value.findIndex((preset) => preset.name === name);
@@ -2189,7 +2192,7 @@ const moveSmartCollection = async (name: string, offset: -1 | 1) => {
   next[target] = moved;
   const result = await api.saveLibraryFilterPresets(next);
   if (!result.success) {
-    collectionError.value = result.error || "Could not move the smart collection.";
+    collectionError.value = result.error || t("settings.page.could_not_move_the_smart");
     return;
   }
   setSmartCollections(next);
@@ -2207,13 +2210,13 @@ const removeCollection = async (name: string) => {
   } catch (_error) {
     // The confirm wording works without the count too.
   }
-  const note = count
-    ? ` Its ${count} game${count === 1 ? "" : "s"} will stay in your library.`
-    : " Games stay in your library.";
-  if (!(await confirmAction({ title: 'Remove collection', message: `Remove the collection '${name}'?${note}`, confirmLabel: 'Remove', danger: true }))) return;
+  const message = count
+    ? tCountPlain("settings.page.remove_collection.message_games", count, { name })
+    : t("settings.page.remove_collection.message", { name });
+  if (!(await confirmAction({ title: t("settings.page.remove_collection.title"), message, confirmLabel: t("common.button.remove"), danger: true }))) return;
   const result = await api.deleteCollection(name);
   if (!result.success) {
-    collectionError.value = result.error || "Could not remove the collection.";
+    collectionError.value = result.error || t("settings.page.could_not_remove_the_collection");
     return;
   }
   const index = collectionIndex("manual", name);
@@ -2226,23 +2229,23 @@ const removeCollection = async (name: string) => {
 const removeSmartCollection = async (name: string) => {
   if (
     !(await confirmAction({
-      title: "Remove smart collection",
-      message: `Remove the smart collection '${name}'? Games stay in your library.`,
-      confirmLabel: "Remove",
+      title: t("settings.page.remove_smart_collection.title"),
+      message: t("settings.page.remove_smart_collection.message", { name }),
+      confirmLabel: t("common.button.remove"),
       danger: true,
     }))
   ) {
     return;
   }
   if (!(await readSmartCollections())) {
-    collectionError.value = "Could not load smart collections. Try again.";
+    collectionError.value = t("settings.page.could_not_load_smart_collections");
     return;
   }
   const key = name.toLowerCase();
   const next = smartCollectionList.value.filter((preset) => preset.name.toLowerCase() !== key);
   const result = await api.saveLibraryFilterPresets(next);
   if (!result.success) {
-    collectionError.value = result.error || "Could not remove the smart collection.";
+    collectionError.value = result.error || t("settings.page.could_not_remove_the_smart");
     return;
   }
   const index = collectionIndex("smart", name);
@@ -2321,14 +2324,15 @@ const route = useRoute();
 // The top-level sections, in page order. Smaller groups inside a section
 // (SettingsGroup) keep the ids that were sections before, so old links such
 // as /settings#sandbox still open the right place.
+const pageSection = (id: string, name: TextName) => ({ id, title: t(name), words: searchWords("", name) });
 const sectionRegistry = computed(() => [
-  { id: "library", title: "Library" },
-  { id: "downloads", title: "Downloads" },
-  { id: "running-games", title: "Running games" },
-  { id: "sources", title: "Sources" },
-  { id: "appearance", title: "Appearance" },
-  ...(platformCapabilities.value.platform === "linux" ? [{ id: "steam", title: "Steam" }] : []),
-  { id: "advanced", title: "Advanced" },
+  pageSection("library", "settings.library.library"),
+  pageSection("downloads", "settings.downloads.downloads"),
+  pageSection("running-games", "settings.running_games.running_games"),
+  pageSection("sources", "settings.sources.sources"),
+  pageSection("appearance", "settings.appearance.appearance"),
+  ...(platformCapabilities.value.platform === "linux" ? [{ id: "steam", title: "Steam", words: "" }] : []),
+  pageSection("advanced", "settings.advanced.advanced"),
 ]);
 // Old section ids whose rows now live in a section with another id.
 const SECTION_ALIASES: Record<string, string> = { general: "library", "library-downloads": "downloads" };
@@ -2414,7 +2418,7 @@ useControllerActions(settingsRoot, {
     entry.focus({ preventScroll: true });
     return true;
   },
-  hints: [{ button: "A", label: "Select" }, { button: "B", label: "Back" }, { button: "Y", label: "Search" }, { button: "LB/RB", label: "Sections" }],
+  hints: [{ button: "A", label: t("frame.controller.select") }, { button: "B", label: t("frame.controller.back") }, { button: "Y", label: t("frame.controller.search") }, { button: "LB/RB", label: t("frame.controller.sections") }],
 });
 
 // Tag each top-level setting group and keep it mounted when filtering. This
@@ -2534,7 +2538,7 @@ const refreshSearch = () => {
       if (child.matches("h3") || child.querySelector("h3")) continue;
       addRow(child, `${section.id}-dynamic-${index++}`, rows);
     }
-    sections.push({ id: section.id, title: section.title, rows });
+    sections.push({ ...section, rows });
   }
   const matched = matchSettings(sections, searchQuery.value);
   shownSectionIds.value = matched.sectionIds;
@@ -2570,7 +2574,7 @@ const refreshSearch = () => {
   const terms = settingsSearchTerms(searchQuery.value);
   for (const details of Array.from(root.querySelectorAll<HTMLDetailsElement>("details[data-settings-disclosure]"))) {
     const row = details.closest<HTMLElement>("[data-settings-row]")?.dataset.settingsRow;
-    const content = (details.textContent || "").toLowerCase();
+    const content = foldForSearch(details.textContent || "");
     if (row && settingsRowVisible(row) && terms.some(term => content.includes(term))) {
       if (!details.open) { details.open = true; details.dataset.searchOpened = ""; }
     } else if (details.hasAttribute("data-search-opened")) {
@@ -2751,14 +2755,13 @@ onScopeDispose(keepValue({
         style="color: var(--text-primary)"
       >
         <IconSettings class="ui-page-heading-icon" />
-        <span>Settings</span>
+        <span>{{ t("settings.page.settings") }}</span>
       </h2>
       <p class="text-sm" style="color: var(--text-secondary)">
-        Changes save automatically.
+        {{ t("settings.page.changes_save_automatically") }}
       </p>
       <p class="settings-scope-legend" data-testid="settings-scope-legend">
-        <SettingsScopeMark scope="synced" /> goes to your other devices with <RouterLink to="/sync" class="settings-scope-link">Sync</RouterLink>.
-        <SettingsScopeMark scope="device" /> stays here.
+        <TText name="settings.page.scopes"><template #synced><SettingsScopeMark scope="synced" /></template><template #link="{ text }"><RouterLink to="/sync" class="settings-scope-link">{{ text }}</RouterLink></template><template #device><SettingsScopeMark scope="device" /></template></TText>
       </p>
     </header>
 
@@ -2777,34 +2780,34 @@ onScopeDispose(keepValue({
         :aria-disabled="settingsLoading || undefined"
         @click="retryLoad"
       >
-        {{ settingsLoading ? "Retrying…" : "Retry" }}
+        {{ settingsLoading ? t("settings.page.retrying") : t("common.button.retry") }}
       </button>
     </div>
 
     <div class="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8 lg:items-start">
-      <aside data-settings-sticky class="hidden lg:block sticky top-4 space-y-3" aria-label="Settings navigation">
-        <label class="block text-sm" for="settings-search-desktop">Search settings</label>
-        <input id="settings-search-desktop" ref="desktopSearch" v-model="searchQuery" data-page-kept type="search" class="settings-input w-full" placeholder="Try “dark mode”" />
+      <aside data-settings-sticky class="hidden lg:block sticky top-4 space-y-3" :aria-label="t('settings.page.settings_navigation')">
+        <label class="block text-sm" for="settings-search-desktop">{{ t("settings.page.search_settings") }}</label>
+        <input id="settings-search-desktop" ref="desktopSearch" v-model="searchQuery" data-page-kept type="search" class="settings-input w-full" :placeholder="t('settings.page.try_dark_mode')" />
         <div role="status" v-show="hiddenErrors.length">
           <button type="button" class="ui-card-btn ui-card-btn--link" @click="reviewHiddenError">
-            Review unsaved edits ({{ hiddenErrors.length }})
+            {{ t("settings.page.review_unsaved_edits", { number: formatFixed(hiddenErrors.length) }) }}
           </button>
         </div>
-        <nav v-if="shownSections.length" data-settings-nav aria-label="Settings sections" class="flex flex-col gap-1">
+        <nav v-if="shownSections.length" data-settings-nav :aria-label="t('settings.page.settings_sections')" class="flex flex-col gap-1">
           <button v-for="section in shownSections" :key="section.id" :data-section-id="section.id" type="button" class="nav-entry settings-nav-item text-left rounded-lg px-3 py-2 text-sm" :class="{ 'settings-nav-active': activeSection === section.id }" :aria-current="activeSection === section.id ? 'location' : undefined" @click="scrollToSection(section.id, $event.detail === 0)">{{ section.title }}</button>
         </nav>
       </aside>
       <div data-settings-content class="min-w-0 w-full">
-        <div ref="narrowBar" data-settings-sticky class="settings-narrow-bar lg:hidden flex flex-col gap-2 sm:flex-row sm:flex-wrap" role="search" aria-label="Settings search and sections">
-          <label class="sr-only" for="settings-search-mobile">Search settings</label>
-          <input id="settings-search-mobile" ref="mobileSearch" v-model="searchQuery" data-page-kept type="search" class="settings-input w-full min-w-0 sm:flex-1" placeholder="Search settings" />
+        <div ref="narrowBar" data-settings-sticky class="settings-narrow-bar lg:hidden flex flex-col gap-2 sm:flex-row sm:flex-wrap" role="search" :aria-label="t('settings.page.settings_search_and_sections')">
+          <label class="sr-only" for="settings-search-mobile">{{ t("settings.page.search_settings") }}</label>
+          <input id="settings-search-mobile" ref="mobileSearch" v-model="searchQuery" data-page-kept type="search" class="settings-input w-full min-w-0 sm:flex-1" :placeholder="t('settings.page.search_settings')" />
           <div role="status" v-show="hiddenErrors.length">
             <button type="button" class="ui-card-btn ui-card-btn--link" @click="reviewHiddenError">
-              Review unsaved edits ({{ hiddenErrors.length }})
+              {{ t("settings.page.review_unsaved_edits", { number: formatFixed(hiddenErrors.length) }) }}
             </button>
           </div>
           <template v-if="shownSections.length">
-            <label class="sr-only" for="settings-section-select">Section</label>
+            <label class="sr-only" for="settings-section-select">{{ t("settings.page.section") }}</label>
             <select id="settings-section-select" data-page-kept class="settings-input w-full sm:w-52 sm:shrink-0" :value="activeSection" @keydown="onSectionKey" @change="scrollToSection(($event.target as HTMLSelectElement).value)">
               <option v-for="section in shownSections" :key="section.id" :value="section.id">{{ section.title }}</option>
             </select>
@@ -2812,13 +2815,13 @@ onScopeDispose(keepValue({
         </div>
         <div v-if="!shownSections.length && !pointers.length && searchQuery.trim()" class="settings-card rounded-xl p-6 mb-6 flex flex-wrap items-center justify-between gap-3">
           <div role="status" class="min-w-0">
-            <p class="text-sm" style="color: var(--text-primary)">No settings match “{{ searchQuery.trim() }}”.</p>
-            <p class="text-xs mt-1" style="color: var(--text-secondary)">Try one short word, such as “proton”, “folder” or “theme”. To change one game only, open it in your library.</p>
+            <p class="text-sm" style="color: var(--text-primary)">{{ t("settings.page.no_settings_match", { trim: searchQuery.trim() }) }}</p>
+            <p class="text-xs mt-1" style="color: var(--text-secondary)">{{ t("settings.page.try_one_short_word_such") }}</p>
           </div>
-          <button type="button" class="ui-card-btn" @click="clearSearch">Clear search</button>
+          <button type="button" class="ui-card-btn" @click="clearSearch">{{ t("settings.page.clear_search") }}</button>
         </div>
         <section v-if="pointers.length" class="settings-card settings-pointers rounded-xl mb-6" aria-labelledby="settings-pointers-heading" data-testid="settings-pointers">
-          <h3 id="settings-pointers-heading" class="text-xs font-semibold px-6 pt-4 pb-1" style="color: var(--text-secondary)">On other pages</h3>
+          <h3 id="settings-pointers-heading" class="text-xs font-semibold px-6 pt-4 pb-1" style="color: var(--text-secondary)">{{ t("settings.page.on_other_pages") }}</h3>
           <ul>
             <li v-for="pointer in pointers" :key="pointer.id">
               <RouterLink :to="pointer.route" class="settings-pointer" :data-settings-pointer="pointer.id">
@@ -2826,7 +2829,7 @@ onScopeDispose(keepValue({
                   <span class="block text-sm font-medium" style="color: var(--text-primary)">{{ pointer.title }}</span>
                   <span class="block text-xs mt-0.5" style="color: var(--text-muted)">{{ pointer.line }}</span>
                 </span>
-                <span class="settings-pointer-open">Open {{ pointer.page }}<IconChevronRight class="w-3.5 h-3.5" aria-hidden="true" /></span>
+                <span class="settings-pointer-open">{{ pointer.open }}<IconChevronRight class="w-3.5 h-3.5" aria-hidden="true" /></span>
               </RouterLink>
             </li>
           </ul>
@@ -2836,15 +2839,15 @@ onScopeDispose(keepValue({
         <div class="settings-section-head">
           <h3 class="ui-section-heading text-lg font-semibold" style="color: var(--text-primary)">
             <IconLayout2 class="ui-section-icon" />
-            Library
+            {{ t("settings.library.library") }}
           </h3>
           <SettingsScopeMark :scope="sectionScope('library')" />
           <SettingsHelpLink page="Getting-Started" anchor="1-set-your-folders" />
         </div>
 
         <SettingRow data-settings-row="library-downloads-static-1" data-settings-bound v-show="settingsRowVisible('library-downloads-static-1')"
-          layout="stacked" label="Library folders"
-          help="Choose the folders available for archive installs. New installs preselect the default."
+          layout="stacked" :label="t('settings.library.library_folders.label')" :data-keywords="searchWords('', 'settings.library.library_folders.label')"
+          :help="t('settings.library.library_folders.help')"
           :save-state="foldersSave.state.value" :save-error="foldersSave.error.value" :save-retry="foldersSave.retry.value">
           <div class="space-y-3">
             <div v-for="path in libraryFolders" :key="path" class="settings-list-item rounded-lg p-3" style="border: 1px solid var(--border)">
@@ -2856,24 +2859,23 @@ onScopeDispose(keepValue({
                 </div>
               </div>
               <div class="settings-list-actions">
-                <span v-if="path === libraryFolder" class="text-xs" style="color: var(--text-secondary)">Default</span>
-                <button v-else @click="libraryFolder = path; foldersSave.commit()" :disabled="!!settingsLoadError || settingsLoading" :aria-label="`Make default: ${path}`" class="ui-card-btn">Make default</button>
-                <button data-remove-folder :aria-label="`Remove ${path}`" @click="removeLibraryFolder(path)" :disabled="!!settingsLoadError || settingsLoading || (path === libraryFolder && libraryFolders.length > 1)" :title="path === libraryFolder && libraryFolders.length > 1 ? 'Choose another default first' : 'Remove from list'" class="ui-card-btn ui-card-btn--danger">Remove</button>
+                <span v-if="path === libraryFolder" class="text-xs" style="color: var(--text-secondary)">{{ t("settings.library.library_folders.default") }}</span>
+                <button v-else @click="libraryFolder = path; foldersSave.commit()" :disabled="!!settingsLoadError || settingsLoading" :aria-label="t('settings.library.library_folders.make_default', { path })" class="ui-card-btn">{{ t("settings.library.library_folders.make_default_button") }}</button>
+                <button data-remove-folder :aria-label="t('settings.library.library_folders.remove', { path })" @click="removeLibraryFolder(path)" :disabled="!!settingsLoadError || settingsLoading || (path === libraryFolder && libraryFolders.length > 1)" :title="path === libraryFolder && libraryFolders.length > 1 ? t('settings.library.library_folders.choose_another_default_first') : t('settings.library.library_folders.remove_from_list')" class="ui-card-btn ui-card-btn--danger">{{ t("common.button.remove") }}</button>
               </div>
             </div>
-            <p v-if="libraryFolders.length > 1" class="text-xs" style="color: var(--text-muted)">Choose another default before removing the default folder.</p>
+            <p v-if="libraryFolders.length > 1" class="text-xs" style="color: var(--text-muted)">{{ t("settings.library.library_folders.choose_another_default_before_removing") }}</p>
             <button id="settings-add-folder" @click="browseLibraryFolder" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
-              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Add library folder
+              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("settings.library.library_folders.add_library_folder") }}
             </button>
           </div>
         </SettingRow>
 
         <SettingRow data-settings-row="library-downloads-static-2" data-settings-bound v-show="settingsRowVisible('library-downloads-static-2')"
-          layout="stacked" label="Folder pattern" control-id="settings-folder-pattern"
+          layout="stacked" :label="t('settings.library.folder_pattern.label')" :data-keywords="searchWords('', 'settings.library.folder_pattern.label')" control-id="settings-folder-pattern"
           :save-state="patternSave.state.value" :save-error="patternSave.error.value" :save-retry="patternSave.retry.value">
           <template #help>
-            Tokens: <code>{creator}</code> <code>{title}</code> <code>{version}</code> <code>{engine}</code>.
-            Empty parts are skipped.
+            <TText name="settings.library.folder_pattern.tokens_creator_title_version_engine"><template #code="{ text }"><code>{{ text }}</code></template><template #code2="{ text }"><code>{{ text }}</code></template><template #code3="{ text }"><code>{{ text }}</code></template><template #code4="{ text }"><code>{{ text }}</code></template></TText>
           </template>
           <input
             id="settings-folder-pattern"
@@ -2884,8 +2886,8 @@ onScopeDispose(keepValue({
             data-settings-field="libraryFolderPattern"
             type="text"
             class="settings-input w-full font-mono"
-            placeholder="{creator}/{title}/{version}"
-            aria-label="Library folder pattern"
+            :placeholder="DEFAULT_FOLDER_PATTERN"
+            :aria-label="t('settings.library.folder_pattern.library_folder_pattern')"
             :aria-invalid="savedPatternError || patternSave.state.value === 'error' ? 'true' : undefined"
             :aria-describedby="savedPatternError ? 'settings-folder-pattern-problem' : undefined"
           />
@@ -2894,13 +2896,13 @@ onScopeDispose(keepValue({
             <span class="min-w-0">{{ savedPatternError }}</span>
           </p>
           <p class="text-xs font-mono break-all mt-2" style="color: var(--text-muted)">
-            Example: {{ patternExample }}
+            {{ t("settings.library.folder_pattern.example", { pattern_example: patternExample }) }}
           </p>
         </SettingRow>
 
         <SettingRow data-settings-row="general-static-2" data-settings-bound v-show="settingsRowVisible('general-static-2')"
-          layout="stacked" label="Play statuses" control-id="settings-new-status"
-          help="Add custom statuses alongside the built-in choices."
+          layout="stacked" :label="t('settings.library.play_statuses.label')" :data-keywords="searchWords('', 'settings.library.play_statuses.label')" control-id="settings-new-status"
+          :help="t('settings.library.play_statuses.help')"
           :save-state="statusesSave.state.value" :save-error="statusesSave.error.value" :save-retry="statusesSave.retry.value">
           <div class="space-y-3">
             <div class="settings-field-line">
@@ -2913,10 +2915,10 @@ onScopeDispose(keepValue({
                 @keydown.enter.prevent="addStatus"
                 type="text"
                 class="settings-input"
-                placeholder="Replay later"
-                aria-label="Custom status name"
+                :placeholder="t('settings.library.play_statuses.replay_later')"
+                :aria-label="t('settings.library.play_statuses.custom_status_name')"
               />
-              <button type="button" @click="addStatus" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">Add status</button>
+              <button type="button" @click="addStatus" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">{{ t("settings.library.play_statuses.add_status") }}</button>
             </div>
             <p v-if="statusError" role="alert" class="save-status-error">{{ statusError }}</p>
             <div
@@ -2925,22 +2927,22 @@ onScopeDispose(keepValue({
               class="ui-card-row settings-list-item"
             >
               <span class="settings-list-name text-sm" style="color: var(--text-primary)">{{ name }}</span>
-              <button @click="removeStatus(name)" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn ui-card-btn--danger" :aria-label="`Remove play status ${name}`">
-                Remove
+              <button @click="removeStatus(name)" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn ui-card-btn--danger" :aria-label="t('settings.library.play_statuses.remove_play_status', { name })">
+                {{ t("common.button.remove") }}
               </button>
             </div>
           </div>
         </SettingRow>
 
-        <SettingRow id="collections" data-settings-row="general-static-3" data-settings-bound data-keywords="smart collection smart collections saved filter saved filters tabs shelves new games default inbox" v-show="settingsRowVisible('general-static-3')"
-          layout="stacked" label="Collections" control-id="settings-new-collection"
-          help="Manual and smart collections, shown as tabs above the library. Changes apply right away.">
+        <SettingRow id="collections" data-settings-row="general-static-3" data-settings-bound :data-keywords="searchWords('settings.library.collections.keywords', 'settings.library.collections.label')" v-show="settingsRowVisible('general-static-3')"
+          layout="stacked" :label="t('settings.library.collections.label')" control-id="settings-new-collection"
+          :help="t('settings.library.collections.help')">
           <div class="space-y-4">
             <p v-if="collectionError" role="alert" class="save-status-error">{{ collectionError }}</p>
 
             <div class="space-y-2.5" role="group" aria-labelledby="settings-manual-collections-heading">
               <h4 id="settings-manual-collections-heading" class="text-xs font-semibold uppercase tracking-wider" style="color: var(--text-muted)">
-                Manual
+                {{ t("settings.library.collections.manual") }}
               </h4>
               <div class="settings-field-line">
                 <input
@@ -2950,17 +2952,17 @@ onScopeDispose(keepValue({
                   @keydown.enter.prevent="addCollection"
                   type="text"
                   class="settings-input"
-                  placeholder="Short games"
-                  aria-label="New collection name"
+                  :placeholder="t('settings.library.collections.short_games')"
+                  :aria-label="t('settings.library.collections.new_collection_name')"
                 />
-                <button @click="addCollection" class="ui-card-btn">Add collection</button>
+                <button @click="addCollection" class="ui-card-btn">{{ t("settings.library.collections.add_collection") }}</button>
               </div>
               <p
                 v-if="!collectionList.length"
                 class="text-xs"
                 style="color: var(--text-muted)"
               >
-                No manual collections yet.
+                {{ t("settings.library.collections.no_manual_collections_yet") }}
               </p>
               <div
                 v-for="(name, index) in collectionList"
@@ -2977,11 +2979,11 @@ onScopeDispose(keepValue({
                     v-model="renameCollectionDraft"
                     type="text"
                     class="settings-input"
-                    :aria-label="`Rename ${name}`"
+                    :aria-label="t('settings.library.collections.rename', { name })"
                     @keydown.escape.prevent="cancelCollectionRename"
                   />
-                  <button type="submit" class="ui-card-btn ui-card-btn--primary" title="Save the new name">Save</button>
-                  <button type="button" class="ui-card-btn" aria-label="Cancel rename" @click="cancelCollectionRename">Cancel</button>
+                  <button type="submit" class="ui-card-btn ui-card-btn--primary" :title="t('settings.library.collections.save_the_new_name')">{{ t("common.button.save") }}</button>
+                  <button type="button" class="ui-card-btn" :aria-label="t('settings.library.collections.cancel_rename')" @click="cancelCollectionRename">{{ t("common.button.cancel") }}</button>
                 </form>
                 <template v-else>
                   <span class="settings-list-name text-sm" style="color: var(--text-primary)">{{ name }}</span>
@@ -2989,8 +2991,8 @@ onScopeDispose(keepValue({
                     <button
                       class="ui-card-btn settings-icon-btn"
                       :disabled="index === 0"
-                      :aria-label="`Move ${name} up`"
-                      title="Move up"
+                      :aria-label="t('settings.library.collections.move_up', { name })"
+                      :title="t('common.button.move_up')"
                       data-collection-move="-1"
                       @click="moveCollection(name, -1)"
                     >
@@ -2999,46 +3001,46 @@ onScopeDispose(keepValue({
                     <button
                       class="ui-card-btn settings-icon-btn"
                       :disabled="index === collectionList.length - 1"
-                      :aria-label="`Move ${name} down`"
-                      title="Move down"
+                      :aria-label="t('settings.library.collections.move_down', { name })"
+                      :title="t('common.button.move_down')"
                       data-collection-move="1"
                       @click="moveCollection(name, 1)"
                     >
                       <IconArrowDown class="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
-                    <button class="ui-card-btn" data-collection-rename :aria-label="`Rename ${name}`" @click="startCollectionRename(name, 'manual')">Rename</button>
-                    <button class="ui-card-btn ui-card-btn--danger" :aria-label="`Remove collection ${name}`" data-collection-remove @click="removeCollection(name)">
-                      Remove
+                    <button class="ui-card-btn" data-collection-rename :aria-label="t('settings.library.collections.rename', { name })" @click="startCollectionRename(name, 'manual')">{{ t("common.button.rename") }}</button>
+                    <button class="ui-card-btn ui-card-btn--danger" :aria-label="t('settings.library.collections.remove_collection', { name })" data-collection-remove @click="removeCollection(name)">
+                      {{ t("common.button.remove") }}
                     </button>
                   </div>
                 </template>
               </div>
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <label for="settings-new-game-collection" class="settings-field-label">Add new games to</label>
+                  <label for="settings-new-game-collection" class="settings-field-label">{{ t("settings.library.collections.add_new_games") }}</label>
                   <FieldSaveFeedback part="status" :state="newGameCollectionStatus.state.value" :error="newGameCollectionStatus.error.value" />
                 </div>
                 <select id="settings-new-game-collection" data-saves-itself class="settings-input w-full" :value="newGameCollection"
                   :aria-invalid="newGameCollectionStatus.error.value ? 'true' : undefined" aria-describedby="settings-new-game-collection-help"
                   :disabled="!!settingsLoadError || settingsLoading" @change="saveNewGameCollection">
-                  <option value="">None</option>
+                  <option value="">{{ t("settings.library.collections.none") }}</option>
                   <option v-for="name in collectionList" :key="name" :value="name">{{ name }}</option>
                 </select>
-                <p id="settings-new-game-collection-help" class="text-xs" style="color: var(--text-muted)">Every game you add goes into this collection, installed or not. Use it as an inbox and take games out when they are sorted. Games from sync, a backup or another launcher keep their own collections.</p>
-                <FieldSaveFeedback part="error" :state="newGameCollectionStatus.state.value" :error="newGameCollectionStatus.error.value" :retry="newGameCollectionStatus.retry.value" subject="Add new games to" />
+                <p id="settings-new-game-collection-help" class="text-xs" style="color: var(--text-muted)">{{ t("settings.library.collections.every_game_you_add_goes") }}</p>
+                <FieldSaveFeedback part="error" :state="newGameCollectionStatus.state.value" :error="newGameCollectionStatus.error.value" :retry="newGameCollectionStatus.retry.value" :subject="t('settings.library.collections.add_new_games')" />
               </div>
             </div>
 
             <div class="space-y-2.5 pt-2" style="border-top: 1px solid var(--border)" role="group" aria-labelledby="settings-smart-collections-heading">
               <h4 id="settings-smart-collections-heading" class="text-xs font-semibold uppercase tracking-wider" style="color: var(--text-muted)">
-                Smart
+                {{ t("settings.library.collections.smart") }}
               </h4>
               <p
                 v-if="!smartCollectionList.length"
                 class="text-xs"
                 style="color: var(--text-muted)"
               >
-                No smart collections yet. Save active filters in the library to create one.
+                {{ t("settings.library.collections.no_smart_collections_yet_save") }}
               </p>
               <div
                 v-for="(preset, index) in smartCollectionList"
@@ -3055,11 +3057,11 @@ onScopeDispose(keepValue({
                     v-model="renameCollectionDraft"
                     type="text"
                     class="settings-input"
-                    :aria-label="`Rename smart collection ${preset.name}`"
+                    :aria-label="t('settings.library.collections.rename_smart_collection', { preset: preset.name })"
                     @keydown.escape.prevent="cancelCollectionRename"
                   />
-                  <button type="submit" class="ui-card-btn ui-card-btn--primary" title="Save the new name">Save</button>
-                  <button type="button" class="ui-card-btn" aria-label="Cancel rename" @click="cancelCollectionRename">Cancel</button>
+                  <button type="submit" class="ui-card-btn ui-card-btn--primary" :title="t('settings.library.collections.save_the_new_name')">{{ t("common.button.save") }}</button>
+                  <button type="button" class="ui-card-btn" :aria-label="t('settings.library.collections.cancel_rename')" @click="cancelCollectionRename">{{ t("common.button.cancel") }}</button>
                 </form>
                 <template v-else>
                   <span class="settings-list-name flex items-start gap-2 text-sm" style="color: var(--text-primary)">
@@ -3070,8 +3072,8 @@ onScopeDispose(keepValue({
                     <button
                       class="ui-card-btn settings-icon-btn"
                       :disabled="index === 0"
-                      :aria-label="`Move smart collection ${preset.name} up`"
-                      title="Move up"
+                      :aria-label="t('settings.library.collections.move_smart_collection_up', { preset: preset.name })"
+                      :title="t('common.button.move_up')"
                       data-collection-move="-1"
                       @click="moveSmartCollection(preset.name, -1)"
                     >
@@ -3080,21 +3082,21 @@ onScopeDispose(keepValue({
                     <button
                       class="ui-card-btn settings-icon-btn"
                       :disabled="index === smartCollectionList.length - 1"
-                      :aria-label="`Move smart collection ${preset.name} down`"
-                      title="Move down"
+                      :aria-label="t('settings.library.collections.move_smart_collection_down', { preset: preset.name })"
+                      :title="t('common.button.move_down')"
                       data-collection-move="1"
                       @click="moveSmartCollection(preset.name, 1)"
                     >
                       <IconArrowDown class="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
-                    <button class="ui-card-btn" data-collection-rename :aria-label="`Rename smart collection ${preset.name}`" @click="startCollectionRename(preset.name, 'smart')">Rename</button>
+                    <button class="ui-card-btn" data-collection-rename :aria-label="t('settings.library.collections.rename_smart_collection', { preset: preset.name })" @click="startCollectionRename(preset.name, 'smart')">{{ t("common.button.rename") }}</button>
                     <button
                       class="ui-card-btn ui-card-btn--danger"
-                      :aria-label="`Remove smart collection ${preset.name}`"
+                      :aria-label="t('settings.library.collections.remove_smart_collection', { preset: preset.name })"
                       data-collection-remove
                       @click="removeSmartCollection(preset.name)"
                     >
-                      Remove
+                      {{ t("common.button.remove") }}
                     </button>
                   </div>
                 </template>
@@ -3104,8 +3106,8 @@ onScopeDispose(keepValue({
         </SettingRow>
 
         <SettingRow data-settings-row="general-static-1" data-settings-bound v-show="settingsRowVisible('general-static-1')"
-          label="Save backups to keep per game" control-id="save-backup-keep"
-          help="After a new backup succeeds, wLib deletes older backups beyond this limit. Automatic backups have their own limit below."
+          :label="t('settings.library.save_backups_to_keep.label')" :data-keywords="searchWords('', 'settings.library.save_backups_to_keep.label')" control-id="save-backup-keep"
+          :help="t('settings.library.save_backups_to_keep.help')"
           :save-state="keepStatus.state.value" :save-error="keepStatus.error.value" :save-retry="keepStatus.retry.value">
           <select
             id="save-backup-keep" ref="keepSelect"
@@ -3114,11 +3116,11 @@ onScopeDispose(keepValue({
             @change="onKeepChoice"
             class="settings-input"
           >
-            <option value="all">Keep all</option>
+            <option value="all">{{ t("settings.library.save_backups_to_keep.keep_all") }}</option>
             <option v-for="count in KEEP_PRESETS" :key="count" :value="String(count)">
-              Newest {{ count }}
+              {{ t("settings.library.save_backups_to_keep.newest", { number: formatFixed(count) }) }}
             </option>
-            <option value="custom">Custom…</option>
+            <option value="custom">{{ t("settings.library.save_backups_to_keep.custom") }}</option>
           </select>
           <input
             v-if="keepChoice === 'custom'"
@@ -3135,13 +3137,13 @@ onScopeDispose(keepValue({
             @keydown.enter.prevent="onKeepCustom"
             @keydown.esc.stop.prevent="cancelKeep"
             class="settings-input w-20"
-            aria-label="Number of save backups to keep"
+            :aria-label="t('settings.library.save_backups_to_keep.number_of_save_backups')"
           />
           <button v-if="keepInvalid || (keepChoice === 'custom' && keepStatus.state.value === 'error')"
-            type="button" ref="keepCancel" class="ui-card-btn" aria-label="Cancel: Save backups to keep per game" @click="cancelKeep">Cancel</button>
+            type="button" ref="keepCancel" class="ui-card-btn" :aria-label="t('settings.library.save_backups_to_keep.cancel_save_backups_to_keep')" @click="cancelKeep">{{ t("common.button.cancel") }}</button>
           <template v-if="keepInvalid" #after>
             <p id="keep-error" data-save-error role="alert" class="save-status-error">
-              Enter a whole number from 1 to 99. {{ savedKeep === 'all' ? 'All backups are still kept.' : `The limit is still ${savedKeep}.` }}
+              {{ savedKeep === 'all' ? t("settings.library.save_backups_to_keep.enter_a_whole_number") : t("settings.library.save_backups_to_keep.enter_a_whole_number_from_1_to_99", { saved_keep: savedKeep }) }}
             </p>
           </template>
         </SettingRow>
@@ -3151,11 +3153,11 @@ onScopeDispose(keepValue({
         <SettingRow
           data-settings-row="general-backup-saves-version-switch"
           data-settings-bound
-          data-keywords="save backup version switch automatic before launch"
+          :data-keywords="searchWords('settings.general_backup_saves_version_switch.keywords', 'settings.general_backup_saves_version_switch.label')"
           v-show="settingsRowVisible('general-backup-saves-version-switch')"
-          label="Back up saves before a version switch"
+          :label="t('settings.general_backup_saves_version_switch.label')"
           control-id="backup-saves-on-version-switch"
-          help="Before launching a different version of a game than the one last played, wLib backs up the saves folder. The save backup limit applies."
+          :help="t('settings.general_backup_saves_version_switch.help')"
           :save-state="backupOnSwitchStatus.state.value"
           :save-error="backupOnSwitchStatus.error.value" :save-retry="backupOnSwitchStatus.retry.value"
         >
@@ -3167,7 +3169,7 @@ onScopeDispose(keepValue({
               :checked="backupSavesOnVersionSwitch"
               @change="saveBackupSavesOnVersionSwitch"
               class="sr-only peer"
-              aria-label="Back up saves before a version switch"
+              :aria-label="t('settings.general_backup_saves_version_switch.back_up_saves_before')"
             />
             <div class="ui-toggle"></div>
           </label>
@@ -3178,11 +3180,11 @@ onScopeDispose(keepValue({
         <SettingRow
           data-settings-row="general-update-old-version"
           data-settings-bound
-          data-keywords="update old version keep try rollback remove previous"
+          :data-keywords="searchWords('settings.general_update_old_version.keywords', 'settings.general_update_old_version.label')"
           v-show="settingsRowVisible('general-update-old-version')"
-          label="Old version after an update"
+          :label="t('settings.general_update_old_version.label')"
           control-id="update-old-version"
-          help="Preselects what to do with the previous version in the Install update window. You can still change it for each update."
+          :help="t('settings.general_update_old_version.help')"
           :save-state="updateOldVersionStatus.state.value"
           :save-error="updateOldVersionStatus.error.value"
           :save-retry="updateOldVersionStatus.retry.value"
@@ -3194,20 +3196,20 @@ onScopeDispose(keepValue({
             @change="onUpdateOldVersionChange"
             class="settings-input"
           >
-            <option value="remove">Remove it</option>
-            <option value="try">Keep it until I've tried the new version</option>
-            <option value="keep">Keep it as a previous version</option>
+            <option value="remove">{{ t("settings.general_update_old_version.remove") }}</option>
+            <option value="try">{{ t("settings.general_update_old_version.keep_it_until_ive_tried") }}</option>
+            <option value="keep">{{ t("settings.general_update_old_version.keep_it_as_a_previous") }}</option>
           </select>
         </SettingRow>
 
         <SettingRow
           data-settings-row="general-previous-versions-keep"
           data-settings-bound
-          data-keywords="previous versions keep limit rollback update disk space"
+          :data-keywords="searchWords('settings.general_previous_versions_keep.keywords', 'settings.general_previous_versions_keep.label')"
           v-show="settingsRowVisible('general-previous-versions-keep')"
-          label="Previous versions to keep per game"
+          :label="t('settings.general_previous_versions_keep.label')"
           control-id="previous-versions-keep"
-          help="After keeping a previous version during an update, wLib removes the oldest kept versions beyond this limit."
+          :help="t('settings.general_previous_versions_keep.help')"
           :save-state="prevKeepStatus.state.value"
           :save-error="prevKeepStatus.error.value" :save-retry="prevKeepStatus.retry.value"
         >
@@ -3219,11 +3221,11 @@ onScopeDispose(keepValue({
             @change="onPrevKeepChoice"
             class="settings-input"
           >
-            <option value="all">Keep all</option>
+            <option value="all">{{ t("settings.general_previous_versions_keep.keep_all") }}</option>
             <option v-for="count in PREV_VERSIONS_PRESETS" :key="count" :value="String(count)">
               {{ count }}
             </option>
-            <option value="custom">Custom…</option>
+            <option value="custom">{{ t("settings.general_previous_versions_keep.custom") }}</option>
           </select>
           <input
             v-if="prevKeepChoice === 'custom'"
@@ -3240,21 +3242,21 @@ onScopeDispose(keepValue({
             @keydown.enter.prevent="onPrevKeepCustom"
             @keydown.esc.stop.prevent="cancelPrevKeep"
             class="settings-input w-20"
-            aria-label="Number of previous versions to keep"
+            :aria-label="t('settings.general_previous_versions_keep.number_of_previous_versions')"
           />
           <button
             v-if="prevKeepInvalid || (prevKeepChoice === 'custom' && prevKeepStatus.state.value === 'error')"
             type="button"
             ref="prevKeepCancel"
             class="ui-card-btn"
-            aria-label="Cancel: Previous versions to keep per game"
+            :aria-label="t('settings.general_previous_versions_keep.cancel_previous_versions_to_keep')"
             @click="cancelPrevKeep"
           >
-            Cancel
+            {{ t("common.button.cancel") }}
           </button>
           <template v-if="prevKeepInvalid" #after>
             <p id="prev-keep-error" data-save-error role="alert" class="save-status-error">
-              Enter a whole number from 1 to 99. {{ savedPrevKeep === 'all' ? 'All previous versions are still kept.' : `The limit is still ${savedPrevKeep}.` }}
+              {{ savedPrevKeep === 'all' ? t("settings.general_previous_versions_keep.enter_a_whole_number") : t("settings.general_previous_versions_keep.enter_a_whole_number_from_1_to_99", { saved_prev_keep: savedPrevKeep }) }}
             </p>
           </template>
         </SettingRow>
@@ -3262,10 +3264,10 @@ onScopeDispose(keepValue({
         <SettingRow
           data-settings-row="library-downloads-storage-recount"
           data-settings-bound
-          data-keywords="storage recount disk size install update move battery"
+          :data-keywords="searchWords('settings.library_downloads_storage_recount.keywords', 'settings.library_downloads_storage_recount.label')"
           v-show="settingsRowVisible('library-downloads-storage-recount')"
-          label="Count a game's size again after install, update or move" control-id="settings-storage-recount"
-          help="Recounts only that game in the background at low priority when a storage report exists. Skipped on battery power."
+          :label="t('settings.library_downloads_storage_recount.label')" control-id="settings-storage-recount"
+          :help="t('settings.library_downloads_storage_recount.help')"
           :save-state="storageRecountSave.state.value" :save-error="storageRecountSave.error.value" :save-retry="storageRecountSave.retry.value"
         >
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
@@ -3277,17 +3279,17 @@ onScopeDispose(keepValue({
               @change="storageRecountSave.commit()"
               :disabled="!!settingsLoadError || settingsLoading"
               class="sr-only peer"
-              aria-label="Count a game's size again after install, update or move"
+              :aria-label="t('settings.library_downloads_storage_recount.count_a_games_size_again')"
             />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
         <SettingRow id="stats" data-settings-row="general-stats" data-settings-bound
-          data-keywords="stats statistics playtime sessions tags badges achievements recap history privacy forget removed games"
+          :data-keywords="searchWords('settings.general_stats.keywords', 'settings.general_stats.label')"
           v-show="settingsRowVisible('general-stats')"
-          label="Stats" control-id="settings-stats"
-          help="Shows the Stats page with your playtime, tags and badges, and keeps the play history of games that you remove. wLib works it out on this computer and sends it to nobody. Off hides the page; sessions are still recorded for the Journal."
+          :label="t('settings.general_stats.label')" control-id="settings-stats"
+          :help="t('settings.general_stats.help')"
           :save-state="statsStatus.state.value" :save-error="statsStatus.error.value" :save-retry="statsStatus.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input
@@ -3297,7 +3299,7 @@ onScopeDispose(keepValue({
               :checked="statsEnabled"
               :disabled="settingsLoading || !!settingsLoadError || statsBusy"
               class="sr-only peer"
-              aria-label="Stats"
+              :aria-label="t('settings.general_stats.stats')"
               @change="changeStats"
             />
             <div class="ui-toggle"></div>
@@ -3309,15 +3311,15 @@ onScopeDispose(keepValue({
         <div class="settings-section-head">
           <h3 class="ui-section-heading text-lg font-semibold" style="color: var(--text-primary)">
             <IconDownload class="ui-section-icon" />
-            Downloads
+            {{ t("settings.downloads.downloads") }}
           </h3>
           <SettingsScopeMark :scope="sectionScope('downloads')" />
           <SettingsHelpLink page="Downloads" anchor="download-settings" />
         </div>
 
         <SettingRow data-settings-row="library-downloads-static-3" data-settings-bound v-show="settingsRowVisible('library-downloads-static-3')"
-          layout="stacked" label="Browser downloads folder" control-id="settings-downloads-folder"
-          help="wLib looks here for archives matching games with pending updates."
+          layout="stacked" :label="t('settings.downloads.browser_downloads_folder.label')" :data-keywords="searchWords('', 'settings.downloads.browser_downloads_folder.label')" control-id="settings-downloads-folder"
+          :help="t('settings.downloads.browser_downloads_folder.help')"
           :save-state="downloadsSave.state.value" :save-error="downloadsSave.error.value" :save-retry="downloadsSave.retry.value">
           <div class="settings-field-line">
             <input
@@ -3329,19 +3331,19 @@ onScopeDispose(keepValue({
               data-settings-field="downloadsFolder"
               type="text"
               class="settings-input font-mono"
-              placeholder="~/Downloads"
-              aria-label="Browser downloads folder"
+              :placeholder="EXAMPLES.downloads"
+              :aria-label="t('settings.downloads.browser_downloads_folder.browser_downloads_folder')"
             />
-            <button @click="browseDownloadsFolder" aria-label="Browse for the browser downloads folder" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
-              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse
+            <button @click="browseDownloadsFolder" :aria-label="t('settings.downloads.browser_downloads_folder.browse_for_the_browser_downloads')" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
+              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("common.button.browse") }}
             </button>
           </div>
           <PathStatus :path="downloadsFolder" kind="dir" />
         </SettingRow>
 
-        <SettingRow id="in-app-download-folder" data-settings-row="in-app-download-folder" data-keywords="drive location torrent rpdl staging space" data-settings-bound v-show="settingsRowVisible('in-app-download-folder')"
-          layout="stacked" label="In-app download folder" control-id="settings-in-app-download-folder"
-          help="New in-app downloads and torrents go to a 'wLib downloads' folder here. Leave empty to use the wLib data folder. Downloads that already exist stay where they are."
+        <SettingRow id="in-app-download-folder" data-settings-row="in-app-download-folder" :data-keywords="searchWords('settings.in_app_download_folder.keywords', 'settings.in_app_download_folder.label')" data-settings-bound v-show="settingsRowVisible('in-app-download-folder')"
+          layout="stacked" :label="t('settings.in_app_download_folder.label')" control-id="settings-in-app-download-folder"
+          :help="t('settings.in_app_download_folder.help')"
           :save-state="inAppDownloadsSave.state.value" :save-error="inAppDownloadsSave.error.value" :save-retry="inAppDownloadsSave.retry.value">
           <div class="settings-field-line">
             <input
@@ -3353,19 +3355,19 @@ onScopeDispose(keepValue({
               data-settings-field="inAppDownloadFolder"
               type="text"
               class="settings-input font-mono"
-              placeholder="Auto"
-              aria-label="In-app download folder"
+              :placeholder="t('settings.in_app_download_folder.auto')"
+              :aria-label="t('settings.in_app_download_folder.in_app_download_folder')"
             />
-            <button @click="browseInAppDownloadFolder" aria-label="Browse for the in-app download folder" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
-              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse
+            <button @click="browseInAppDownloadFolder" :aria-label="t('settings.in_app_download_folder.browse_for_the_in_app')" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
+              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("common.button.browse") }}
             </button>
           </div>
           <PathStatus :path="inAppDownloadFolder" kind="dir" />
         </SettingRow>
 
         <SettingRow data-settings-row="library-downloads-static-4" data-settings-bound v-show="settingsRowVisible('library-downloads-static-4')"
-          label="Detect downloaded updates" control-id="settings-detect-downloads"
-          help="Offer to install matching archives when the app starts, after update checks, and when the window regains focus."
+          :label="t('settings.downloads.detect_downloaded_updates.label')" :data-keywords="searchWords('', 'settings.downloads.detect_downloaded_updates.label')" control-id="settings-detect-downloads"
+          :help="t('settings.downloads.detect_downloaded_updates.help')"
           :save-state="detectionSave.state.value" :save-error="detectionSave.error.value" :save-retry="detectionSave.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input
@@ -3376,85 +3378,85 @@ onScopeDispose(keepValue({
               @change="detectionSave.commit()"
               :disabled="!!settingsLoadError || settingsLoading"
               class="sr-only peer"
-              aria-label="Detect downloaded updates"
+              :aria-label="t('settings.downloads.detect_downloaded_updates.detect_downloaded_updates')"
             />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="library-downloads-queue" data-keywords="download queue speed limit bandwidth slots same time pause playing game battery" data-settings-bound v-show="settingsRowVisible('library-downloads-queue')" data-testid="settings-download-queue"
-          layout="stacked" label="In-app downloads"
-          help="For file hosts and torrents together. The Downloads page shows the same settings.">
+        <SettingRow data-settings-row="library-downloads-queue" :data-keywords="searchWords('settings.library_downloads_queue.keywords', 'settings.library_downloads_queue.label')" data-settings-bound v-show="settingsRowVisible('library-downloads-queue')" data-testid="settings-download-queue"
+          layout="stacked" :label="t('settings.library_downloads_queue.label')"
+          :help="t('settings.library_downloads_queue.help')">
           <div class="space-y-3">
             <div class="grid gap-3 sm:grid-cols-2">
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <label for="settings-download-limit" class="settings-field-label">Speed limit (KiB/s, 0 for no limit)</label>
+                  <label for="settings-download-limit" class="settings-field-label">{{ t("settings.library_downloads_queue.speed_limit_ki_b_s") }}</label>
                   <FieldSaveFeedback part="status" :state="limitSave.state.value" :error="limitSave.error.value" />
                 </div>
                 <input id="settings-download-limit" data-saves-itself :aria-invalid="limitSave.error.value ? 'true' : undefined" v-model.number="downloadLimitKib" type="number" min="0" step="64" class="settings-input w-full" aria-describedby="settings-download-limit-size" :disabled="!!settingsLoadError || settingsLoading" @change="downloadLimitKib = clampLimitKib(downloadLimitKib); limitSave.commit()" />
-                <p id="settings-download-limit-size" class="text-xs" style="color: var(--text-muted)" data-testid="settings-download-limit-size">{{ limitInMebibytes(downloadLimitKib) }}. 1024 KiB/s is 1 MiB/s.</p>
-                <FieldSaveFeedback part="error" :state="limitSave.state.value" :error="limitSave.error.value" :retry="limitSave.retry.value" subject="Speed limit" />
+                <p id="settings-download-limit-size" class="text-xs" style="color: var(--text-muted)" data-testid="settings-download-limit-size">{{ t("settings.library_downloads_queue.1024_ki_b_s", { size: limitInMebibytes(downloadLimitKib) }) }}</p>
+                <FieldSaveFeedback part="error" :state="limitSave.state.value" :error="limitSave.error.value" :retry="limitSave.retry.value" :subject="t('settings.library_downloads_queue.speed_limit')" />
               </div>
               <div class="space-y-1">
                 <div class="flex items-center justify-between gap-2">
-                  <label for="settings-download-slots" class="settings-field-label">Downloads at the same time</label>
+                  <label for="settings-download-slots" class="settings-field-label">{{ t("settings.library_downloads_queue.downloads_at_the_same_time") }}</label>
                   <FieldSaveFeedback part="status" :state="slotsSave.state.value" :error="slotsSave.error.value" />
                 </div>
                 <select id="settings-download-slots" data-saves-itself :aria-invalid="slotsSave.error.value ? 'true' : undefined" v-model.number="downloadMaxActive" class="settings-input w-full" :disabled="!!settingsLoadError || settingsLoading" @change="slotsSave.commit()">
                   <option v-for="count in MAX_ACTIVE_DOWNLOADS" :key="count" :value="count">{{ count }}</option>
                 </select>
-                <FieldSaveFeedback part="error" :state="slotsSave.state.value" :error="slotsSave.error.value" :retry="slotsSave.retry.value" subject="Downloads at the same time" />
+                <FieldSaveFeedback part="error" :state="slotsSave.state.value" :error="slotsSave.error.value" :retry="slotsSave.retry.value" :subject="t('settings.library_downloads_queue.downloads_at_the_same_time')" />
               </div>
             </div>
             <div class="space-y-1">
               <label class="settings-switch-line">
-                <span class="text-sm" style="color: var(--text-primary)">Pause downloads while a game runs</span>
+                <span class="text-sm" style="color: var(--text-primary)">{{ t("settings.library_downloads_queue.pause_downloads_while_a_game") }}</span>
                 <span class="flex items-center gap-3">
                   <FieldSaveFeedback part="status" class="save-status-slot" :state="playingSave.state.value" :error="playingSave.error.value" />
                   <span class="relative inline-flex">
-                    <input v-model="downloadPauseWhilePlaying" data-saves-itself type="checkbox" role="switch" class="sr-only peer" aria-label="Pause downloads while a game runs" :aria-invalid="playingSave.error.value ? 'true' : undefined" :disabled="!!settingsLoadError || settingsLoading" @change="playingSave.commit()" />
+                    <input v-model="downloadPauseWhilePlaying" data-saves-itself type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.library_downloads_queue.pause_downloads_while_a_game')" :aria-invalid="playingSave.error.value ? 'true' : undefined" :disabled="!!settingsLoadError || settingsLoading" @change="playingSave.commit()" />
                     <span class="ui-toggle"></span>
                   </span>
                 </span>
               </label>
-              <FieldSaveFeedback part="error" :state="playingSave.state.value" :error="playingSave.error.value" :retry="playingSave.retry.value" subject="Pause downloads while a game runs" />
+              <FieldSaveFeedback part="error" :state="playingSave.state.value" :error="playingSave.error.value" :retry="playingSave.retry.value" :subject="t('settings.library_downloads_queue.pause_downloads_while_a_game')" />
             </div>
             <div class="space-y-1">
               <label class="settings-switch-line">
-                <span class="text-sm" style="color: var(--text-primary)">Pause downloads on battery power</span>
+                <span class="text-sm" style="color: var(--text-primary)">{{ t("settings.library_downloads_queue.pause_downloads_on_battery_power") }}</span>
                 <span class="flex items-center gap-3">
                   <FieldSaveFeedback part="status" class="save-status-slot" :state="batterySave.state.value" :error="batterySave.error.value" />
                   <span class="relative inline-flex">
-                    <input v-model="downloadPauseOnBattery" data-saves-itself type="checkbox" role="switch" class="sr-only peer" aria-label="Pause downloads on battery power" :aria-invalid="batterySave.error.value ? 'true' : undefined" :disabled="!!settingsLoadError || settingsLoading" @change="batterySave.commit()" />
+                    <input v-model="downloadPauseOnBattery" data-saves-itself type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.library_downloads_queue.pause_downloads_on_battery_power')" :aria-invalid="batterySave.error.value ? 'true' : undefined" :disabled="!!settingsLoadError || settingsLoading" @change="batterySave.commit()" />
                     <span class="ui-toggle"></span>
                   </span>
                 </span>
               </label>
-              <FieldSaveFeedback part="error" :state="batterySave.state.value" :error="batterySave.error.value" :retry="batterySave.retry.value" subject="Pause downloads on battery power" />
+              <FieldSaveFeedback part="error" :state="batterySave.state.value" :error="batterySave.error.value" :retry="batterySave.retry.value" :subject="t('settings.library_downloads_queue.pause_downloads_on_battery_power')" />
             </div>
           </div>
         </SettingRow>
 
-        <SettingRow data-settings-row="downloads-notifications" data-settings-bound data-keywords="desktop notification finished ready popup background"
+        <SettingRow data-settings-row="downloads-notifications" data-settings-bound :data-keywords="searchWords('settings.downloads_notifications.keywords', 'settings.downloads_notifications.label')"
           v-show="settingsRowVisible('downloads-notifications')"
-          label="Download notifications" control-id="settings-download-notifications"
-          help="Show a desktop notification when a download is ready or needs you while you are not looking at wLib."
+          :label="t('settings.downloads_notifications.label')" control-id="settings-download-notifications"
+          :help="t('settings.downloads_notifications.help')"
           :save-state="downloadNotificationsStatus.state.value" :save-error="downloadNotificationsStatus.error.value" :save-retry="downloadNotificationsStatus.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
-            <input id="settings-download-notifications" type="checkbox" role="switch" class="sr-only peer" aria-label="Download notifications"
+            <input id="settings-download-notifications" type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.downloads_notifications.download_notifications')"
               :checked="downloadNotifications" :disabled="!!settingsLoadError || settingsLoading" @change="saveDownloadNotifications" />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="downloads-keep-awake" data-settings-bound data-keywords="sleep suspend standby power idle"
+        <SettingRow data-settings-row="downloads-keep-awake" data-settings-bound :data-keywords="searchWords('settings.downloads_keep_awake.keywords', 'settings.downloads_keep_awake.label')"
           v-show="settingsRowVisible('downloads-keep-awake')"
-          label="Keep the computer awake while downloading" control-id="settings-keep-awake"
-          help="The screen still turns off, and you can still put the computer to sleep yourself. Does nothing on battery power."
+          :label="t('settings.downloads_keep_awake.label')" control-id="settings-keep-awake"
+          :help="t('settings.downloads_keep_awake.help')"
           :save-state="keepAwakeStatus.state.value" :save-error="keepAwakeStatus.error.value" :save-retry="keepAwakeStatus.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
-            <input id="settings-keep-awake" type="checkbox" role="switch" class="sr-only peer" aria-label="Keep the computer awake while downloading"
+            <input id="settings-keep-awake" type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.downloads_keep_awake.keep_the_computer_awake_while')"
               :checked="keepAwakeDownloads" :disabled="!!settingsLoadError || settingsLoading" @change="saveKeepAwakeDownloads" />
             <div class="ui-toggle"></div>
           </label>
@@ -3471,22 +3473,22 @@ onScopeDispose(keepValue({
         <div class="settings-section-head">
           <h3 class="ui-section-heading text-lg font-semibold" style="color: var(--text-primary)">
             <IconPlayerPlay class="ui-section-icon" />
-            Running games
+            {{ t("settings.running_games.running_games") }}
           </h3>
           <SettingsScopeMark :scope="sectionScope('running-games')" />
           <SettingsHelpLink page="Launching-Games" />
         </div>
 
         <RunningGamesReadiness v-if="supportsLinuxRuntimes || launchBlocked" data-settings-row="running-games-readiness" data-settings-bound
-          data-keywords="setup ready blocked required optional status what do i need umu wine proton"
+          :data-keywords="searchWords('settings.running_games_readiness.keywords')"
           v-show="settingsRowVisible('running-games-readiness')"
           :blocked="launchBlocked" :windows="supportsLinuxRuntimes ? windowsSetup : null" :optional="supportsLinuxRuntimes ? optionalTools : null" @go="goToSetup" />
 
-        <SettingsGroup id="wine-proton" title="Wine and Proton" :summary="runnerSummary" :attention="windowsSetup.action?.target === 'wine-proton'" v-if="supportsLinuxRuntimes" data-keywords="wine proton prefix runner">
-          <template #description>Windows games run in Wine or Proton. Wine works on its own. Proton also needs the umu setup below.</template>
+        <SettingsGroup id="wine-proton" :title="t('settings.wine_proton.title')" :summary="runnerSummary" :attention="windowsSetup.action?.target === 'wine-proton'" v-if="supportsLinuxRuntimes" :data-keywords="searchWords('settings.wine_proton.keywords', 'settings.wine_proton.title')">
+          <template #description>{{ t("settings.wine_proton.windows_games_run_in_wine") }}</template>
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="wine-and-proton-linux" /></template>
           <RunnerSetting ref="runnerSetting" data-settings-row="wine-proton-static-2" data-settings-bound
-            data-keywords="wine path proton path executable program custom ge-proton umu-proton download"
+            :data-keywords="searchWords('settings.running_games.keywords')"
             v-show="settingsRowVisible('wine-proton-static-2')"
             :value="protonPath" :runners="runnersLoaded ? availableRunners : null" :disabled="!!settingsLoadError || settingsLoading"
             :save-state="protonSave.state.value" :save-error="protonSave.error.value" :save-retry="protonSave.retry.value"
@@ -3495,17 +3497,17 @@ onScopeDispose(keepValue({
               <button ref="protonButton" type="button" @click="downloadProton" :disabled="downloadingProton" class="ui-card-btn shrink-0">
                 <IconLoader2 v-if="downloadingProton" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 <IconDownloadFilled v-else class="w-3.5 h-3.5" aria-hidden="true" />
-                {{ downloadingProton ? "Downloading GE-Proton…" : "Download GE-Proton and set as default" }}
+                {{ downloadingProton ? t("settings.running_games.downloading_ge_proton") : t("settings.running_games.download_ge_proton_and_set") }}
               </button>
-              <button v-if="protonDownload" type="button" class="ui-card-btn shrink-0" aria-label="Cancel: GE-Proton download" :aria-disabled="canCancelProton ? undefined : 'true'" @click="cancelProton">Cancel</button>
+              <button v-if="protonDownload" type="button" class="ui-card-btn shrink-0" :aria-label="t('settings.running_games.cancel_ge_proton_download')" :aria-disabled="canCancelProton ? undefined : 'true'" @click="cancelProton">{{ t("common.button.cancel") }}</button>
               <p v-if="!protonDownload" class="text-xs flex-1 basis-56" style="color: var(--text-muted)">
-                Gets the newest build from GitHub, checks it and uses it as the default runner.
+                {{ t("settings.running_games.gets_the_newest_build") }}
               </p>
             </div>
             <div v-if="protonDownload" class="mt-3 space-y-1.5" role="status">
               <div class="flex justify-between gap-3 text-xs" style="color: var(--text-secondary)">
-                <span v-if="protonDownload.cancelling">Cancelling…</span>
-                <span v-else>{{ protonDownload.stage }}… It keeps downloading if you leave this page.</span>
+                <span v-if="protonDownload.cancelling">{{ t("settings.running_games.cancelling") }}</span>
+                <span v-else>{{ t("settings.running_games.it_keeps_downloading", { stage: protonDownload.stage }) }}</span>
                 <span v-if="protonDownload.total" class="font-mono">
                   {{ formatSize(protonDownload.done) }} / {{ formatSize(protonDownload.total) }}
                 </span>
@@ -3533,8 +3535,8 @@ onScopeDispose(keepValue({
           </RunnerSetting>
 
           <SettingRow data-settings-row="wine-proton-static-3" data-settings-bound v-show="settingsRowVisible('wine-proton-static-3')" v-if="supportsLinuxRuntimes"
-            layout="stacked" label="Default Wine prefix path (WINEPREFIX)" control-id="settings-prefix-path"
-            :help="`A Wine prefix is a folder that acts like a small Windows PC: its own C: drive, fonts and game saves. Games share this one unless a game sets its own. Leave empty to let wLib manage it${!prefixPath.trim() && installPrefix ? ` in ${installPrefix}` : ''}.`"
+            layout="stacked" :label="t('settings.running_games.default_wine_prefix_path.label')" :data-keywords="searchWords('', 'settings.running_games.default_wine_prefix_path.label')" control-id="settings-prefix-path"
+            :help="(!prefixPath.trim() && installPrefix ? t('settings.running_games.default_wine_prefix_path.help', { install_prefix: installPrefix }) : t('settings.running_games.default_wine_prefix_path.wine_prefix_is_a_folder'))"
             :save-state="prefixSave.state.value" :save-error="prefixSave.error.value" :save-retry="prefixSave.retry.value">
             <div class="settings-field-line">
               <input
@@ -3545,41 +3547,41 @@ onScopeDispose(keepValue({
                 :disabled="!!settingsLoadError || settingsLoading"
                 data-settings-field="prefixPath"
                 type="text"
-                placeholder="Auto"
+                :placeholder="t('settings.running_games.default_wine_prefix_path.auto')"
                 class="settings-input"
               />
-              <button @click="browsePrefix" aria-label="Browse for the default Wine prefix" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
+              <button @click="browsePrefix" :aria-label="t('settings.running_games.default_wine_prefix_path.browse_for_the_default_wine')" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
                 <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />
-                Browse
+                {{ t("common.button.browse") }}
               </button>
             </div>
             <PathStatus :path="prefixPath" kind="dir" />
           </SettingRow>
 
           <SettingRow data-settings-row="wine-proton-static-4" data-settings-bound v-show="settingsRowVisible('wine-proton-static-4')" v-if="supportsLinuxRuntimes"
-            label="Prefix tools" help="Open Winecfg or Winetricks in the default Wine prefix.">
+            :label="t('settings.running_games.prefix_tools.label')" :data-keywords="searchWords('', 'settings.running_games.prefix_tools.label')" :help="t('settings.running_games.prefix_tools.help')">
             <div class="flex flex-wrap gap-2">
-              <button class="ui-card-btn" @click="openPrefixTool('winecfg')">Winecfg</button>
-              <button class="ui-card-btn" @click="openPrefixTool('winetricks')">Winetricks</button>
+              <button class="ui-card-btn" @click="openPrefixTool('winecfg')">{{ t("settings.running_games.prefix_tools.winecfg") }}</button>
+              <button class="ui-card-btn" @click="openPrefixTool('winetricks')">{{ t("settings.running_games.prefix_tools.winetricks") }}</button>
             </div>
           </SettingRow>
         </SettingsGroup>
 
-        <UmuSettings v-if="supportsLinuxRuntimes" ref="umuSettings" data-keywords="runtime steam linux runtime steamrt"
+        <UmuSettings v-if="supportsLinuxRuntimes" ref="umuSettings" :data-keywords="searchWords('settings.umu.keywords', 'settings.umu.title')"
           :required="windowsSetup.usesProton" @status="umuReadiness = $event" />
 
         <LocaleEmulatorSettings v-if="platformCapabilities.platform === 'windows'" />
 
-        <SettingsGroup id="tools" title="Game engine tools" :summary="engineSummary">
-          <template v-if="supportsLinuxRuntimes" #description>All optional. Winetricks, RTP and Cheat Engine install into the default Wine prefix set under Wine and Proton.</template>
+        <SettingsGroup id="tools" :title="t('settings.tools.title')" :data-keywords="searchWords('', 'settings.tools.title')" :summary="engineSummary">
+          <template v-if="supportsLinuxRuntimes" #description>{{ t("settings.tools.all_optional_winetricks_rtp") }}</template>
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="runtime-installers" /></template>
-          <SettingRow data-settings-row="wine-proton-static-5" data-keywords="rpg maker rpgm" data-settings-bound v-show="settingsRowVisible('wine-proton-static-5')" v-if="platformCapabilities.rpgmaker_linux"
-            layout="stacked" label="RPG Maker Linux runner" control-id="settings-rpgm-path"
-            help="Optional. Runs RPG Maker XP, VX, VX Ace, MV and MZ games natively on Linux, often better than Wine. When installed, Auto detect uses it unless a game sets its own Wine or Proton options. Leave the path empty to find it automatically."
+          <SettingRow data-settings-row="wine-proton-static-5" :data-keywords="searchWords('settings.running_games.rpgmaker_linux_runner.keywords', 'settings.running_games.rpgmaker_linux_runner.label')" data-settings-bound v-show="settingsRowVisible('wine-proton-static-5')" v-if="platformCapabilities.rpgmaker_linux"
+            layout="stacked" :label="t('settings.running_games.rpgmaker_linux_runner.label')" control-id="settings-rpgm-path"
+            :help="t('settings.running_games.rpgmaker_linux_runner.help')"
             :save-state="runnerSave.state.value" :save-error="runnerSave.error.value" :save-retry="runnerSave.retry.value">
             <template #actions>
               <button type="button" @click="openRpgmakerLinuxRepo" class="ui-card-btn shrink-0">
-                <IconExternalLink class="w-3.5 h-3.5" aria-hidden="true" />Open GitHub
+                <IconExternalLink class="w-3.5 h-3.5" aria-hidden="true" />{{ t("settings.running_games.rpgmaker_linux_runner.open_github") }}
               </button>
             </template>
             <div class="flex flex-col gap-3">
@@ -3592,12 +3594,12 @@ onScopeDispose(keepValue({
                   :disabled="!!settingsLoadError || settingsLoading"
                   data-settings-field="rpgmakerLinuxRunnerPath"
                   type="text"
-                  placeholder="Auto"
+                  :placeholder="t('settings.running_games.rpgmaker_linux_runner.auto')"
                   class="settings-input"
                 />
-                <button @click="browseRpgmakerLinuxRunner" aria-label="Browse for the RPG Maker Linux runner" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
+                <button @click="browseRpgmakerLinuxRunner" :aria-label="t('settings.running_games.rpgmaker_linux_runner.browse_for_the_rpgmaker_linux')" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
                   <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />
-                  Browse
+                  {{ t("common.button.browse") }}
                 </button>
               </div>
               <PathStatus :path="rpgmakerLinuxRunnerPath" kind="runner" />
@@ -3606,7 +3608,7 @@ onScopeDispose(keepValue({
                 class="copyable-feedback text-xs"
                 :style="{ color: rpgmakerLinuxRunnerAvailable ? 'var(--success-text)' : rpgmakerRunnerOptional ? 'var(--text-muted)' : 'var(--warning-text)' }"
               >
-                {{ rpgmakerRunnerOptional ? "Optional · not installed. RPG Maker games run in Wine or Proton until you install it." : rpgmakerLinuxRunnerStatusText }}
+                {{ rpgmakerRunnerOptional ? t("settings.running_games.rpgmaker_linux_runner.optional_not_installed_rpgmaker_games") : rpgmakerLinuxRunnerStatusText }}
               </p>
 
               <div
@@ -3616,7 +3618,7 @@ onScopeDispose(keepValue({
               >
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p class="text-xs" style="color: var(--text-secondary)">
-                    Downloads the runner, checks it, and installs it in your home folder.
+                    {{ t("settings.running_games.rpgmaker_linux_runner.downloads_the_runner_checks") }}
                   </p>
                   <button
                     type="button"
@@ -3628,25 +3630,20 @@ onScopeDispose(keepValue({
                       v-if="rpgmakerRunnerUi.installing && rpgmakerRunnerUi.installTarget === 'runner'"
                       class="w-3.5 h-3.5 animate-spin"
                     />
-                    {{ rpgmakerRunnerUi.installing && rpgmakerRunnerUi.installTarget === 'runner' ? 'Installing…' : 'Install runner' }}
+                    {{ rpgmakerRunnerUi.installing && rpgmakerRunnerUi.installTarget === 'runner' ? t("settings.running_games.rpgmaker_linux_runner.installing") : t("settings.running_games.rpgmaker_linux_runner.install_runner") }}
                   </button>
                 </div>
                 <details class="settings-disclosure" data-settings-disclosure>
-                  <summary>What the installer changes</summary>
+                  <summary>{{ t("settings.running_games.rpgmaker_linux_runner.what_the_installer_changes") }}</summary>
                   <div class="settings-disclosure-body space-y-1">
                     <p>
-                      It downloads the pinned v1.1.9 archive, checks its SHA-256 hash and runs the
-                      runner's own <code>install.sh</code>. Files go to <code>~/desktopapps/nwjs</code>
-                      (or your custom install folder). It adds the <code>rpgmaker-linux</code> command
-                      and menu entries, and can add a Steam compatibility tool.
+                      <TText name="settings.running_games.rpgmaker_linux_runner.it_downloads_the_pinned_v1"><template #code="{ text }"><code>{{ text }}</code></template><template #code2="{ text }"><code>{{ text }}</code></template><template #code3="{ text }"><code>{{ text }}</code></template></TText>
                     </p>
                     <p>
-                      It can also add one line to your shell settings, so the <code>rpgmaker-linux</code>
-                      command works in a terminal. wLib does not need that line.
+                      <TText name="settings.running_games.rpgmaker_linux_runner.it_can_also_add"><template #code="{ text }"><code>{{ text }}</code></template></TText>
                     </p>
                     <p>
-                      Installs run only when you click Install. wLib never runs the runner's
-                      update, export, bug-report, patching or plugin-install commands.
+                      {{ t("settings.running_games.rpgmaker_linux_runner.installs_run_only") }}
                     </p>
                   </div>
                 </details>
@@ -3657,7 +3654,7 @@ onScopeDispose(keepValue({
                 class="text-xs"
                 style="color: var(--warning-text)"
               >
-                {{ rpgmakerRunnerUi.runnerMissingToolsReason }} Install manually from GitHub or install the missing command first.
+                {{ t("settings.running_games.rpgmaker_linux_runner.install_manually_from_github", { runner_missing_tools_reason: rpgmakerRunnerUi.runnerMissingToolsReason }) }}
               </p>
 
               <div
@@ -3667,10 +3664,10 @@ onScopeDispose(keepValue({
               >
                 <div class="min-w-0">
                   <p class="text-xs font-medium" style="color: var(--text-primary)">
-                    mkxp-z module (RPG Maker XP, VX, VX Ace)
+                    {{ t("settings.running_games.rpgmaker_linux_runner.mkxp_z_module_rpgmaker_xp") }}
                   </p>
                   <p class="text-xs mt-0.5" style="color: var(--text-muted)">
-                    Plays these older RPG Maker games on Linux without Wine. It needs the runner above.
+                    {{ t("settings.running_games.rpgmaker_linux_runner.plays_these_older_rpgmaker_games") }}
                   </p>
                   <p
                     class="copyable-feedback text-xs mt-0.5 break-all"
@@ -3690,7 +3687,7 @@ onScopeDispose(keepValue({
                     v-if="rpgmakerRunnerUi.installing && rpgmakerRunnerUi.installTarget === 'mkxpz'"
                     class="w-3.5 h-3.5 animate-spin"
                   />
-                  {{ rpgmakerRunnerUi.installing && rpgmakerRunnerUi.installTarget === 'mkxpz' ? 'Installing…' : 'Install mkxp-z' }}
+                  {{ rpgmakerRunnerUi.installing && rpgmakerRunnerUi.installTarget === 'mkxpz' ? t("settings.running_games.rpgmaker_linux_runner.installing") : t("settings.running_games.rpgmaker_linux_runner.install_mkxp_z") }}
                 </button>
               </div>
 
@@ -3716,7 +3713,7 @@ onScopeDispose(keepValue({
                   @click="openRpgmakerLinuxRepo"
                   class="ui-card-btn shrink-0"
                 >
-                  Open GitHub
+                  {{ t("settings.running_games.rpgmaker_linux_runner.open_github") }}
                 </button>
               </div>
 
@@ -3724,11 +3721,11 @@ onScopeDispose(keepValue({
           </SettingRow>
 
           <RunnerScriptsSetting v-if="platformCapabilities.rpgmaker_linux" data-settings-row="rpgmaker-runner-scripts" data-settings-bound
-            data-keywords="rpg maker rpgm mv mz cheat menu message skip text hooker clipboard save slots f10" v-show="settingsRowVisible('rpgmaker-runner-scripts')"
+            :data-keywords="searchWords('settings.rpgmaker_runner_scripts.keywords')" v-show="settingsRowVisible('rpgmaker-runner-scripts')"
             :available="rpgmakerLinuxRunnerAvailable" />
 
           <!-- Wine installers (Linux only) -->
-          <div data-settings-row="tools-static-0" data-keywords="rpg maker rpgm winetricks" data-settings-bound v-show="settingsRowVisible('tools-static-0')" v-if="supportsLinuxRuntimes" class="space-y-5">
+          <div data-settings-row="tools-static-0" :data-keywords="searchWords('settings.running_games.rpg_maker_rpgm_winetricks')" data-settings-bound v-show="settingsRowVisible('tools-static-0')" v-if="supportsLinuxRuntimes" class="space-y-5">
             <!-- Winetricks -->
             <div>
               <div class="flex flex-wrap items-center justify-between gap-4">
@@ -3740,32 +3737,29 @@ onScopeDispose(keepValue({
                   </span>
                   <div class="min-w-0">
                     <h5 class="text-sm font-medium" style="color: var(--text-primary)">
-                      RPG Maker and Unity fix (Winetricks)
+                      {{ t("settings.running_games.rpgmaker_and_unity_fix_winetricks") }}
                     </h5>
                     <p
                       v-if="!dllsInstalled && !installingDeps"
                       class="text-xs mt-1"
                       style="color: var(--text-muted)"
                     >
-                      Adds Windows fonts, video parts and runtimes that many RPG Maker and
-                      Unity games need. Fixes black screens in videos. Takes 30 minutes or more.
+                      {{ t("settings.running_games.adds_windows_fonts_video_parts") }}
                     </p>
                     <p v-if="depsNote" class="text-xs mt-1 [overflow-wrap:anywhere]" style="color: var(--text-secondary)" role="status">{{ depsNote }}</p>
-                    <p v-if="installingDeps && depsProgress.cancelling" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">Cancelling…</p>
+                    <p v-if="installingDeps && depsProgress.cancelling" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">{{ t("settings.running_games.cancelling") }}</p>
                     <p v-else-if="installingDeps" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">
-                      Installing <span class="font-mono">{{ depsProgress.current }}</span> ({{ depsProgress.done }}/{{
-                        depsProgress.total
-                      }})… This can take 30 minutes or more. It keeps running if you leave this page.
+                      <TText name="settings.running_games.installing_deps"
+                        :values="{ name: depsProgress.current, done: depsProgress.done, total: depsProgress.total }"><template #package="{ text }"><span class="font-mono">{{ text }}</span></template></TText>
                     </p>
                     <details v-if="!dllsInstalled" class="settings-disclosure mt-1" data-settings-disclosure>
-                      <summary>What it installs</summary>
+                      <summary>{{ t("settings.running_games.what_it_installs") }}</summary>
                       <p class="settings-disclosure-body">
-                        Winetricks packages, among them corefonts and other fonts, d3dx9 and d3dcompiler (DirectX),
-                        quartz, directshow and wmp9 (video), and the .NET and Visual C++ runtimes.
+                        {{ t("settings.running_games.winetricks_packages_among_them_corefonts") }}
                       </p>
                     </details>
                     <p v-if="dllsInstalled && !installingDeps" class="text-xs mt-1" style="color: var(--success-text)">
-                      Installed
+                      {{ t("settings.running_games.installed") }}
                     </p>
                   </div>
                 </div>
@@ -3773,14 +3767,14 @@ onScopeDispose(keepValue({
                 <button
                   ref="depsButton"
                   @click="installDeps"
-                  :aria-label="dllsInstalled ? 'Installed: RPG Maker and Unity fix' : installingDeps ? 'Installing… RPG Maker and Unity fix' : depsAgain ? 'Install again: RPG Maker and Unity fix' : undefined"
+                  :aria-label="dllsInstalled ? t('settings.running_games.installed_rpgmaker_and_unity_fix') : installingDeps ? t('settings.running_games.installing_rpgmaker_and_unity_fix') : depsAgain ? t('settings.running_games.install_again_rpgmaker_and_unity') : undefined"
                   :disabled="installingDeps || dllsInstalled"
                   class="ui-card-btn shrink-0"
                 >
                   <IconLoader2 v-if="installingDeps" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  {{ dllsInstalled ? "Installed" : installingDeps ? "Installing…" : depsAgain ? "Install again" : "Install DLLs" }}
+                  {{ dllsInstalled ? t("settings.running_games.installed") : installingDeps ? t("settings.running_games.installing") : depsAgain ? t("settings.running_games.install_again") : t("settings.running_games.install_dlls") }}
                 </button>
-                <button v-if="depsProgress.running" type="button" class="ui-card-btn shrink-0" aria-label="Cancel: RPG Maker and Unity fix" :aria-disabled="depsProgress.cancelling ? 'true' : undefined" @click="cancelInstall('deps')">Cancel</button>
+                <button v-if="depsProgress.running" type="button" class="ui-card-btn shrink-0" :aria-label="t('settings.running_games.cancel_rpgmaker_and_unity_fix')" :aria-disabled="depsProgress.cancelling ? 'true' : undefined" @click="cancelInstall('deps')">{{ t("common.button.cancel") }}</button>
                 </div>
               </div>
               <div v-if="installingDeps && depsProgress.total > 0" class="mt-3 ml-11">
@@ -3805,26 +3799,23 @@ onScopeDispose(keepValue({
                   </span>
                   <div class="min-w-0">
                     <h5 class="text-sm font-medium" style="color: var(--text-primary)">
-                      RPG Maker RTP (VX Ace, VX, XP, 2003)
+                      {{ t("settings.running_games.rpgmaker_rtp_vx_ace_vx") }}
                     </h5>
                     <p
                       v-if="!rtpsInstalled && !installingRtps"
                       class="text-xs mt-1"
                       style="color: var(--text-muted)"
                     >
-                      The RTP (Run Time Package) has the shared graphics, sounds and fonts
-                      that older RPG Maker games expect. Downloads the official packages, checks them and
-                      installs them in the default Wine prefix.
+                      {{ t("settings.running_games.rtp_run_time_package") }}
                     </p>
                     <p v-if="rtpNote" class="text-xs mt-1 [overflow-wrap:anywhere]" style="color: var(--text-secondary)" role="status">{{ rtpNote }}</p>
-                    <p v-if="installingRtps && rtpProgress.cancelling" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">Cancelling…</p>
+                    <p v-if="installingRtps && rtpProgress.cancelling" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">{{ t("settings.running_games.cancelling") }}</p>
                     <p v-else-if="installingRtps" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">
-                      Installing <span class="font-mono">{{ rtpProgress.current }}</span> ({{ rtpProgress.done }}/{{
-                        rtpProgress.total
-                      }})… It keeps running if you leave this page.
+                      <TText name="settings.running_games.installing_rtps"
+                        :values="{ name: rtpProgress.current, done: rtpProgress.done, total: rtpProgress.total }"><template #package="{ text }"><span class="font-mono">{{ text }}</span></template></TText>
                     </p>
                     <p v-if="rtpsInstalled && !installingRtps" class="text-xs mt-1" style="color: var(--success-text)">
-                      Installed
+                      {{ t("settings.running_games.installed") }}
                     </p>
                   </div>
                 </div>
@@ -3832,14 +3823,14 @@ onScopeDispose(keepValue({
                 <button
                   ref="rtpButton"
                   @click="installRtps"
-                  :aria-label="rtpsInstalled ? 'Installed: RPG Maker RTP' : installingRtps ? 'Installing… RPG Maker RTP' : rtpAgain ? 'Install again: RPG Maker RTP' : undefined"
+                  :aria-label="rtpsInstalled ? t('settings.running_games.installed_rpgmaker_rtp') : installingRtps ? t('settings.running_games.installing_rpgmaker_rtp') : rtpAgain ? t('settings.running_games.install_again_rpgmaker_rtp') : undefined"
                   :disabled="installingRtps || rtpsInstalled"
                   class="ui-card-btn shrink-0"
                 >
                   <IconLoader2 v-if="installingRtps" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  {{ rtpsInstalled ? "Installed" : installingRtps ? "Installing…" : rtpAgain ? "Install again" : "Install RTPs" }}
+                  {{ rtpsInstalled ? t("settings.running_games.installed") : installingRtps ? t("settings.running_games.installing") : rtpAgain ? t("settings.running_games.install_again") : t("settings.running_games.install_rtps") }}
                 </button>
-                <button v-if="rtpProgress.running" type="button" class="ui-card-btn shrink-0" aria-label="Cancel: RPG Maker RTP" :aria-disabled="rtpProgress.cancelling ? 'true' : undefined" @click="cancelInstall('rtps')">Cancel</button>
+                <button v-if="rtpProgress.running" type="button" class="ui-card-btn shrink-0" :aria-label="t('settings.running_games.cancel_rpgmaker_rtp')" :aria-disabled="rtpProgress.cancelling ? 'true' : undefined" @click="cancelInstall('rtps')">{{ t("common.button.cancel") }}</button>
                 </div>
               </div>
               <div v-if="installingRtps && rtpProgress.total > 0" class="mt-3 ml-11">
@@ -3864,23 +3855,22 @@ onScopeDispose(keepValue({
                   </span>
                   <div class="min-w-0">
                     <h5 class="text-sm font-medium" style="color: var(--text-primary)">
-                      Cheat Engine (Lunar Engine)
+                      {{ t("settings.running_games.cheat_engine_lunar_engine") }}
                     </h5>
                     <p v-if="!ceInstalled" class="text-xs mt-1" style="color: var(--text-muted)">
-                      Cheat Engine changes values in a running game, such as money or health.
-                      wLib can start it with a game.
+                      {{ t("settings.running_games.cheat_engine_changes_values") }}
                     </p>
-                    <p v-else class="text-xs mt-1" style="color: var(--success-text)">Installed</p>
+                    <p v-else class="text-xs mt-1" style="color: var(--success-text)">{{ t("settings.running_games.installed") }}</p>
                   </div>
                 </div>
                 <button
                   @click="downloadCe"
-                  :aria-label="ceInstalled ? 'Installed: Cheat Engine' : installingCe ? 'Downloading… Cheat Engine' : undefined"
+                  :aria-label="ceInstalled ? t('settings.running_games.installed_cheat_engine') : installingCe ? t('settings.running_games.downloading_cheat_engine') : undefined"
                   :disabled="installingCe || ceInstalled"
                   class="ui-card-btn shrink-0"
                 >
                   <IconLoader2 v-if="installingCe" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  {{ ceInstalled ? "Installed" : installingCe ? "Downloading…" : "Install Cheat Engine" }}
+                  {{ ceInstalled ? t("settings.running_games.installed") : installingCe ? t("settings.running_games.downloading") : t("settings.running_games.install_cheat_engine") }}
                 </button>
               </div>
             </div>
@@ -3892,13 +3882,13 @@ onScopeDispose(keepValue({
             <p v-if="ceError" class="copyable-feedback save-status-error">{{ ceError }}</p>
           </div>
 
-          <SettingRow id="renpy" data-settings-row="renpy-static-0" data-keywords="renpy ren'py mod" data-settings-bound v-show="settingsRowVisible('renpy-static-0')"
-            layout="stacked" label="Universal Ren'Py Mod (URM) source file (.rpa)" control-id="urm-source"
-            help="URM is a mod that adds cheat and editing tools to Ren'Py games. Download it from its official page on 0x52.dev, choose the .rpa file you got (a Ren'Py archive), then turn on URM in a Ren'Py game's details."
+          <SettingRow id="renpy" data-settings-row="renpy-static-0" :data-keywords="searchWords('settings.running_games.universal_ren_py_mod.keywords', 'settings.running_games.universal_ren_py_mod.label')" data-settings-bound v-show="settingsRowVisible('renpy-static-0')"
+            layout="stacked" :label="t('settings.running_games.universal_ren_py_mod.label')" control-id="urm-source"
+            :help="t('settings.running_games.universal_ren_py_mod.help')"
             :save-state="urmSave.state.value" :save-error="urmSave.error.value" :save-retry="urmSave.retry.value">
             <template #actions>
-              <button type="button" @click="openUrmPage" aria-label="Open official page: Universal Ren'Py Mod" class="ui-card-btn shrink-0">
-                <IconExternalLink class="w-3.5 h-3.5" aria-hidden="true" />Open official page
+              <button type="button" @click="openUrmPage" :aria-label="t('settings.running_games.universal_ren_py_mod.open_official_page_universal_ren')" class="ui-card-btn shrink-0">
+                <IconExternalLink class="w-3.5 h-3.5" aria-hidden="true" />{{ t("settings.running_games.universal_ren_py_mod.open_official_page") }}
               </button>
             </template>
             <div class="settings-field-line">
@@ -3911,22 +3901,22 @@ onScopeDispose(keepValue({
                 data-settings-field="urmPath"
                 type="text"
                 class="settings-input"
-                placeholder="/path/to/0x52_URM.rpa"
+                :placeholder="EXAMPLES.urm"
               />
-              <button @click="browseUrm" aria-label="Browse for the URM source file" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
-                <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse
+              <button @click="browseUrm" :aria-label="t('settings.running_games.universal_ren_py_mod.browse_for_the_urm_source')" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
+                <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("common.button.browse") }}
               </button>
             </div>
             <PathStatus :path="urmPath" kind="file" />
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup v-if="platformCapabilities.wayland" id="display" title="Display" :summary="formSummary || DISPLAY_SERVER_OPTIONS.find(option => option.value === gameDisplayServer)?.label || 'Auto'">
+        <SettingsGroup v-if="platformCapabilities.wayland" id="display" :title="t('settings.display.title')" :data-keywords="searchWords('', 'settings.display.title')" :summary="formSummary || DISPLAY_SERVER_OPTIONS.find(option => option.value === gameDisplayServer)?.label || t('settings.display.auto')">
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="display-server-linux" /></template>
-          <SettingRow data-settings-row="game-display-server" data-settings-bound data-keywords="x11 wayland xwayland display server upscaler"
+          <SettingRow data-settings-row="game-display-server" data-settings-bound :data-keywords="searchWords('settings.game_display_server.keywords', 'settings.game_display_server.label')"
             v-show="settingsRowVisible('game-display-server')"
-            label="Display server" control-id="settings-game-display-server"
-            help="Choose X11 for tools that require X11 windows. Wayland uses native Wayland where supported and falls back to X11. Each game can override this on its Launch tab."
+            :label="t('settings.game_display_server.label')" control-id="settings-game-display-server"
+            :help="t('settings.game_display_server.help')"
             :save-state="gameDisplayServerStatus.state.value" :save-error="gameDisplayServerStatus.error.value" :save-retry="gameDisplayServerStatus.retry.value">
             <select id="settings-game-display-server" class="settings-input w-full sm:w-auto" :value="gameDisplayServer"
               :disabled="gameDisplayServerStatus.state.value === 'saving'" @change="saveGameDisplayServer">
@@ -3935,19 +3925,19 @@ onScopeDispose(keepValue({
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup id="performance" title="Performance and scaling" :summary="performanceSummary" v-if="supportsLinuxRuntimes" description="All optional. Install a tool with your system's package manager to use it.">
+        <SettingsGroup id="performance" :title="t('settings.performance.title')" :data-keywords="searchWords('', 'settings.performance.title')" :summary="performanceSummary" v-if="supportsLinuxRuntimes" :description="t('settings.performance.description')">
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="gamemode-mangohud-and-gamescope-linux" /></template>
-          <SettingRow data-settings-row="performance-gamemode-mangohud" data-settings-bound data-keywords="gamemode mangohud fps overlay" v-show="settingsRowVisible('performance-gamemode-mangohud')" v-if="supportsLinuxRuntimes"
-            layout="stacked" label="GameMode and MangoHud"
-            help="Apply to every game unless a game sets its own choice.">
+          <SettingRow data-settings-row="performance-gamemode-mangohud" data-settings-bound :data-keywords="searchWords('settings.performance_gamemode_mangohud.keywords', 'settings.performance_gamemode_mangohud.label')" v-show="settingsRowVisible('performance-gamemode-mangohud')" v-if="supportsLinuxRuntimes"
+            layout="stacked" :label="t('settings.performance_gamemode_mangohud.label')"
+            :help="t('settings.performance_gamemode_mangohud.help')">
             <div class="space-y-3">
               <div v-for="tool in (['gamemode', 'mangohud'] as const)" :key="tool" class="space-y-1">
                 <div class="flex items-center justify-between gap-3 text-sm">
                   <span class="min-w-0">
-                    <span class="block" :style="{ color: performanceTools[tool] ? 'var(--text-primary)' : 'var(--text-secondary)' }">{{ tool === 'gamemode' ? 'GameMode' : 'MangoHud' }} <span v-if="performanceToolsLoaded && !performanceTools[tool]" class="text-xs" style="color: var(--text-muted)">Optional · not installed</span></span>
+                    <span class="block" :style="{ color: performanceTools[tool] ? 'var(--text-primary)' : 'var(--text-secondary)' }">{{ tool === 'gamemode' ? 'GameMode' : 'MangoHud' }} <span v-if="performanceToolsLoaded && !performanceTools[tool]" class="text-xs" style="color: var(--text-muted)">{{ t("settings.performance_gamemode_mangohud.optional_not_installed") }}</span></span>
                     <span :id="`settings-${tool}-help`" class="settings-note block text-xs mt-0.5" style="color: var(--text-muted)">{{ tool === 'gamemode'
-                      ? 'Asks your computer to run at full speed while a game plays.'
-                      : 'Shows FPS, CPU and GPU use over the game.' }}</span>
+                      ? t("settings.performance_gamemode_mangohud.asks_your_computer_to_run")
+                      : t("settings.performance_gamemode_mangohud.shows_fps_cpu_and_gpu") }}</span>
                   </span>
                   <span class="flex items-center gap-3">
                     <FieldSaveFeedback part="status" class="save-status-slot" :state="performanceToolStatus[tool].state.value" :error="performanceToolStatus[tool].error.value" />
@@ -3964,13 +3954,13 @@ onScopeDispose(keepValue({
             </div>
           </SettingRow>
 
-          <SettingRow data-settings-row="wine-proton-static-6" data-settings-bound data-keywords="gamescope scaler scaling upscale resolution fsr nis integer pixel art fullscreen" v-show="settingsRowVisible('wine-proton-static-6')" v-if="supportsLinuxRuntimes"
+          <SettingRow data-settings-row="wine-proton-static-6" data-settings-bound :data-keywords="searchWords('settings.running_games.gamescope.keywords')" v-show="settingsRowVisible('wine-proton-static-6')" v-if="supportsLinuxRuntimes"
             label="Gamescope" control-id="settings-gamescope"
             :help="gamescope.status.value && !gamescopeInstalled
-              ? 'Scales small games to your screen. Install it to see its options.'
-              : 'Run games in gamescope to scale small games to your screen. Each game can override this on its Launch tab. Scaling needs Fullscreen or an output resolution.'"
+              ? t('settings.running_games.gamescope.help')
+              : t('settings.running_games.gamescope.run_games_in_gamescope_to_scale')"
             :save-state="gamescope.saveStatus.state.value" :save-error="gamescope.saveStatus.error.value" :save-retry="gamescope.saveStatus.retry.value">
-            <template #label>Gamescope <span v-if="gamescope.status.value && !gamescopeInstalled" class="text-xs font-normal" style="color: var(--text-muted)">Optional · not installed</span></template>
+            <template #label>Gamescope <span v-if="gamescope.status.value && !gamescopeInstalled" class="text-xs font-normal" style="color: var(--text-muted)">{{ t("settings.running_games.gamescope.optional_not_installed") }}</span></template>
             <label class="relative inline-flex items-center shrink-0" :class="gamescopeInstalled ? 'cursor-pointer' : 'cursor-not-allowed'">
               <input id="settings-gamescope" type="checkbox" role="switch" class="sr-only peer"
                 :checked="gamescope.values.gamescope_enabled" :disabled="!gamescopeInstalled"
@@ -3982,53 +3972,53 @@ onScopeDispose(keepValue({
             <ToolInstallHint v-if="gamescope.status.value && !gamescopeInstalled" data-testid="settings-install-gamescope" name="gamescope"
               :hint="gamescope.status.value" :checking="checkingTools" :failed="toolCheckFailed" @check="checkToolsAgain('settings-gamescope')" />
             <fieldset v-if="gamescopeInstalled" class="settings-fieldset grid gap-3 sm:grid-cols-2">
-              <legend class="sr-only">Gamescope options</legend>
+              <legend class="sr-only">{{ t("settings.running_games.gamescope.gamescope_options") }}</legend>
               <label class="settings-field-label text-xs space-y-1">
-                <span class="block">Window mode</span>
+                <span class="block">{{ t("settings.running_games.gamescope.window_mode") }}</span>
                 <select class="settings-input w-full" :value="gamescope.values.gamescope_window_mode"
                   @change="gamescope.save('gamescope_window_mode', ($event.target as HTMLSelectElement).value as GamescopeWindowMode)">
                   <option v-for="option in WINDOW_MODE_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
               </label>
               <label class="settings-field-label text-xs space-y-1">
-                <span class="block">FPS limit</span>
-                <input v-model="gamescope.drafts.gamescope_fps_limit" type="text" inputmode="numeric" class="settings-input w-full" placeholder="Off"
+                <span class="block">{{ t("settings.running_games.gamescope.fps_limit") }}</span>
+                <input v-model="gamescope.drafts.gamescope_fps_limit" type="text" inputmode="numeric" class="settings-input w-full" :placeholder="t('settings.running_games.gamescope.off')"
                   :aria-invalid="!!gamescope.errors.gamescope_fps_limit"
                   @input="gamescope.checkText('gamescope_fps_limit')" @blur="gamescope.commitText('gamescope_fps_limit')" @keydown.enter.prevent="gamescope.commitText('gamescope_fps_limit')" />
                 <span v-if="gamescope.errors.gamescope_fps_limit" class="block" role="alert" style="color: var(--danger-text)">{{ gamescope.errors.gamescope_fps_limit }}</span>
               </label>
               <label class="settings-field-label text-xs space-y-1">
-                <span class="block">Output resolution</span>
-                <input v-model="gamescope.drafts.gamescope_output_resolution" type="text" class="settings-input w-full" placeholder="Auto" aria-describedby="settings-gamescope-size-help"
+                <span class="block">{{ t("settings.running_games.gamescope.output_resolution") }}</span>
+                <input v-model="gamescope.drafts.gamescope_output_resolution" type="text" class="settings-input w-full" :placeholder="t('settings.running_games.gamescope.auto')" aria-describedby="settings-gamescope-size-help"
                   :aria-invalid="!!gamescope.errors.gamescope_output_resolution"
                   @input="gamescope.checkText('gamescope_output_resolution')" @blur="gamescope.commitText('gamescope_output_resolution')" @keydown.enter.prevent="gamescope.commitText('gamescope_output_resolution')" />
                 <span v-if="gamescope.errors.gamescope_output_resolution" class="block" role="alert" style="color: var(--danger-text)">{{ gamescope.errors.gamescope_output_resolution }}</span>
               </label>
               <label class="settings-field-label text-xs space-y-1">
-                <span class="block">Game resolution</span>
-                <input v-model="gamescope.drafts.gamescope_game_resolution" type="text" class="settings-input w-full" placeholder="Auto" aria-describedby="settings-gamescope-size-help"
+                <span class="block">{{ t("settings.running_games.gamescope.game_resolution") }}</span>
+                <input v-model="gamescope.drafts.gamescope_game_resolution" type="text" class="settings-input w-full" :placeholder="t('settings.running_games.gamescope.auto')" aria-describedby="settings-gamescope-size-help"
                   :aria-invalid="!!gamescope.errors.gamescope_game_resolution"
                   @input="gamescope.checkText('gamescope_game_resolution')" @blur="gamescope.commitText('gamescope_game_resolution')" @keydown.enter.prevent="gamescope.commitText('gamescope_game_resolution')" />
                 <span v-if="gamescope.errors.gamescope_game_resolution" class="block" role="alert" style="color: var(--danger-text)">{{ gamescope.errors.gamescope_game_resolution }}</span>
               </label>
-              <p id="settings-gamescope-size-help" class="text-xs sm:col-span-2" style="color: var(--text-muted)">Width x height, such as 1920x1080. With both on Auto, the output is your screen size, and the game keeps its own size when wLib finds it and it fits.</p>
+              <p id="settings-gamescope-size-help" class="text-xs sm:col-span-2" style="color: var(--text-muted)">{{ t("settings.running_games.gamescope.width_x_height_such") }}</p>
               <label class="settings-field-label text-xs space-y-1">
-                <span class="block">Scaler</span>
+                <span class="block">{{ t("settings.running_games.gamescope.scaler") }}</span>
                 <select class="settings-input w-full" :value="gamescope.values.gamescope_scaler"
                   @change="gamescope.save('gamescope_scaler', ($event.target as HTMLSelectElement).value as GamescopeScaler)">
                   <option v-for="option in SCALER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
               </label>
               <label class="settings-field-label text-xs space-y-1">
-                <span class="block">Filter</span>
+                <span class="block">{{ t("settings.running_games.gamescope.filter") }}</span>
                 <select class="settings-input w-full" :value="gamescope.values.gamescope_filter"
                   @change="gamescope.save('gamescope_filter', ($event.target as HTMLSelectElement).value as GamescopeFilter)">
                   <option v-for="option in FILTER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
               </label>
               <label class="settings-field-label text-xs space-y-1 sm:col-span-2">
-                <span class="block">Extra arguments</span>
-                <input v-model="gamescope.drafts.gamescope_args" type="text" class="settings-input w-full font-mono" placeholder="--hdr-enabled"
+                <span class="block">{{ t("settings.running_games.gamescope.extra_arguments") }}</span>
+                <input v-model="gamescope.drafts.gamescope_args" type="text" class="settings-input w-full font-mono" :placeholder="EXAMPLES.gamescope"
                   :aria-invalid="!!gamescope.errors.gamescope_args"
                   @input="gamescope.checkText('gamescope_args')" @blur="gamescope.commitText('gamescope_args')" @keydown.enter.prevent="gamescope.commitText('gamescope_args')" />
                 <span v-if="gamescope.errors.gamescope_args" class="block" role="alert" style="color: var(--danger-text)">{{ gamescope.errors.gamescope_args }}</span>
@@ -4039,11 +4029,11 @@ onScopeDispose(keepValue({
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup id="html-games" title="HTML and Flash games" :summary="formSummary || (htmlBuiltinPlayer ? 'Built-in player' : 'System browser')">
+        <SettingsGroup id="html-games" :title="t('settings.html_games.title')" :data-keywords="searchWords('', 'settings.html_games.title')" :summary="formSummary || (htmlBuiltinPlayer ? t('settings.html_games.built_in_player') : t('settings.html_games.system_browser'))">
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="html-and-flash-games" /></template>
           <SettingRow data-settings-row="general-static-5" data-settings-bound v-show="settingsRowVisible('general-static-5')"
-            label="Play HTML games in the built-in player" control-id="settings-html-player"
-            help="Runs HTML and Flash (.swf) games in a wLib window, so playtime, Stop, sandboxing and No internet work. Turn off to open HTML games in your system browser. Each game can override this."
+            :label="t('settings.running_games.play_html_games.label')" :data-keywords="searchWords('', 'settings.running_games.play_html_games.label')" control-id="settings-html-player"
+            :help="t('settings.running_games.play_html_games.help')"
             :save-state="htmlPlayerStatus.state.value" :save-error="htmlPlayerStatus.error.value" :save-retry="htmlPlayerStatus.retry.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -4053,40 +4043,40 @@ onScopeDispose(keepValue({
                 :checked="htmlBuiltinPlayer"
                 @change="saveHtmlBuiltinPlayer"
                 class="sr-only peer"
-                aria-label="Play HTML games in the built-in player"
+                :aria-label="t('settings.running_games.play_html_games.play_html_games')"
               />
               <div class="ui-toggle"></div>
             </label>
           </SettingRow>
         </SettingsGroup>
 
-        <SandboxSettings data-keywords="isolation bubblewrap sandboxie" @status="onSandboxStatus" />
+        <SandboxSettings :data-keywords="searchWords('settings.sandbox.keywords', 'settings.sandbox.title')" @status="onSandboxStatus" />
 
         <LaunchCommandSettings :windows="platformCapabilities.platform === 'windows'" @blocked="launchBlocked = $event" />
 
         <EasyRpgSettings :windows="platformCapabilities.platform === 'windows'" />
 
-        <CompanionToolsSettings v-if="platformCapabilities.companion_tools" data-keywords="companion" />
+        <CompanionToolsSettings v-if="platformCapabilities.companion_tools" :data-keywords="searchWords('settings.custom_tools.keywords', 'settings.custom_tools.title')" />
       </section>
 
       <section v-show="sectionVisible('sources')" id="sources" class="settings-card rounded-xl p-6 space-y-5">
         <div class="settings-section-head">
           <h3 class="ui-section-heading text-lg font-semibold" style="color: var(--text-primary)">
             <IconDatabase class="ui-section-icon" />
-            Sources
+            {{ t("settings.sources.sources") }}
           </h3>
           <SettingsScopeMark :scope="sectionScope('sources')" />
         </div>
 
         <CatalogSettings />
 
-        <SettingsGroup id="network-policy" title="Network">
+        <SettingsGroup id="network-policy" :title="t('settings.network_policy.title')" :data-keywords="searchWords('', 'settings.network_policy.title')">
           <SettingRow
             data-settings-row="local_only" data-settings-bound
-            data-keywords="local only offline privacy network automatic traffic catalog covers screenshots downloads seeding device"
+            :data-keywords="searchWords('settings.local_only.keywords', 'settings.local_only.label')"
             v-show="settingsRowVisible('local_only')" data-testid="settings-local-only"
-            label="Local only" label-id="settings-local-only-label" control-id="settings-local-only"
-            help="Stop automatic game network requests, including catalog checks, update checks, covers, screenshots, previews, queued transfers and seeding. Cached files and local workflows stay usable. App updates and library sync keep their own controls."
+            :label="t('settings.local_only.label')" label-id="settings-local-only-label" control-id="settings-local-only"
+            :help="t('settings.local_only.help')"
             :save-state="localOnlyStatus.state.value" :save-error="localOnlyStatus.error.value" :save-retry="localOnlyStatus.retry.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -4105,10 +4095,10 @@ onScopeDispose(keepValue({
 
           <SettingRow
             data-settings-row="sources_override_enabled" data-settings-bound :data-settings-context="sourcesOverrideEnabled || undefined"
-            data-keywords="sources sites override device local shared synchronized restore"
+            :data-keywords="searchWords('settings.sources_override_enabled.keywords', 'settings.sources_override_enabled.label')"
             v-show="settingsRowVisible('sources_override_enabled')" data-testid="settings-sources-override-enabled"
-            label="Use different sites on this device" label-id="settings-sources-override-enabled-label" control-id="settings-sources-override-enabled"
-            help="Use your own list here in place of the synced Sites list below. Turn it off at any time to use the synced list again. Links stay on your games."
+            :label="t('settings.sources_override_enabled.label')" label-id="settings-sources-override-enabled-label" control-id="settings-sources-override-enabled"
+            :help="t('settings.sources_override_enabled.help')"
             :save-state="overrideToggleStatus.state.value" :save-error="overrideToggleStatus.error.value" :save-retry="overrideToggleStatus.retry.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -4127,7 +4117,7 @@ onScopeDispose(keepValue({
               <div class="space-y-3 pt-2" data-testid="settings-device-sites-override">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <p class="text-xs" style="color: var(--text-muted)">
-                    Sync never overwrites this list.
+                    {{ t("settings.sources_override_enabled.sync_never_overwrites_this_list") }}
                   </p>
                   <button
                     type="button"
@@ -4135,16 +4125,16 @@ onScopeDispose(keepValue({
                     data-testid="settings-restore-shared-sites"
                     :disabled="settingsLoading || !!settingsLoadError || overrideToggleSaving"
                     @click="restoreSharedSites"
-                  >Use the synced list</button>
+                  >{{ t("settings.sources_override_enabled.use_the_synced_list") }}</button>
                 </div>
               </div>
             </template>
           </SettingRow>
           <template v-if="sourcesOverrideEnabled">
             <SettingRow v-for="site in siteRows" :key="`override-${site.id}`"
-              :data-settings-row="`site-override-${site.id}`" data-settings-bound :data-keywords="`device override sources sites ${site.label} ${site.id}`"
+              :data-settings-row="`site-override-${site.id}`" data-settings-bound :data-keywords="`${searchWords('settings.network_policy.site_keywords')} ${site.label} ${site.id}`"
               v-show="settingsRowVisible(`site-override-${site.id}`)" :data-testid="`settings-site-override-${site.id}`"
-              :label="`${site.label} on this device`" :label-id="`settings-site-override-${site.id}-label`" :control-id="`settings-site-override-${site.id}`" :help="site.help"
+              :label="t('settings.network_policy.on_this_device', { site: site.label })" :label-id="`settings-site-override-${site.id}-label`" :control-id="`settings-site-override-${site.id}`" :help="site.help"
               :save-state="overrideSiteRowStatus(site.id).state.value" :save-error="overrideSiteRowStatus(site.id).error.value" :save-retry="overrideSiteRowStatus(site.id).retry.value">
               <label class="relative inline-flex items-center cursor-pointer shrink-0">
                 <input
@@ -4163,13 +4153,13 @@ onScopeDispose(keepValue({
           </template>
         </SettingsGroup>
 
-        <SettingsGroup id="source-sites" title="Sites" :summary="sitesSummary.text" :attention="sitesSummary.attention">
+        <SettingsGroup id="source-sites" :title="t('settings.source_sites.title')" :data-keywords="searchWords('', 'settings.source_sites.title')" :summary="sitesSummary.text" :attention="sitesSummary.attention">
           <template #actions><SettingsHelpLink page="Sources-and-Metadata" anchor="choose-your-sites" /></template>
           <p class="text-xs" style="color: var(--text-muted)">
-            A site that is off gives no values, versions or downloads to any game. Its links stay on your games, so turning it on again uses them at once.
+            {{ t("settings.source_sites.site_that_is_off_gives") }}
           </p>
           <p v-if="sourcesOverrideEnabled" class="text-xs font-medium" style="color: var(--warning-text)" data-testid="settings-shared-sites-masked-note">
-            This device uses its own site list, under Network above. Changes here still go to your other devices.
+            {{ t("settings.source_sites.this_device_uses_its_own") }}
           </p>
           <SettingRow v-for="site in siteRows" :key="site.id"
             :data-settings-row="`site-${site.id}`" data-settings-bound :data-keywords="`sources sites shared synced turn off ${site.label} ${site.id}`"
@@ -4197,8 +4187,8 @@ onScopeDispose(keepValue({
 
         <SettingsGroup v-if="lcSiteOn" id="lewdcorner" title="LewdCorner">
           <template #actions><SettingsHelpLink page="Sources-and-Metadata" anchor="lewdcorner" /></template>
-          <SettingRow v-for="{ key, label, description } in lcSettings" :key="key"
-            :data-settings-row="key" data-settings-bound data-keywords="lewdcorner thread lc plus premium"
+          <SettingRow v-for="{ key, label, words, description } in lcSettings" :key="key"
+            :data-settings-row="key" data-settings-bound :data-keywords="words"
             v-show="settingsRowVisible(key)"
             :label="label" :label-id="`settings-${key}-label`" :control-id="`settings-${key}`" :help="description"
             :save-state="lcStatus[key].state.value" :save-error="lcStatus[key].error.value" :save-retry="lcStatus[key].retry.value">
@@ -4217,10 +4207,10 @@ onScopeDispose(keepValue({
             </label>
           </SettingRow>
 
-          <SettingRow v-if="lcValues.lc_enabled" data-settings-row="lc_plus" data-settings-bound data-keywords="lewdcorner thread lc plus premium tier detect check"
+          <SettingRow v-if="lcValues.lc_enabled" data-settings-row="lc_plus" data-settings-bound :data-keywords="searchWords('settings.lc_plus.keywords', 'settings.lc_plus.label')"
             v-show="settingsRowVisible('lc_plus')" data-testid="settings-lc-plus"
-            label="LC Plus" label-id="settings-lc_plus-label" control-id="settings-lc-plus-mode"
-            help="Also fill in LewdCorner Plus (Premium) threads. Auto checks your LewdCorner account through the browser extension."
+            :label="t('settings.lc_plus.label')" label-id="settings-lc_plus-label" control-id="settings-lc-plus-mode"
+            :help="t('settings.lc_plus.help')"
             :save-state="lcPlusStatus.state.value" :save-error="lcPlusStatus.error.value" :save-retry="lcPlusStatus.retry.value">
             <select
               id="settings-lc-plus-mode"
@@ -4230,25 +4220,25 @@ onScopeDispose(keepValue({
               :disabled="settingsLoading || !!settingsLoadError || lcPlusSaving"
               @change="saveLcPlusMode"
             >
-              <option value="auto">Auto</option>
-              <option value="yes">Yes</option>
-              <option value="no">No</option>
+              <option value="auto">{{ t("settings.lc_plus.auto") }}</option>
+              <option value="yes">{{ t("settings.lc_plus.yes") }}</option>
+              <option value="no">{{ t("settings.lc_plus.no") }}</option>
             </select>
             <template v-if="lcPlus.lc_plus_mode === 'auto'" #after>
               <div class="space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-3">
                   <p class="text-xs" style="color: var(--text-secondary)" data-testid="lc-plus-detected">
-                    {{ lcPlusDetectedText(lcPlus.lc_plus_detected) }}<template v-if="lcPlusCheckedAt(lcPlus.lc_plus_detected_at)"> · checked {{ lcPlusCheckedAt(lcPlus.lc_plus_detected_at) }}</template>
+                    {{ lcPlusDetectedText(lcPlus.lc_plus_detected, lcPlus.lc_plus_detected_at) }}
                   </p>
                   <button
                     type="button"
                     class="ui-card-btn shrink-0"
                     :disabled="!!lcPlusCheckDisabled || lcPlusChecking || settingsLoading || !!settingsLoadError"
                     :title="lcPlusCheckDisabled || undefined"
-                    :aria-label="lcPlusChecking ? undefined : 'Check again: LC Plus'"
+                    :aria-label="lcPlusChecking ? undefined : t('settings.lc_plus.check_again_lc_plus')"
                     :aria-describedby="lcPlusCheckDisabled ? 'settings-lc_plus-reason' : undefined"
                     @click="checkLcPlus"
-                  >{{ lcPlusChecking ? "Checking…" : "Check again" }}</button>
+                  >{{ lcPlusChecking ? t("settings.lc_plus.checking") : t("settings.lc_plus.check_again") }}</button>
                 </div>
                 <p v-if="lcPlusCheckDisabled" id="settings-lc_plus-reason" class="text-xs" style="color: var(--text-muted)">{{ lcPlusCheckDisabled }}</p>
                 <p v-if="lcPlusMessage" role="status" class="text-xs" style="color: var(--warning-text)">{{ lcPlusMessage }}</p>
@@ -4261,12 +4251,12 @@ onScopeDispose(keepValue({
 
         <TrackingSettings />
 
-        <SettingsGroup id="source-tags" title="Tags">
+        <SettingsGroup id="source-tags" :title="t('settings.source_tags.title')" :data-keywords="searchWords('', 'settings.source_tags.title')">
           <template #actions><SettingsHelpLink page="Tags-and-Covers" anchor="tags" /></template>
-          <SettingRow data-settings-row="source_tags_enabled" data-settings-bound data-keywords="tags genres dlsite vndb steam itch lewdcorner lc merge sources"
+          <SettingRow data-settings-row="source_tags_enabled" data-settings-bound :data-keywords="searchWords('settings.source_tags_enabled.keywords', 'settings.source_tags_enabled.label')"
             v-show="settingsRowVisible('source_tags_enabled')" data-testid="settings-source-tags"
-            label="Add tags from LC, DLsite, VNDB, Steam and itch.io" label-id="settings-source_tags_enabled-label" control-id="settings-source_tags_enabled"
-            help="Games also get the tags of their LewdCorner thread, DLsite work, VNDB entry, Steam app and itch.io game, with F95Zone names where they match. Tags you removed stay removed. Off removes the tags that only these sites gave."
+            :label="t('settings.source_tags_enabled.label')" label-id="settings-source_tags_enabled-label" control-id="settings-source_tags_enabled"
+            :help="t('settings.source_tags_enabled.help')"
             :save-state="sourceTagsStatus.state.value" :save-error="sourceTagsStatus.error.value" :save-retry="sourceTagsStatus.retry.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -4284,13 +4274,13 @@ onScopeDispose(keepValue({
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup id="artwork-content" title="Store artwork">
+        <SettingsGroup id="artwork-content" :title="t('settings.artwork_content.title')" :data-keywords="searchWords('', 'settings.artwork_content.title')">
           <template #actions><SettingsHelpLink page="Tags-and-Covers" anchor="hide-mature-store-images" /></template>
           <SettingRow data-settings-row="artwork_show_mature" data-settings-bound
-            data-keywords="artwork screenshots covers gallery mature adult nsfw steam vndb content images hide"
+            :data-keywords="searchWords('settings.artwork_show_mature.keywords', 'settings.artwork_show_mature.label')"
             v-show="settingsRowVisible('artwork_show_mature')" data-testid="settings-artwork-mature"
-            label="Show mature store artwork" label-id="settings-artwork_show_mature-label" control-id="settings-artwork_show_mature"
-            help="Steam and VNDB screenshots and covers marked as mature. Off hides them, and wLib does not load them. Forum screenshots and your own links always show."
+            :label="t('settings.artwork_show_mature.label')" label-id="settings-artwork_show_mature-label" control-id="settings-artwork_show_mature"
+            :help="t('settings.artwork_show_mature.help')"
             :save-state="artworkStatus.artwork_show_mature.state.value" :save-error="artworkStatus.artwork_show_mature.error.value" :save-retry="artworkStatus.artwork_show_mature.retry.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -4307,10 +4297,10 @@ onScopeDispose(keepValue({
             </label>
           </SettingRow>
           <SettingRow data-settings-row="artwork_show_unclassified" data-settings-bound
-            data-keywords="artwork screenshots covers gallery unclassified unknown unrated steam vndb itch dlsite content images hide"
+            :data-keywords="searchWords('settings.artwork_show_unclassified.keywords', 'settings.artwork_show_unclassified.label')"
             v-show="settingsRowVisible('artwork_show_unclassified')" data-testid="settings-artwork-unclassified"
-            label="Show unclassified store artwork" label-id="settings-artwork_show_unclassified-label" control-id="settings-artwork_show_unclassified"
-            help="Store screenshots and covers with no content class, such as images the catalog has no rating for. Off hides them, and wLib does not load them."
+            :label="t('settings.artwork_show_unclassified.label')" label-id="settings-artwork_show_unclassified-label" control-id="settings-artwork_show_unclassified"
+            :help="t('settings.artwork_show_unclassified.help')"
             :save-state="artworkStatus.artwork_show_unclassified.state.value" :save-error="artworkStatus.artwork_show_unclassified.error.value" :save-retry="artworkStatus.artwork_show_unclassified.retry.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input
@@ -4335,15 +4325,15 @@ onScopeDispose(keepValue({
         <div class="settings-section-head">
           <h3 class="ui-section-heading text-lg font-semibold" style="color: var(--text-primary)">
             <IconPalette class="ui-section-icon" />
-            Appearance
+            {{ t("settings.appearance.appearance") }}
           </h3>
           <SettingsScopeMark :scope="sectionScope('appearance')" />
         </div>
 
         <LanguageSettings />
 
-        <SettingRow data-settings-row="appearance-static-8" data-keywords="old new look design skin logo font retro" data-settings-bound v-show="settingsRowVisible('appearance-static-8')"
-          label="Style" help="Classic is the look wLib had before.">
+        <SettingRow data-settings-row="appearance-static-8" :data-keywords="searchWords('settings.appearance.style.keywords', 'settings.appearance.style.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-8')"
+          :label="t('settings.appearance.style.label')" :help="t('settings.appearance.style.help')">
           <div class="motion-toggle">
             <button
               v-for="option in STYLE_OPTIONS"
@@ -4358,17 +4348,17 @@ onScopeDispose(keepValue({
           </div>
         </SettingRow>
 
-        <SettingRow v-if="stylePreference === 'ink'" data-settings-row="appearance-static-9" data-keywords="girl mascot character sidebar picture art" data-settings-bound v-show="settingsRowVisible('appearance-static-9')"
-          label="Girl in the sidebar" control-id="settings-sidebar-girl" help="Shows the girl from wlib.app under the menu. She hides when the window is too short or the sidebar is collapsed.">
+        <SettingRow v-if="stylePreference === 'ink'" data-settings-row="appearance-static-9" :data-keywords="searchWords('settings.appearance.girl_in_the_sidebar.keywords', 'settings.appearance.girl_in_the_sidebar.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-9')"
+          :label="t('settings.appearance.girl_in_the_sidebar.label')" control-id="settings-sidebar-girl" :help="t('settings.appearance.girl_in_the_sidebar.help')">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
-            <input id="settings-sidebar-girl" data-saves-itself type="checkbox" role="switch" class="sr-only peer" aria-label="Girl in the sidebar" :checked="sidebarGirl"
+            <input id="settings-sidebar-girl" data-saves-itself type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.appearance.girl_in_the_sidebar.girl_in_the_sidebar')" :checked="sidebarGirl"
               @change="setSidebarGirl(($event.target as HTMLInputElement).checked)" />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="appearance-static-0" data-keywords="dark light system mode" data-settings-bound v-show="settingsRowVisible('appearance-static-0')"
-          label="Theme" help="System follows your desktop's light or dark setting.">
+        <SettingRow data-settings-row="appearance-static-0" :data-keywords="searchWords('settings.appearance.theme.keywords', 'settings.appearance.theme.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-0')"
+          :label="t('settings.appearance.theme.label')" :help="t('settings.appearance.theme.help')">
           <div class="motion-toggle">
             <button
               v-for="option in themeOptions"
@@ -4384,8 +4374,8 @@ onScopeDispose(keepValue({
         </SettingRow>
 
         <SettingRow data-settings-row="appearance-static-1" data-settings-bound v-show="settingsRowVisible('appearance-static-1')"
-          label="Accent" help="Highlight color for buttons, tabs, and active items. Play buttons stay green.">
-          <div class="accent-swatches flex flex-wrap justify-end gap-2 shrink-0 max-w-full" role="radiogroup" aria-label="Preset colors">
+          :label="t('settings.appearance.accent.label')" :data-keywords="searchWords('', 'settings.appearance.accent.label')" :help="t('settings.appearance.accent.help')">
+          <div class="accent-swatches flex flex-wrap justify-end gap-2 shrink-0 max-w-full" role="radiogroup" :aria-label="t('settings.appearance.accent.preset_colors')">
             <button
               v-for="(option, index) in accentOptions"
               :key="option.value"
@@ -4406,22 +4396,22 @@ onScopeDispose(keepValue({
             class="accent-swatch accent-swatch-custom"
             :class="isCustomAccent ? 'accent-swatch-selected' : ''"
             :style="isCustomAccent ? { background: accentPreference } : undefined"
-            title="Custom"
+            :title="t('settings.appearance.accent.custom')"
           >
             <input
               type="color"
               class="accent-color-input"
               data-saves-itself
               :value="customAccentColor"
-              :aria-label="isCustomAccent ? 'Custom color (selected)' : 'Custom color'"
+              :aria-label="isCustomAccent ? t('settings.appearance.accent.custom_color_selected') : t('settings.appearance.accent.custom_color')"
               @input="onAccentColorInput($event, false)"
               @change="onAccentColorInput($event, true)"
             />
           </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="appearance-static-2" data-keywords="font size" data-settings-bound v-show="settingsRowVisible('appearance-static-2')"
-          label="Text size" help="Makes text and the space around it larger or smaller. Works together with Interface scale.">
+        <SettingRow data-settings-row="appearance-static-2" :data-keywords="searchWords('settings.appearance.text_size.keywords', 'settings.appearance.text_size.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-2')"
+          :label="t('settings.appearance.text_size.label')" :help="t('settings.appearance.text_size.help')">
           <div class="motion-toggle">
             <button
               v-for="option in TEXT_SIZE_OPTIONS"
@@ -4436,52 +4426,51 @@ onScopeDispose(keepValue({
           </div>
         </SettingRow>
 
-        <SettingRow data-settings-row="appearance-static-3" data-keywords="controller gamepad joystick steam deck big picture couch" data-settings-bound v-show="settingsRowVisible('appearance-static-3')"
-          label="TV mode" control-id="tv-mode">
-          <template #help>Larger controls for a TV or Steam Deck. While on, it uses 150% in place of Interface scale.<span v-if="tvPreference === 'auto'" class="block mt-0.5" data-testid="tv-mode-state">{{ gamingMode ? 'On now: Steam Gaming Mode is running.' : 'Off now. Auto turns it on in Steam Gaming Mode.' }}</span></template>
+        <SettingRow data-settings-row="appearance-static-3" :data-keywords="searchWords('settings.appearance.tv_mode.keywords', 'settings.appearance.tv_mode.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-3')"
+          :label="t('settings.appearance.tv_mode.label')" control-id="tv-mode">
+          <template #help>{{ t("settings.appearance.tv_mode.help") }}<span v-if="tvPreference === 'auto'" class="block mt-0.5" data-testid="tv-mode-state">{{ gamingMode ? t("settings.appearance.tv_mode.on_now_steam_gaming_mode") : t("settings.appearance.tv_mode.off_now_auto_turns") }}</span></template>
           <select id="tv-mode" data-saves-itself class="settings-input" :value="tvPreference" @change="setTvPreference(($event.target as HTMLSelectElement).value)">
-            <option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option>
+            <option value="auto">{{ t("settings.appearance.tv_mode.auto") }}</option><option value="on">{{ t("settings.appearance.tv_mode.on") }}</option><option value="off">{{ t("settings.appearance.tv_mode.off") }}</option>
           </select>
         </SettingRow>
 
-        <SettingRow data-settings-row="appearance-static-7" data-keywords="controller gamepad joystick button hints xbox playstation ps4 ps5 dualsense dualshock steam input" data-settings-bound v-show="settingsRowVisible('appearance-static-7')"
-          label="Controller buttons" control-id="controller-buttons">
+        <SettingRow data-settings-row="appearance-static-7" :data-keywords="searchWords('settings.appearance.controller_buttons.keywords', 'settings.appearance.controller_buttons.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-7')"
+          :label="t('settings.appearance.controller_buttons.label')" control-id="controller-buttons">
           <template #help>
-            The button names in the controller hints. What each button does stays the same.
+            {{ t("settings.appearance.controller_buttons.help") }}
             <span v-if="buttonPreference === 'auto'" class="block mt-0.5">
-              Auto follows the last controller you used. Showing {{ buttonStyle === 'playstation' ? 'PlayStation' : 'Xbox' }} buttons now.
-              If Steam Input makes your PlayStation controller look like an Xbox one, choose PlayStation.
+              {{ buttonStyle === 'playstation' ? t("settings.appearance.controller_buttons.auto_follows_the_last_controller") : t("settings.appearance.controller_buttons.auto_follows_the_last_controller_you") }}
             </span>
           </template>
           <select id="controller-buttons" data-saves-itself class="settings-input" :value="buttonPreference" @change="setButtonPreference(($event.target as HTMLSelectElement).value)">
-            <option value="auto">Auto</option><option value="xbox">Xbox</option><option value="playstation">PlayStation</option>
+            <option value="auto">{{ t("settings.appearance.controller_buttons.auto") }}</option><option value="xbox">Xbox</option><option value="playstation">PlayStation</option>
           </select>
         </SettingRow>
 
         <SettingRow data-settings-row="appearance-static-4" data-settings-bound v-show="settingsRowVisible('appearance-static-4')"
-          label="Interface scale" control-id="interface-scale">
-          <template #help>Zooms the whole window, images included.<span v-if="tvModeActive" class="block mt-0.5">TV mode is on, so 150% is used now.</span></template>
+          :label="t('settings.appearance.interface_scale.label')" :data-keywords="searchWords('', 'settings.appearance.interface_scale.label')" control-id="interface-scale">
+          <template #help>{{ t("settings.appearance.interface_scale.help") }}<span v-if="tvModeActive" class="block mt-0.5">{{ t("settings.appearance.interface_scale.tv_mode") }}</span></template>
           <select id="interface-scale" data-saves-itself class="settings-input"
             :value="interfaceScale" @change="setInterfaceScale(($event.target as HTMLSelectElement).value)">
             <option v-for="option in INTERFACE_SCALE_OPTIONS" :key="option" :value="option">{{ option }}%</option>
           </select>
-          <button v-if="interfaceScale !== 100" type="button" class="ui-card-btn" aria-label="Reset interface scale" @click="setInterfaceScale(100)">Reset</button>
+          <button v-if="interfaceScale !== 100" type="button" class="ui-card-btn" :aria-label="t('settings.appearance.interface_scale.reset_interface_scale')" @click="setInterfaceScale(100)">{{ t("common.button.reset") }}</button>
         </SettingRow>
 
         <SettingRow data-settings-row="appearance-static-5" data-settings-bound v-show="settingsRowVisible('appearance-static-5')"
-          label="Animations" control-id="settings-animations" help="Turn non-essential UI motion on or off. Loading indicators stay visible either way.">
+          :label="t('settings.appearance.animations.label')" :data-keywords="searchWords('', 'settings.appearance.animations.label')" control-id="settings-animations" :help="t('settings.appearance.animations.help')">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
-            <input id="settings-animations" data-saves-itself type="checkbox" role="switch" class="sr-only peer" aria-label="Animations" :checked="motionEnabled"
+            <input id="settings-animations" data-saves-itself type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.appearance.animations.animations')" :checked="motionEnabled"
               @change="saveMotionPreference(($event.target as HTMLInputElement).checked)" />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="appearance-static-6" data-keywords="gif cover covers animate animated hover" data-settings-bound v-show="settingsRowVisible('appearance-static-6')"
-          label="Animate covers"
+        <SettingRow data-settings-row="appearance-static-6" :data-keywords="searchWords('settings.appearance.animate_covers.keywords', 'settings.appearance.animate_covers.label')" data-settings-bound v-show="settingsRowVisible('appearance-static-6')"
+          :label="t('settings.appearance.animate_covers.label')"
           :help="motionEnabled
-            ? 'When animated covers play. They always stay still while a game is running.'
-            : 'Covers stay still while Animations are off.'">
+            ? t('settings.appearance.animate_covers.help')
+            : t('settings.appearance.animate_covers.covers_stay_still_while_animations')">
           <div class="motion-toggle">
             <button
               v-for="option in coverAnimationOptions"
@@ -4504,16 +4493,16 @@ onScopeDispose(keepValue({
         <div class="settings-section-head">
           <h3 class="ui-section-heading text-lg font-semibold" style="color: var(--text-primary)">
             <IconTool class="ui-section-icon" />
-            Advanced
+            {{ t("settings.advanced.advanced") }}
           </h3>
           <SettingsScopeMark :scope="sectionScope('advanced')" />
           <SettingsHelpLink page="Troubleshooting" />
         </div>
 
-        <SettingRow data-settings-row="advanced-close-window" data-settings-bound data-keywords="tray background minimize quit exit close button x running icon"
+        <SettingRow data-settings-row="advanced-close-window" data-settings-bound :data-keywords="searchWords('settings.advanced_close_window.keywords', 'settings.advanced_close_window.label')"
           v-show="settingsRowVisible('advanced-close-window')"
-          label="When I close the window" control-id="settings-close-behavior"
-          help="Downloads, installs, imports, save backups and games you play count as something running. Paused downloads and torrents that only seed do not."
+          :label="t('settings.advanced_close_window.label')" control-id="settings-close-behavior"
+          :help="t('settings.advanced_close_window.help')"
           :save-state="closeBehaviorStatus.state.value" :save-error="closeBehaviorStatus.error.value" :save-retry="closeBehaviorStatus.retry.value">
           <select id="settings-close-behavior" class="settings-input w-full sm:w-auto" :value="closeBehavior"
             :aria-describedby="noTray ? 'settings-close-behavior-no-tray' : undefined"
@@ -4525,10 +4514,10 @@ onScopeDispose(keepValue({
           </template>
         </SettingRow>
 
-        <SettingRow v-if="loginEntry?.reason !== 'unsupported'" data-settings-row="advanced-login-entry" data-settings-bound data-keywords="autostart startup boot login log in start automatically hidden tray background task manager"
+        <SettingRow v-if="loginEntry?.reason !== 'unsupported'" data-settings-row="advanced-login-entry" data-settings-bound :data-keywords="searchWords('settings.advanced_login_entry.keywords', 'settings.advanced_login_entry.label')"
           v-show="settingsRowVisible('advanced-login-entry')"
-          label="Start wLib when I log in" control-id="settings-login-entry"
-          help="wLib starts in the tray, without its window, and does its automatic checks there."
+          :label="t('settings.advanced_login_entry.label')" control-id="settings-login-entry"
+          :help="t('settings.advanced_login_entry.help')"
           :save-state="loginEntryStatus.state.value" :save-error="loginEntryStatus.error.value" :save-retry="loginEntryStatus.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input
@@ -4540,7 +4529,7 @@ onScopeDispose(keepValue({
               :aria-describedby="loginNotes.length ? 'settings-login-entry-notes' : undefined"
               @change="saveLoginEntry"
               class="sr-only peer"
-              aria-label="Start wLib when I log in"
+              :aria-label="t('settings.advanced_login_entry.start_wlib_when_i_log')"
             />
             <div class="ui-toggle"></div>
           </label>
@@ -4552,10 +4541,10 @@ onScopeDispose(keepValue({
         </SettingRow>
 
         <SettingRow data-settings-row="general-static-0" data-settings-bound v-show="settingsRowVisible('general-static-0')"
-          label="Enable debug logging" control-id="settings-enable-logging"
+          :label="t('settings.advanced.enable_debug_logging.label')" :data-keywords="searchWords('', 'settings.advanced.enable_debug_logging.label')" control-id="settings-enable-logging"
           :help="supportsLinuxRuntimes
-            ? 'Saves Wine/Proton launch output to a .log file next to the game executable.'
-            : 'Saves native launch output to a .log file next to the game executable.'"
+            ? t('settings.advanced.enable_debug_logging.help')
+            : t('settings.advanced.enable_debug_logging.saves_native_launch_output')"
           :save-state="loggingStatus.state.value" :save-error="loggingStatus.error.value" :save-retry="loggingStatus.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input
@@ -4566,15 +4555,15 @@ onScopeDispose(keepValue({
               :disabled="savingLogging"
               @change="toggleLogging"
               class="sr-only peer"
-              aria-label="Enable debug logging"
+              :aria-label="t('settings.advanced.enable_debug_logging.enable_debug_logging')"
             />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
         <SettingRow data-settings-row="general-static-6" data-settings-bound v-show="settingsRowVisible('general-static-6')"
-          label="Web player DevTools (F12)" control-id="settings-web-devtools"
-          help="F12 opens DevTools in the built-in player. Turn off if a game uses F12. Applies to the next launch."
+          :label="t('settings.advanced.web_player_dev_tools.label')" :data-keywords="searchWords('', 'settings.advanced.web_player_dev_tools.label')" control-id="settings-web-devtools"
+          :help="t('settings.advanced.web_player_dev_tools.help')"
           :save-state="devtoolsStatus.state.value" :save-error="devtoolsStatus.error.value" :save-retry="devtoolsStatus.retry.value">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input
@@ -4584,16 +4573,16 @@ onScopeDispose(keepValue({
               :checked="webPlayerDevtools"
               @change="saveWebPlayerDevtools"
               class="sr-only peer"
-              aria-label="Web player DevTools (F12)"
+              :aria-label="t('settings.advanced.web_player_dev_tools.web_player_dev_tools_f12')"
             />
             <div class="ui-toggle"></div>
           </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="advanced-graphics-rendering" data-settings-bound data-keywords="gpu graphics rendering software hardware acceleration opengl driver crash"
+        <SettingRow data-settings-row="advanced-graphics-rendering" data-settings-bound :data-keywords="searchWords('settings.advanced_graphics_rendering.keywords', 'settings.advanced_graphics_rendering.label')"
           v-show="settingsRowVisible('advanced-graphics-rendering')"
-          label="Graphics rendering" control-id="settings-graphics-rendering"
-          help="Automatic uses the GPU. Software works without a GPU driver but is slower. Choose Software if the wLib window stays blank, flickers or crashes."
+          :label="t('settings.advanced_graphics_rendering.label')" control-id="settings-graphics-rendering"
+          :help="t('settings.advanced_graphics_rendering.help')"
           :save-state="graphicsRenderingStatus.state.value" :save-error="graphicsRenderingStatus.error.value" :save-retry="graphicsRenderingStatus.retry.value">
           <select id="settings-graphics-rendering" class="settings-input w-full sm:w-auto" :value="graphicsRendering"
             :disabled="graphicsRenderingStatus.state.value === 'saving'" @change="saveGraphicsRendering">
@@ -4601,18 +4590,18 @@ onScopeDispose(keepValue({
           </select>
           <template v-if="graphicsRenderingChanged || (graphicsFallback && graphicsRendering === 'software')" #after>
             <p v-if="graphicsFallback && graphicsRendering === 'software'" class="text-xs mt-1" style="color: var(--text-secondary)" data-testid="graphics-fallback-note">{{ fallbackNote(graphicsFallback) }}</p>
-            <p v-if="graphicsRenderingChanged" class="text-xs mt-1" style="color: var(--text-secondary)" role="status" data-testid="graphics-restart-note">Restart wLib to apply.</p>
+            <p v-if="graphicsRenderingChanged" class="text-xs mt-1" style="color: var(--text-secondary)" role="status" data-testid="graphics-restart-note">{{ t("settings.advanced_graphics_rendering.restart_wlib_to_apply") }}</p>
           </template>
         </SettingRow>
 
         <SettingRow
           data-settings-row="advanced-link-browser"
           data-settings-bound
-          data-keywords="browser link open default private privacy incognito inprivate window"
+          :data-keywords="searchWords('settings.advanced_link_browser.keywords', 'settings.advanced_link_browser.label')"
           v-show="settingsRowVisible('advanced-link-browser')"
-          label="Open links in"
+          :label="t('settings.advanced_link_browser.label')"
           control-id="settings-link-browser"
-          help="Browser used for game threads and external links. Download and account links always open in a normal window."
+          :help="t('settings.advanced_link_browser.help')"
           :save-state="linkBrowserStatus.state.value"
           :save-error="linkBrowserStatus.error.value" :save-retry="linkBrowserStatus.retry.value"
           @focusin="ensureBrowsersLoaded"
@@ -4639,7 +4628,7 @@ onScopeDispose(keepValue({
                     class="block text-sm font-medium"
                     :style="{ color: browsersLoaded && !privateWindowState.available ? 'var(--text-muted)' : 'var(--text-primary)' }"
                   >
-                    Open in a private window
+                    {{ t("settings.advanced_link_browser.open_in_a_private_window") }}
                   </label>
                   <p
                     v-if="browsersLoaded && !privateWindowState.available"
@@ -4656,7 +4645,7 @@ onScopeDispose(keepValue({
                     class="text-xs mt-0.5"
                     style="color: var(--text-muted)"
                   >
-                    Applies to game threads and web pages. Download and account links stay in a normal window.
+                    {{ t("settings.advanced_link_browser.applies_to_game_threads") }}
                   </p>
                 </div>
                 <div class="flex items-center gap-3 shrink-0">
@@ -4673,7 +4662,7 @@ onScopeDispose(keepValue({
                       :checked="linkPrivateWindow && (!browsersLoaded || privateWindowState.available)"
                       :disabled="!browsersLoaded || !privateWindowState.available || linkPrivateStatus.state.value === 'saving'"
                       aria-describedby="settings-link-private-reason"
-                      aria-label="Open in a private window"
+                      :aria-label="t('settings.advanced_link_browser.open_in_a_private_window')"
                       :aria-invalid="linkPrivateStatus.error.value ? 'true' : undefined"
                       class="sr-only peer"
                       @change="saveLinkPrivateWindow"
@@ -4682,38 +4671,38 @@ onScopeDispose(keepValue({
                   </label>
                 </div>
               </div>
-              <FieldSaveFeedback part="error" :state="linkPrivateStatus.state.value" :error="linkPrivateStatus.error.value" :retry="linkPrivateStatus.retry.value" subject="Open in a private window" />
+              <FieldSaveFeedback part="error" :state="linkPrivateStatus.state.value" :error="linkPrivateStatus.error.value" :retry="linkPrivateStatus.retry.value" :subject="t('settings.advanced_link_browser.open_in_a_private_window')" />
             </div>
           </template>
         </SettingRow>
 
         <DataFolderSetting />
 
-        <SettingRow data-settings-row="library-downloads-static-0" data-settings-bound data-keywords="purge clear" v-show="settingsRowVisible('library-downloads-static-0')"
-          :label="`Cover cache: ${coverCache.count ? `${coverCache.count} covers, ${formatSize(coverCache.bytes)}` : 'Empty'}`"
-          help="Copies of covers that wLib downloaded.">
-          <button class="ui-card-btn ui-card-btn--danger" :disabled="coverCacheBusy || !coverCache.count" @click="deleteCachedCovers">Delete cached covers</button>
+        <SettingRow data-settings-row="library-downloads-static-0" data-settings-bound :data-keywords="searchWords('settings.advanced.keywords')" v-show="settingsRowVisible('library-downloads-static-0')"
+          :label="(coverCache.count ? t('settings.advanced.label', { number: formatFixed(coverCache.count), size: formatSize(coverCache.bytes) }) : t('settings.advanced.cover_cache_empty'))"
+          :help="t('settings.advanced.help')">
+          <button class="ui-card-btn ui-card-btn--danger" :disabled="coverCacheBusy || !coverCache.count" @click="deleteCachedCovers">{{ t("settings.advanced.delete_cached_covers") }}</button>
           <template v-if="coverCacheError" #after>
             <p class="save-status-error" role="alert">{{ coverCacheError }}</p>
           </template>
         </SettingRow>
 
-        <SettingRow data-settings-row="advanced-diagnostics" data-settings-bound data-keywords="diagnostics bug report logs log folder system details" v-show="settingsRowVisible('advanced-diagnostics')"
-          label="Diagnostics" help="App details for a bug report, and the log folder.">
-          <RouterLink to="/diagnostics" class="ui-card-btn">Open diagnostics</RouterLink>
+        <SettingRow data-settings-row="advanced-diagnostics" data-settings-bound :data-keywords="searchWords('settings.advanced_diagnostics.keywords', 'settings.advanced_diagnostics.label')" v-show="settingsRowVisible('advanced-diagnostics')"
+          :label="t('settings.advanced_diagnostics.label')" :help="t('settings.advanced_diagnostics.help')">
+          <RouterLink to="/diagnostics" class="ui-card-btn">{{ t("settings.advanced_diagnostics.open_diagnostics") }}</RouterLink>
         </SettingRow>
 
-        <SettingRow data-settings-row="advanced-release-notes" data-settings-bound data-keywords="release notes changelog what's new whats new version update" v-show="settingsRowVisible('advanced-release-notes')"
-          label="Release notes" help="What changed in each wLib version.">
-          <RouterLink to="/whats-new" class="ui-card-btn" aria-label="Open release notes" data-testid="settings-release-notes-open">Open</RouterLink>
+        <SettingRow data-settings-row="advanced-release-notes" data-settings-bound :data-keywords="searchWords('settings.advanced_release_notes.keywords', 'settings.advanced_release_notes.label')" v-show="settingsRowVisible('advanced-release-notes')"
+          :label="t('settings.advanced_release_notes.label')" :help="t('settings.advanced_release_notes.help')">
+          <RouterLink to="/whats-new" class="ui-card-btn" :aria-label="t('settings.advanced_release_notes.open_release_notes')" data-testid="settings-release-notes-open">{{ t("settings.advanced_release_notes.open") }}</RouterLink>
         </SettingRow>
 
-        <SettingRow data-settings-row="onboarding-replay" data-settings-bound data-keywords="onboarding setup welcome tour guide" v-show="settingsRowVisible('onboarding-replay')"
-          label="Setup guide" help="Walk through the catalog, LewdCorner, import, and browser extension choices again.">
-          <button type="button" class="ui-card-btn" @click="onboarding.replay()">Show setup again</button>
+        <SettingRow data-settings-row="onboarding-replay" data-settings-bound :data-keywords="searchWords('settings.onboarding_replay.keywords', 'settings.onboarding_replay.label')" v-show="settingsRowVisible('onboarding-replay')"
+          :label="t('settings.onboarding_replay.label')" :help="t('settings.onboarding_replay.help')">
+          <button type="button" class="ui-card-btn" @click="onboarding.replay()">{{ t("settings.onboarding_replay.show_setup_again") }}</button>
         </SettingRow>
 
-        <SettingsGroup id="keyboard-shortcuts" title="Keyboard shortcuts" data-keywords="keys hotkeys shortcut">
+        <SettingsGroup id="keyboard-shortcuts" :title="t('settings.keyboard_shortcuts.title')" :data-keywords="searchWords('settings.keyboard_shortcuts.keywords', 'settings.keyboard_shortcuts.title')">
           <div data-settings-row="keyboard-shortcuts-static-0" data-settings-bound v-show="settingsRowVisible('keyboard-shortcuts-static-0')">
             <dl class="settings-columns gap-x-6 gap-y-2 text-xs">
               <div

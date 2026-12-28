@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import { IconFolderOpen } from "@tabler/icons-vue";
 import SettingRow from "./SettingRow.vue";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
+import { searchWords, t } from "../../i18n";
 import { api, type DataFolderInfo } from "../../services/api";
 import { confirmAction } from "../../utils/confirm";
 import { dataFolderFailure, dataFolderLeftText, dataFolderQuestion, forgetDataFolderFailure, rememberDataFolderFailure, suggestSyncFolder } from "../../utils/dataFolder";
@@ -27,9 +28,9 @@ const asking = ref(false);
 const restarting = ref(false);
 const field = useTemplateRef<HTMLInputElement>("field");
 
-const { loaded } = useSettingsGroupLoad("Data folder", async () => {
+const { loaded } = useSettingsGroupLoad("settings.advanced_data_folder.label", async () => {
   const result = await api.getDataFolder();
-  if (!result || result.success === false || !("path" in result)) throw new Error(result?.error || "Could not read the data folder.");
+  if (!result || result.success === false || !("path" in result)) throw new Error(result?.error || t("settings.data_folder.could_not_read_the_data"));
   info.value = result;
   draft.value = result.path;
   rememberDataFolderFailure(result);
@@ -64,13 +65,13 @@ const change = async (folder: string) => {
     const plan = await api.planDataFolderChange(folder);
     if (plan.success === false || !("target" in plan)) {
       if ("error_code" in plan && plan.error_code === "network_folder") networkFolder.value = folder;
-      throw new Error(plan.error || "wLib cannot use this folder.");
+      throw new Error(plan.error || t("settings.data_folder.wlib_cannot_use_this_folder"));
     }
     if (plan.action === "same") return reset();
     // The final path can be a new folder in the chosen one.
     if (!(await confirmAction(dataFolderQuestion(plan)))) return reset();
     const started = await api.startDataFolderChange(folder, plan.action, plan.target);
-    if (!started?.success) throw new Error(started?.error || "Could not change the data folder.");
+    if (!started?.success) throw new Error(started?.error || t("settings.data_folder.could_not_change_the_data"));
     draft.value = plan.target;
     restarting.value = true;
   } catch (cause) {
@@ -102,7 +103,7 @@ const browse = async () => {
     draft.value = folder;
     await change(folder);
   } catch (cause) {
-    notifyError(errorReason(cause), "Could not open the folder picker");
+    notifyError(errorReason(cause), t("settings.data_folder.could_not_open_the_folder"));
   }
 };
 const useDefault = () => {
@@ -132,10 +133,10 @@ usePageHold(() => (info.value && draft.value !== path.value ? "a data folder is 
 <template>
   <SettingRow
     data-settings-row="advanced-data-folder" data-settings-bound
-    data-keywords="data folder location library database move drive disk path storage space"
+    :data-keywords="searchWords('settings.advanced_data_folder.keywords', 'settings.advanced_data_folder.label')"
     v-show="settingsRowVisible('advanced-data-folder')"
-    layout="stacked" label="Data folder" control-id="settings-data-folder"
-    help="Where wLib keeps its library, settings, covers, Wine prefix and downloaded tools on this device. It must be on a drive of this computer. wLib moves the data and restarts."
+    layout="stacked" :label="t('settings.advanced_data_folder.label')" control-id="settings-data-folder"
+    :help="t('settings.advanced_data_folder.help')"
   >
     <div class="settings-field-line">
       <input
@@ -147,22 +148,22 @@ usePageHold(() => (info.value && draft.value !== path.value ? "a data folder is 
       />
       <template v-if="!override">
         <button
-          type="button" class="ui-card-btn" aria-label="Browse for the data folder" @mousedown="clicking = true"
+          type="button" class="ui-card-btn" :aria-label="t('settings.advanced_data_folder.browse_for_the_data_folder')" @mousedown="clicking = true"
           :disabled="locked" @click="browse"
-        ><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse</button>
-        <button v-if="error" type="button" class="ui-card-btn" aria-label="Cancel: Data folder" @mousedown="clicking = true" @click="undoEdit">Cancel</button>
+        ><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />{{ t("common.button.browse") }}</button>
+        <button v-if="error" type="button" class="ui-card-btn" :aria-label="t('settings.advanced_data_folder.cancel_data_folder')" @mousedown="clicking = true" @click="undoEdit">{{ t("common.button.cancel") }}</button>
         <button
           v-else-if="info && !info.is_default" type="button" class="ui-card-btn" @mousedown="clicking = true"
           :disabled="locked" @click="useDefault"
-        >Use default folder</button>
+        >{{ t("settings.advanced_data_folder.use_default_folder") }}</button>
       </template>
     </div>
 
-    <p v-if="error" id="data-folder-error" role="alert" class="save-status-error mt-2">{{ error }} wLib still uses {{ path }}.</p>
-    <button v-if="error && networkFolder" type="button" class="ui-card-btn mt-2" @mousedown="clicking = true" @click="setUpSync">Set up Sync there</button>
-    <p v-if="restarting" role="status" class="text-xs mt-2" style="color: var(--text-secondary)">wLib closes now and starts again…</p>
+    <p v-if="error" id="data-folder-error" role="alert" class="save-status-error mt-2">{{ t("settings.advanced_data_folder.wlib_still_uses", { reason: error, path }) }}</p>
+    <button v-if="error && networkFolder" type="button" class="ui-card-btn mt-2" @mousedown="clicking = true" @click="setUpSync">{{ t("settings.advanced_data_folder.set_up_sync_there") }}</button>
+    <p v-if="restarting" role="status" class="text-xs mt-2" style="color: var(--text-secondary)">{{ t("settings.advanced_data_folder.wlib_closes_now_and_starts") }}</p>
     <p v-if="override" id="data-folder-override" class="text-xs mt-2" style="color: var(--text-secondary)">
-      The environment variable WLIB_DATA_DIR sets this folder, so it cannot be changed here.
+      {{ t("settings.advanced_data_folder.environment_variable_wlib_data_dir") }}
     </p>
     <p v-if="left" role="status" class="text-xs mt-2" style="color: var(--warning-text)" data-testid="data-folder-left">{{ left }}</p>
   </SettingRow>
