@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { DownloadSite, DownloadSiteOption, GameRecord, LcPlusCheck, LcPlusTier } from "../services/api";
 
 import { sourceInUse } from "./gameSources.ts";
@@ -37,10 +38,10 @@ type UpdateThread = Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode">;
 export function latestSiteLabel(
   game: UpdateThread & Pick<GameRecord, "latest_site">,
 ): string {
-  if (game.latest_site === "ryuugames") return "on Ryuugames";
+  if (game.latest_site === "ryuugames") return t("frame.on_site", { site: "Ryuugames" });
   if (!sourceInUse(game, "f95") || !sourceInUse(game, "lc")) return "";
-  if (game.latest_site === "lc") return "on LewdCorner";
-  if (game.latest_site === "f95") return "on F95Zone";
+  if (game.latest_site === "lc") return t("frame.on_site", { site: "LewdCorner" });
+  if (game.latest_site === "f95") return t("frame.on_site", { site: "F95Zone" });
   return "";
 }
 
@@ -101,14 +102,14 @@ export function defaultDownloadSite(
 
 /** "Detected: Plus / Standard / Not detected yet" for the LC Plus setting in Auto. */
 export function lcPlusDetectedText(tier: LcPlusTier): string {
-  return tier === "plus" ? "Detected: Plus" : tier === "standard" ? "Detected: Standard" : "Not detected yet";
+  return tier === "plus" ? t("frame.lewdcorner.detected_plus") : tier === "standard" ? t("frame.lewdcorner.detected_standard") : t("frame.lewdcorner.not_detected_yet");
 }
 
 /** Why "Check again" is disabled, or "" when it can run. */
 export function lcPlusCheckReason(check: LcPlusCheck, lcEnabled: boolean): string {
-  if (!lcEnabled) return "Turn on Find LewdCorner threads to check LC Plus.";
-  if (check === "no_catalog") return "The game catalog must be on to check LC Plus.";
-  if (check === "no_extension") return "Open a browser with the wLib extension and turn on its LewdCorner switch to check LC Plus.";
+  if (!lcEnabled) return t("frame.lewdcorner.turn_on_find_lewd_corner");
+  if (check === "no_catalog") return t("frame.lewdcorner.the_game_catalog_must");
+  if (check === "no_extension") return t("frame.lewdcorner.open_a_browser");
   return "";
 }
 

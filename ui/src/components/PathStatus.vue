@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from "vue";
 import { IconCheck, IconX } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import { api, type PathCheckKind } from "../services/api";
 
 const props = defineProps<{
@@ -88,7 +89,7 @@ onUnmounted(() => {
   >
     <IconCheck v-if="status.ok" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
     <IconX v-else class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-    <span>{{ status.ok ? "Found" : status.reason || "Not found" }}</span>
+    <span>{{ status.ok ? t("frame.path_status.found") : status.reason || t("frame.path_status.not_found") }}</span>
   </p>
 </template>
 

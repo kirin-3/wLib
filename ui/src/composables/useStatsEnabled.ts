@@ -61,7 +61,7 @@ export const statsAllowed = async (): Promise<boolean> => {
 /** Saves the switch. Throws the reason when it could not be saved. */
 export const saveStatsEnabled = async (value: boolean): Promise<void> => {
   const result = await api.saveSettings({ stats_enabled: value });
-  if (!result || result.success === false) throw new Error(result?.error || "Unknown error");
+  if (!result || result.success === false) throw new Error(result?.error || t("frame.unknown_error"));
   setStatsEnabled(value);
 };
 

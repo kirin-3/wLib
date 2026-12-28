@@ -15,16 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "2. Shared texts and the app frame": [
-    "composables/useStatsEnabled.ts", "utils/tagColors.ts",
-    "App.vue", "components/ConfirmDialog.vue", "components/ContextMenu.vue", "components/ControllerHints.vue", "components/FieldLockMark.vue",
-    "components/FieldSaveFeedback.vue", "components/PathStatus.vue", "components/SaveErrorLine.vue", "components/SidebarBrand.vue",
-    "components/TagColorPicker.vue", "composables/useNativeDrop.ts", "services/api.ts", "startApp.ts", "utils/closeRequest.ts",
-    "utils/controllerActions.ts", "utils/copyLink.ts", "utils/engines.ts", "utils/fieldOrder.ts", "utils/gameFiles.ts", "utils/gameSources.ts",
-    "utils/gameUpdateStatus.ts", "utils/launchMode.ts", "utils/lewdcorner.ts", "utils/libraryGames.ts", "utils/libraryViewState.ts",
-    "utils/metadataLocks.ts", "utils/nativeDrop.ts", "utils/ownership.ts", "utils/pendingRemovals.ts", "utils/playStatus.ts", "utils/saveError.ts",
-    "utils/sourceSites.ts", "utils/storeLinks.ts", "utils/styleNotice.ts", "utils/toast.ts",
-  ],
   "3. Library": [
     "components/BulkActionBar.vue", "components/BulkWineDialog.vue", "components/FilterPill.vue", "components/library/GameCard.vue",
     "components/library/GameRow.vue", "components/library/GameSeriesFields.vue", "components/library/GameSeriesList.vue",
@@ -54,7 +44,6 @@ const WAITING: Record<string, string[]> = {
     "utils/rpgmPlugins.ts", "utils/rpgmSaveEditor.ts", "utils/unityDecensor.ts", "utils/unityTools.ts", "utils/webMedia.ts",
   ],
   "6. Settings": [
-    "components/settings/LanguageSettings.vue",
     "components/CatalogSettings.vue", "components/CompanionToolsSettings.vue", "components/FileHostAccounts.vue",
     "components/LaunchCommandVariables.vue", "components/LocaleEmulatorSettings.vue", "components/SandboxSettings.vue",
     "components/SourceOrderEditor.vue", "components/SteamSettings.vue", "components/TorrentSettings.vue", "components/UmuSettings.vue",
@@ -67,7 +56,7 @@ const WAITING: Record<string, string[]> = {
     "utils/extensionSiteSettings.ts", "utils/folderPattern.ts", "utils/linkBrowser.ts", "utils/localeEmulator.ts", "utils/loginEntry.ts",
     "utils/networkPolicy.ts", "utils/renderingMode.ts", "utils/rpgmakerRunner.ts", "utils/runtimeInstall.ts", "utils/saveBackupFolder.ts",
     "utils/settingsPointers.ts", "utils/settingsReadiness.ts", "utils/settingsScope.ts", "utils/settingsSummary.ts", "utils/sourceHealth.ts",
-    "utils/steam.ts", "utils/stylePreference.ts", "utils/textSizePreference.ts", "utils/themePreference.ts", "utils/torrentSettings.ts",
+    "utils/steam.ts", "utils/stylePreference.ts", "utils/textSizePreference.ts", "utils/torrentSettings.ts",
     "views/SettingsView.vue",
   ],
   "7. Add, import, install": [

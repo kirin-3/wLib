@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { reactive } from "vue";
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { GameRecord } from "../services/api.ts";
 import { notifyError, notifyUndo } from "./toast.ts";
 
@@ -23,7 +24,9 @@ export const scheduleRemoval = (games: GameRecord[], deleteGame?: DeleteGame): v
   const ids = games.map((game) => game.id).filter((id) => !pendingRemovalIds.has(id));
   if (!ids.length) return;
   ids.forEach((id) => pendingRemovalIds.add(id));
-  notifyUndo(ids.length === 1 ? `${games.find((game) => game.id === ids[0])?.title} removed from library.` : `${ids.length} games removed from library.`, async () => cancelRemoval(ids), {
+  notifyUndo(ids.length === 1
+    ? t("library.removed.one", { title: String(games.find((game) => game.id === ids[0])?.title) })
+    : tCountPlain("library.removed.many", ids.length), async () => cancelRemoval(ids), {
     onExpire: async () => {
       const service = deleteGame ? null : (await import("../services/api")).api;
       const remove: DeleteGame = deleteGame || ((id) => service!.deleteGame(id));
@@ -43,7 +46,10 @@ export const scheduleRemoval = (games: GameRecord[], deleteGame?: DeleteGame): v
       // One library refresh for the whole batch.
       if (service) await service.withLibraryBatch(removeAll);
       else await removeAll();
-      if (failed) notifyError(`Could not remove ${failed} game${failed === 1 ? "" : "s"}.${reason ? ` ${reason}` : ""}`);
+      if (failed) {
+        const message = tCountPlain("library.removed.failed", failed);
+        notifyError(reason ? `${message} ${reason}` : message);
+      };
       if (typeof window !== "undefined") window.dispatchEvent(new Event("wlib-refresh-library"));
     },
   });

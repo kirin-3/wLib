@@ -2984,14 +2984,16 @@ def test_settings_reject_abandoned_and_archived_as_custom_status_names():
 
 
 def test_shown_play_status_names_equal_the_ui_list():
-    source = (
-        Path(__file__).parent.parent / "ui" / "src" / "utils" / "playStatus.ts"
-    ).read_text(encoding="utf-8")
-    block = source.split("export const PLAY_STATUS_LABELS", 1)[1]
-    block = block.split("{", 1)[1].split("};", 1)[0]
+    root = Path(__file__).parent.parent
+    source = (root / "ui" / "src" / "utils" / "playStatus.ts").read_text(
+        encoding="utf-8"
+    )
+    english = json.loads((root / "locales" / "en.json").read_text(encoding="utf-8"))
+    block = source.split("const PLAY_STATUS_TEXTS", 1)[1]
+    block = block.split("{", 1)[1].split("}", 1)[0]
     shown = {
-        (quoted or plain): label
-        for quoted, plain, label in re.findall(
+        (quoted or plain): english[name]
+        for quoted, plain, name in re.findall(
             r'^\s*(?:"([^"]+)"|(\w+)): "([^"]+)",$', block, re.MULTILINE
         )
     }

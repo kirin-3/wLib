@@ -93,6 +93,7 @@ import UpdateDownloadModal from "./components/modals/UpdateDownloadModal.vue";
 import { useOnboarding } from "./composables/useOnboarding";
 import { openModalCount, takeDropFor, useNativeDropListener } from "./composables/useNativeDrop";
 import {useUpdateDownloads} from "./composables/useUpdateDownloads";
+import { t, tCountPlain } from "./i18n";
 const updateDownloads = useUpdateDownloads();
 const onboarding = useOnboarding();
 // Keep remote media out of the renderer until both startup reads finish.
@@ -119,10 +120,10 @@ const openFooterLink = async (url: string) => {
   try {
     const result = await api.openInBrowser(url);
     if (!result.success) {
-      notifyError(result.error || "Could not open link in your browser.");
+      notifyError(result.error || t("frame.notice.could_not_open_link"));
     }
   } catch (error) {
-    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
+    notifyError(error instanceof Error ? error.message : t("frame.notice.could_not_open_link"));
   }
 };
 
@@ -131,10 +132,10 @@ const showModRepairNotices = async () => {
   const notices = await api.takeModNotices().catch(() => []);
   for (const notice of notices) {
     const message = notice.complete
-      ? `An unfinished mod change was undone. The game is as it was before the change.`
-      : `An unfinished mod change could not be fully undone. Check the game's Mods tab.`;
+      ? t("frame.notice.unfinished_mod_change_was_undone")
+      : t("frame.notice.unfinished_mod_change_could");
     notify(message, notice.complete ? "info" : "error", notice.title, {
-      label: "Review mods",
+      label: t("frame.notice.review_mods"),
       run: () => void openGameMods(notice.game_id),
     });
   }
@@ -248,17 +249,17 @@ const syncAttention = ref(false);
 const syncState = ref("off");
 const downloadsNavTitle = computed(() => {
   const {count, warning} = updateDownloads.badge.value;
-  const parts = ['Downloads'];
-  if (count) parts.push(`${count} unfinished`);
-  if (warning) parts.push('a download needs you');
-  return parts.join(', ');
+  const parts = [t("frame.nav.downloads")];
+  if (count) parts.push(tCountPlain("frame.nav.downloads_unfinished", count));
+  if (warning) parts.push(t("frame.nav.downloads_need_you"));
+  return parts.join(t("common.list_separator"));
 });
 const sourceHealthPending = ref(false);
 const updatesNavTitle = computed(() => {
-  const parts = ["Updates"];
-  if (availableUpdateCount.value > 0) parts.push(`${availableUpdateCount.value} available`);
-  if (sourceHealthPending.value) parts.push("a source check failed");
-  return parts.join(", ");
+  const parts = [t("frame.nav.updates")];
+  if (availableUpdateCount.value > 0) parts.push(tCountPlain("frame.nav.updates_available", availableUpdateCount.value));
+  if (sourceHealthPending.value) parts.push(t("frame.nav.source_check_failed"));
+  return parts.join(t("common.list_separator"));
 });
 const markUpdatesHealthSeenIfOpen = async () => {
   if (route.path !== "/updates") return;
@@ -303,10 +304,10 @@ watch(
   },
 );
 const syncNavTitle = computed(() => {
-  if (navCollapsed.value) return "Sync";
-  if (syncAttention.value) return "Sync needs attention";
-  if (syncState.value === "offline") return "Sync location is offline";
-  if (syncState.value === "paused") return "Sync is paused";
+  if (navCollapsed.value) return t("frame.nav.sync");
+  if (syncAttention.value) return t("frame.nav.sync_needs_attention");
+  if (syncState.value === "offline") return t("frame.nav.sync_location_is_offline");
+  if (syncState.value === "paused") return t("frame.nav.sync_is_paused");
   return "";
 });
 let syncPoller: Poller | null = null;
@@ -328,7 +329,7 @@ const pollSyncStatus = async () => {
     // A new problem replaces the toast of the previous one, also on that page.
     if (update.show) closeSyncToast();
     if (update.show && router.currentRoute.value.path !== "/sync") {
-      syncToastId = notify(update.show, "error", "Library sync", { label: "Open Sync", run: () => void router.push("/sync") });
+      syncToastId = notify(update.show, "error", t("frame.notice.library_sync"), { label: t("frame.notice.open_sync"), run: () => void router.push("/sync") });
     }
     lastSyncProblem = update.key;
   } catch (error) {
@@ -410,7 +411,7 @@ useNativeDropListener({
     const request = installRequestId;
     const result = await takeDropFor(detail, route);
     if (result?.path && (request !== installRequestId || !installModal.value?.useDroppedArchive(result.path))) {
-      notify("The installer changed. Drop the archive again.", "error");
+      notify(t("frame.notice.installer_changed_drop_the_archive"), "error");
     }
   },
 });
@@ -421,8 +422,8 @@ const handleInstallArchiveRequest = async (event: Event) => {
     const label =
       detail.seed?.title?.trim() ||
       detail.archivePath?.split(/[\\/]/).pop()?.trim() ||
-      "Archive";
-    notify(`${label} from the browser extension opens when setup ends.`, "info");
+      t("frame.notice.archive");
+    notify(t("frame.notice.from_extension_after_setup", { title: label }), "info");
     const seed = detail.seed;
     const sites = requestSites([seed?.f95Url, seed?.lcUrl, ...(seed?.links ?? []).map((link) => typeof link === "string" ? link : link.url)]);
     onboarding.enqueueExtensionRequest({ title: label, sites, run: () => runInstallArchiveRequest(detail) });
@@ -476,11 +477,11 @@ const scanDownloadOffers = async () => {
     if (shownOfferKeys.has(offer.key)) continue;
     shownOfferKeys.add(offer.key);
     notify(
-      `${offer.game_title}: version ${offer.archive_version || offer.latest_version} is waiting in your Downloads folder.`,
+      t("frame.notice.version_is_waiting", { game_title: offer.game_title, latest_version: offer.archive_version || offer.latest_version }),
       "info",
-      "Update downloaded",
+      t("frame.notice.update_downloaded"),
       {
-        label: "Install update",
+        label: t("frame.notice.install_update"),
         run: () => {
           offerToastByKey.delete(offer.key);
           window.dispatchEvent(
@@ -617,7 +618,7 @@ const announceInfoRefresh = (status: Awaited<ReturnType<typeof api.getUpdateStat
   const signature = JSON.stringify(changed);
   if (signature === lastInfoRefreshToast) return;
   lastInfoRefreshToast = signature;
-  notifyUndo(`F95 info changed for ${changed.length} game${changed.length === 1 ? "" : "s"}.`, () =>
+  notifyUndo(tCountPlain("frame.notice.f95_info_changed_for_games", changed.length), () =>
     api.withLibraryBatch(async () => {
       let failures = 0;
       for (const { id, previous } of changed) {
@@ -625,7 +626,7 @@ const announceInfoRefresh = (status: Awaited<ReturnType<typeof api.getUpdateStat
         catch { failures++; }
       }
       window.dispatchEvent(new Event("wlib-refresh-library"));
-      if (failures) throw new Error(`Could not restore ${failures} game${failures === 1 ? "" : "s"}.`);
+      if (failures) throw new Error(tCountPlain("library.bulk.not_restored", failures));
     }));
 };
 
@@ -642,17 +643,17 @@ const pollLibraryUpdates = async () => {
     for (const result of status.results) {
       if (result.newly_finished && !notifiedFinishedIds.has(result.id)) {
         notifiedFinishedIds.add(result.id);
-        notify(`${result.title} was completed by its developer`, "success");
+        notify(t("frame.notice.was_completed_by_its_developer", { title: result.title }), "success");
       }
       if (result.newly_abandoned && !notifiedAbandonedIds.has(result.id)) {
         notifiedAbandonedIds.add(result.id);
-        notify(`${result.title} was abandoned by its developer`, "info");
+        notify(t("frame.notice.was_abandoned_by_its_developer", { title: result.title }), "info");
       }
     }
     // A catalog update can find an abandoned thread before any check does.
     if (status.abandoned_notices) {
       for (const notice of await api.takeAbandonedNotices().catch(() => [])) {
-        notify(`${notice.title} was abandoned by its developer`, "info");
+        notify(t("frame.notice.was_abandoned_by_its_developer", { title: notice.title }), "info");
       }
     }
     const { signature, changed, refresh } = libraryRefreshAfterPoll(
@@ -750,8 +751,8 @@ const handleExtensionAdd = (event: Event) => {
   const data = (event as CustomEvent<ExtensionGameDetail>).detail;
   if (!data || !(data.url || data.lc_url || data.links?.length)) return;
   if (onboarding.open.value || onboarding.handoffPending.value) {
-    const title = data.title?.trim() || "A game";
-    notify(`${title} from the browser extension opens when setup ends.`, "info");
+    const title = data.title?.trim() || t("frame.notice.game");
+    notify(t("frame.notice.from_extension_after_setup", { title }), "info");
     onboarding.enqueueExtensionRequest({ title, sites: extensionAddSites(data), run: () => runExtensionAdd(data) });
     return;
   }
@@ -768,8 +769,8 @@ const handleExtensionOpen = (event: Event) => {
   const data = (event as CustomEvent<ExtensionGameDetail>).detail;
   if (!data || !(data.url || data.gameId)) return;
   if (onboarding.open.value || onboarding.handoffPending.value) {
-    const title = data.title?.trim() || "A game";
-    notify(`${title} from the browser extension opens when setup ends.`, "info");
+    const title = data.title?.trim() || t("frame.notice.game");
+    notify(t("frame.notice.from_extension_after_setup", { title }), "info");
     // Opening a game already in the library needs no site.
     onboarding.enqueueExtensionRequest({ title, sites: [], run: () => runExtensionOpen(data) });
     return;
@@ -786,14 +787,14 @@ const handleExtensionPairing = () => {
 
 const handleLaunchError = (event: Event) => {
   const message = (event as CustomEvent<{ error: string }>).detail?.error;
-  if (message) notify(message, "error", "Game launch failed");
+  if (message) notify(message, "error", t("frame.notice.game_launch_failed"));
 };
 // An After exit command failed; the play time is saved.
 const handleLaunchCommandWarning = (event: Event) => {
   const detail = (event as CustomEvent<{ gameId?: number | null; error?: string }>).detail;
   if (!detail?.error) return;
   const title = gamesStore.games.value.find((game) => game.id === detail.gameId)?.title;
-  notify(detail.error, "error", title ? `${title}: After exit command` : "After exit command");
+  notify(detail.error, "error", title ? t("frame.notice.after_exit_command_2", { title }) : t("frame.notice.after_exit_command"));
 };
 
 // The automatic save backup after a session, or before a launch, failed.
@@ -801,7 +802,7 @@ const handleSaveBackup = (event: Event) => {
   const detail = (event as CustomEvent<{ gameId?: number | null; success?: boolean; error?: string }>).detail;
   if (!detail || detail.success !== false || !detail.error) return;
   const title = gamesStore.games.value.find((game) => game.id === detail.gameId)?.title;
-  notify(detail.error, "error", title ? `${title}: saves not backed up` : "Saves not backed up");
+  notify(detail.error, "error", title ? t("frame.notice.saves_not_backed_up_2", { title }) : t("frame.notice.saves_not_backed_up"));
 };
 
 // A move of the save backups ended; it goes on when the user leaves Settings.
@@ -907,8 +908,8 @@ const showWhatsNewNotice = async (
       await api.saveSettings({ whats_new_seen_version: decision.record });
     }
     if (decision.show) {
-      notify(`wLib updated to v${decision.version}`, "info", "", {
-        label: "See what's new",
+      notify(t("frame.notice.wlib_updated_to_v", { version: decision.version }), "info", "", {
+        label: t("frame.notice.see_whats_new"),
         route: "/whats-new",
         run: () => void router.push("/whats-new"),
       });
@@ -950,7 +951,7 @@ onMounted(() => {
     handleSteamCovers();
     // Requests that arrived before the window could show a question.
     handleExtensionPairing();
-    void api.getStartupLaunchError().then(({ error }) => { if (error) notify(error, "error", "Game launch failed"); });
+    void api.getStartupLaunchError().then(({ error }) => { if (error) notify(error, "error", t("frame.notice.game_launch_failed")); });
     void api.getDataFolder().then(showDataFolderResult).catch(() => {});
     void showModRepairNotices();
     // Listen only once the backend is injected: a focus event at startup would
@@ -981,10 +982,10 @@ onMounted(() => {
         const version = extensionSync.installed_version || extensionSync.bundled_version;
         notify(
           version
-            ? `Browser extension updated to v${version}. Chromium browsers apply it on your next F95Zone page; Firefox updates automatically.`
-            : "Browser extension updated. Chromium browsers apply it on your next F95Zone page; Firefox updates automatically.",
+            ? t("frame.notice.browser_extension_updated_to_v", { version })
+            : t("frame.notice.browser_extension_updated_chromium"),
           "info",
-          "Extension Updated",
+          t("frame.notice.extension_updated"),
         );
       }
 
@@ -1059,7 +1060,7 @@ onUnmounted(() => {
         <nav class="sidebar-nav mt-2" :class="navCollapsed ? 'px-2' : 'sidebar-nav--wide'">
           <router-link
             to="/"
-            :title="navCollapsed ? 'Library' : ''"
+            :title="navCollapsed ? t('frame.nav.library') : ''"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1071,14 +1072,14 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Library</span
+              >{{ t("frame.nav.library") }}</span
             >
           </router-link>
 
           <router-link
             to="/discover"
-            :title="navCollapsed ? 'Discover' : ''"
-            aria-label="Discover"
+            :title="navCollapsed ? t('frame.nav.discover') : ''"
+            :aria-label="t('frame.nav.discover')"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1090,7 +1091,7 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Discover</span
+              >{{ t("frame.nav.discover") }}</span
             >
           </router-link>
 
@@ -1109,7 +1110,7 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Updates</span
+              >{{ t("frame.nav.updates") }}</span
             >
             <span
               v-if="availableUpdateCount"
@@ -1144,7 +1145,7 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Downloads</span
+              >{{ t("frame.nav.downloads") }}</span
             >
             <span
               v-if="updateDownloads.badge.value.count"
@@ -1168,8 +1169,8 @@ onUnmounted(() => {
           <router-link
             v-if="statsEnabled"
             to="/stats"
-            :title="navCollapsed ? 'Stats' : ''"
-            aria-label="Stats"
+            :title="navCollapsed ? t('frame.nav.stats') : ''"
+            :aria-label="t('frame.nav.stats')"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1181,7 +1182,7 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Stats</span
+              >{{ t("frame.nav.stats") }}</span
             >
           </router-link>
 
@@ -1190,8 +1191,8 @@ onUnmounted(() => {
 
           <router-link
             to="/storage"
-            :title="navCollapsed ? 'Storage' : ''"
-            :aria-label="navCollapsed ? 'Storage' : undefined"
+            :title="navCollapsed ? t('frame.nav.storage') : ''"
+            :aria-label="navCollapsed ? t('frame.nav.storage') : undefined"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium w-full text-left',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1203,14 +1204,14 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Storage</span
+              >{{ t("frame.nav.storage") }}</span
             >
           </router-link>
 
           <router-link
             to="/import-export"
-            :title="navCollapsed ? 'Import / Export' : ''"
-            :aria-label="navCollapsed ? 'Import / Export' : undefined"
+            :title="navCollapsed ? t('frame.nav.import_export') : ''"
+            :aria-label="navCollapsed ? t('frame.nav.import_export') : undefined"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium w-full text-left',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1222,7 +1223,7 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Import / Export</span
+              >{{ t("frame.nav.import_export") }}</span
             >
           </router-link>
 
@@ -1240,21 +1241,21 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Sync</span
+              >{{ t("frame.nav.sync") }}</span
             >
             <span
               v-if="syncAttention"
               class="rounded-(--radius-full) w-2 h-2"
               :class="navCollapsed ? 'absolute top-1 right-1' : 'ml-auto'"
               style="background: #ef4444"
-              aria-label="Sync needs attention"
+              :aria-label="t('frame.nav.sync_needs_attention')"
               role="img"
             ></span>
           </router-link>
 
           <router-link
             to="/extension"
-            :title="navCollapsed ? 'Extension' : ''"
+            :title="navCollapsed ? t('frame.nav.extension') : ''"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1266,13 +1267,13 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Extension</span
+              >{{ t("frame.nav.extension") }}</span
             >
           </router-link>
 
           <router-link
             to="/settings"
-            :title="navCollapsed ? 'Settings' : ''"
+            :title="navCollapsed ? t('frame.nav.settings') : ''"
             :class="[
               'nav-entry flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -1284,7 +1285,7 @@ onUnmounted(() => {
             <span
               class="whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
-              >Settings</span
+              >{{ t("frame.nav.settings") }}</span
             >
           </router-link>
           <SidebarGirl v-if="sidebarGirl && stylePreference === 'ink' && !navCollapsed" />
@@ -1321,8 +1322,8 @@ onUnmounted(() => {
             href="https://github.com/kirin-3/wLib"
             rel="noopener noreferrer"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
-            title="View Source on GitHub"
-            aria-label="View Source on GitHub"
+            :title="t('frame.nav.view_source_on_github')"
+            :aria-label="t('frame.nav.view_source_on_github')"
             @click.prevent="openFooterLink('https://github.com/kirin-3/wLib')"
           >
             <NavIcon name="github"><IconBrandGithub :size="18" aria-hidden="true" /></NavIcon>
@@ -1333,8 +1334,8 @@ onUnmounted(() => {
             href="https://thekirin.net/discord"
             rel="noopener noreferrer"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
-            title="Join the Discord"
-            aria-label="Join the Discord"
+            :title="t('frame.nav.join_the_discord')"
+            :aria-label="t('frame.nav.join_the_discord')"
             @click.prevent="openFooterLink('https://thekirin.net/discord')"
           >
             <NavIcon name="discord"><IconBrandDiscord :size="18" aria-hidden="true" /></NavIcon>
@@ -1345,8 +1346,8 @@ onUnmounted(() => {
             href="https://buymeacoffee.com/thekirin"
             rel="noopener noreferrer"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
-            title="Buy Me a Coffee"
-            aria-label="Buy Me a Coffee"
+            :title="t('frame.nav.buy_me_a_coffee')"
+            :aria-label="t('frame.nav.buy_me_a_coffee')"
             @click.prevent="openFooterLink('https://buymeacoffee.com/thekirin')"
           >
             <NavIcon name="coffee">
@@ -1363,8 +1364,8 @@ onUnmounted(() => {
             @click="toggleNavCollapse"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
             :class="navCollapsed ? '' : 'ml-auto'"
-            :title="navCollapsed ? 'Expand navigation' : 'Collapse navigation'"
-            :aria-label="navCollapsed ? 'Expand navigation' : 'Collapse navigation'"
+            :title="navCollapsed ? t('frame.nav.expand_navigation') : t('frame.nav.collapse_navigation')"
+            :aria-label="navCollapsed ? t('frame.nav.expand_navigation') : t('frame.nav.collapse_navigation')"
           >
             <NavIcon :name="navCollapsed ? 'expand' : 'collapse'">
               <IconLayoutSidebarLeftExpand v-if="navCollapsed" :size="18" aria-hidden="true" />
@@ -1378,17 +1379,17 @@ onUnmounted(() => {
           to="/updates"
           class="app-version-update font-mono font-bold rounded-md"
           :class="navCollapsed ? '-mx-1.5 py-0.5 text-xs text-center' : 'self-start px-2 py-0.5 text-xs'"
-          :title="`${latestVersion} available. Open Updates`"
-          :aria-label="`${latestVersion} available. Open Updates`"
+          :title="t('frame.nav.available_open_updates', { version: latestVersion })"
+          :aria-label="t('frame.nav.available_open_updates', { version: latestVersion })"
           data-testid="sidebar-app-version"
-        >{{ latestVersion }}<span v-if="!navCollapsed"> available</span></router-link>
+        >{{ navCollapsed ? latestVersion : t("frame.nav.version_available", { version: latestVersion }) }}</router-link>
         <router-link
           v-else-if="currentVersion"
           to="/whats-new"
           class="app-version app-version-link font-mono font-semibold rounded-md"
           :class="navCollapsed ? '-mx-1.5 text-xs text-center' : 'self-start px-2 text-xs'"
-          :title="`wLib ${currentVersion}. See what's new`"
-          :aria-label="`wLib ${currentVersion}. See what's new`"
+          :title="t('frame.nav.wlib_see_whats_new', { version: currentVersion })"
+          :aria-label="t('frame.nav.wlib_see_whats_new', { version: currentVersion })"
           data-testid="sidebar-app-version"
         >{{ currentVersion }}</router-link>
       </div>
@@ -1422,7 +1423,7 @@ onUnmounted(() => {
               {{ toast.message }}
             </p>
             <div v-if="toast.undo || toast.action" class="mt-2 flex flex-wrap gap-2">
-              <button v-if="toast.undo" :data-undo-id="toast.id" class="toast-action px-3 py-1.5 rounded-lg text-xs font-bold" @click="runUndo(toast.id)">{{ toast.undoLabel || "Undo" }}</button>
+              <button v-if="toast.undo" :data-undo-id="toast.id" class="toast-action px-3 py-1.5 rounded-lg text-xs font-bold" @click="runUndo(toast.id)">{{ toast.undoLabel || t("common.button.undo") }}</button>
               <button
                 v-if="toast.action"
                 @click="dismissToast(toast.id); toast.action.run()"
@@ -1435,8 +1436,8 @@ onUnmounted(() => {
           <button
             @click="dismissOfferToast(toast.id)"
             class="theme-toggle -mr-1 rounded-md p-1 shrink-0"
-            title="Dismiss"
-            aria-label="Dismiss notification"
+            :title="t('frame.notice.dismiss')"
+            :aria-label="t('frame.notice.dismiss_notification')"
           >
             <IconX class="w-4 h-4" />
           </button>

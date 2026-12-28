@@ -88,10 +88,10 @@ async page => {
     return [...code.slice(code.indexOf('const NAMES'), code.indexOf('];')).matchAll(/"([^"]+)"/g)].map(([, name]) => name.replaceAll('\\', ''));
   });
   /** What is wrong with the text and the controls that show now, each with its place in the page. */
-  const problems = own => page.evaluate(([names, own]) => {
+  const problems = (own, inside) => page.evaluate(([names, own, inside]) => {
     const found = [];
     const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(el => el.checkVisibility());
-    const root = dialogs.at(-1) ?? document.querySelector('main');
+    const root = dialogs.at(-1) ?? document.querySelector(inside);
     const placeOf = el => { const path = []; for (let at = el; at && at !== root; at = at.parentElement) path.unshift(`${at.localName}${[...at.parentElement?.children ?? []].indexOf(at)}`); return path.join('>'); };
     const add = (kind, el, text) => found.push({ kind, place: placeOf(el), text: text.replace(/\s+/g, ' ').slice(0, 120) });
     const words = [...names, ...own, ...window.mockWords ?? []].sort((a, b) => b.length - a.length);
@@ -149,16 +149,33 @@ async page => {
       if (x > 3 && y > 3 && !top[i].el.contains(top[j].el) && !top[j].el.contains(top[i].el)) add('controls overlap', top[i].el, `${nameOf(top[i].el)} / ${nameOf(top[j].el)}`);
     }
     return { found, count };
-  }, [names, own]);
+  }, [names, own, inside]);
 
   const statuses = ['Playing', 'Completed', 'On Hold', 'Not Started'];
   const statsGames = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, title: `Qame ${i + 1}`, exe_path: `/g/${i}.sh`, tags: 'sandbox, romance', play_status: statuses[i % 4], date_added: '2025-01-01T12:00:00Z' }));
   /**
    * The views and dialogs of each area. `path` is opened with the data of `store`;
    * then each step is one state to check: its name, and what brings it on screen.
-   * `own` has words of the mock data that no answer of the backend has as they show.
+   * `own` has words of the mock data that no answer of the backend has as they show,
+   * `inside` the part of the page to look at when no dialog is open.
    */
+  const closing = work => page.evaluate(work => window.dispatchEvent(new CustomEvent('wlib-close-request', { detail: { work } })), work);
   const AREAS = {
+    frame: [{
+      path: '/stats', inside: 'aside',
+      steps: [
+        ['navigation', async () => {}],
+        ['navigation, narrow', () => page.evaluate(() => document.querySelector('aside [aria-expanded]')?.click())],
+        ['closing', async () => {
+          await closing([
+            { kind: 'download', job: '', count: 3, titles: ['[Alpha]', '[Beta]', '[Gamma]'] },
+            { kind: 'game', job: '', count: 1, titles: ['[Delta]'] },
+            { kind: 'files', job: 'install', count: 1, titles: ['[Epsilon]'] },
+          ]);
+          await page.getByRole('dialog').waitFor();
+        }],
+      ],
+    }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       // These come from files that still have text of their own.
@@ -172,7 +189,7 @@ async page => {
 
   let texts = 0;
   const checkArea = async (area, layouts = [['dark', '100', 1280], ['light', '100', 900], ['light', '150', 1280]]) => {
-    for (const { path, store = {}, own = [], steps } of AREAS[area]) for (const [theme, scale, width] of layouts) {
+    for (const { path, store = {}, own = [], inside = 'main', steps } of AREAS[area]) for (const [theme, scale, width] of layouts) {
       const open = async language => {
         for (const key of new Set([...keys, ...Object.keys(store)])) await set(key, null);
         for (const [key, value] of Object.entries({ [SETTINGS]: { onboarding: 'done' }, [LANGUAGES]: languages, [TEXTS]: testTexts, 'wlib-ui-motion': 'off', 'wlib-theme': theme, 'wlib-interface-scale': scale, ...store })) await set(key, value);
@@ -189,7 +206,7 @@ async page => {
         part = `${where}, ${name}`;
         await show();
         await page.waitForTimeout(250);
-        const { found, count } = await problems(own);
+        const { found, count } = await problems(own, inside);
         check(count > 0, 'No text at all');
         texts += count;
         wrong.push(...found.map(item => ({ ...item, step: name })));
@@ -203,7 +220,7 @@ async page => {
           part = `${where}, ${name}, in English`;
           await show();
           await page.waitForTimeout(250);
-          for (const { kind, place } of (await problems(own)).found) same.add(`${name} ${kind} ${place}`);
+          for (const { kind, place } of (await problems(own, inside)).found) same.add(`${name} ${kind} ${place}`);
         }
       }
       part = where;

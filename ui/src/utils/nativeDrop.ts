@@ -2,6 +2,7 @@
 // Desktop drops (core/native_drop.py): choose where a `wlib-native-drop`
 // event goes. The event carries a single-use token and name-only hints; the
 // bridge checks the files again when the page uses the token.
+import { t } from "../i18n/index.ts";
 
 export const NATIVE_DROP_EVENT = "wlib-native-drop";
 
@@ -42,29 +43,29 @@ export type DropRoute =
 export const MAX_DROP_ITEMS = 64;
 
 export const DROP_MESSAGES = {
-  notLocal: "Only files and folders on this computer can be dropped.",
-  mixed: "Drop one type of item at a time: a game file, a folder, an archive or an image.",
-  multiple: "Drop one item at a time.",
-  multipleFolders: "Drop one folder at a time. Import folder finds every game inside it.",
-  imageTarget: "To use images, open the game and drop them there: one image as the cover or a screenshot, several as screenshots. You can also use Choose image file… in its Info tab, or Add beside Screenshots.",
-  elsewhere: "Open Library, then drop the item again.",
-  busy: "Finish or close the open dialog first, then drop the item again.",
-  addGameHasFile: "Add game already has a game file. Clear the file field first, or close Add game.",
-  addGameWrong: "Add game takes a game file or a cover image. Close Add game first to use this item.",
-  importWrong: "Import folder takes a folder. Close it first to use this item.",
-  importBusy: "Import folder already shows a folder. Close it first, then drop the folder again.",
-  archiveWrong: "Install from archive takes an archive or one game file (.exe, .swf, .jar, .AppImage or .html). Close it first to use this item.",
-  archiveBusy: "Install from archive already has a file. Close it first, then drop the file again.",
-  editorWrong: "The game editor takes images. Close it first to add this item.",
+  notLocal: t("frame.drop.only_files_and_folders"),
+  mixed: t("frame.drop.drop_one_type_of_item"),
+  multiple: t("frame.drop.drop_one_item"),
+  multipleFolders: t("frame.drop.drop_one_folder"),
+  imageTarget: t("frame.drop.to_use_images_open"),
+  elsewhere: t("frame.drop.open_library_then_drop"),
+  busy: t("frame.drop.finish_or_close_the_open"),
+  addGameHasFile: t("frame.drop.add_game_already"),
+  addGameWrong: t("frame.drop.add_game_takes_a_game"),
+  importWrong: t("frame.drop.import_folder_takes_a_folder"),
+  importBusy: t("frame.drop.import_folder_already_shows"),
+  archiveWrong: t("frame.drop.install_from_archive_takes"),
+  archiveBusy: t("frame.drop.install_from_archive_already"),
+  editorWrong: t("frame.drop.the_game_editor_takes_images"),
 } as const;
 
 /** A game that is one file, by name; the bridge also checks the system (.AppImage). */
 export const isSingleGameFile = (name: string) => /.\.(?:exe|swf|jar|appimage|html?)$/i.test(name) && !/\.part\d+\.exe$/i.test(name);
 
 const unreadable = (name: string) =>
-  `wLib cannot read “${name}”. Check that it still exists and that wLib has access to its folder.`;
+  t("frame.drop.wlib_cannot_read_check", { name });
 const unsupported = (name: string) =>
-  `“${name}” is not a game file, folder, archive or image that wLib can use.`;
+  t("frame.drop.not_usable", { name });
 
 /**
  * The kind the items stand for, or why they stand for none (from the hints).

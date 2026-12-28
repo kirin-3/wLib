@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Rules shared by the Uninstall and Move dialogs, the move progress and the summary toast.
+import { formatFixed, t, tCountPlain } from "../i18n/index.ts";
 import type { GameFilePlanEntry, MoveStatus, MoveSummary } from "../services/api";
 
 /** Why a planned game cannot be uninstalled or moved, or "". */
 export const planProblem = (entry: GameFilePlanEntry): string =>
-  entry.blocked_reason || (entry.removable ? "" : entry.reason || "This folder cannot be removed.") || entry.move_reason || "";
+  entry.blocked_reason || (entry.removable ? "" : entry.reason || t("game.files.folder_cannot_be_removed")) || entry.move_reason || "";
 
 export const actionableEntries = (entries: GameFilePlanEntry[]): GameFilePlanEntry[] =>
   entries.filter((entry) => !planProblem(entry));
@@ -23,7 +24,13 @@ export const hasInUseWarning = (entries: GameFilePlanEntry[]): boolean =>
   entries.some((entry) => !!entry.in_use_warning && !planProblem(entry));
 
 export const confirmLabel = (verb: FileAction, count: number, warn: boolean): string =>
-  `${verb === "uninstall" ? "Uninstall" : "Move"}${count > 1 ? ` ${count} games` : ""}${warn ? " anyway" : ""}`;
+  count > 1
+    ? warn
+      ? verb === "uninstall" ? tCountPlain("game.files.uninstall_games_anyway", count) : tCountPlain("game.files.move_games_anyway", count)
+      : verb === "uninstall" ? tCountPlain("game.files.uninstall_games", count) : tCountPlain("game.files.move_games", count)
+    : warn
+      ? verb === "uninstall" ? t("game.files.uninstall_anyway") : t("game.files.move_anyway")
+      : verb === "uninstall" ? t("common.button.uninstall") : t("common.button.move");
 
 export const footerReason = (entries: GameFilePlanEntry[], reason: string): string => {
   const [entry] = entries;
@@ -35,20 +42,23 @@ export const canCheckAgain = (entries: GameFilePlanEntry[]): boolean =>
 
 /** Why the confirm button is disabled, or "". */
 export const confirmReason = (entries: GameFilePlanEntry[], loading: boolean, verb: FileAction): string => {
-  if (loading) return "Checking the game folders…";
-  if (!entries.length) return `No game to ${verb}.`;
-  if (!actionableEntries(entries).length) return entries.length === 1 ? planProblem(entries[0]!) : `No selected game can ${verb === "move" ? "move" : "be uninstalled"}.`;
+  if (loading) return t("game.files.checking");
+  if (!entries.length) return verb === "move" ? t("game.files.none_to_move") : t("game.files.none_to_uninstall");
+  if (!actionableEntries(entries).length) {
+    if (entries.length === 1) return planProblem(entries[0]!);
+    return verb === "move" ? t("game.files.none_can_move") : t("game.files.none_can_be_uninstalled");
+  }
   return "";
 };
 
 export const formatBytes = (size: number | null | undefined): string => {
   if (size === null || size === undefined || !Number.isFinite(size)) return "";
   let value = size;
-  for (const unit of ["B", "KB", "MB", "GB"]) {
-    if (value < 1024 || unit === "GB") return unit === "B" ? `${Math.round(value)} B` : `${value.toFixed(1)} ${unit}`;
+  for (const unit of ["b", "kb", "mb", "gb"] as const) {
+    if (value < 1024 || unit === "gb") return t(`common.units.${unit}`, { number: unit === "b" ? formatFixed(Math.round(value)) : formatFixed(value, 1) });
     value /= 1024;
   }
-  return `${size} B`;
+  return "";
 };
 
 export interface MoveState {
@@ -64,16 +74,18 @@ export const NO_MOVE: MoveState = { state: "", percent: 0, copy: false };
 /** Why a game in the queue cannot be used now. */
 export const queuedGameNote = (copy: boolean): string =>
   copy
-    ? "This game is being copied. Wait for the copy to finish, or cancel it."
-    : "This game is being moved. Wait for the move to finish.";
+    ? t("game.files.being_copied")
+    : t("game.files.being_moved");
 
 /** The progress label on a card or row. */
 export const moveLabel = (state: MoveState["state"], percent: number, copy: boolean): string =>
-  state === "moving" ? `${copy ? "Copying" : "Moving"} ${percent}%` : state === "waiting" ? "Waiting" : "";
+  state === "moving"
+    ? copy ? t("game.files.copying_percent", { percent }) : t("game.files.moving_percent", { percent })
+    : state === "waiting" ? t("game.files.waiting") : "";
 
+const isCopying = (status: MoveStatus | null): boolean => !!status?.current && status.copies.includes(status.current.game_id);
 /** "Copying" while the queue's current game is copied, else "Moving". */
-export const currentMoveVerb = (status: MoveStatus | null): "Moving" | "Copying" =>
-  status?.current && status.copies.includes(status.current.game_id) ? "Copying" : "Moving";
+export const currentMoveVerb = (status: MoveStatus | null): string => (isCopying(status) ? t("game.files.copying") : t("game.files.moving"));
 
 export const moveStateFor = (status: MoveStatus | null, gameId: number): MoveState => {
   if (!status) return NO_MOVE;
@@ -92,18 +104,15 @@ export const MOVE_IDLE_POLL_MS = 5000;
 /** 500 ms while moves run, 5 s otherwise. */
 export const movePollMs = (status: MoveStatus | null): number => (status?.running ? MOVE_FAST_POLL_MS : MOVE_IDLE_POLL_MS);
 
-const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
-
 /** One summary line for the end of the move queue. */
 export const moveSummaryText = (summary: MoveSummary): { text: string; type: "success" | "error" | "info" } => {
   const parts: string[] = [];
-  if (summary.moved) parts.push(`${plural(summary.moved, "game")} moved`);
-  if (summary.copied) parts.push(`${plural(summary.copied, "game")} copied`);
-  if (summary.skipped) parts.push(`${summary.skipped} skipped`);
-  if (summary.cancelled) parts.push(`${summary.cancelled} cancelled`);
-  if (summary.failed) parts.push(`${summary.failed} failed`);
-  let text = parts.length ? `${parts.join(", ")}.` : "No game moved.";
-  text = text.charAt(0).toUpperCase() + text.slice(1);
+  if (summary.moved) parts.push(tCountPlain("game.files.moved", summary.moved));
+  if (summary.copied) parts.push(tCountPlain("game.files.copied", summary.copied));
+  if (summary.skipped) parts.push(tCountPlain("game.files.skipped", summary.skipped));
+  if (summary.cancelled) parts.push(tCountPlain("game.files.cancelled", summary.cancelled));
+  if (summary.failed) parts.push(tCountPlain("game.files.failed", summary.failed));
+  let text = parts.length ? `${parts.join(t("common.list_separator"))}.` : t("game.files.none_moved");
   if (summary.first_reason && (summary.skipped || summary.failed)) text += ` ${summary.first_reason}`;
   const type = summary.failed ? "error" : summary.moved + summary.copied && !summary.skipped ? "success" : "info";
   return { text, type };
@@ -113,7 +122,7 @@ export const moveSummaryText = (summary: MoveSummary): { text: string; type: "su
 export const moveProgressText = (status: MoveStatus | null): string => {
   const current = status?.current;
   if (!current) return "";
-  if (!current.bytes_total) return currentMoveVerb(status) === "Copying" ? "Checking the files…" : "Moving on the same drive...";
-  const speed = current.speed_bps > 0 ? ` · ${formatBytes(current.speed_bps)}/s` : "";
-  return `${formatBytes(current.bytes_done)} of ${formatBytes(current.bytes_total)}${speed}`;
+  if (!current.bytes_total) return isCopying(status) ? t("game.files.checking_files") : t("game.files.moving_on_drive");
+  const progress = t("common.size_of_total", { done: formatBytes(current.bytes_done), total: formatBytes(current.bytes_total) });
+  return current.speed_bps > 0 ? `${progress} · ${t("common.speed", { size: formatBytes(current.speed_bps) })}` : progress;
 };

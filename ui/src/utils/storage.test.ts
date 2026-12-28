@@ -56,7 +56,7 @@ test("router registers /storage and App.vue includes Storage sidebar link", () =
 
   const appSource = readFileSync(resolve(uiRoot, "App.vue"), "utf-8");
   assert.match(appSource, /to="\/storage"/);
-  assert.match(appSource, /to="\/storage"[\s\S]*?>\s*Storage\s*<\/span/);
+  assert.match(appSource, /to="\/storage"[\s\S]*?>\s*\{\{ t\("frame.nav.storage"\) \}\}\s*<\/span/);
 });
 
 test("StorageView polls every 500ms only while scanning or cleaning, and opens UninstallDialog", () => {

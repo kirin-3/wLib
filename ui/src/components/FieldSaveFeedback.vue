@@ -7,6 +7,7 @@ import { computed } from "vue";
 import { IconCheck } from "@tabler/icons-vue";
 import type { FieldSaveState } from "../composables/useFieldAutosave";
 import type { SaveRetry } from "../composables/useSaveStatus";
+import { t } from "../i18n";
 import SaveErrorLine from "./SaveErrorLine.vue";
 const props = defineProps<{
   state: FieldSaveState;
@@ -22,7 +23,7 @@ const failing = computed(() => props.part !== "status" && (props.state === "erro
 <template>
   <SaveErrorLine v-if="failing" :error="error" :saving="state === 'saving'" :retry="retry" :subject="subject" />
   <span v-else-if="part !== 'error'" class="save-status" :class="{ 'save-status--saved': state === 'saved' }" role="status">
-    <span v-if="state === 'saving'">Saving…</span>
-    <span v-else-if="state === 'saved'" class="inline-flex items-center gap-1"><IconCheck class="w-3.5 h-3.5" aria-hidden="true" />Saved</span>
+    <span v-if="state === 'saving'">{{ t("frame.save.saving") }}</span>
+    <span v-else-if="state === 'saved'" class="inline-flex items-center gap-1"><IconCheck class="w-3.5 h-3.5" aria-hidden="true" />{{ t("frame.save.saved") }}</span>
   </span>
 </template>

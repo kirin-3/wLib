@@ -4,6 +4,8 @@
  * core/metadata_preferences.py). Pure: no api, no Vue.
  */
 
+import { t } from "../i18n/index.ts";
+
 export const ORDERABLE_FIELDS = [
   "title",
   "developer",
@@ -44,22 +46,13 @@ export const PROVIDER_NAMES: Record<string, string> = {
   animesharing: "Anime-Sharing",
 };
 
-export const FIELD_ORDER_LABELS: Record<OrderField, string> = {
-  title: "Title",
-  developer: "Developer",
-  cover_image_path: "Cover image",
-  rating: "Site rating",
-  engine: "Engine",
-  overview: "Description",
-  original_title: "Original title",
-  language: "Languages",
-};
+export const FIELD_ORDER_LABELS = Object.fromEntries(ORDERABLE_FIELDS.map((field) => [field, t(`common.field.${field}`)])) as Record<OrderField, string>;
 
 /** Settings groups: what the field describes. */
 export const FIELD_ORDER_GROUPS: readonly { label: string; fields: readonly OrderField[] }[] = [
-  { label: "Names", fields: ["title", "original_title", "developer"] },
-  { label: "About the game", fields: ["overview", "language", "engine"] },
-  { label: "Cover and rating", fields: ["cover_image_path", "rating"] },
+  { label: t("settings.field_sources.group_names"), fields: ["title", "original_title", "developer"] },
+  { label: t("settings.field_sources.group_about"), fields: ["overview", "language", "engine"] },
+  { label: t("settings.field_sources.group_cover"), fields: ["cover_image_path", "rating"] },
 ];
 
 // The providers that can give each field (core/sources/fields.py).
@@ -92,10 +85,10 @@ export const orderError = (field: OrderField, order: readonly string[]): string 
   const allowed = eligibleProviders(field);
   const seen = new Set<string>();
   for (const site of order) {
-    if (seen.has(site)) return "Each source can be in the order only once.";
+    if (seen.has(site)) return t("settings.field_sources.error_twice");
     seen.add(site);
-    if (!(BUILTIN_PROVIDER_ORDER as readonly string[]).includes(site)) return "The order has an unknown source.";
-    if (!allowed.includes(site)) return "A source in the order cannot give this field.";
+    if (!(BUILTIN_PROVIDER_ORDER as readonly string[]).includes(site)) return t("settings.field_sources.error_unknown");
+    if (!allowed.includes(site)) return t("settings.field_sources.error_cannot_give");
   }
   return "";
 };
@@ -125,10 +118,10 @@ export const storedOrder = (field: OrderField, full: readonly string[]): string[
 
 /** "Automatic" or the first providers of an order, for a collapsed row. */
 export const orderSummary = (field: OrderField, order: readonly string[], shown = 3): string => {
-  if (!order.length) return "Automatic";
+  if (!order.length) return t("settings.field_sources.automatic");
   const names = effectiveOrder(field, order).map((site) => PROVIDER_NAMES[site] ?? site);
-  const head = names.slice(0, shown).join(", ");
-  return names.length > shown ? `${head}, …` : head;
+  const head = names.slice(0, shown).join(t("common.list_separator"));
+  return names.length > shown ? t("settings.field_sources.first_sites", { sites: head }) : head;
 };
 
 /** The choice that follows a listing: forum threads follow their slot. */
@@ -161,24 +154,25 @@ export const reasonText = (
   dormant = "",
   policy = false,
 ): string => {
-  const label = FIELD_ORDER_LABELS[field].toLowerCase();
-  const fallback = policy
-    ? "Your chosen source is not available on this device. You can change this in Settings. "
+  const choice = policy
+    ? t("game.field_reason.choice_not_here")
     : dormant
-      ? `Your choice ${choiceLabel(dormant)} has no value for ${label} now. It comes back when it has one. `
+      ? t(`game.field_reason.choice_has_no_value.${field}`, { choice: choiceLabel(dormant) })
       : "";
+  const site = siteName;
+  const withChoice = (text: string): string => (choice ? `${choice} ${text}` : text);
   switch (reason) {
     case "protected":
-      return "Your value. Sources do not change it.";
+      return t("game.field_reason.protected");
     case "selected":
-      return `Follows ${siteName} for this game.`;
+      return t("game.field_reason.selected", { site });
     case "inherited":
-      return `${fallback}From ${siteName}, the primary source of this game.`;
+      return withChoice(t("game.field_reason.primary", { site }));
     case "ordered":
-      return `${fallback}From ${siteName}, first in your order for ${label}.`;
+      return withChoice(t(`game.field_reason.ordered.${field}`, { site }));
     case "automatic":
-      return `${fallback}From ${siteName}, in the automatic order.`;
+      return withChoice(t("game.field_reason.automatic", { site }));
     default:
-      return `${fallback}No source has a value for ${label}. The current value stays.`;
+      return withChoice(t(`game.field_reason.no_value.${field}`));
   }
 };

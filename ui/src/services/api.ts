@@ -5,6 +5,7 @@
  * (e.g., when running in normal browser).
  */
 
+import { t } from "../i18n/index.ts";
 import type { DiagnosticsRendering, GraphicsFallback, GraphicsRendering } from "../utils/renderingMode";
 import type { LaunchMode, TargetLaunchMode } from "../utils/launchMode";
 import type { GallerySourceId } from "../utils/galleryChoice";
@@ -5328,7 +5329,7 @@ class ApiService {
         if (result?.success) {
           added++;
           if (result.id) addedGames.push({ id: result.id, exe_path: game.exe_path });
-        } else errors.push(`${game.title}: ${result?.error || "Unknown error"}`);
+        } else errors.push(`${game.title}: ${result?.error || t("frame.unknown_error")}`);
       } catch (error) {
         errors.push(`${game.title}: ${String(error)}`);
       }
@@ -5348,7 +5349,7 @@ class ApiService {
   }
 
   async markGameUpdated(game: GameRecord): Promise<ApiBasicResponse> {
-    if (!hasAvailableUpdate(game)) return { success: false, error: "No newer version is available." };
+    if (!hasAvailableUpdate(game)) return { success: false, error: t("game.update.no_newer") };
     return this.updateGame(game.id, { version: String(game.latest_version).trim() });
   }
 
@@ -5370,7 +5371,7 @@ class ApiService {
   /** Opens the DLsite sign-in window and resolves when it closes. */
   async connectDlsiteAccount(): Promise<ApiBasicResponse> { return this.invoke("connect_dlsite_account"); }
   async disconnectDlsiteAccount(): Promise<ApiBasicResponse> { return this.invoke("disconnect_dlsite_account"); }
-  async startDlsitePurchaseRead(): Promise<DlsitePurchaseReadStart> { return this.invokeNetwork<DlsitePurchaseReadStart>("start_dlsite_purchase_read", "DLsite purchase read", []); }
+  async startDlsitePurchaseRead(): Promise<DlsitePurchaseReadStart> { return this.invokeNetwork<DlsitePurchaseReadStart>("start_dlsite_purchase_read", t("frame.network.action.dlsite_purchase_read"), []); }
   async getDlsitePurchaseReadStatus(): Promise<DlsitePurchaseReadStatus> { return this.invoke("get_dlsite_purchase_read_status"); }
   async cancelDlsitePurchaseRead(): Promise<ApiBasicResponse> { return this.invoke("cancel_dlsite_purchase_read"); }
   async importDlsitePurchases(readId: string, worknos: string[]): Promise<DlsitePurchaseImportResult> {
@@ -5424,14 +5425,14 @@ class ApiService {
   }
 
   async checkGameForUpdates(id: number): Promise<UpdateCheckResponse> {
-    return this.invokeNetwork<UpdateCheckResponse>("check_game_for_updates", "update check", [id], true);
+    return this.invokeNetwork<UpdateCheckResponse>("check_game_for_updates", t("frame.network.action.update_check"), [id], true);
   }
 
   async checkAllUpdates(gameIds?: number[], options?: { refreshInfo?: boolean }): Promise<BulkUpdateStartResponse> {
     const refreshInfo = options?.refreshInfo === true;
     return this.invokeNetwork<BulkUpdateStartResponse>(
       "check_all_updates",
-      refreshInfo ? "F95 info refresh" : "update check",
+      refreshInfo ? t("frame.network.action.f95_info_refresh") : t("frame.network.action.update_check"),
       [gameIds ?? null, refreshInfo],
     );
   }
@@ -6101,7 +6102,7 @@ class ApiService {
 
   /** "Check now": detect the LC Plus tier through the browser extension. */
   async checkLcPlus(): Promise<CheckLcPlusResponse> {
-    return this.invokeNetwork<CheckLcPlusResponse>("check_lc_plus", "LC Plus check", []);
+    return this.invokeNetwork<CheckLcPlusResponse>("check_lc_plus", t("frame.network.action.lc_plus_check"), []);
   }
 
   /** On a failure, `field` names the setting that was refused (gamescope fields). */
@@ -6120,7 +6121,7 @@ class ApiService {
   }
 
   async checkCatalogNow(): Promise<CatalogStatusResponse> {
-    return this.invokeNetwork<CatalogStatusResponse>("check_catalog_now", "catalog check", []);
+    return this.invokeNetwork<CatalogStatusResponse>("check_catalog_now", t("frame.network.action.catalog_check"), []);
   }
 
   async getOnboardingState(): Promise<OnboardingStateResponse> {
@@ -6421,7 +6422,7 @@ class ApiService {
   }
 
   async startF95AccountRead(): Promise<F95AccountReadStartResponse> {
-    return this.invokeNetwork<F95AccountReadStartResponse>("start_f95_account_read", "F95 account read", []);
+    return this.invokeNetwork<F95AccountReadStartResponse>("start_f95_account_read", t("frame.network.action.f95_account_read"), []);
   }
 
   async getF95AccountReadStatus(): Promise<F95AccountReadStatus> {
@@ -6518,7 +6519,7 @@ class ApiService {
   }
 
   async lookupThreadDetails(url: string): Promise<ThreadDetailsResponse> {
-    return this.invokeNetwork<ThreadDetailsResponse>("lookup_thread_details", "thread lookup", [url]);
+    return this.invokeNetwork<ThreadDetailsResponse>("lookup_thread_details", t("frame.network.action.thread_lookup"), [url]);
   }
 
   async previewInstallDestination(options: InstallDestinationOptions): Promise<InstallDestinationResponse> {
@@ -6556,21 +6557,21 @@ class ApiService {
   }
 
   async getUpdateDownloadLinks(gameId: number, site: DownloadSite | "" = ""): Promise<UpdateDownloadLinks> {
-    return this.invokeNetwork<UpdateDownloadLinks>("get_update_download_links", "download link check", [gameId, site]);
+    return this.invokeNetwork<UpdateDownloadLinks>("get_update_download_links", t("frame.network.action.download_link_check"), [gameId, site]);
   }
   async getGameChangelog(gameId: number, site: ChangelogSite): Promise<GameChangelogResponse> {
-    return this.invokeNetwork<GameChangelogResponse>("get_game_changelog", "changelog read", [gameId, site]);
+    return this.invokeNetwork<GameChangelogResponse>("get_game_changelog", t("frame.network.action.changelog_read"), [gameId, site]);
   }
   async closeUpdateDownloadLinks(gameId: number): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("close_update_download_links", gameId);
   }
   /** Adds the mirror to the download queue; `replaces` is a failed download's id. */
   async startUpdateDownload(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & {job_id?: string}> {
-    return this.invokeNetwork<ApiBasicResponse & {job_id?: string}>("start_update_download", "download", [gameId, linkId, replaces]);
+    return this.invokeNetwork<ApiBasicResponse & {job_id?: string}>("start_update_download", t("frame.network.action.download"), [gameId, linkId, replaces]);
   }
   /** A mirror of a mod build ("Get mod from thread"); it may run beside the game's own download. */
   async startModDownload(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & {job_id?: string}> {
-    return this.invokeNetwork<ApiBasicResponse & {job_id?: string}>("start_mod_download", "mod download", [gameId, linkId, replaces]);
+    return this.invokeNetwork<ApiBasicResponse & {job_id?: string}>("start_mod_download", t("frame.network.action.mod_download"), [gameId, linkId, replaces]);
   }
   /** Opens a mod mirror in the browser and adds a mod browser row, also for an installed game. */
   async openModDownloadInBrowser(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & { job_id?: string }> {
@@ -6584,13 +6585,13 @@ class ApiService {
   }
   /** outcome: "started", "yielded" (a running download gave up its slot) or "first" (next in line). */
   async startDownloadNow(jobId: string): Promise<StartDownloadNowResponse> {
-    return this.invokeNetwork<StartDownloadNowResponse>("start_download_now", "download", [jobId]);
+    return this.invokeNetwork<StartDownloadNowResponse>("start_download_now", t("frame.network.action.download"), [jobId]);
   }
   async pauseDownload(jobId: string): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("pause_download", jobId); }
-  async resumeDownload(jobId: string): Promise<ApiBasicResponse> { return this.invokeNetwork<ApiBasicResponse>("resume_download", "download", [jobId]); }
+  async resumeDownload(jobId: string): Promise<ApiBasicResponse> { return this.invokeNetwork<ApiBasicResponse>("resume_download", t("frame.network.action.download"), [jobId]); }
   async pauseAllDownloads(): Promise<ApiBasicResponse & {count?: number}> { return this.invoke<ApiBasicResponse & {count?: number}>("pause_all_downloads"); }
-  async resumeAllDownloads(): Promise<ApiBasicResponse & {count?: number}> { return this.invokeNetwork<ApiBasicResponse & {count?: number}>("resume_all_downloads", "resume of all paused downloads", []); }
-  async retryDownload(jobId: string): Promise<ApiBasicResponse> { return this.invokeNetwork<ApiBasicResponse>("retry_download", "download retry", [jobId]); }
+  async resumeAllDownloads(): Promise<ApiBasicResponse & {count?: number}> { return this.invokeNetwork<ApiBasicResponse & {count?: number}>("resume_all_downloads", t("frame.network.action.resume_of_all_paused_downloads"), []); }
+  async retryDownload(jobId: string): Promise<ApiBasicResponse> { return this.invokeNetwork<ApiBasicResponse>("retry_download", t("frame.network.action.download_retry"), [jobId]); }
   async removeDownload(jobId: string): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("remove_download", jobId); }
   async getDownloadRootsStatus(): Promise<DownloadRootsStatusResponse> {
     return this.invoke<DownloadRootsStatusResponse>("get_download_roots_status");
@@ -6601,19 +6602,19 @@ class ApiService {
   /** Lets downloads run until the current hold (game or battery) ends. */
   async resumeDownloadsNow(): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("resume_downloads_now"); }
   async findRpdlTorrents(gameId: number, version = "", refresh = false): Promise<RpdlSearchResponse> {
-    return this.invokeNetwork<RpdlSearchResponse>("find_rpdl_torrents", "RPDL search", [gameId, version, refresh]);
+    return this.invokeNetwork<RpdlSearchResponse>("find_rpdl_torrents", t("frame.network.action.rpdl_search"), [gameId, version, refresh]);
   }
   async startRpdlDownload(gameId: number, torrentId: number, version = "", replaces: string | null = null): Promise<ApiBasicResponse & {job_id?: string}> {
-    return this.invokeNetwork<ApiBasicResponse & {job_id?: string}>("start_rpdl_download", "torrent download", [gameId, torrentId, version, replaces]);
+    return this.invokeNetwork<ApiBasicResponse & {job_id?: string}>("start_rpdl_download", t("frame.network.action.torrent_download"), [gameId, torrentId, version, replaces]);
   }
   async saveRpdlTorrent(torrentId: number, folder: string): Promise<RpdlTorrentExportResponse> {
-    return this.invokeNetwork<RpdlTorrentExportResponse>("save_rpdl_torrent", "RPDL torrent fetch", [torrentId, folder]);
+    return this.invokeNetwork<RpdlTorrentExportResponse>("save_rpdl_torrent", t("frame.network.action.rpdl_torrent_fetch"), [torrentId, folder]);
   }
   async getRpdlMagnet(torrentId: number): Promise<RpdlMagnetResponse> {
-    return this.invokeNetwork<RpdlMagnetResponse>("get_rpdl_magnet", "RPDL torrent fetch", [torrentId]);
+    return this.invokeNetwork<RpdlMagnetResponse>("get_rpdl_magnet", t("frame.network.action.rpdl_torrent_fetch"), [torrentId]);
   }
   async sendRpdlTorrentToWatchFolder(torrentId: number): Promise<RpdlTorrentExportResponse> {
-    return this.invokeNetwork<RpdlTorrentExportResponse>("send_rpdl_torrent_to_watch_folder", "RPDL torrent fetch", [torrentId]);
+    return this.invokeNetwork<RpdlTorrentExportResponse>("send_rpdl_torrent_to_watch_folder", t("frame.network.action.rpdl_torrent_fetch"), [torrentId]);
   }
   async answerSeedPrompt(jobId: string, seed: boolean, remember = false): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("answer_seed_prompt", jobId, seed, remember);

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The engines Game Detail offers. Bulk "Set engine" uses the same list so a
 // bulk edit never stores a value Game Detail would rewrite to "Others".
-export const ENGINE_OPTIONS = [
+import { t } from "../i18n/index.ts";
+
+export const ENGINE_OPTIONS = [ // i18n-ignore: saved values
   "ADRIFT",
   "Flash",
   "Godot",
@@ -20,6 +22,9 @@ export const ENGINE_OPTIONS = [
 ] as const;
 
 export type EngineOption = (typeof ENGINE_OPTIONS)[number];
+
+/** An engine as shown. The names are the same in every language; "Others" is not a name. */
+export const engineLabel = (engine: string): string => (engine === "Others" ? t("common.engine.others") : engine);
 
 /**
  * The engine part of a Game Detail save. The picker shows a stored engine it

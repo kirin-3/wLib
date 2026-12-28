@@ -36,7 +36,7 @@ export const startApp = (reporter: ReturnType<typeof createUiErrorReporter>): vo
   app.config.errorHandler = (error, instance, info) => {
     console.error(error);
     const component = instance?.$options;
-    const name = component?.__name || component?.name || "Vue";
+    const name = component?.__name || component?.name || "Vue"; // i18n-ignore: for the log
     reporter.reportVue(error, `${name} / ${info}`, router.currentRoute.value.path);
   };
   app.use(router);

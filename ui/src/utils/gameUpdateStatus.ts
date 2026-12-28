@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The quiet update line beside the version in Game Detail ("Up to date ·
 // checked 2 hours ago") and the text beside the footer's update button.
+import { t, tCountPlain } from "../i18n/index.ts";
 import { isUpdateSkipped } from "./libraryGames.ts";
 import { lastCheckText } from "./updateCheck.ts";
 import { hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
@@ -42,9 +43,10 @@ const timeOf = (value: string | null | undefined): number => {
 export const gameCheckLine = (game: GameCheckInput, nowMs = Date.now()): GameCheckLine | null => {
   if (!game.installed || !game.canCheck || game.checksOff) return null;
   if (isUpdateSkipped({ latest_version: game.latestVersion, skipped_version: game.skippedVersion })) return null;
+  const version = game.latestVersion.trim();
   if (hasNewerVersion(game.version, game.latestVersion, "")) {
     return game.archived
-      ? { state: "archived", text: "Updates hidden while archived", title: `The latest known version is ${game.latestVersion.trim()}. Change the play status to see updates.` }
+      ? { state: "archived", text: t("game.check.archived"), title: t("game.check.archived_hint", { version }) }
       : null;
   }
   const checkedAt = timeOf(game.checkedAt);
@@ -54,34 +56,34 @@ export const gameCheckLine = (game: GameCheckInput, nowMs = Date.now()): GameChe
     const failed = lastCheckText(game.failedAt, nowMs);
     return {
       state: "failed",
-      text: `Last check failed ${failed.text}`,
-      title: `The check on ${failed.full} failed. ${checkedAt ? `The last good check was on ${checked.full}.` : "No earlier check worked."}`,
+      text: t("game.check.failed", { ago: failed.text }),
+      title: checkedAt
+        ? t("game.check.failed_hint", { time: failed.full, earlier: checked.full })
+        : t("game.check.failed_never_hint", { time: failed.full }),
     };
   }
   if (!checkedAt) {
-    return { state: "never", text: "No update check yet", title: "wLib has no record of an update check for this game." };
+    return { state: "never", text: t("game.check.never"), title: t("game.check.never_hint") };
   }
   if (failedAt === checkedAt) {
     return {
       state: "partial",
-      text: `Partly checked ${checked.text}`,
-      title: `Checked on ${checked.full}. One source of this game could not be read, so it can have a newer version.`,
+      text: t("game.check.partly", { ago: checked.text }),
+      title: t("game.check.partly_hint", { time: checked.full }),
     };
   }
   if (!normalizeVersion(game.latestVersion)) {
-    return { state: "no-version", text: `Checked ${checked.text} · no version to compare`, title: `Checked on ${checked.full}. The sources of this game give no version.` };
+    return { state: "no-version", text: t("game.check.no_version", { ago: checked.text }), title: t("game.check.no_version_hint", { time: checked.full }) };
   }
-  return { state: "current", text: `Up to date · checked ${checked.text}`, title: `Checked on ${checked.full}. The latest version is ${game.latestVersion.trim()}.` };
+  return { state: "current", text: t("game.check.current", { ago: checked.text }), title: t("game.check.current_hint", { time: checked.full, version }) };
 };
-
-const modCount = (count: number): string => (count === 1 ? "1 mod" : `${count} mods`);
 
 /** What stays and what changes when the update is installed: every mod that is on is turned off (docs/game-mods.md). */
 export const updateKeepsText = (enabledMods: number): string =>
-  enabledMods > 0 ? `Saves are kept. ${modCount(enabledMods)} will be turned off.` : "Saves are kept";
+  enabledMods > 0 ? tCountPlain("game.update.mods_off", enabledMods) : t("game.update.saves_kept");
 
 /** The same for a place with more room: also how the mods come back. */
 export const updateModsNote = (enabledMods: number): string =>
   enabledMods > 0
-    ? `Saves are kept. The update turns off ${modCount(enabledMods)}. You can turn ${enabledMods === 1 ? "it" : "them"} on again in the Mods tab.`
+    ? tCountPlain("game.update.mods_note", enabledMods)
     : "";

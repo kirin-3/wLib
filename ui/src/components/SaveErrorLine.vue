@@ -6,6 +6,7 @@
 import { onBeforeUnmount, ref, useTemplateRef } from "vue";
 import { IconAlertCircle } from "@tabler/icons-vue";
 import type { SaveRetry } from "../composables/useSaveStatus";
+import { t } from "../i18n";
 import { focusIfLost } from "../utils/removalFocus";
 import { saveErrorText } from "../utils/saveError";
 
@@ -51,7 +52,7 @@ onBeforeUnmount(() => {
 <template>
   <p ref="line" data-save-error class="save-status-error" :class="{ 'save-status-error--retry': retry }" role="alert">
     <IconAlertCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
-    <span class="min-w-0">Not saved. {{ saveErrorText(error) }}</span>
-    <button v-if="retry" type="button" class="ui-card-btn shrink-0" data-save-retry :aria-label="subject ? `Try again: ${subject}` : undefined" :aria-disabled="saving || busy || undefined" @click="tryAgain">Try again</button>
+    <span class="min-w-0">{{ t("frame.save.failed", { reason: saveErrorText(error) }) }}</span>
+    <button v-if="retry" type="button" class="ui-card-btn shrink-0" data-save-retry :aria-label="subject ? t('frame.save.try_again_label', { subject }) : undefined" :aria-disabled="saving || busy || undefined" @click="tryAgain">{{ t("common.button.try_again") }}</button>
   </p>
 </template>

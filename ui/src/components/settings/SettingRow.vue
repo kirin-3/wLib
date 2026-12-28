@@ -13,6 +13,7 @@ import { computed, inject, onMounted, onUpdated, useAttrs, useId, useSlots, useT
 import { IconCheck } from "@tabler/icons-vue";
 import type { FieldSaveState } from "../../composables/useFieldAutosave";
 import type { SaveRetry } from "../../composables/useSaveStatus";
+import { t } from "../../i18n";
 import { editIdList, splitHelp } from "../../utils/helpText";
 import { rowScopeMark } from "../../utils/settingsScope";
 import { settingsGroupTitle, settingsVisibleRows } from "../../utils/settingsVisibility";
@@ -121,8 +122,8 @@ onUpdated(linkHelp);
       </div>
       <div v-if="hasStatus || layout === 'inline' || $slots.actions" class="setting-row-aside" :class="{ 'setting-row-aside--status': layout === 'stacked' && !$slots.actions }">
         <span v-if="hasStatus" class="save-status save-status-slot" :class="{ 'save-status--saved': saveState === 'saved' }" role="status">
-          <span v-if="saveState === 'saving'">Saving…</span>
-          <span v-else-if="saveState === 'saved'" class="inline-flex items-center gap-1"><IconCheck class="w-3.5 h-3.5" aria-hidden="true" />Saved</span>
+          <span v-if="saveState === 'saving'">{{ t("frame.save.saving") }}</span>
+          <span v-else-if="saveState === 'saved'" class="inline-flex items-center gap-1"><IconCheck class="w-3.5 h-3.5" aria-hidden="true" />{{ t("frame.save.saved") }}</span>
         </span>
         <div v-if="layout === 'inline'" class="setting-row-control" v-bind="group"><slot /></div>
         <slot name="actions" />

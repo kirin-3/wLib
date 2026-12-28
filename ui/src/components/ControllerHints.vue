@@ -2,8 +2,10 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from "vue";
 import { useEventListener } from "../composables/useEventListener";
+import { t } from "../i18n";
 import { CONTROLLER_HINTS_EVENT, currentHints, defaultHints, type ControllerHint } from "../utils/controllerActions";
 import { buttonParts, buttonStyle } from "../utils/controllerButtons";
+const lower = (symbol: "Cross" | "Circle" | "Square" | "Triangle" | "Options") => symbol.toLowerCase() as Lowercase<typeof symbol>;
 const hints = ref<ControllerHint[]>(defaultHints);
 const update = () => { hints.value = currentHints(); };
 onMounted(update);
@@ -15,12 +17,12 @@ useEventListener(window, "wlib-controller-action", updateAfterAction);
 useEventListener(window, CONTROLLER_HINTS_EVENT, update);
 </script>
 <template>
-  <div class="controller-hints" aria-label="Controller shortcuts">
+  <div class="controller-hints" :aria-label="t('frame.controller.controller_shortcuts')">
     <span v-for="hint in hints" :key="hint.button">
       <kbd>
         <template v-for="(part, i) in buttonParts(hint.button, buttonStyle)" :key="i">
           <template v-if="typeof part === 'string'">{{ part }}</template>
-          <svg v-else role="img" :aria-label="part.symbol" viewBox="0 0 16 16"
+          <svg v-else role="img" :aria-label="t(`frame.controller.symbol.${lower(part.symbol)}`)" viewBox="0 0 16 16"
             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
             <path v-if="part.symbol === 'Cross'" d="M2 2l12 12M14 2L2 14" />
             <circle v-else-if="part.symbol === 'Circle'" cx="8" cy="8" r="6.5" />

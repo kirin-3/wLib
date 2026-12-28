@@ -7,7 +7,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
 import { useKeptValue, usePageHold } from "../../composables/usePageResume";
-import { formatNumber, pageLanguage, t, tCount } from "../../i18n";
+import { formatNumber, pageLanguage, searchWords, t, tCount } from "../../i18n";
 import { readAddress } from "../../i18n/start";
 import { api, type PageLanguage, type TranslationFile, type TranslationFileResponse } from "../../services/api";
 import { changePageLanguage } from "../../utils/languageChange";
@@ -64,7 +64,7 @@ const saveLanguage = async (event: Event) => {
   let next: PageLanguage | undefined;
   const saved = await languageStatus.run(async () => {
     const result = await api.saveSettings({ language: value });
-    if (!result?.success) throw new Error(result?.error || "Could not save setting.");
+    if (!result?.success) throw new Error(result?.error || t("settings.save_failed"));
     next = result.page_language;
   }, repeatChange(event, saveLanguage));
   if (!saved) chosen.value = previous;
@@ -140,7 +140,7 @@ watch(loaded, async () => {
   <template v-if="languages.length">
     <SettingRow
       data-settings-row="appearance-language" data-settings-bound
-      data-keywords="language translation locale dil sprache langue idioma lingua taal język язык мова 语言 語言 言語 언어"
+      :data-keywords="searchWords('settings.appearance_language.keywords')"
       v-show="settingsRowVisible('appearance-language')"
       :label="t('settings.language.label')" control-id="settings-language" :help="t('settings.language.help')"
       :save-state="languageStatus.state.value" :save-error="languageStatus.error.value" :save-retry="languageStatus.retry.value"
@@ -158,7 +158,7 @@ watch(loaded, async () => {
     </SettingRow>
 
     <SettingRow
-      data-settings-row="appearance-translation-file" data-settings-bound data-keywords="language translate translator json test"
+      data-settings-row="appearance-translation-file" data-settings-bound :data-keywords="searchWords('settings.appearance_translation_file.keywords')"
       v-show="settingsRowVisible('appearance-translation-file')" layout="stacked"
       :label="t('settings.translation_file.label')" :help="t('settings.translation_file.help')"
     >

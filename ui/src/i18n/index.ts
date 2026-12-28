@@ -136,6 +136,9 @@ export const searchWords = (keywords: TextName | "", ...titles: TextName[]): str
   return [own, ...[keywords, ...titles].map((name) => (name ? read(english, name) : ""))].filter(Boolean).join(" ");
 };
 
+/** The English text of a name, for what is recognized in every language. */
+export const tEnglish = (name: TextName): string => read(english, name);
+
 /** Lower case, without accents, and with the Turkish "ı" as "i", to compare what a user typed. */
 export const foldForSearch = (text: string): string =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").normalize("NFC");

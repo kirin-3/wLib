@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { computed, ref } from "vue";
+import { t } from "../i18n/index.ts";
 
 export type ThemePreference = "system" | "light" | "dark";
 
@@ -27,18 +28,12 @@ const THEME_CYCLE: Record<ThemePreference, ThemePreference> = {
 export const nextThemePreference = (preference: ThemePreference): ThemePreference =>
   THEME_CYCLE[preference];
 
-const THEME_LABELS: Record<ThemePreference, string> = {
-  system: "System",
-  light: "Light",
-  dark: "Dark",
-};
-
 export const themePreferenceLabel = (preference: ThemePreference): string =>
-  THEME_LABELS[preference];
+  t(`common.theme.${preference}`);
 
 // Accessible name for the footer theme control: the current mode and the next one.
 export const themeCycleLabel = (preference: ThemePreference): string =>
-  `Theme: ${THEME_LABELS[preference]}. Switch to ${THEME_LABELS[nextThemePreference(preference)]}`;
+  t(`frame.theme_cycle.${preference}`);
 
 const systemQuery = (): MediaQueryList | undefined =>
   typeof window === "undefined" ? undefined : window.matchMedia?.("(prefers-color-scheme: light)");

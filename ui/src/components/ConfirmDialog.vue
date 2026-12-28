@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconAlertTriangle, IconHelpCircle } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import { confirmQueue, resolveConfirmation } from "../utils/confirm";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 
@@ -48,7 +49,7 @@ watch(current, async (request) => {
           </div>
         </div>
         <div data-toast-floor class="px-6 py-4 flex justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <button ref="cancelButton" class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" @click="cancel">{{ current.cancelLabel || "Cancel" }}</button>
+          <button ref="cancelButton" class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" @click="cancel">{{ current.cancelLabel || t("common.button.cancel") }}</button>
           <button
             v-if="current.secondaryLabel"
             class="px-5 py-2.5 rounded-lg text-sm font-semibold"

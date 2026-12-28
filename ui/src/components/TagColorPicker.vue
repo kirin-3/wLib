@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { t } from "../i18n";
 import { TAG_COLOR_SWATCHES, colorForTag, setTagColor, type TagSwatch } from "../utils/tagColors";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { notifyError } from "../utils/toast";
@@ -21,7 +22,7 @@ function close(restore = true) {
 async function choose(swatch: TagSwatch | null) {
   close();
   try { await setTagColor(props.tag, swatch); }
-  catch (error) { notifyError(error instanceof Error ? error.message : String(error), "Could not save tag color"); }
+  catch (error) { notifyError(error instanceof Error ? error.message : String(error), t("frame.tag_color.could_not_save_tag_color")); }
 }
 function keydown(event: KeyboardEvent) {
   const moves: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 4, ArrowUp: -4 };
@@ -69,15 +70,15 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div ref="panel" class="tag-color-picker" :style="{ left: `${toCssPx(left)}px`, top: `${toCssPx(top)}px` }"
-      role="menu" :aria-label="`Color for ${tag}`" @keydown="keydown" @contextmenu.prevent>
-      <p class="picker-label">Color for {{ tag }}</p>
+      role="menu" :aria-label="t('frame.tag_color.color', { tag })" @keydown="keydown" @contextmenu.prevent>
+      <p class="picker-label">{{ t("frame.tag_color.color", { tag }) }}</p>
       <div class="swatch-grid">
         <button v-for="(swatch, index) in options" :key="swatch || 'none'" type="button"
           role="menuitemradio" :aria-checked="(colorForTag(tag) || null) === swatch"
           :tabindex="active === index ? 0 : -1" class="tag-swatch" :class="{ 'no-color': !swatch }"
           :data-tag-color="swatch || undefined" @focus="active = index" @click="choose(swatch)">
           <span aria-hidden="true" class="selection-mark">{{ (colorForTag(tag) || null) === swatch ? '✓' : '' }}</span>
-          {{ swatch ? swatch[0]!.toUpperCase() + swatch.slice(1) : 'No color' }}
+          {{ swatch ? t(`frame.tag_color.${swatch}`) : t("frame.tag_color.none") }}
         </button>
       </div>
     </div>

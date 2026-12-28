@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
+
 export const DEFAULT_LAUNCH_MODE = "auto";
 
 export const LAUNCH_MODE_OPTIONS = [
-  { value: "auto", label: "Auto detect" },
-  { value: "native", label: "Linux native" },
+  { value: "auto", label: t("game.launch_mode.auto_detect") },
+  { value: "native", label: t("game.launch_mode.linux_native") },
   { value: "wine_proton", label: "Wine / Proton" },
-  { value: "rpgmaker_linux", label: "RPG Maker Linux runner" },
-  { value: "custom", label: "Custom command" },
+  { value: "rpgmaker_linux", label: t("game.launch_mode.rpgmaker_linux_runner") },
+  { value: "custom", label: t("game.launch_mode.custom_command") },
 ] as const;
 
 export type LaunchMode = (typeof LAUNCH_MODE_OPTIONS)[number]["value"];
@@ -140,9 +142,9 @@ export const getLaunchModeOptions = (
     ...option,
     label:
       option.value === current && !supported.has(option.value)
-        ? `${option.label} (Unavailable on this platform)`
+        ? t("game.launch_mode.unavailable_on_this_platform", { option: option.label })
         : option.value === "auto" && autoResolvedToRpgmakerLinux
-          ? "Auto detect → RPG Maker Linux runner"
+          ? t("game.launch_mode.auto_detect_rpgmaker_linux_runner")
           : option.label,
   }));
 };
@@ -157,20 +159,20 @@ export const getTargetLaunchModeOptions = (
   const own = normalizeTargetLaunchMode(ownMode);
   const available = getLaunchModeOptions(capabilities, rpgmakerLinuxRunnerAvailable).map((option) => option.value);
   return [
-    { value: "", label: `Same as game (${launchModeLabel(normalizeLaunchMode(gameMode))})` },
+    { value: "", label: t("game.launch_mode.same_as_game", { mode: launchModeLabel(normalizeLaunchMode(gameMode)) }) },
     ...LAUNCH_MODE_OPTIONS.flatMap(({ value, label }) => {
       if (value === "custom" || (value !== own && !available.includes(value))) return [];
-      return [{ value, label: available.includes(value) ? label : `${label} (not available)` }];
+      return [{ value, label: available.includes(value) ? label : t("game.launch_mode.not_available", { label }) }];
     }),
   ];
 };
 
 const LAUNCH_MODE_HELP: Record<LaunchMode, string> = {
-  auto: "Auto detect picks how to run the game.",
-  native: "Linux native runs a Linux build directly.",
-  wine_proton: "Wine / Proton runs a Windows build.",
-  rpgmaker_linux: "RPG Maker Linux runner runs an RPG Maker MV or MZ game natively.",
-  custom: "Custom command runs your command in the game folder.",
+  auto: t("game.launch_mode.auto_detect_picks_how"),
+  native: t("game.launch_mode.linux_native_runs_a_linux"),
+  wine_proton: t("game.launch_mode.wine_proton_runs_a_windows"),
+  rpgmaker_linux: t("game.launch_mode.rpgmaker_linux_runner_runs"),
+  custom: t("game.launch_mode.custom_command_runs_your_command"),
 };
 
 /** One sentence for each launch mode the select offers, in the select's order. */
