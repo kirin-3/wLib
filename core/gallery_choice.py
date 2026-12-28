@@ -13,6 +13,8 @@ import json
 from collections.abc import Mapping
 from typing import NamedTuple, cast
 
+from core.messages import msg
+
 GALLERY_CHOICE_COLUMN = "gallery_choice"
 GALLERY_MODES: tuple[str, ...] = ("auto", "provider", "combine")
 CORE_GALLERY_SOURCES: tuple[str, ...] = ("f95", "lc", "stored")
@@ -97,32 +99,41 @@ def parse_gallery_choice(value: object) -> GalleryChoice:
     """Check a submitted choice; nothing is dropped silently."""
     if not isinstance(value, Mapping):
         raise GalleryChoiceError(
-            "invalid_choice", "The gallery choice must be an object."
+            "invalid_choice", msg("internal.gallery_choice.gallery_choice_must_object")
         )
     raw = cast(Mapping[str, object], value)
     mode = raw.get("mode", "auto")
     if not isinstance(mode, str) or mode not in GALLERY_MODES:
         raise GalleryChoiceError(
-            "invalid_mode", "Choose automatic, one source or combined."
+            "invalid_mode",
+            msg("internal.gallery_choice.choose_automatic_one_source_or_combined"),
         )
     items = raw.get("sources", [])
     if not isinstance(items, list):
-        raise GalleryChoiceError("invalid_sources", "The sources must be a list.")
+        raise GalleryChoiceError(
+            "invalid_sources", msg("internal.arguments.sources_must_list")
+        )
     sources: list[str] = []
     for item in cast(list[object], items):
         if not isinstance(item, str) or item not in GALLERY_SOURCES:
-            raise GalleryChoiceError("invalid_sources", "A source has no gallery.")
+            raise GalleryChoiceError(
+                "invalid_sources", msg("internal.gallery_choice.source_has_no_gallery")
+            )
         if item in sources:
             raise GalleryChoiceError(
-                "duplicate_source", "Each source can be in the list only once."
+                "duplicate_source", msg("common.message.each_source_can_in_list")
             )
         sources.append(item)
     if mode == "auto":
         return DEFAULT_GALLERY_CHOICE
     if not sources:
-        raise GalleryChoiceError("invalid_sources", "Choose at least one source.")
+        raise GalleryChoiceError(
+            "invalid_sources", msg("common.message.choose_at_least_one_source")
+        )
     if mode == "provider" and len(sources) != 1:
-        raise GalleryChoiceError("invalid_sources", "Choose one source.")
+        raise GalleryChoiceError(
+            "invalid_sources", msg("game.message.choose_one_source")
+        )
     return GalleryChoice(mode, tuple(sources))
 
 

@@ -46,7 +46,7 @@ from core.store_links import (
 
 BACKUP_KEY = "play_history"
 STATS_SETTING = "stats_enabled"
-COMPLETED_PLAY_STATUS = "Completed"
+COMPLETED_PLAY_STATUS = "Completed"  # i18n-ignore: saved values and SQL
 
 
 @dataclass(frozen=True, slots=True)
@@ -870,7 +870,7 @@ def _library_games(
     links: dict[int, set[tuple[str, str]]] = {}
     rows: list[tuple[object, ...]] = []
     link_rows: list[tuple[int, str, str]] = []
-    columns = "id, sync_uid, title, developer, f95_url, lc_url"
+    columns = "id, sync_uid, title, developer, f95_url, lc_url"  # i18n-ignore: saved values and SQL
     if game_ids is None:
         rows = cast(
             list[tuple[object, ...]],

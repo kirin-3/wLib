@@ -1140,7 +1140,7 @@ def adopt_legacy_webview_storage(storage_path: str) -> bool:
     legacy = os.path.expanduser(LEGACY_WEBVIEW_STORAGE)
     try:
         if os.listdir(storage_path) or not os.path.isdir(
-            os.path.join(legacy, "Local Storage")  # i18n-ignore: name of a folder
+            os.path.join(legacy, "Local Storage")
         ):
             return False
         _ = shutil.copytree(

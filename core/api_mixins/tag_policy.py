@@ -15,6 +15,7 @@ from typing import cast
 
 from core import database
 from core.api_mixins.base import ApiBase
+from core.messages import msg
 from core.metadata_locks import is_field_locked
 from core.source_tags import (
     DEFAULT_TAG_POLICY,
@@ -64,32 +65,46 @@ class TagPolicyError(ValueError):
 def parse_tag_policy(value: object) -> TagPolicy:
     """Check a submitted policy; nothing is dropped silently."""
     if not isinstance(value, Mapping):
-        raise TagPolicyError("invalid_policy", "The tag policy must be an object.")
+        raise TagPolicyError(
+            "invalid_policy", msg("internal.tag_policy.tag_policy_must_object")
+        )
     raw = cast(Mapping[str, object], value)
     mode = raw.get("mode", "all")
     if not isinstance(mode, str) or mode not in TAG_POLICY_MODES:
-        raise TagPolicyError("invalid_mode", "Choose all, preferred or selected.")
+        raise TagPolicyError(
+            "invalid_mode", msg("settings.message.choose_all_preferred_or_selected")
+        )
     raw_sources = raw.get("sources", [])
     if not isinstance(raw_sources, list):
-        raise TagPolicyError("invalid_sources", "The sources must be a list.")
+        raise TagPolicyError(
+            "invalid_sources", msg("internal.arguments.sources_must_list")
+        )
     sources: list[str] = []
     for item in cast(list[object], raw_sources):
         if not isinstance(item, str) or item not in SITES:
-            raise TagPolicyError("invalid_sources", "A source cannot give tags.")
+            raise TagPolicyError(
+                "invalid_sources", msg("settings.message.source_cannot_give_tags")
+            )
         if item in sources:
             raise TagPolicyError(
-                "duplicate_source", "Each source can be in the list only once."
+                "duplicate_source", msg("common.message.each_source_can_in_list")
             )
         sources.append(item)
     raw_exclude = raw.get("exclude", [])
     if not isinstance(raw_exclude, list):
-        raise TagPolicyError("invalid_exclude", "Excluded tags must be a list.")
+        raise TagPolicyError(
+            "invalid_exclude", msg("internal.tag_policy.excluded_tags_must_list")
+        )
     exclude_items = cast(list[object], raw_exclude)
     if len(exclude_items) > MAX_TAG_EDITS:
-        raise TagPolicyError("invalid_exclude", "Too many excluded tags.")
+        raise TagPolicyError(
+            "invalid_exclude", msg("internal.tag_policy.too_many_excluded_tags")
+        )
     for item in exclude_items:
         if not isinstance(item, str) or len(item) > _MAX_TAG_LENGTH or "," in item:
-            raise TagPolicyError("invalid_exclude", "An excluded tag is not valid.")
+            raise TagPolicyError(
+                "invalid_exclude", msg("internal.tag_policy.excluded_tag_not_valid")
+            )
     exclude = tuple(clean_tags(cast(list[str], exclude_items)))
     return TagPolicy(mode, tuple(sources) if mode != "all" else (), exclude)
 
@@ -192,12 +207,15 @@ class TagPolicyMixin(ApiBase):
         """Where each tag of a game comes from, and its tag policy (read-only)."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         written = database.change_game_tags(gid, lambda _row: None)
         if written is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         return tag_sources_payload(written[0])
@@ -210,7 +228,10 @@ class TagPolicyMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         try:
             parsed = parse_tag_policy(policy)
         except TagPolicyError as exc:
@@ -221,7 +242,10 @@ class TagPolicyMixin(ApiBase):
         """Return a game to the default tag policy; removed tags stay removed."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         return self._apply_tag_policy(gid, DEFAULT_TAG_POLICY)
 
     def _apply_tag_policy(self, gid: int, policy: TagPolicy) -> dict[str, object]:
@@ -251,7 +275,7 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         return self._tag_change_result(gid, written)
@@ -260,11 +284,14 @@ class TagPolicyMixin(ApiBase):
         """Stop treating a tag as removed by the user; its sources give it again."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if not isinstance(tag, str) or not tag_key(tag):
             return {
                 "success": False,
-                "error": "Invalid tag",
+                "error": msg("internal.tag_policy.invalid_tag"),
                 "error_code": "invalid_tag",
             }
         key = tag_key(tag)
@@ -289,13 +316,13 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         if locked:
             return {
                 "success": False,
-                "error": "Unlock the tags before you restore a tag.",
+                "error": msg("game.message.unlock_tags_before_restore_tag"),
                 "error_code": "field_locked",
             }
         return self._tag_change_result(gid, written)
@@ -303,13 +330,16 @@ class TagPolicyMixin(ApiBase):
     def undo_game_tag_change(self, token: object) -> dict[str, object]:
         """Put back a game's tags and tag policy, if nothing changed them since."""
         if not isinstance(token, str) or not token:
-            return {"success": False, "error": "Invalid undo token"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_undo_token"),
+            }
         with self._field_order_undo_lock:
             entry = self._tag_policy_undo.pop(token, None)
         if entry is None:
             return {
                 "success": False,
-                "error": "This change can no longer be undone.",
+                "error": msg("common.message.change_can_no_longer_undone"),
                 "error_code": "undo_expired",
             }
         gid, before, after = entry
@@ -332,13 +362,13 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         if conflict:
             return {
                 "success": False,
-                "error": "The tags changed again since; they were kept.",
+                "error": msg("game.message.tags_changed_again_since"),
                 "error_code": "changed_since",
             }
         payload = tag_sources_payload(written[1])

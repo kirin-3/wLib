@@ -49,31 +49,37 @@ from core.archive_install import (
     unique_stamped_path,
 )
 from core.install_prefixes import own_wine_prefixes
-from core.messages import size_text
+from core.messages import (
+    msg,
+    msg_count,
+    msg_join,
+    msg_list,
+    size_text,
+)
 from core.wine_process_names import WINE_BACKGROUND_NAMES
 
 _log = logging.getLogger(__name__)
 
 JOBS_FILE = "game-file-jobs.json"
 
-UNINSTALL_RUNNING = "Close the game before uninstalling it."
-MOVE_RUNNING = "Close the game before moving it."
-MOVING_BUSY = "This game is being moved. Wait for the move to finish."
-COPY_RUNNING = "Close the game before copying it."
-COPYING_BUSY = "This game is being copied. Wait for the copy to finish, or cancel it."
-UNINSTALLING_BUSY = "This game is being uninstalled."
-NOT_INSTALLED = "This game is not installed."
-NOT_FOUND = "Game was not found"
-TARGET_EXISTS = "The target folder already exists."
-DEST_IS_ROOT = "The destination is the game's own folder."
-DEST_INSIDE_ROOT = "The destination is inside the game's folder."
-SAME_FOLDER = "The game is already in this folder."
-DEST_MISSING = "The destination folder does not exist."
-COPY_FILES_MISSING = "The game's files were not found in this folder."
-COPY_SHARED_FOLDER = "This is a shared folder, not the folder of one game."
-COPY_IN_LIBRARY = "The game is already in a library folder."
-COPY_INSIDE_GAME = "The copy would go inside another game's folder."
-COPY_PARENT_IS_FILE = "A file has the name of a folder that the copy needs."
+UNINSTALL_RUNNING = msg("game.message.close_game_before_uninstalling")
+MOVE_RUNNING = msg("game.message.close_game_before_moving")
+MOVING_BUSY = msg("game.files.being_moved")
+COPY_RUNNING = msg("game.message.close_game_before_copying")
+COPYING_BUSY = msg("game.files.being_copied")
+UNINSTALLING_BUSY = msg("game.message.game_uninstalled")
+NOT_INSTALLED = msg("game.message.game_not_installed")
+NOT_FOUND = msg("common.message.game_not_found")
+TARGET_EXISTS = msg("game.message.target_folder_already_exists")
+DEST_IS_ROOT = msg("game.message.destination_games_own_folder")
+DEST_INSIDE_ROOT = msg("game.message.destination_inside_games_folder")
+SAME_FOLDER = msg("game.message.game_already_in_folder")
+DEST_MISSING = msg("common.message.destination_folder_does_not_exist")
+COPY_FILES_MISSING = msg("game.message.games_files_not_found_in_folder")
+COPY_SHARED_FOLDER = msg("game.message.shared_folder_not_folder_of_one_text")
+COPY_IN_LIBRARY = msg("game.message.game_already_in_library_folder")
+COPY_INSIDE_GAME = msg("game.message.copy_would_go_inside_another_games")
+COPY_PARENT_IS_FILE = msg("game.message.file_has_name_of_folder_copy")
 
 
 # ── Device-local job records ──
@@ -413,13 +419,18 @@ def folder_users(root: str, proc_dir: str = "/proc") -> list[FolderUser]:
 
 def _folder_user_names(names: Sequence[str]) -> str:
     unique = list(dict.fromkeys(names))
-    more = f" +{len(unique) - 3} more" if len(unique) > 3 else ""
-    return ", ".join(unique[:3]) + more
+    text = msg_list(unique[:3])
+    if len(unique) <= 3:
+        return text
+    return msg("game.message.names_and_more", names=text, number=len(unique) - 3)
 
 
 def folder_in_use_reason(names: Sequence[str]) -> str:
-    verb = "runs" if len(set(names)) == 1 else "run"
-    return f"{_folder_user_names(names)} still {verb} from this folder. Close it first."
+    return msg_count(
+        "game.message.still_runs_from_folder",
+        len(set(names)),
+        names=_folder_user_names(names),
+    )
 
 
 def _game_id(game: Mapping[str, object]) -> int | None:
@@ -527,14 +538,14 @@ def game_roots(
         if keys[0] and is_within_real(key, keys[0]):
             item.covered = True
             item.nested = (
-                "This folder holds the default version."
+                msg("game.message.folder_holds_default_version")
                 if key == keys[0]
-                else "This folder is inside the default version's folder."
+                else msg("game.message.folder_inside_default_versions_folder")
             )
             continue
         if keys[0] and is_within_real(keys[0], key):
             item.holds_default = True
-            item.nested = "This folder holds the default version."
+            item.nested = msg("game.message.folder_holds_default_version")
             continue
         for other_index, other_key in enumerate(keys[1:], start=1):
             if other_index == index or not other_key:
@@ -544,10 +555,12 @@ def game_roots(
                 key != other_key or other_index < index
             ):
                 item.covered = True
-                item.nested = "This folder is inside the folder of another version."
+                item.nested = msg(
+                    "game.message.folder_inside_folder_of_another_version"
+                )
                 break
             if is_within_real(other_key, key):
-                item.nested = "This folder holds another version."
+                item.nested = msg("game.message.folder_holds_another_version")
     return roots
 
 
@@ -572,7 +585,7 @@ def _plan_entry(
     hooks: GameHooks,
     override: str,
     running_reason: str,
-    warning_verb: str,
+    action: Literal["delete", "move"],
     target_id: int | None = None,
 ) -> dict[str, object]:
     from core.database import get_game
@@ -601,9 +614,10 @@ def _plan_entry(
     if target_id is not None:
         roots = [item for item in roots if item.target_id == target_id]
         if not roots:
-            entry["blocked_reason"] = "Version not found."
+            entry["blocked_reason"] = msg("common.message.version_not_found")
             return entry
-        entry["title"] = f"{entry['title']} · {roots[0].label}"
+        # Two names.
+        entry["title"] = f"{entry['title']} · {roots[0].label}"  # i18n-ignore: names
 
     protected = other_game_paths(game_id)
     # A prefix goes away with the whole game, never with one version of it.
@@ -617,7 +631,7 @@ def _plan_entry(
             hooks,
             protected,
             running_reason,
-            warning_verb,
+            action,
             alone=target_id is not None,
             own_prefixes=own_prefixes,
         )
@@ -628,7 +642,9 @@ def _plan_entry(
         for part in plan_parts(main)[1:]:
             problem = entry_problem(part)
             if problem and not main["blocked_reason"]:
-                main["blocked_reason"] = f"{part['label']}: {problem}"
+                main["blocked_reason"] = msg(
+                    "common.named_reason", name=part["label"], reason=problem
+                )
             if part["in_use_warning"]:
                 main["in_use_warning"] = (
                     f"{main['in_use_warning']} {part['in_use_warning']}".strip()
@@ -644,7 +660,7 @@ def _plan_folder(
     hooks: GameHooks,
     protected: list[str],
     running_reason: str,
-    warning_verb: str,
+    action: Literal["delete", "move"],
     *,
     alone: bool,
     own_prefixes: Sequence[str] = (),
@@ -681,9 +697,7 @@ def _plan_folder(
         # A rename or delete would act on the link, not on the game files
         # it points at. The real folder can be chosen as the root instead.
         entry["removable"] = False
-        entry["reason"] = (
-            f"This folder is a link to {real_path(root)}. Choose that folder instead."
-        )
+        entry["reason"] = msg("game.message.folder_link", path=real_path(root))
     saves = (
         hooks.version_saves(game_id, exe)
         if selected.target_id and hooks.version_saves
@@ -726,7 +740,9 @@ def _plan_folder(
             elif users:
                 names = _folder_user_names([user.name for user in users])
                 entry["in_use_warning"] = (
-                    f"Open in {names}. wLib can still {warning_verb} it."
+                    msg("game.message.open_in_can_move", names=names)
+                    if action == "move"
+                    else msg("game.message.open_in_can_delete", names=names)
                 )
     return entry
 
@@ -737,7 +753,7 @@ def entry_problem(entry: Mapping[str, object]) -> str:
     if blocked:
         return blocked
     if not entry.get("removable"):
-        return str(entry.get("reason") or "This folder cannot be removed.")
+        return str(entry.get("reason") or msg("game.files.folder_cannot_be_removed"))
     return str(entry.get("move_reason") or "")
 
 
@@ -890,8 +906,10 @@ def plan_move(
         if with_sizes and len(folders) > 1:
             entry["size_bytes"] = total
         if free is not None and needed > free and not entry_problem(entry):
-            entry["move_reason"] = (
-                f"Not enough free space: need {_gb(needed)}, have {_gb(free)}."
+            entry["move_reason"] = msg(
+                "common.message.not_enough_free_space",
+                needed=_gb(needed),
+                free=_gb(free),
             )
     return entries
 
@@ -1008,7 +1026,9 @@ def stage_removal(root: str, library_folders: Sequence[str]) -> StagedRemoval:
         return StagedRemoval(
             root, staged, library_trash if folder == library_trash else ""
         )
-    return StagedRemoval(root, error=error or "the folder could not be renamed")
+    return StagedRemoval(
+        root, error=error or msg("game.message.folder_could_not_renamed")
+    )
 
 
 def undo_removal(staged: StagedRemoval) -> str:
@@ -1016,12 +1036,12 @@ def undo_removal(staged: StagedRemoval) -> str:
     if not staged.staged:
         return ""
     if os.path.lexists(staged.root):
-        return f"The game files were kept in {staged.staged}."
+        return msg("game.message.game_files_kept", folder=staged.staged)
     try:
         os.rename(staged.staged, staged.root)
     except OSError as exc:
         _log.warning("Could not put %s back to %s: %s", staged.staged, staged.root, exc)
-        return f"The game files were kept in {staged.staged}."
+        return msg("game.message.game_files_kept", folder=staged.staged)
     return ""
 
 
@@ -1131,13 +1151,13 @@ def prune_kept_versions(
 
     for cand in candidates:
         tid = int(str(cand["id"]))
-        label = str(cand.get("label") or "Previous version")
+        label = str(cand.get("label") or msg("common.version.previous"))
         exe = absolute_game_path(cand.get("exe_path"))
         root = absolute_game_path(cand.get("install_root")) or (
             os.path.dirname(exe) if exe else ""
         )
         if not root:
-            notes.append(f"Kept {label}: the version folder is unknown.")
+            notes.append(msg("game.message.kept_version_folder_unknown", name=label))
             continue
 
         current_targets = list_game_launch_targets(game_id)
@@ -1164,26 +1184,42 @@ def prune_kept_versions(
             own_wine_prefixes(game),
         )
         if not guard.get("removable"):
-            reason = str(guard.get("reason") or "This folder cannot be removed.")
-            notes.append(f"Kept {label} ({root}): {reason}")
+            reason = str(
+                guard.get("reason") or msg("game.files.folder_cannot_be_removed")
+            )
+            notes.append(
+                msg("game.message.kept", name=label, folder=root, reason=reason)
+            )
             continue
 
         if os.path.islink(root.rstrip(os.sep)):
             notes.append(
-                f"Kept {label} ({root}): this folder is a link to {real_path(root)}."
+                msg(
+                    "game.message.kept_folder_link",
+                    name=label,
+                    folder=root,
+                    path=real_path(root),
+                )
             )
             continue
 
         users = folder_users(root)
         if users:
             reason = folder_in_use_reason([user.name for user in users])
-            notes.append(f"Kept {label} ({root}): {reason}")
+            notes.append(
+                msg("game.message.kept", name=label, folder=root, reason=reason)
+            )
             continue
 
         staged = stage_removal(root, context.library_folders)
         if not staged.staged:
             notes.append(
-                f"Kept {label} ({root}): could not move folder to the trash ({staged.error})."
+                msg(
+                    "game.message.kept_not_moved_to_trash",
+                    name=label,
+                    folder=root,
+                    reason=staged.error,
+                )
             )
             continue
 
@@ -1197,10 +1233,13 @@ def prune_kept_versions(
             )
             kept_err = undo_removal(staged)
             detail = str(exc) or type(exc).__name__
-            suffix = f" {kept_err}" if kept_err else ""
-            notes.append(
-                f"Kept {label} ({root}): the library could not be updated ({detail}).{suffix}"
+            note = msg(
+                "game.message.kept_library_not_updated",
+                name=label,
+                folder=root,
+                reason=detail,
             )
+            notes.append(msg_join(filter(None, (note, kept_err))))
             continue
 
         _ = record_version_event(game_id, str(cand.get("version") or ""), "removed")
@@ -1216,8 +1255,12 @@ def prune_kept_versions(
             )
             detail = str(exc) or type(exc).__name__
             notes.append(
-                f"Removed {label} from the library, but its files could not be deleted ({detail}). "
-                + f"They were kept in {staged.staged or staged.root}."
+                msg(
+                    "game.message.removed_from_library_but_files",
+                    name=label,
+                    reason=detail,
+                    folder=staged.staged or staged.root,
+                )
             )
         pruned.append(cand)
 
@@ -1316,10 +1359,12 @@ class UninstallHooks(GameHooks):
     backup_saves: Callable[[int], str | None] = lambda _game_id: None
     # Back up only these loose save files (names in the folder); same result.
     backup_save_files: Callable[[int, str, Sequence[str]], str | None] = (
-        lambda _game_id, _folder, _files: "Loose save files cannot be backed up here."
+        lambda _game_id, _folder, _files: msg(
+            "game.message.loose_save_files_cannot_backed_up"
+        )
     )
-    backup_version: Callable[[int, str], str | None] = lambda _gid, _folder: (
-        "Cannot back up this version."
+    backup_version: Callable[[int, str], str | None] = lambda _gid, _folder: msg(
+        "game.message.cannot_back_up_version"
     )
     # The "Remove from library" body, without its running/busy checks.
     remove_entry: Callable[[int], None] = lambda _game_id: None
@@ -1378,8 +1423,9 @@ def run_uninstall(
                 else:
                     error = hooks.backup_saves(game_id)
                 if error:
-                    result["error"] = (
-                        f"Save backup failed, so nothing was deleted: {error}"
+                    result["error"] = msg(
+                        "game.message.save_backup_failed_so_nothing_deleted",
+                        reason=error,
                     )
                     break
             if result["error"]:
@@ -1390,7 +1436,10 @@ def run_uninstall(
                     staged = stage_removal(str(part["root"]), context.library_folders)
                     if not staged.staged:
                         raise OSError(
-                            f"The game folder could not be moved to the trash, so nothing was deleted: {staged.error}"
+                            msg(
+                                "game.message.game_folder_could_not_moved",
+                                reason=staged.error,
+                            )
                         )
                     batch.append(staged)
                 removed_target_version: str | None = None
@@ -1403,7 +1452,7 @@ def run_uninstall(
 
                     removed_target = get_game_launch_target(target_id)
                     if not delete_game_launch_target(target_id):
-                        raise ValueError("Version not found.")
+                        raise ValueError(msg("common.message.version_not_found"))
                     if removed_target is not None:
                         # A part without a version is known by its name.
                         removed_target_version = str(
@@ -1419,13 +1468,14 @@ def run_uninstall(
                 else:
                     clear_game_install(game_id)
             except Exception as exc:
-                kept = " ".join(
-                    filter(None, (undo_removal(item) for item in reversed(batch)))
-                )
+                kept = [undo_removal(item) for item in reversed(batch)]
                 error = str(exc) or type(exc).__name__
                 if len(batch) == len(parts):
-                    error = f"The library could not be updated, so nothing was deleted: {error}"
-                result["error"] = f"{error} {kept}".strip()
+                    error = msg(
+                        "game.message.library_could_not_updated_so_nothing",
+                        reason=error,
+                    )
+                result["error"] = msg_join(filter(None, (error, *kept)))
                 continue
             result["success"] = True
             if removed_target_version is not None:
@@ -1439,8 +1489,13 @@ def run_uninstall(
                 except Exception as exc:
                     _log.exception("Could not finish uninstall of %s", staged.staged)
                     result["trash"] = "kept"
-                    result["warning"] = (
-                        f"{result.get('warning', '')} The game was uninstalled, but its files could not be deleted: {exc}. They were kept in {staged.staged}. Delete that folder.".strip()
+                    kept_files = msg(
+                        "game.message.uninstalled_files_kept",
+                        reason=exc,
+                        folder=staged.staged,
+                    )
+                    result["warning"] = msg_join(
+                        filter(None, (result.get("warning"), kept_files))
                     )
         except Exception as exc:
             _log.exception("Uninstall of game %s failed", game_id)
@@ -1544,7 +1599,7 @@ def run_move_job(
             return outcome
         if outcome.warning:
             warnings.append(outcome.warning)
-    return MoveOutcome("moved", warning=" ".join(warnings))
+    return MoveOutcome("moved", warning=msg_join(warnings))
 
 
 def _copy_folder(
@@ -1585,7 +1640,9 @@ def _copy_folder(
         return MoveOutcome("cancelled")
     except (OSError, ArchiveInstallError) as exc:
         _ = remove_tree_collect(temp)
-        return MoveOutcome("failed", f"Could not copy the game: {exc}")
+        return MoveOutcome(
+            "failed", msg("game.message.could_not_copy_game", reason=exc)
+        )
     finally:
         if renamed or not os.path.lexists(temp):
             remove_job("move", temp)
@@ -1823,7 +1880,9 @@ def _copy_imported_game(
     except ArchiveInstallError as exc:
         return MoveOutcome("skipped", str(exc))
     except OSError as exc:
-        return MoveOutcome("failed", f"Could not copy the game: {exc}")
+        return MoveOutcome(
+            "failed", msg("game.message.could_not_copy_game", reason=exc)
+        )
     final = _copy_target(job.source_root, dest)
     stopped = _copy_folder(root, final, cancel, on_bytes, required=exe)
     if stopped is not None:
@@ -1832,7 +1891,9 @@ def _copy_imported_game(
         _ = repoint_game_paths(job.game_id, root, final)
     except Exception as exc:
         _ = remove_tree_collect(final)
-        return MoveOutcome("failed", f"Could not update the game's paths: {exc}")
+        return MoveOutcome(
+            "failed", msg("game.message.could_not_update_games_paths", reason=exc)
+        )
     return MoveOutcome("copied")
 
 
@@ -1863,7 +1924,9 @@ def _move_folder(
                 os.rename(root, final)
             except OSError as exc:
                 remove_rename(record)
-                return MoveOutcome("failed", f"Could not move the folder: {exc}")
+                return MoveOutcome(
+                    "failed", msg("game.message.could_not_move_folder", reason=exc)
+                )
             try:
                 _ = repoint_game_paths(job.game_id, root, final)
             except Exception as exc:
@@ -1878,7 +1941,8 @@ def _move_folder(
                 else:
                     remove_rename(record)
                 return MoveOutcome(
-                    "failed", f"Could not update the game's paths: {exc}"
+                    "failed",
+                    msg("game.message.could_not_update_games_paths", reason=exc),
                 )
             remove_rename(record)
         finally:
@@ -1894,19 +1958,16 @@ def _move_folder(
         _ = repoint_game_paths(job.game_id, root, final)
     except Exception as exc:
         _ = remove_tree_collect(final)
-        return MoveOutcome("failed", f"Could not update the game's paths: {exc}")
+        return MoveOutcome(
+            "failed", msg("game.message.could_not_update_games_paths", reason=exc)
+        )
     hooks.moved(job.game_id)
     how = trash_root(root, context.library_folders)
     warning = ""
     if how == "in_place":
-        warning = (
-            "The old folder could not be moved to the trash, so it is deleted in place."
-        )
+        warning = msg("game.message.old_folder_could_not_moved_2")
     elif how == "kept":
-        warning = (
-            f"The old folder {root} could not be moved to the trash, so it was kept. "
-            + "A program may still use it: close it, then delete the folder."
-        )
+        warning = msg("game.message.old_folder_could_not_moved", folder=root)
     return MoveOutcome("moved", warning=warning)
 
 

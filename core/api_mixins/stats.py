@@ -14,6 +14,7 @@ from datetime import MAXYEAR, MINYEAR, datetime
 
 from core import database
 from core.api_mixins.base import ApiBase
+from core.messages import msg
 from core.play_history import STATS_SETTING, enabled_value, valid_uid
 from core.play_stats import ALL_TIME, Period, play_stats
 
@@ -53,15 +54,20 @@ class StatsMixin(ApiBase):
     ) -> dict[str, object]:
         """The numbers of a month, a year or all time."""
         if not enabled_value(database.get_setting(STATS_SETTING)):
-            return _error("stats_off", "Stats is turned off")
+            return _error("stats_off", msg("stats.message.stats_turned_off"))
         period = _period(kind, year, month)
         if period is None:
-            return _error("bad_period", "Choose a month, a year or all time")
+            return _error(
+                "bad_period", msg("stats.message.choose_month_year_or_all_time")
+            )
         try:
             records = database.get_stats_records()
         except sqlite3.Error as exc:
             _log.exception("The play history could not be read")
-            return _error("read_failed", f"The play history could not be read: {exc}")
+            return _error(
+                "read_failed",
+                msg("stats.message.play_history_could_not_read", reason=exc),
+            )
         return {"success": True, **play_stats(records, period, datetime.now())}
 
     def forget_removed_game(self, uid: object) -> dict[str, object]:
@@ -71,9 +77,12 @@ class StatsMixin(ApiBase):
             found = bool(wanted) and database.forget_removed_game(wanted)
         except sqlite3.Error as exc:
             _log.exception("A kept play history could not be deleted")
-            return _error("write_failed", f"The history could not be deleted: {exc}")
+            return _error(
+                "write_failed",
+                msg("stats.message.history_could_not_deleted", reason=exc),
+            )
         if not found:
-            return _error("not_found", "This history is already gone")
+            return _error("not_found", msg("stats.message.history_already_gone"))
         return {"success": True}
 
     def forget_removed_games(self) -> dict[str, object]:
@@ -82,5 +91,8 @@ class StatsMixin(ApiBase):
             count = database.forget_removed_games()
         except sqlite3.Error as exc:
             _log.exception("The kept play histories could not be deleted")
-            return _error("write_failed", f"The histories could not be deleted: {exc}")
+            return _error(
+                "write_failed",
+                msg("stats.message.histories_could_not_deleted", reason=exc),
+            )
         return {"success": True, "forgotten": count}

@@ -21,6 +21,7 @@ from collections.abc import Callable
 
 from core import database
 from core.game_covers import cache_covers_dir, child_file, child_in_folder, covers_dir
+from core.messages import msg
 from core.webp_anim import MAX_LOOP_COUNT, mux_animated_webp
 
 if TYPE_CHECKING:
@@ -214,7 +215,9 @@ def encode_webp(image: QImage) -> bytes:
     writer = QImageWriter(buf, b"webp")
     writer.setQuality(WEBP_QUALITY)
     if not writer.write(image):
-        raise ValueError(writer.errorString() or "WebP encode failed")
+        raise ValueError(
+            writer.errorString() or msg("internal.cover_cards.webp_encode_failed")
+        )
     buf.close()
     return data.data()
 
@@ -287,12 +290,16 @@ def make_card_copies(source_path: str | Path) -> tuple[bool, bool]:
                 for _ in range(count - 1):
                     image = reader.read()
                     if image.isNull():
-                        raise ValueError("frame could not be read")
+                        raise ValueError(
+                            msg("internal.cover_cards.frame_could_not_read")
+                        )
                     delays.append(_frame_delay(reader))
                     frames.append(encode_webp(shrink(image)))
                     total += len(frames[-1])
                     if total > MAX_OUTPUT_BYTES:
-                        raise ValueError("animation too large")
+                        raise ValueError(
+                            msg("internal.cover_cards.animation_too_large")
+                        )
                 repeats = reader.loopCount()
                 # Qt counts repeats after the first play. WebP counts total plays.
                 loop_count = 0 if repeats < 0 else min(repeats + 1, MAX_LOOP_COUNT)

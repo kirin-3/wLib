@@ -55,6 +55,7 @@ from core.catalog_format import GALLERY_ROLE_SCREENSHOT, gallery_url_allowed
 from core.api_mixins.types import (
     ExecutableModifiedTimeResponse,
 )
+from core.i18n import file_type
 
 from core.source_tags import TAG_POLICY_COLUMN
 from core.sources.game_sources import sources_for_game
@@ -73,6 +74,7 @@ from core.manual_details import (
     screenshot_provider_for_url,
     validate_user_screenshots,
 )
+from core.messages import msg
 from core.metadata_locks import (
     LOCKED_FIELDS_COLUMN,
     METADATA_LOCKED_COLUMN,
@@ -92,10 +94,13 @@ from core.store_links import StoreLink, coerce_store_links
 
 
 _MAX_COPY_PLAN_FOLDERS = 100
-_IMAGE_FILE_TYPES = (
-    "Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)",
-    "All files (*.*)",
-)
+
+
+def _image_file_types() -> tuple[str, str]:
+    return (
+        file_type("common.file_type.images", "*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif"),
+        file_type("common.file_type.all_files", "*.*"),
+    )
 
 
 class _SiteLinkError(ValueError):
@@ -123,7 +128,7 @@ GALLERY_PREVIEW_LIMIT = 4
 _GALLERY_NAMES = {
     "f95": "F95Zone",
     "lc": "LewdCorner",
-    "stored": "Saved with the game",
+    "stored": msg("game.message.saved_with_game"),
     "itch": "itch.io",
     "steam": "Steam",
     "dlsite": "DLsite",
@@ -266,7 +271,9 @@ def _manual_site_links(
                     label = "F95Zone" if site == "f95" else "LewdCorner"
                     raise _SiteLinkError(
                         "thread_conflict",
-                        f"This game already has a different {label} thread.",
+                        msg(
+                            "add.message.game_already_has_different_thread", name=label
+                        ),
                     )
                 if not current:
                     threads[column] = ref.url
@@ -298,7 +305,7 @@ def _manual_site_links(
                 result.get("error_code", "unknown_site"),
                 result.get(
                     "error",
-                    "wLib does not know this site. Save it as a personal bookmark instead.",
+                    msg("add.form.wlib_does_not_know"),
                 ),
                 bookmark_candidate={
                     "url": result.get("url", ""),
@@ -307,7 +314,7 @@ def _manual_site_links(
             )
         raise _SiteLinkError(
             result.get("error_code", "invalid_site_url"),
-            result.get("error", "Enter a valid http:// or https:// web address."),
+            result.get("error", msg("game.links.enter_a_valid_http")),
         )
     return threads, links
 
@@ -363,7 +370,7 @@ def _checked_collections(
     if items is None or not all(isinstance(item, str) for item in items):
         return None, {
             "success": False,
-            "error": "The collections are not valid.",
+            "error": msg("internal.library.collections_not_valid"),
             "error_code": "invalid_collections",
         }
     known = database.get_collections()
@@ -373,7 +380,7 @@ def _checked_collections(
         if not name:
             return None, {
                 "success": False,
-                "error": f"The collection '{item}' does not exist.",
+                "error": msg("add.message.collection_does_not_exist", name=item),
                 "error_code": "unknown_collection",
                 "collection": item,
             }
@@ -394,7 +401,7 @@ def _checked_site_tags(raw: object) -> tuple[list[str], dict[str, object] | None
             return cast(list[str], items), None
     return [], {
         "success": False,
-        "error": "The original site tags are not valid.",
+        "error": msg("internal.library.original_site_tags_not_valid"),
         "error_code": "invalid_site_tags",
     }
 
@@ -431,20 +438,23 @@ def _check_entered_identities(
             return {
                 "success": False,
                 "error_code": "identity_conflict",
-                "error": f"Choose one {KNOWN_SITE_LABELS.get(site, site)} link for this game.",
+                "error": msg(
+                    "add.message.choose_one_link_for_game",
+                    site=KNOWN_SITE_LABELS.get(site, site),
+                ),
             }
         if site in off:
             label = KNOWN_SITE_LABELS.get(site, site)
             return {
                 "success": False,
-                "error": f"{label} is turned off in Settings. Remove its link to add the game.",
+                "error": msg("add.message.turned_off_in_settings", name=label),
                 "error_code": "site_off",
                 "site": site,
             }
         if key.casefold() not in wanted:
             return {
                 "success": False,
-                "error": "A chosen link changed. Choose it again.",
+                "error": msg("add.message.chosen_link_changed"),
                 "error_code": "stale_selection",
             }
     return None
@@ -627,18 +637,26 @@ class LibraryMixin(ApiBase):
         from core.database import GAMES_BY_IDS_MAX, get_games_by_ids
 
         if not isinstance(game_ids, list):
-            return {"success": False, "error": "Game ids must be a list"}
+            return {
+                "success": False,
+                "error": msg("internal.library.game_ids_must_list"),
+            }
         ids: list[int] = []
         for item in cast(list[object], game_ids):
             game_id = self._coerce_db_id(item)
             if game_id is None:
-                return {"success": False, "error": "Game ids must be numbers"}
+                return {
+                    "success": False,
+                    "error": msg("internal.library.game_ids_must_numbers"),
+                }
             ids.append(game_id)
         unique = list(dict.fromkeys(ids))
         if len(unique) > GAMES_BY_IDS_MAX:
             return {
                 "success": False,
-                "error": f"At most {GAMES_BY_IDS_MAX} games at once",
+                "error": msg(
+                    "internal.database.at_most_games_at_once", number=GAMES_BY_IDS_MAX
+                ),
             }
         records = get_games_by_ids(unique)
         with database.settings_snapshot(), game_lookup.catalog_read_batch():
@@ -763,7 +781,7 @@ class LibraryMixin(ApiBase):
             game_lookup.catalog_read_batch(),
         ):
             if game is None:
-                return {"success": False, "error": "Game was not found"}
+                return {"success": False, "error": msg("common.message.game_not_found")}
             return self._get_game_screenshots_snapshot(game)
 
     def _screenshot_addresses(
@@ -1010,7 +1028,7 @@ class LibraryMixin(ApiBase):
         if coerced_id is None or database.get_own_screenshots(coerced_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -1021,7 +1039,9 @@ class LibraryMixin(ApiBase):
             reason = exc.strerror if isinstance(exc, OSError) else ""
             return {
                 "success": False,
-                "error": reason or str(exc) or "Could not change the screenshots.",
+                "error": reason
+                or str(exc)
+                or msg("game.message.could_not_change_screenshots"),
             }
 
     def _add_own_screenshots(
@@ -1057,7 +1077,7 @@ class LibraryMixin(ApiBase):
         from core.user_screenshots import decode_pasted_image
 
         def change(gid: int) -> dict[str, object]:
-            name = "Pasted image"
+            name = msg("game.message.pasted_image")
             try:
                 image = decode_pasted_image(data)
             except ValueError as exc:
@@ -1080,7 +1100,10 @@ class LibraryMixin(ApiBase):
         if not isinstance(items, list) or not all(
             isinstance(item, str) for item in cast(list[object], items)
         ):
-            return {"success": False, "error": "Screenshots must be a list of ids"}
+            return {
+                "success": False,
+                "error": msg("internal.library.screenshots_must_list_of_ids"),
+            }
         order = cast(list[str], items)
 
         def change(gid: int) -> dict[str, object]:
@@ -1104,7 +1127,10 @@ class LibraryMixin(ApiBase):
         from core.user_screenshots import remove
 
         if not isinstance(item, str) or not item:
-            return {"success": False, "error": "Choose a screenshot to remove."}
+            return {
+                "success": False,
+                "error": msg("game.message.choose_screenshot_to_remove"),
+            }
 
         def change(gid: int) -> dict[str, object]:
             position = remove(gid, item)
@@ -1119,7 +1145,7 @@ class LibraryMixin(ApiBase):
         from core.user_screenshots import restore_link
 
         if not isinstance(url, str) or type(position) is not int:
-            return {"success": False, "error": "This link cannot be restored."}
+            return {"success": False, "error": msg("game.message.link_cannot_restored")}
 
         def change(gid: int) -> dict[str, object]:
             restore_link(gid, url, position)
@@ -1194,11 +1220,11 @@ class LibraryMixin(ApiBase):
         if coerced_id is None or database.get_game(coerced_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if not isinstance(path, str) or not path.strip():
-            return {"success": False, "error": "Choose an image file."}
+            return {"success": False, "error": msg("game.message.choose_image_file")}
         return self._save_game_cover(coerced_id, os.path.expanduser(path))
 
     def _save_game_cover(
@@ -1226,16 +1252,16 @@ class LibraryMixin(ApiBase):
             if sys.platform.startswith("linux")
             else self._browse_qt_dialog
         )
-        return picker("file", file_types=_IMAGE_FILE_TYPES)
+        return picker("file", file_types=_image_file_types())
 
     def _pick_image_paths(self) -> list[str]:
         """The picker for several images, in the order the picker gives them."""
         if sys.platform.startswith("linux"):
             return self._browse_linux_dialog(
-                "file", file_types=_IMAGE_FILE_TYPES, multiple=True
+                "file", file_types=_image_file_types(), multiple=True
             )
         return self._browse_qt_dialog(
-            "file", file_types=_IMAGE_FILE_TYPES, multiple=True
+            "file", file_types=_image_file_types(), multiple=True
         )
 
     def choose_game_cover(self, game_id: object = None) -> dict[str, object]:
@@ -1243,7 +1269,7 @@ class LibraryMixin(ApiBase):
         if coerced_id is None or database.get_game(coerced_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -1263,7 +1289,7 @@ class LibraryMixin(ApiBase):
         if coerced_id is None or database.get_game(coerced_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -1296,7 +1322,7 @@ class LibraryMixin(ApiBase):
             if coerced_game_id is None:
                 return {
                     "success": False,
-                    "error": "Game not found",
+                    "error": msg("common.message.game_not_found_3"),
                     "error_code": "game_not_found",
                 }
 
@@ -1305,7 +1331,10 @@ class LibraryMixin(ApiBase):
         except ValueError as e:
             return {"success": False, "error": str(e)}
         except (sqlite3.Error, TypeError, OverflowError) as e:
-            return {"success": False, "error": str(e) or "Could not create collection"}
+            return {
+                "success": False,
+                "error": str(e) or msg("library.message.could_not_create_collection"),
+            }
         return {"success": True, "collections": collections}
 
     def rename_collection(
@@ -1320,7 +1349,10 @@ class LibraryMixin(ApiBase):
         except ValueError as e:
             return {"success": False, "error": str(e)}
         except (sqlite3.Error, TypeError, OverflowError) as e:
-            return {"success": False, "error": str(e) or "Could not rename collection"}
+            return {
+                "success": False,
+                "error": str(e) or msg("library.message.could_not_rename_collection"),
+            }
         return {"success": True, "collections": collections}
 
     def delete_collection(self, name: object = "") -> dict[str, object]:
@@ -1333,7 +1365,10 @@ class LibraryMixin(ApiBase):
         except ValueError as e:
             return {"success": False, "error": str(e)}
         except (sqlite3.Error, TypeError, OverflowError) as e:
-            return {"success": False, "error": str(e) or "Could not delete collection"}
+            return {
+                "success": False,
+                "error": str(e) or msg("library.message.could_not_delete_collection"),
+            }
         return {"success": True, "collections": collections}
 
     def reorder_collections(self, names: object = None) -> dict[str, object]:
@@ -1345,7 +1380,9 @@ class LibraryMixin(ApiBase):
         if coerced is None:
             return {
                 "success": False,
-                "error": "Collection order must be a list of collection names",
+                "error": msg(
+                    "internal.library.collection_order_must_list_of_collection"
+                ),
             }
 
         try:
@@ -1355,7 +1392,7 @@ class LibraryMixin(ApiBase):
         except (sqlite3.Error, TypeError, OverflowError) as e:
             return {
                 "success": False,
-                "error": str(e) or "Could not reorder collections",
+                "error": str(e) or msg("library.message.could_not_reorder_collections"),
             }
         return {"success": True, "collections": collections}
 
@@ -1370,14 +1407,16 @@ class LibraryMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.game_not_found_3"),
                 "error_code": "game_not_found",
             }
         coerced_names = self._coerce_names_sequence(names)
         if coerced_names is None:
             return {
                 "success": False,
-                "error": "Collections must be a list of collection names",
+                "error": msg(
+                    "internal.library.collections_must_list_of_collection_names"
+                ),
             }
 
         try:
@@ -1387,7 +1426,8 @@ class LibraryMixin(ApiBase):
         except (sqlite3.Error, TypeError, OverflowError) as e:
             return {
                 "success": False,
-                "error": str(e) or "Could not update game collections",
+                "error": str(e)
+                or msg("library.message.could_not_update_game_collections"),
             }
         return {"success": True, "collections": collections}
 
@@ -1397,11 +1437,14 @@ class LibraryMixin(ApiBase):
         Purely informational: a not-found result never blocks saving.
         """
         if kind not in ("file", "dir", "parent", "runner"):
-            return {"success": False, "error": f"Unknown path kind '{kind}'"}
+            return {
+                "success": False,
+                "error": msg("library.message.unknown_path_kind", kind=kind),
+            }
 
         value = str(path or "").strip()
         if not value:
-            return {"ok": False, "reason": "Enter a path"}
+            return {"ok": False, "reason": msg("common.message.enter_path")}
         expanded = os.path.expanduser(value)
 
         if kind == "runner":
@@ -1413,45 +1456,51 @@ class LibraryMixin(ApiBase):
             if not has_separator:
                 if host_which(expanded) is not None:
                     return {"ok": True, "reason": ""}
-                return {"ok": False, "reason": "Command not found on PATH"}
+                return {
+                    "ok": False,
+                    "reason": msg("common.message.command_not_found_on_path"),
+                }
             if os.path.isfile(expanded):
                 return {"ok": True, "reason": ""}
             if os.path.isdir(expanded):
-                return {"ok": False, "reason": "Expected a file"}
-            return {"ok": False, "reason": "File not found"}
+                return {"ok": False, "reason": msg("common.message.expected_file")}
+            return {"ok": False, "reason": msg("common.message.file_not_found")}
 
         if kind == "file":
             if os.path.isfile(expanded):
                 return {"ok": True, "reason": ""}
             if os.path.isdir(expanded):
-                return {"ok": False, "reason": "Expected a file"}
-            return {"ok": False, "reason": "File not found"}
+                return {"ok": False, "reason": msg("common.message.expected_file")}
+            return {"ok": False, "reason": msg("common.message.file_not_found")}
 
         if kind == "dir":
             if os.path.isdir(expanded):
                 return {"ok": True, "reason": ""}
             if os.path.isfile(expanded):
-                return {"ok": False, "reason": "Expected a folder"}
-            return {"ok": False, "reason": "Folder not found"}
+                return {"ok": False, "reason": msg("common.message.expected_folder")}
+            return {"ok": False, "reason": msg("common.message.folder_not_found")}
 
         # parent: the file may not exist yet, but its folder must.
         if os.path.isdir(expanded) or expanded.endswith(("/", "\\")):
-            return {"ok": False, "reason": "Expected a file"}
+            return {"ok": False, "reason": msg("common.message.expected_file")}
         parent = os.path.dirname(expanded) or "."
         if os.path.isdir(parent):
             return {"ok": True, "reason": ""}
-        return {"ok": False, "reason": "Folder not found"}
+        return {"ok": False, "reason": msg("common.message.folder_not_found")}
 
     def inspect_game_path(self, exe_path: object = "") -> dict[str, object]:
         from core.game_scan import inspect_game_path
 
         exe_path_str = os.path.expanduser(str(exe_path or "").strip())
         if not exe_path_str or not os.path.isfile(exe_path_str):
-            return {"success": False, "error": "File not found"}
+            return {"success": False, "error": msg("add.message.file_not_found")}
         try:
             return {"success": True, **inspect_game_path(exe_path_str)}
         except (OSError, ValueError) as e:
-            return {"success": False, "error": str(e) or "File not found"}
+            return {
+                "success": False,
+                "error": str(e) or msg("add.message.file_not_found"),
+            }
 
     def scan_games_folder(
         self, folder: object = "", pattern: object = ""
@@ -1472,11 +1521,11 @@ class LibraryMixin(ApiBase):
 
         folder_str = os.path.expanduser(str(folder or "").strip())
         if not folder_str or not os.path.isdir(folder_str):
-            return {"success": False, "error": "Folder not found"}
+            return {"success": False, "error": msg("add.message.folder_not_found")}
         if not isinstance(pattern, str):
             return {
                 "success": False,
-                "error": "The folder pattern must be text.",
+                "error": msg("internal.library.folder_pattern_must_text"),
                 "error_code": "invalid_pattern",
             }
         try:
@@ -1546,7 +1595,10 @@ class LibraryMixin(ApiBase):
                     }
                 )
         except (OSError, ValueError) as e:
-            return {"success": False, "error": str(e) or "Could not scan folder"}
+            return {
+                "success": False,
+                "error": str(e) or msg("add.message.could_not_scan_folder"),
+            }
         return {
             "success": True,
             "games": games,
@@ -1678,7 +1730,7 @@ class LibraryMixin(ApiBase):
         if request_key is None:
             return {
                 "success": False,
-                "error": "The add request ID is not valid.",
+                "error": msg("internal.library.add_request_id_not_valid"),
                 "error_code": "invalid_request_id",
             }
         if request_key:
@@ -1686,7 +1738,7 @@ class LibraryMixin(ApiBase):
             if seen == "running":
                 return {
                     "success": False,
-                    "error": "This game is already being added.",
+                    "error": msg("add.message.game_already_added"),
                     "error_code": "add_in_progress",
                 }
             if seen is not None:
@@ -1740,9 +1792,7 @@ class LibraryMixin(ApiBase):
 
                 if result.get("attached"):
                     native_drop.staged_covers.discard(dropped_cover_stage)
-                    result["cover_error"] = (
-                        "The game already exists. Its cover was kept."
-                    )
+                    result["cover_error"] = msg("add.message.game_already_exists")
                 else:
                     warning = native_drop.save_draft_cover(
                         dropped_cover_stage, created_id
@@ -1843,14 +1893,14 @@ class LibraryMixin(ApiBase):
         if cleared is None:
             return {
                 "success": False,
-                "error": "The cleared fields are not valid.",
+                "error": msg("internal.arguments.cleared_fields_not_valid"),
                 "error_code": "invalid_cleared_fields",
             }
         entered = _entered_identity_keys(entered_identities)
         if entered is None:
             return {
                 "success": False,
-                "error": "The chosen links are not valid.",
+                "error": msg("internal.library.chosen_links_not_valid"),
                 "error_code": "invalid_entered_identities",
             }
         chosen_collections, problem = _checked_collections(collections)
@@ -1878,7 +1928,7 @@ class LibraryMixin(ApiBase):
         if str(f95_url or "").strip() and not is_thread_url(f95_url):
             return {
                 "success": False,
-                "error": "The URL is not an F95Zone thread",
+                "error": msg("add.message.url_not_f95zone_thread"),
                 "error_code": "invalid_f95_url",
             }
         submitted = {
@@ -1903,7 +1953,10 @@ class LibraryMixin(ApiBase):
         if normalized_lc and (existing_lc := find_game_by_lc_url(normalized_lc)):
             resp = self._integrity_error_response(
                 sqlite3.IntegrityError(
-                    f"LewdCorner thread already in the library: {normalized_lc}"
+                    msg(
+                        "library.message.lewdcorner_thread_already_in_library",
+                        address=normalized_lc,
+                    )
                 )
             )
             return self._with_existing_game(resp, existing_lc)
@@ -1922,7 +1975,10 @@ class LibraryMixin(ApiBase):
             elif candidate:
                 resp = self._integrity_error_response(
                     sqlite3.IntegrityError(
-                        f"LewdCorner partner is already in the library: {normalized_lc}"
+                        msg(
+                            "add.message.lewdcorner_partner_already_in_library",
+                            address=normalized_lc,
+                        )
                     )
                 )
                 return self._with_existing_game(resp, candidate)
@@ -1981,7 +2037,7 @@ class LibraryMixin(ApiBase):
         if attach_lc_id is None and (not isinstance(title, str) or not title.strip()):
             return {
                 "success": False,
-                "error": "Game title is required",
+                "error": msg("add.message.game_title_required"),
                 "error_code": "invalid_title",
             }
         title = str(title or "").strip()
@@ -1989,7 +2045,7 @@ class LibraryMixin(ApiBase):
         if not isinstance(exe_path, str):
             return {
                 "success": False,
-                "error": "Game executable path must be a string",
+                "error": msg("internal.library.game_executable_path_must_string"),
                 "error_code": "invalid_exe_path",
             }
 
@@ -2001,7 +2057,9 @@ class LibraryMixin(ApiBase):
             if not parsed_ownership:
                 return {
                     "success": False,
-                    "error": "Ownership must be owned, wishlist, or unknown",
+                    "error": msg(
+                        "internal.arguments.ownership_must_owned_wishlist_or_unknown"
+                    ),
                     "error_code": "invalid_ownership",
                 }
 
@@ -2052,7 +2110,7 @@ class LibraryMixin(ApiBase):
                 )
                 dup_resp: dict[str, object] = {
                     "success": False,
-                    "error": "A game with this URL is already in your library",
+                    "error": msg("add.message.game_with_url_already_in_library"),
                     "error_code": "duplicate_url",
                 }
                 # A store link can belong to several games; a thread cannot.
@@ -2084,7 +2142,10 @@ class LibraryMixin(ApiBase):
                 ):
                     return self._integrity_error_response(
                         sqlite3.IntegrityError(
-                            f"LewdCorner thread could not be attached: {normalized_lc}"
+                            msg(
+                                "add.message.lewdcorner_thread_could_not_attached",
+                                address=normalized_lc,
+                            )
                         )
                     )
                 if manual_links:
@@ -2112,7 +2173,9 @@ class LibraryMixin(ApiBase):
                         return self._with_existing_game(
                             {
                                 "success": False,
-                                "error": "A game with this URL is already in your library",
+                                "error": msg(
+                                    "add.message.game_with_url_already_in_library"
+                                ),
                                 "error_code": "duplicate_url",
                             },
                             find_game_by_f95_url(normalized_url),
@@ -2122,7 +2185,10 @@ class LibraryMixin(ApiBase):
                             return self._with_existing_game(
                                 self._integrity_error_response(
                                     sqlite3.IntegrityError(
-                                        f"LewdCorner thread already in the library: {normalized_lc}"
+                                        msg(
+                                            "library.message.lewdcorner_thread_already_in_library",
+                                            address=normalized_lc,
+                                        )
                                     )
                                 ),
                                 find_game_by_lc_url(normalized_lc),
@@ -2219,7 +2285,10 @@ class LibraryMixin(ApiBase):
         except PersonalBookmarkError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
-            return {"success": False, "error": str(exc) or "Could not add game"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("add.message.could_not_add_game"),
+            }
 
         from core.source_choices import automatic_site_allowed
 
@@ -2271,7 +2340,7 @@ class LibraryMixin(ApiBase):
         if "f95_url" in str(exc):
             return {
                 "success": False,
-                "error": "A game with this URL is already in your library",
+                "error": msg("add.message.game_with_url_already_in_library"),
                 "error_code": "duplicate_url",
             }
         return {"success": False, "error": str(exc)}
@@ -2318,22 +2387,26 @@ class LibraryMixin(ApiBase):
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
-            return refused("Game was not found", "game_not_found")
+            return refused(msg("common.message.game_not_found"), "game_not_found")
         if not isinstance(fields, Mapping):
-            return refused("Fields must be an object", "invalid_fields")
+            return refused(
+                msg("internal.arguments.fields_must_object"), "invalid_fields"
+            )
         values = cast(Mapping[str, object], fields)
         texts: dict[str, str] = {}
         for key in ("name", "exe_path", "version", "installed_name"):
             value = values.get(key, "")
             if not isinstance(value, str):
-                return refused("Part details must be text", "invalid_fields")
+                return refused(
+                    msg("internal.library.part_details_must_text"), "invalid_fields"
+                )
             texts[key] = value.strip()
         exe_path = absolute_game_path(texts["exe_path"])
         if not exe_path or not os.path.isfile(exe_path):
-            return refused("The file was not found.", "missing_file")
+            return refused(msg("game.message.file_not_found"), "missing_file")
         name, version = texts["name"], texts["version"]
         if not name:
-            return refused("Enter a name for the new part.", "invalid_part_name")
+            return refused(msg("add.install.enter_a_name"), "invalid_part_name")
 
         with self._status_lock:
             busy = self._game_busy_reason(coerced_id)
@@ -2341,7 +2414,7 @@ class LibraryMixin(ApiBase):
                 return refused(busy, "game_busy")
             game = database.get_game(coerced_id)
             if game is None:
-                return refused("Game was not found", "game_not_found")
+                return refused(msg("common.message.game_not_found"), "game_not_found")
             targets = database.list_game_launch_targets(coerced_id)
             key = os.path.normcase(real_path(exe_path))
             if any(
@@ -2352,7 +2425,8 @@ class LibraryMixin(ApiBase):
                 )
             ):
                 return refused(
-                    "The game already has this executable.", "duplicate_executable"
+                    msg("game.message.game_already_has_executable"),
+                    "duplicate_executable",
                 )
             release = is_latest_version(game, version)
             try:
@@ -2377,7 +2451,7 @@ class LibraryMixin(ApiBase):
                     default_name = str(game.get("default_target_label") or "").strip()
                     if not default_name and not texts["installed_name"]:
                         return refused(
-                            "Enter the name of the installed part.",
+                            msg("add.install.enter_the_name"),
                             "installed_name_required",
                             installed_name=installed_part_name(
                                 game, database.default_target_version(game)
@@ -2398,7 +2472,9 @@ class LibraryMixin(ApiBase):
                         default_label=default_name or texts["installed_name"],
                     )
             except (sqlite3.Error, ValueError) as exc:
-                return refused(str(exc) or "Could not add the part", "invalid_fields")
+                return refused(
+                    str(exc) or msg("game.message.could_not_add_part"), "invalid_fields"
+                )
 
         self._schedule_steam_sync()
         self._refresh_synced_library()
@@ -2413,7 +2489,7 @@ class LibraryMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
 
@@ -2429,7 +2505,7 @@ class LibraryMixin(ApiBase):
             if exists is None:
                 return {
                     "success": False,
-                    "error": "Game was not found",
+                    "error": msg("common.message.game_not_found"),
                     "error_code": "game_not_found",
                 }
             # A running game would keep writing playtime to a deleted row, and
@@ -2443,7 +2519,7 @@ class LibraryMixin(ApiBase):
             if running:
                 return {
                     "success": False,
-                    "error": "Close the game before removing it.",
+                    "error": msg("library.message.close_game_before_removing"),
                     "error_code": "game_running",
                 }
             if busy:
@@ -2454,7 +2530,10 @@ class LibraryMixin(ApiBase):
                 with self._status_lock:
                     self._removing.discard(coerced_id)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
-            return {"success": False, "error": str(exc) or "Could not delete game"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("library.message.could_not_delete_game"),
+            }
         return {"success": True, "changed_game_ids": [coerced_id]}
 
     def _retire_save_backups(self, game_id: int) -> None:
@@ -2582,10 +2661,16 @@ class LibraryMixin(ApiBase):
 
         ids = self._coerce_id_list(game_ids)
         if ids is None:
-            return {"success": False, "error": "Choose the games to uninstall."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_uninstall"),
+            }
         target = self._coerce_db_id(target_id)
         if target_id is not None and (not target or len(ids) != 1):
-            return {"success": False, "error": "Choose one game version."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_one_game_version"),
+            }
         try:
             games = plan_uninstall(
                 ids,
@@ -2596,7 +2681,7 @@ class LibraryMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not plan the uninstall.",
+                "error": str(exc) or msg("library.message.could_not_plan_uninstall"),
             }
         return {"success": True, "games": games}
 
@@ -2648,7 +2733,7 @@ class LibraryMixin(ApiBase):
         except NothingToBackUpError:
             return None
         except GameSavesError as exc:
-            return str(exc) or "The save backup failed."
+            return str(exc) or msg("game.message.save_backup_failed")
         made.add(backup.name)
         return None
 
@@ -2684,7 +2769,7 @@ class LibraryMixin(ApiBase):
         except NothingToBackUpError:
             return None
         except GameSavesError as exc:
-            return str(exc) or "The save backup failed."
+            return str(exc) or msg("game.message.save_backup_failed")
         made.add(backup.name)
         return None
 
@@ -2704,7 +2789,10 @@ class LibraryMixin(ApiBase):
 
         ids = self._coerce_id_list(game_ids)
         if ids is None:
-            return {"success": False, "error": "Choose the games to uninstall."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_uninstall"),
+            }
         opts: Mapping[str, object] = (
             cast(Mapping[str, object], options) if isinstance(options, Mapping) else {}
         )
@@ -2712,7 +2800,10 @@ class LibraryMixin(ApiBase):
         if opts.get("target_id") is not None and (
             not target or len(ids) != 1 or opts.get("remove_from_library")
         ):
-            return {"success": False, "error": "Choose one game version."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_one_game_version"),
+            }
         base = self._game_file_hooks()
         # Each version can have saves of its own. The backups of one uninstall
         # must not push each other out.
@@ -2793,7 +2884,10 @@ class LibraryMixin(ApiBase):
 
         ids = self._coerce_id_list(game_ids)
         if ids is None:
-            return {"success": False, "error": "Choose the games to move."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_move"),
+            }
         dest = (
             self._normalize_selected_path(dest_parent)
             if isinstance(dest_parent, str)
@@ -2804,7 +2898,10 @@ class LibraryMixin(ApiBase):
                 ids, dest, coerce_overrides(root_overrides), self._game_file_hooks()
             )
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not plan the move."}
+            return {
+                "success": False,
+                "error": str(exc) or msg("library.message.could_not_plan_move"),
+            }
         return {"success": True, "games": games}
 
     def start_game_move(
@@ -2818,14 +2915,20 @@ class LibraryMixin(ApiBase):
 
         ids = self._coerce_id_list(game_ids)
         if not ids:
-            return {"success": False, "error": "Choose the games to move."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_move"),
+            }
         dest = (
             self._normalize_selected_path(dest_parent)
             if isinstance(dest_parent, str)
             else ""
         )
         if not dest or not os.path.isdir(dest):
-            return {"success": False, "error": "The destination folder does not exist."}
+            return {
+                "success": False,
+                "error": msg("common.message.destination_folder_does_not_exist"),
+            }
         overrides = coerce_overrides(root_overrides)
         queued = self._game_moves.enqueue(
             [
@@ -2861,29 +2964,44 @@ class LibraryMixin(ApiBase):
         from core.game_files import plan_import_copy
 
         if not isinstance(folders, list) or not isinstance(root, str):
-            return {"success": False, "error": "Choose the games to copy."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_copy"),
+            }
         paths = [
             os.path.abspath(os.path.expanduser(path))
             for path in cast(list[object], folders)
             if isinstance(path, str) and path.strip()
         ]
         if len(paths) != len(cast(list[object], folders)):
-            return {"success": False, "error": "Choose the games to copy."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_copy"),
+            }
         if len(paths) > _MAX_COPY_PLAN_FOLDERS:
             return {
                 "success": False,
-                "error": f"Too many folders (maximum {_MAX_COPY_PLAN_FOLDERS})",
+                "error": msg(
+                    "library.message.too_many_folders_maximum",
+                    limit=_MAX_COPY_PLAN_FOLDERS,
+                ),
             }
         destination = self._import_copy_destination(dest)
         if not destination:
-            return {"success": False, "error": "Choose one of your library folders."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_one_of_library_folders"),
+            }
         try:
             planned = plan_import_copy(
                 paths, destination, root=os.path.expanduser(root.strip())
             )
             status = library_folder_status(destination, False)
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not check the copy."}
+            return {
+                "success": False,
+                "error": str(exc) or msg("library.message.could_not_check_copy"),
+            }
         return {
             "success": True,
             "folders": planned,
@@ -2908,12 +3026,21 @@ class LibraryMixin(ApiBase):
         )
 
         if not isinstance(items, list) or not items or not isinstance(root, str):
-            return {"success": False, "error": "Choose the games to copy."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_games_to_copy"),
+            }
         destination = self._import_copy_destination(dest)
         if not destination:
-            return {"success": False, "error": "Choose one of your library folders."}
+            return {
+                "success": False,
+                "error": msg("library.message.choose_one_of_library_folders"),
+            }
         if not library_folder_status(destination, False)["available"]:
-            return {"success": False, "error": "The library folder is not available."}
+            return {
+                "success": False,
+                "error": msg("library.message.library_folder_not_available"),
+            }
         scanned_folder = os.path.expanduser(root.strip())
         jobs: list[MoveJob] = []
         for raw in cast(list[object], items):
@@ -2928,7 +3055,10 @@ class LibraryMixin(ApiBase):
                 or not isinstance(exe_path, str)
                 or not exe_path.strip()
             ):
-                return {"success": False, "error": "Choose the games to copy."}
+                return {
+                    "success": False,
+                    "error": msg("library.message.choose_games_to_copy"),
+                }
             if not game_starts_scanned_file(
                 game_id, os.path.expanduser(folder), os.path.expanduser(exe_path)
             ):
@@ -2936,7 +3066,10 @@ class LibraryMixin(ApiBase):
             source = os.path.abspath(os.path.expanduser(folder))
             target = import_copy_target(source, scanned_folder, destination)
             if not target:
-                return {"success": False, "error": "Choose the games to copy."}
+                return {
+                    "success": False,
+                    "error": msg("library.message.choose_games_to_copy"),
+                }
             jobs.append(
                 MoveJob(
                     game_id=game_id,
@@ -2965,14 +3098,14 @@ class LibraryMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
 
         if fields is not None and not isinstance(fields, Mapping):
             return {
                 "success": False,
-                "error": "Fields must be an object",
+                "error": msg("internal.arguments.fields_must_object"),
                 "error_code": "invalid_fields",
             }
 
@@ -2987,7 +3120,7 @@ class LibraryMixin(ApiBase):
             return {
                 "success": False,
                 "error_code": "invalid_fields",
-                "error": "Use Follow, Copy or Reset to change field preferences.",
+                "error": msg("game.message.use_follow_copy_or_reset"),
             }
         if "field_undo_token" in updated_fields:
             token = updated_fields["field_undo_token"]
@@ -3003,7 +3136,7 @@ class LibraryMixin(ApiBase):
                     return {
                         "success": False,
                         "error_code": "undo_expired",
-                        "error": "This field change cannot be undone.",
+                        "error": msg("game.message.field_change_cannot_undone"),
                     }
                 _ = self._game_field_undo.pop(str(token))
             try:
@@ -3011,12 +3144,12 @@ class LibraryMixin(ApiBase):
                     return {
                         "success": False,
                         "error_code": "changed_since",
-                        "error": "The field changed again. Your newer value was kept.",
+                        "error": msg("game.message.field_changed_again"),
                     }
             except sqlite3.Error as exc:
                 return {
                     "success": False,
-                    "error": str(exc) or "Could not restore the field",
+                    "error": str(exc) or msg("game.message.could_not_restore_field"),
                 }
             self.cover_cache.wake()
             self._schedule_steam_sync()
@@ -3036,7 +3169,7 @@ class LibraryMixin(ApiBase):
             if not isinstance(title, str) or not title.strip():
                 return {
                     "success": False,
-                    "error": "Game title cannot be empty",
+                    "error": msg("game.message.game_title_cannot_empty"),
                     "error_code": "invalid_title",
                 }
             updated_fields["title"] = title.strip()
@@ -3044,11 +3177,14 @@ class LibraryMixin(ApiBase):
         try:
             stored = get_game(coerced_id)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
-            return {"success": False, "error": str(exc) or "Could not update game"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("game.message.could_not_update_game"),
+            }
         if stored is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
 
@@ -3102,7 +3238,9 @@ class LibraryMixin(ApiBase):
                 if not parsed_update_ownership:
                     return {
                         "success": False,
-                        "error": "Ownership must be owned, wishlist, or unknown",
+                        "error": msg(
+                            "internal.arguments.ownership_must_owned_wishlist_or_unknown"
+                        ),
                         "error_code": "invalid_ownership",
                     }
                 updated_fields["ownership"] = parsed_update_ownership
@@ -3116,7 +3254,10 @@ class LibraryMixin(ApiBase):
 
             raw_override = updated_fields["save_path_override"]
             if not isinstance(raw_override, str):
-                return {"success": False, "error": "The saves folder must be a path"}
+                return {
+                    "success": False,
+                    "error": msg("game.message.saves_folder_must_path"),
+                }
             try:
                 updated_fields["save_path_override"] = validate_save_override(
                     raw_override, self._save_backup_protected_folders()
@@ -3215,7 +3356,10 @@ class LibraryMixin(ApiBase):
                 ),
             )
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
-            return {"success": False, "error": str(exc) or "Could not update game"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("game.message.could_not_update_game"),
+            }
 
         if "version" in applied_fields:
             database.rename_installed_release(
@@ -3255,7 +3399,10 @@ class LibraryMixin(ApiBase):
         try:
             return {"success": True, "series": get_series_names()}
         except sqlite3.Error as exc:
-            return {"success": False, "error": str(exc) or "Could not read series"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("library.message.could_not_read_series"),
+            }
 
     def rename_series(
         self, old_name: object = None, new_name: object = None
@@ -3269,7 +3416,7 @@ class LibraryMixin(ApiBase):
         if not isinstance(old_name, str) or not isinstance(new_name, str):
             return {
                 "success": False,
-                "error": "Series names must be text",
+                "error": msg("internal.library.series_names_must_text"),
                 "error_code": "invalid_series",
             }
         try:
@@ -3277,7 +3424,10 @@ class LibraryMixin(ApiBase):
         except ValueError as exc:
             return {"success": False, "error": str(exc), "error_code": "invalid_series"}
         except sqlite3.Error as exc:
-            return {"success": False, "error": str(exc) or "Could not rename series"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("library.message.could_not_rename_series"),
+            }
         return {"success": True, **result}
 
     def set_games_series(
@@ -3292,7 +3442,7 @@ class LibraryMixin(ApiBase):
         if not isinstance(game_ids, list) or not isinstance(name, str):
             return {
                 "success": False,
-                "error": "Choose games and a series name",
+                "error": msg("library.message.choose_games_and_series_name"),
                 "error_code": "invalid_series",
             }
         ids: list[int] = []
@@ -3301,7 +3451,7 @@ class LibraryMixin(ApiBase):
             if game_id is None:
                 return {
                     "success": False,
-                    "error": "Game was not found",
+                    "error": msg("common.message.game_not_found"),
                     "error_code": "game_not_found",
                 }
             ids.append(game_id)
@@ -3310,7 +3460,7 @@ class LibraryMixin(ApiBase):
             if not isinstance(positions, Mapping):
                 return {
                     "success": False,
-                    "error": "Positions must be an object",
+                    "error": msg("internal.library.positions_must_object"),
                     "error_code": "invalid_series",
                 }
             for raw_id, label in cast(Mapping[object, object], positions).items():
@@ -3318,7 +3468,7 @@ class LibraryMixin(ApiBase):
                 if game_id is None or not isinstance(label, str):
                     return {
                         "success": False,
-                        "error": "Positions must be text by game",
+                        "error": msg("internal.library.positions_must_text_by_game"),
                         "error_code": "invalid_series",
                     }
                 orders[game_id] = label
@@ -3327,7 +3477,10 @@ class LibraryMixin(ApiBase):
         except SeriesError as exc:
             return {"success": False, "error": str(exc), "error_code": "invalid_series"}
         except sqlite3.Error as exc:
-            return {"success": False, "error": str(exc) or "Could not set the series"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("library.message.could_not_set_series"),
+            }
         return {
             "success": True,
             **result,
@@ -3344,7 +3497,7 @@ class LibraryMixin(ApiBase):
             return {
                 "success": False,
                 "modified_at": None,
-                "error": "Executable path is required",
+                "error": msg("game.message.executable_path_required"),
             }
 
         try:
@@ -3374,10 +3527,10 @@ class LibraryMixin(ApiBase):
         if not extract_thread_id(normalized):
             return {
                 "success": False,
-                "error": "A valid F95Zone thread URL is required.",
+                "error": msg("add.message.valid_f95zone_thread_url_required"),
             }
         if blocked := require_explicit_network_action(
-            action="F95Zone thread lookup",
+            action=msg("common.network_action.f95_thread_lookup"),
             site="f95",
             allow_network_once=allow_network_once,
         ):
@@ -3396,7 +3549,8 @@ class LibraryMixin(ApiBase):
             if not metadata.get("success"):
                 return {
                     "success": False,
-                    "error": metadata.get("error") or "Could not load thread details.",
+                    "error": metadata.get("error")
+                    or msg("add.message.could_not_load_thread_details"),
                 }
             title, version, creator = split_thread_title(
                 str(metadata.get("title") or "")
@@ -3424,7 +3578,7 @@ class LibraryMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not load thread details.",
+                "error": str(exc) or msg("add.message.could_not_load_thread_details"),
             }
 
     def get_ownership_review(self) -> dict[str, object]:
@@ -3437,7 +3591,8 @@ class LibraryMixin(ApiBase):
                 "success": False,
                 "dismissed": True,
                 "candidates": [],
-                "error": str(exc) or "Could not load ownership review.",
+                "error": str(exc)
+                or msg("library.message.could_not_load_ownership_review"),
             }
 
     def apply_ownership_review(self, game_ids: object = None) -> dict[str, object]:
@@ -3446,7 +3601,7 @@ class LibraryMixin(ApiBase):
         if ids is None:
             return {
                 "success": False,
-                "error": "Game IDs must be a list of numbers.",
+                "error": msg("internal.library.game_ids_must_list_of_numbers"),
                 "error_code": "invalid_game_ids",
             }
         try:
@@ -3460,7 +3615,8 @@ class LibraryMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not apply ownership review.",
+                "error": str(exc)
+                or msg("library.message.could_not_apply_ownership_review"),
             }
 
     def dismiss_ownership_review(self) -> dict[str, object]:
@@ -3471,5 +3627,6 @@ class LibraryMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not dismiss ownership review.",
+                "error": str(exc)
+                or msg("library.ownership.could_not_dismiss_ownership_review"),
             }

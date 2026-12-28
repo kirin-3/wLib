@@ -31,6 +31,7 @@ from urllib.request import Request
 from core.network_policy import open_game_request as urlopen
 
 from core.app_version import APP_VERSION
+from core.messages import msg
 from core.sources.base import SourceValues, format_rating
 
 API_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
@@ -172,18 +173,18 @@ def _get(url: str) -> object:
                 isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
             )
             raise SteamError(
-                "network error",
+                msg("common.message.network_error"),
                 code="timeout" if is_timeout else "network_error",
             ) from exc
         finally:
             _throttle.last = time.monotonic()
             _throttle.sent.append(_throttle.last)
     if len(body) > MAX_ANSWER_BYTES:
-        raise SteamError("answer too large")
+        raise SteamError(msg("game.message.answer_too_large"))
     try:
         return cast(object, json.loads(body))
     except ValueError:
-        raise SteamError("not a JSON answer") from None
+        raise SteamError(msg("common.message.not_json_answer")) from None
 
 
 def _dict(value: object) -> dict[str, object]:

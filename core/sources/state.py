@@ -24,6 +24,7 @@ from collections.abc import Collection, Mapping
 from typing import cast
 
 from core import lewdcorner
+from core.messages import msg
 from core.source_choices import normalize_ignored_sources, sites_off
 from core.sources.base import LATEST_SITE_IDS, THREAD_COLUMNS, DevStatus
 from core.sources.identity import sources_in_use, uses_source
@@ -192,7 +193,9 @@ def legacy_from_rows(
         result["lc_thread_completed"] = 1
     site_value = result.get("latest_site")
     if site_value not in (None, "", "both") and site_value not in LATEST_SITE_IDS:
-        raise ValueError(f"latest site {site_value!r} is unknown to older wLib")
+        raise ValueError(
+            msg("internal.state.latest_site_unknown_to_older", site=repr(site_value))
+        )
     return result
 
 
@@ -301,7 +304,7 @@ def _write_row(
     **values: str,
 ) -> None:
     if not external_id:
-        raise ValueError("a state row needs an external id")
+        raise ValueError(msg("internal.state.state_row_needs_external_id"))
     upsert_game_source_state(
         game_id,
         site,

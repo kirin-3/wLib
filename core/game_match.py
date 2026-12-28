@@ -393,7 +393,9 @@ def _fuzzy_rows(
 
     # A close runner-up may have a typo in one word even if the best
     # contains every word. Include it before checking the winning margin.
-    clauses = " OR ".join("match_titles LIKE ? ESCAPE '\\'" for _ in longest)
+    clauses = " OR ".join(
+        "match_titles LIKE ? ESCAPE '\\'" for _ in longest
+    )  # i18n-ignore: SQL
     args: list[object] = [_like(word) for word in longest]
     args.append(FUZZY_PREFILTER_LIMIT + 1)
     rows = cast(

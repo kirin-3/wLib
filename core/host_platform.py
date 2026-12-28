@@ -76,9 +76,7 @@ def _default_data_dir(
     if host == "windows":
         base = str(env.get("LOCALAPPDATA") or "").strip()
         if not base:
-            base = os.path.join(
-                _home(home), "AppData", "Local"
-            )  # i18n-ignore: name of a folder
+            base = os.path.join(_home(home), "AppData", "Local")
     else:
         legacy_dir = os.path.join(_home(home), ".local", "share", "wLib")
         xdg_home = str(env.get("XDG_DATA_HOME") or "").strip()

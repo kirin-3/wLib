@@ -178,7 +178,7 @@ def detect_engine(game_dir: str, exe_path: str = "") -> str:
     if "data.wolf" in names or os.path.isfile(
         os.path.join(game_dir, "Data", "Data.wolf")
     ):
-        return "Wolf RPG"
+        return "Wolf RPG"  # i18n-ignore: saved name of an engine or a folder
     if "engine" in names and os.path.isdir(
         os.path.join(game_dir, "Engine", "Binaries")
     ):
@@ -574,7 +574,7 @@ _ENGINE_NAMES = (
     "Unity",
     "Unreal Engine",
     "WebGL",
-    "Wolf RPG",
+    "Wolf RPG",  # i18n-ignore: saved name of an engine or a folder
 )
 
 

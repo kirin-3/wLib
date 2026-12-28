@@ -19,39 +19,6 @@ ENGLISH = json.loads((ROOT / "locales" / "en.json").read_text(encoding="utf-8"))
 
 # Files whose text is not moved yet, by group of the change.
 WAITING: dict[str, tuple[str, ...]] = {
-    "library and game window": (
-        "core/added_files.py",
-        "core/api_mixins/artwork.py",
-        "core/api_mixins/field_preferences.py",
-        "core/api_mixins/library.py",
-        "core/api_mixins/sources.py",
-        "core/api_mixins/stats.py",
-        "core/api_mixins/tag_policy.py",
-        "core/artwork.py",
-        "core/cover_cards.py",
-        "core/discover_languages.py",
-        "core/gallery_choice.py",
-        "core/game_attachments.py",
-        "core/game_covers.py",
-        "core/game_files.py",
-        "core/game_match.py",
-        "core/game_native_size.py",
-        "core/game_scan.py",
-        "core/image_validation.py",
-        "core/manual_details.py",
-        "core/metadata_locks.py",
-        "core/metadata_preferences.py",
-        "core/personal_bookmarks.py",
-        "core/play_history.py",
-        "core/series.py",
-        "core/sources/legacy_state.py",
-        "core/sources/resolve.py",
-        "core/sources/state.py",
-        "core/steam_store.py",
-        "core/steam_sync.py",
-        "core/user_screenshots.py",
-        "core/vndb.py",
-    ),
     "launching and runtimes": (
         "core/api_mixins/launch.py",
         "core/api_mixins/rpgm_runtime.py",
@@ -189,6 +156,7 @@ OWN_TEXT = {
     "core/app_log.py": "the log",
     "core/catalog_format.py": "shared with the catalog builder, imports no app code",
     "core/diagnostics.py": "bug reports",
+    "core/discover_languages.py": "names of languages as the catalog has them",
     "core/extension_server.py": "answers to the browser extension, which is English",
     "core/page_marks.py": "answers to the browser extension, which is English",
     "core/translation_files.py": "the check runs without the rest of wLib",
@@ -225,7 +193,7 @@ FOR_DEVELOPERS = {
 # Calls whose words no user reads: the log, SQL, the command line, and code that
 # looks for something in a text.
 LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical", "log"}
-LOGGER = re.compile(r"(\w+\.)*_?(logger|logging|log)", re.IGNORECASE)
+LOGGER = re.compile(r"(\w+\.)*(_?(logger|logging|log)|getLogger\(.*\))", re.IGNORECASE)
 SILENT_FUNCTIONS = {"print", "getattr", "setattr", "hasattr", "cast", "TypeVar"}
 SILENT_METHODS = {
     *("execute", "executemany", "executescript"),
@@ -234,6 +202,11 @@ SILENT_METHODS = {
     *("split", "rsplit", "partition", "rpartition", "strip", "lstrip", "rstrip"),
     *("startswith", "endswith", "removeprefix", "removesuffix"),
     *("find", "rfind", "index", "count", "replace"),
+}
+# Names of folders and files.
+PATH_CALLS = {
+    *(("os.path", "join"), ("path_module", "join"), ("ntpath", "join")),
+    ("os.environ", "get"),
 }
 # The first argument is a key.
 KEYED_METHODS = {"get", "pop", "setdefault", "add_header", "get_header", "getheader"}
@@ -251,6 +224,8 @@ SHOWN_FIELDS = (
 )
 
 
+# A path that has a space in it.
+PATH = re.compile(r"[\w.{}]+(/[^/,;:!?…]+){2,}")
 ONE_WORD = re.compile(r"\s*[A-Z][a-z']+(-[a-z]+)*[….!?:,]*\s*")
 TWO_WORDS = re.compile(r"[A-Za-z][,;:]? [A-Za-z]")
 WORD_AT_AN_EDGE = re.compile(r" [a-z]{2,}[….!?:,]*\s?|\s?[a-z]{2,}:? ")
@@ -260,7 +235,7 @@ def _is_text(value: str, beside_a_value: bool = False) -> bool:
     """Words that a user can read: two of them, or one that starts with a capital
     letter. Names, keys, paths and styles have neither. In an f-string also one
     word with a space to its value."""
-    if not re.search(r"[A-Za-z]{2}", NAMES.sub("", value)):
+    if PATH.fullmatch(value) or not re.search(r"[A-Za-z]{2}", NAMES.sub("", value)):
         return False
     return bool(
         ONE_WORD.fullmatch(value)
@@ -291,7 +266,7 @@ def _silent_parts(node: ast.AST) -> list[ast.AST]:
                 return [node]
             if LOGGER.fullmatch(owner) and name in LOG_METHODS:
                 return [node]
-            if name in SILENT_METHODS:
+            if name in SILENT_METHODS or (owner, name) in PATH_CALLS:
                 return [*node.args, *node.keywords]
             return list(node.args[:1]) if owner and name in KEYED_METHODS else []
         case ast.Compare() | ast.MatchValue() | ast.Assert():
@@ -410,7 +385,11 @@ def _shown_values(node: ast.AST) -> list[ast.expr]:
 def _is_glued(value: ast.expr) -> bool:
     match value:
         case ast.JoinedStr():
-            return any(isinstance(part, ast.FormattedValue) for part in value.values)
+            # "HTTP 404" is the same in every language.
+            words = [
+                part.value for part in value.values if isinstance(part, ast.Constant)
+            ]
+            return words != ["HTTP "] and len(words) < len(value.values)
         case ast.BinOp(op=ast.Add()):
             return any(
                 isinstance(side, (ast.JoinedStr, ast.Constant)) or _is_glued(side)

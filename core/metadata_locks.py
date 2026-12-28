@@ -19,6 +19,8 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Literal, cast
 
+from core.messages import msg
+
 METADATA_LOCKED_COLUMN = "metadata_locked"
 LOCKED_FIELDS_COLUMN = "locked_fields"
 
@@ -112,7 +114,8 @@ def validate_metadata_locked(value: object) -> bool:
     if isinstance(value, int) and value in (0, 1):
         return bool(value)
     raise MetadataLockError(
-        "invalid_metadata_locked", "Metadata lock must be true or false."
+        "invalid_metadata_locked",
+        msg("internal.metadata_locks.metadata_lock_must_true_or_false"),
     )
 
 
@@ -147,19 +150,24 @@ def validate_locked_fields(value: object) -> list[LockableField]:
     """Strictly validate an explicit `locked_fields` write before saving."""
     if not isinstance(value, list | tuple):
         raise MetadataLockError(
-            "invalid_locked_fields", "Locked fields must be a list of field names."
+            "invalid_locked_fields",
+            msg("internal.metadata_locks.locked_fields_must_list_of_field"),
         )
     present: set[str] = set()
     for item in cast(Sequence[object], value):
         if not isinstance(item, str):
             raise MetadataLockError(
-                "invalid_locked_fields", "Locked field IDs must be text."
+                "invalid_locked_fields",
+                msg("internal.metadata_locks.locked_field_ids_must_text"),
             )
         key = item.strip().lower()
         if key not in LOCKABLE_FIELD_SET:
             raise MetadataLockError(
                 "invalid_locked_fields",
-                f"Unknown lockable field: {item.strip() or item}",
+                msg(
+                    "internal.metadata_locks.unknown_lockable_field",
+                    name=item.strip() or item,
+                ),
             )
         present.add(key)
     return [field for field in LOCKABLE_FIELDS if field in present]

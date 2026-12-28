@@ -26,6 +26,7 @@ from urllib.request import Request
 from core.network_policy import open_game_request as urlopen
 
 from core.app_version import APP_VERSION
+from core.messages import msg
 from core.sources.base import DevStatus, SourceValues, format_rating
 from core.vndb_text import clean_vndb_description, vndb_tag_ids
 
@@ -160,18 +161,18 @@ def _post(query: Mapping[str, object]) -> object:
                 isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
             )
             raise VndbError(
-                "network error",
+                msg("common.message.network_error"),
                 code="timeout" if is_timeout else "network_error",
             ) from exc
         finally:
             _throttle.last = time.monotonic()
             _throttle.sent.append(_throttle.last)
     if len(body) > MAX_ANSWER_BYTES:
-        raise VndbError("answer too large")
+        raise VndbError(msg("game.message.answer_too_large"))
     try:
         return cast(object, json.loads(body))
     except ValueError:
-        raise VndbError("not a JSON answer") from None
+        raise VndbError(msg("common.message.not_json_answer")) from None
 
 
 def _dicts(value: object) -> list[dict[str, object]]:

@@ -30,7 +30,7 @@ _OPEN_FLAGS = (
 # Plugin name -> (width parameter, height parameter). Plugins load in list
 # order and each sets the screen size, so the last enabled one wins.
 KNOWN_PLUGINS: dict[str, tuple[str, str]] = {
-    "YEP_CoreEngine": ("Screen Width", "Screen Height"),
+    "YEP_CoreEngine": ("Screen Width", "Screen Height"),  # i18n-ignore: for the log
     "Community_Basic": ("screenWidth", "screenHeight"),
 }
 
@@ -93,7 +93,7 @@ def _data_root(folder: str) -> str | None:
 
 
 def _mv_size(root: str, prefix: str) -> NativeSize:
-    result = NativeSize(*MV_DEFAULT, "MV default")
+    result = NativeSize(*MV_DEFAULT, "MV default")  # i18n-ignore: for the log
     managers = _read_text(os.path.join(root, "js", "rpg_managers.js"), MAX_FILE_BYTES)
     if managers is not None:
         # Comments are whitespace, while strings still occupy a token.

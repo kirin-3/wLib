@@ -590,9 +590,7 @@ def _normalize_status_key(value: object) -> str:
 
 def default_downloads_folder() -> str:
     """OS Downloads folder: `xdg-user-dir DOWNLOAD` with `~/Downloads` fallback."""
-    fallback = os.path.abspath(
-        os.path.expanduser(os.path.join("~", "Downloads"))
-    )  # i18n-ignore: name of a folder
+    fallback = os.path.abspath(os.path.expanduser(os.path.join("~", "Downloads")))
     if is_windows():
         # The Downloads folder can be moved off the profile (Properties > Location).
         return windows_known_folder(WINDOWS_FOLDER_DOWNLOADS) or fallback
