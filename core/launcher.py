@@ -64,6 +64,7 @@ from .host_platform import (
 from .wine_process_names import WINE_BACKGROUND_NAMES
 
 from core.i18n import language_arguments
+from core.messages import msg, msg_join, msg_list
 
 # Consecutive failed sandbox process-list reads (one per second) before the
 # playtime tracker treats the game as ended.
@@ -131,14 +132,14 @@ def gamescope_skip_reason(
     if windows:
         return "Windows"
     if browser_launch:
-        return "browser launch"
+        return "browser launch"  # i18n-ignore: for the log
     # The Flatpak player runs inside the app, where host tools are absent.
     if flatpak_player:
-        return "Flatpak web player"
+        return "Flatpak web player"  # i18n-ignore: for the log
     if gamescope_mod.in_gamescope_session():
-        return "already in a gamescope session"
+        return "already in a gamescope session"  # i18n-ignore: for the log
     if gamescope_mod.args_start_gamescope(user_args):
-        return "arguments already start gamescope"
+        return "arguments already start gamescope"  # i18n-ignore: for the log
     return ""
 
 
@@ -164,14 +165,20 @@ def gamescope_native_size(
     if found and why == gamescope_mod.GAME_SIZE_NATIVE:
         return (
             native,
-            f"Gamescope game size {found.width}x{found.height} from {found.source}",
+            f"Gamescope game size {found.width}x{found.height} from {found.source}",  # i18n-ignore: for the log
         )
     if found and why == gamescope_mod.GAME_SIZE_TOO_LARGE and size:
-        return native, (
-            f"Gamescope game size: native {found.width}x{found.height} ({found.source}) "
-            f"is larger than the output {size[0]}x{size[1]}, using the output size"
+        return (
+            native,
+            (
+                f"Gamescope game size: native {found.width}x{found.height} ({found.source}) "  # i18n-ignore: for the log
+                f"is larger than the output {size[0]}x{size[1]}, using the output size"
+            ),
         )
-    return native, "Gamescope game size: no native size found, using the output size"
+    return (
+        native,
+        "Gamescope game size: no native size found, using the output size",
+    )  # i18n-ignore: for the log
 
 
 def _host_path_module():
@@ -311,7 +318,7 @@ def _split_windows_command_line(command_line: str) -> list[str]:
             index += 1
 
         if in_quotes:
-            raise ValueError("No closing quotation")
+            raise ValueError(msg("game.message.no_closing_quotation"))
         arguments.append("".join(argument))
 
 
@@ -405,7 +412,7 @@ class _ElevatedProcess:
             raise win_error()
         handle = cast(int | None, info.hProcess)
         if not handle:
-            raise OSError("Windows did not return a process handle for the game.")
+            raise OSError(msg("game.message.windows_did_not_return_process_handle"))
 
         self._handle: int = handle
         get_process_id = load_dll("kernel32", use_last_error=True).GetProcessId
@@ -473,7 +480,7 @@ class _WindowsJob:
         create.restype = wintypes.HANDLE
         handle = cast(int | None, create(None, None))
         if not handle:
-            raise OSError("Windows could not create a job object for the game.")
+            raise OSError(msg("game.message.windows_could_not_create_job_object"))
         self._kernel32: ctypes.CDLL = kernel32
         self._handle: int = handle
         close = kernel32.CloseHandle
@@ -708,7 +715,7 @@ def _start_in_windows_job(
     added = job.add(handle)
     if not _resume_process(handle):
         proc.kill()
-        raise OSError("Windows could not start the game process.")
+        raise OSError(msg("game.message.windows_could_not_start_game_process"))
     if not added:
         print("Could not track the game's child processes: the job was refused.")
     return proc, job if added else None
@@ -990,7 +997,7 @@ def _sh_any_case(name: str) -> str:
 # would wait for the whole prefix. It falls back to `wineserver -w` when /proc
 # cannot be read. Arguments: <wineserver> <game command...>.
 GAMESCOPE_WINE_WAIT = (
-    'ws=$1; shift; "$@"; s=$?\n'
+    'ws=$1; shift; "$@"; s=$?\n'  # i18n-ignore: a script
     "me=; read -r me 2>/dev/null < /proc/$$/stat\n"
     "set -- ${me##*) }; pg=$3\n"
     'if [ -z "$pg" ]; then "$ws" -w; exit $s; fi\n'
@@ -1238,7 +1245,7 @@ class Launcher:
         if not entry.prefix:
             return None
         if entry.prefix in self._killing_prefixes:
-            return "Another game on this Wine prefix is closing. Try again in a moment."
+            return msg("game.message.another_game_on_wine_prefix_closing")
         for other_id, other in (
             *self._running.items(),
             *self._external_entries_locked().items(),
@@ -1246,7 +1253,9 @@ class Launcher:
             if other_id == game_id or entry.prefix != other.prefix:
                 continue
             if prefix_sharing_refused(entry, other):
-                return f"{other.title} is already running on this Wine prefix. Use a separate custom prefix to run both games."
+                return msg(
+                    "game.message.already_running_on_wine_prefix", title=other.title
+                )
         return None
 
     def _prune_external_locked(self) -> None:
@@ -1264,7 +1273,9 @@ class Launcher:
         """Record a game another wLib process is starting, or say why it can't start."""
         with self._running_lock:
             if game_id in self._running:
-                return f"{self._running[game_id].title} is already running."
+                return msg(
+                    "game.message.already_running", title=self._running[game_id].title
+                )
             conflict = self._prefix_conflict_locked(entry, game_id)
             if conflict:
                 return conflict
@@ -1387,16 +1398,21 @@ class Launcher:
             with self._running_lock:
                 run = self._running.get(game_id)
                 if run is None or run.proc is None:
-                    return {"success": False, "error": f"{name}: game is not running"}
+                    return {
+                        "success": False,
+                        "error": msg("game.message.game_not_running_2", name=name),
+                    }
                 if tool["kind"] == "wine" and (
                     run.wine_context is None or run.sandboxed
                 ):
-                    reason = (
-                        "sandboxed games do not support Wine tools"
-                        if run.sandboxed
-                        else "game is not running through Wine/Proton"
-                    )
-                    return {"success": False, "error": f"{name}: {reason}"}
+                    return {
+                        "success": False,
+                        "error": (
+                            msg("game.message.tool_not_in_sandbox", name=name)
+                            if run.sandboxed
+                            else msg("game.message.tool_needs_wine", name=name)
+                        ),
+                    }
                 entries = self._tools.setdefault(game_id, {})
                 previous = entries.get(tool["id"])
                 if previous is not None and (
@@ -1409,7 +1425,7 @@ class Launcher:
                     return {
                         "success": False,
                         "code": "tool_running",
-                        "error": f"{name} is already open for this game",
+                        "error": msg("game.message.already_open_for_game", name=name),
                     }
                 args, extra_env = split_companion_arguments(
                     tool["arguments"], run.game_exe
@@ -1439,9 +1455,13 @@ class Launcher:
                         else:
                             _ = env.pop(key, None)
                 if not command:
-                    raise ValueError("Command line must contain a command")
+                    raise ValueError(
+                        msg("settings.message.command_line_must_contain_command")
+                    )
                 if tool["kind"] != "command" and not os.path.isfile(tool["path"]):
-                    raise ValueError("Executable was not found: " + tool["path"])
+                    raise ValueError(
+                        msg("game.message.executable_not_found_2", path=tool["path"])
+                    )
                 cwd = (
                     os.path.dirname(run.game_exe)
                     if tool["kind"] == "command"
@@ -1452,7 +1472,9 @@ class Launcher:
                     if not run.network_bwrap:
                         return {
                             "success": False,
-                            "error": f"{name}: cannot block the network for this tool",
+                            "error": msg(
+                                "game.message.cannot_block_network_for_tool", name=name
+                            ),
                         }
                     command = game_sandbox.build_network_bwrap_argv(
                         command,
@@ -1486,7 +1508,10 @@ class Launcher:
             threading.Thread(target=wait_tool, daemon=True).start()
             return {"success": True}
         except (OSError, ValueError) as exc:
-            return {"success": False, "error": f"{name}: {exc}"}
+            return {
+                "success": False,
+                "error": msg("common.named_reason", name=name, reason=exc),
+            }
 
     def stop(self, game_id: int) -> dict[str, object]:
         with self._running_lock:
@@ -1539,13 +1564,13 @@ class Launcher:
             return {
                 "success": False,
                 "code": "not_running",
-                "error": "Game is not running",
+                "error": msg("game.message.game_not_running"),
             }
         if proc is None:
             return {
                 "success": False,
                 "code": "starting",
-                "error": "Game is still starting",
+                "error": msg("game.message.game_still_starting"),
             }
         try:
             with self._running_lock:
@@ -1665,7 +1690,7 @@ class Launcher:
             if result.returncode:
                 return {
                     "success": False,
-                    "error": "Could not stop the game. It may require administrator rights; close the game itself.",
+                    "error": msg("game.message.could_not_stop_game"),
                 }
         return {"success": True}
 
@@ -1738,13 +1763,18 @@ class Launcher:
             return (
                 False,
                 candidate_path,
-                f"RPG Maker Linux runner was not found at {candidate_path}",
+                msg(
+                    "game.message.rpg_maker_linux_runner_not_found", path=candidate_path
+                ),
             )
         if not os.access(candidate_path, os.X_OK):
             return (
                 False,
                 candidate_path,
-                f"RPG Maker Linux runner is not executable: {candidate_path}",
+                msg(
+                    "game.message.rpg_maker_linux_runner_not_executable",
+                    path=candidate_path,
+                ),
             )
         return True, candidate_path, ""
 
@@ -1771,13 +1801,15 @@ class Launcher:
                 "path": "",
                 "source": "",
                 "configured_path": str(configured_path or "").strip(),
-                "error": "RPG Maker Linux runner is only available on Linux.",
+                "error": msg("common.message.rpg_maker_linux_runner_only_available"),
                 "mkxpz": {"installed": False, "path": ""},
                 "installable": {
                     "supported": False,
                     "can_install": False,
                     "missing_tools": [],
-                    "reason": "RPG Maker Linux runner is only available on Linux.",
+                    "reason": msg(
+                        "common.message.rpg_maker_linux_runner_only_available"
+                    ),
                 },
             }
 
@@ -1838,7 +1870,10 @@ class Launcher:
                     "source": source,
                     "configured_path": configured_runner_path,
                     "error": (
-                        f"{configured_error}. Using the detected runner instead."
+                        msg(
+                            "game.message.using_detected_runner_instead",
+                            reason=configured_error,
+                        )
                         if configured_error
                         else ""
                     ),
@@ -1861,7 +1896,7 @@ class Launcher:
             "path": "",
             "source": "",
             "configured_path": "",
-            "error": "RPG Maker Linux runner is not installed or configured.",
+            "error": msg("settings.page.rpgmaker_linux_runner"),
             "mkxpz": mkxpz,
             "installable": rpgmaker_runner.runner_installability(),
         }
@@ -1901,12 +1936,12 @@ class Launcher:
                 return {
                     "success": False,
                     "code": "already_running",
-                    "error": "Game is already running",
+                    "error": msg("game.message.game_already_running"),
                 }
         if not isinstance(exe_path, str) or not exe_path.strip():
             return {
                 "success": False,
-                "error": "Executable path must be a non-empty string",
+                "error": msg("internal.launcher.executable_path_must_non_empty_string"),
             }
 
         # A leading ~ is accepted in the path fields; expand it before every
@@ -1920,15 +1955,20 @@ class Launcher:
             return {
                 "success": False,
                 "error": (
-                    f"Launch mode '{launch_mode}' is only available on Linux. "
-                    "Choose Auto detect to launch this game directly on Windows."
+                    msg(
+                        "game.message.launch_mode_only_available_on_linux",
+                        name=launch_mode,
+                    )
                 ),
                 "code": "unsupported_platform",
             }
 
         if not os.path.exists(exe_path):
             print(f"Error: Executable not found at {exe_path}")
-            return {"success": False, "error": f"Executable not found at {exe_path}"}
+            return {
+                "success": False,
+                "error": msg("game.message.executable_not_found", path=exe_path),
+            }
 
         # Keep path semantics tied to the selected host capability, not to the
         # Python process running the tests. This also lets Windows CI exercise
@@ -1956,7 +1996,10 @@ class Launcher:
                 else shlex.split(command_line_args, posix=True)
             )
         except ValueError as exc:
-            return {"success": False, "error": f"Invalid command line arguments: {exc}"}
+            return {
+                "success": False,
+                "error": msg("game.message.invalid_command_line_arguments", reason=exc),
+            }
 
         # Explicit VAR=value prefixes; host-env cleanup must never strip these.
         user_env = pop_launch_env(args, launch_mode)
@@ -2002,13 +2045,15 @@ class Launcher:
             return {
                 "success": False,
                 "error_code": display_plan.error,
-                "error": "No X display (Xwayland) was found. Install Xwayland or change the Display server setting.",
+                "error": msg("game.message.no_x_display_xwayland_found"),
             }
         sandboxed = bool(sandbox_enabled and not browser_launch)
         performance_tools: list[str] = []
         performance_notes: list[str] = []
         if display_mode_skip:
-            note = f"Display mode skipped: {display_mode_skip}"
+            note = (
+                f"Display mode skipped: {display_mode_skip}"  # i18n-ignore: for the log
+            )
             performance_notes.append(note)
             print(note)
         for enabled, binary, name in (
@@ -2020,15 +2065,15 @@ class Launcher:
             reason = (
                 "Windows"
                 if is_windows()
-                else "browser launch"
+                else "browser launch"  # i18n-ignore: for the log
                 if browser_launch
                 # The Flatpak player runs inside the app, where host tools are absent.
-                else "Flatpak web player"
+                else "Flatpak web player"  # i18n-ignore: for the log
                 if flatpak_player
                 else "sandboxed"
                 if binary == "gamemoderun" and sandboxed
                 # MangoHud's preload shim makes NW.js spin at startup with no window.
-                else "NW.js hangs with it"
+                else "NW.js hangs with it"  # i18n-ignore: for the log
                 if binary == "mangohud" and launch_mode == "rpgmaker_linux"
                 else ""
             )
@@ -2037,9 +2082,9 @@ class Launcher:
                 if tool_path:
                     performance_tools.append(tool_path)
                 else:
-                    reason = "not installed"
+                    reason = "not installed"  # i18n-ignore: for the log
             if reason:
-                note = f"{name} skipped: {reason}"
+                note = f"{name} skipped: {reason}"  # i18n-ignore: for the log
                 performance_notes.append(note)
                 print(note)
         # MangoHud is in effect when wLib wraps the launch, when the user's own
@@ -2078,9 +2123,9 @@ class Launcher:
                         gamescope, screen, gamescope_path, native_size=native
                     )
                 else:
-                    reason = "not installed"
+                    reason = "not installed"  # i18n-ignore: for the log
             note = (
-                f"Gamescope skipped: {reason}"
+                f"Gamescope skipped: {reason}"  # i18n-ignore: for the log
                 if reason
                 else f"Gamescope: {shlex.join(gamescope_cmd)} --"
             )
@@ -2091,7 +2136,7 @@ class Launcher:
             return {
                 "success": False,
                 "code": "network_block_needs_sandbox",
-                "error": "No internet needs Run in sandbox on Windows.",
+                "error": msg("game.sandbox.no_internet_needs_run"),
             }
         network_status: game_sandbox.SandboxStatus | None = None
         if block and not is_windows() and not flatpak_player:
@@ -2101,19 +2146,22 @@ class Launcher:
                 return {
                     "success": False,
                     "code": "network_block_unavailable",
-                    "error": f"Cannot block network: {network_status['reason']}",
+                    "error": msg(
+                        "game.message.cannot_block_network",
+                        reason=network_status["reason"],
+                    ),
                 }
         sandbox_status: game_sandbox.SandboxStatus | None = None
         if sandboxed and flatpak_player and (game_id is None or game_id <= 0):
             return {
                 "success": False,
-                "error": "Sandboxed games need a library game ID.",
+                "error": msg("game.message.sandboxed_games_need_library_game_id"),
             }
         if sandboxed and not flatpak_player:
             if game_id is None or game_id <= 0:
                 return {
                     "success": False,
-                    "error": "Sandboxed games need a library game ID.",
+                    "error": msg("game.message.sandboxed_games_need_library_game_id"),
                 }
             sandbox_status = game_sandbox.get_sandbox_status()
             if sandbox_status["status"] != "ready":
@@ -2238,7 +2286,7 @@ class Launcher:
                 log_file=None,
                 prefix=prefix,
                 sandboxed=sandboxed,
-                title=game_title or (f"Game {game_id}"),
+                title=game_title or (msg("common.message.game_2", number=game_id)),
                 wine_context=wine_context if not sandboxed else None,
                 game_exe=path_module.abspath(exe_path),
                 host_native=not is_wine_executable,
@@ -2266,7 +2314,7 @@ class Launcher:
                         return {
                             "success": False,
                             "code": "already_running",
-                            "error": "Game is already running",
+                            "error": msg("game.message.game_already_running"),
                         }
                     conflict = self._prefix_conflict_locked(entry, game_id)
                     if conflict:
@@ -2484,17 +2532,17 @@ class Launcher:
                         raise
                     if user_env:
                         # ShellExecuteEx has no environment parameter.
-                        names = ", ".join(sorted(user_env))
+                        names = msg_list(sorted(user_env))
                         raise OSError(
-                            "This game needs administrator rights, and an elevated "
-                            + f"launch cannot apply the environment settings ({names}) "
-                            + "from the launch options. Remove them, or run wLib "
-                            + "as administrator."
+                            msg(
+                                "game.message.game_needs_administrator_rights_and_elevated",
+                                names=names,
+                            )
                         ) from exc
                     # ShellExecuteEx cannot redirect stdout/stderr across elevation.
                     if log_file is not None:
                         _ = log_file.write(
-                            "Game requires administrator rights; elevated output cannot be captured.\n"
+                            "Game requires administrator rights; elevated output cannot be captured.\n"  # i18n-ignore: for the log
                         )
                         log_file.close()
                         log_file = None
@@ -2526,18 +2574,17 @@ class Launcher:
                             else "sandbox_unusable",
                             "error": status["reason"],
                         }
-                    return {
-                        "success": False,
-                        "error": (
-                            (
-                                "The sandbox or gamescope"
-                                if gamescope_cmd
-                                else "The sandbox"
-                            )
-                            + f" exited before the game started (status {failed_status})."
-                            + (" See the debug log." if log_file is not None else "")
-                        ),
-                    }
+                    error = (
+                        msg(
+                            "game.message.sandbox_or_gamescope_exited",
+                            status=failed_status,
+                        )
+                        if gamescope_cmd
+                        else msg("game.message.sandbox_exited", status=failed_status)
+                    )
+                    if log_file is not None:
+                        error = msg_join((error, msg("game.message.see_debug_log")))
+                    return {"success": False, "error": error}
                 if is_wine_executable and run_ce and not (sandboxed and umu_run):
                     # Spawn CE in a background thread after a delay
                     def game_still_running() -> bool:
@@ -2733,8 +2780,10 @@ class Launcher:
                             return {
                                 "success": False,
                                 "error": (
-                                    "The web player exited before its window opened "
-                                    + f"(status {game_proc.returncode})."
+                                    msg(
+                                        "game.message.web_player_exited_before_window_opened",
+                                        code=game_proc.returncode,
+                                    )
                                 ),
                             }
 
@@ -2743,7 +2792,9 @@ class Launcher:
                 if sandboxed and umu_run and run_ce:
                     return {
                         "success": True,
-                        "notice": "Cheat Engine injection is unavailable for sandboxed Proton games.",
+                        "notice": msg(
+                            "game.message.cheat_engine_injection_unavailable_for_sandboxed"
+                        ),
                     }
                 return {"success": True}
             except Exception as e:
@@ -2787,7 +2838,7 @@ class Launcher:
                 return {
                     "success": False,
                     "error": runner_status["error"]
-                    or "RPG Maker Linux runner is not available.",
+                    or msg("game.message.rpg_maker_linux_runner_not_available"),
                 }
 
             if launch_mode != "rpgmaker_linux" and any(
@@ -2802,7 +2853,9 @@ class Launcher:
                     any(os.path.basename(arg) == "mangohud" for arg in user_wrappers)
                     or user_env.get("MANGOHUD", env.get("MANGOHUD")) == "1"
                 )
-                note = "MangoHud skipped: NW.js hangs with it"
+                note = (
+                    "MangoHud skipped: NW.js hangs with it"  # i18n-ignore: for the log
+                )
                 performance_notes.append(note)
                 print(note)
 
@@ -2863,9 +2916,7 @@ class Launcher:
                     "success": False,
                     "code": "rpgmaker_cicpoffs_sandbox",
                     "error": (
-                        "The RPG Maker Linux runner's cicpoffs mount (--mounttype cicpoffs) "
-                        "does not work in the sandbox. Remove --mounttype cicpoffs from "
-                        "the launch arguments, or turn off Run in sandbox for this game."
+                        msg("game.message.rpg_maker_linux_runners_cicpoffs_mount")
                     ),
                 }
             if sandboxed and engine == "mkxpz":
@@ -2877,11 +2928,7 @@ class Launcher:
                     return {
                         "success": False,
                         "code": "rpgmaker_mkxpz_sandbox",
-                        "error": (
-                            "mkxp-z needs overlay support in the sandbox to launch RPG Maker "
-                            "XP, VX, and VX Ace games without changing host files. "
-                            "Turn off Run in sandbox for this game."
-                        ),
+                        "error": (msg("game.message.mkxp_z_needs_overlay_support")),
                     }
             print(f"Executing via RPG Maker Linux runner: {' '.join(command)}")
             return execute_process(
@@ -2906,7 +2953,7 @@ class Launcher:
                     "success": False,
                     "code": "easyrpg_missing",
                     "error": status["reason"]
-                    or "EasyRPG Player is not available. Install it in Settings.",
+                    or msg("game.message.easyrpg_player_not_available"),
                 }
             player = status["path"]
             if sandboxed and not is_windows():
@@ -3037,7 +3084,7 @@ class Launcher:
                     return {"success": True, "tracks_playtime": False}
                 return {
                     "success": False,
-                    "error": f"Failed to open HTML game: {error}",
+                    "error": msg("game.message.failed_to_open_html_game", reason=error),
                 }
 
             file_url = "file://" + quote(abs_path, safe="/")
@@ -3081,11 +3128,7 @@ class Launcher:
             ):
                 return {
                     "success": False,
-                    "error": (
-                        f"{exe_path} is not executable and wLib could not fix it "
-                        "(read-only or noexec mount?). Run chmod +x on it, "
-                        "then launch again."
-                    ),
+                    "error": (msg("game.message.not_executable", path=exe_path)),
                 }
 
             # 1. Native Shell Script (e.g. Ren'Py)
@@ -3131,16 +3174,16 @@ class Launcher:
                     return {
                         "success": False,
                         "error": (
-                            "Linux native launch mode cannot run Windows "
-                            "executables directly. Choose Auto detect or "
-                            "Wine/Proton for this game."
+                            msg("game.message.linux_native_launch_mode_cannot_run")
                         ),
                     }
                 return {
                     "success": False,
                     "error": (
-                        "Linux native launch mode requires an executable "
-                        f"host-native file: {exe_path}"
+                        msg(
+                            "game.message.linux_native_launch_mode_requires_executable",
+                            path=exe_path,
+                        )
                     ),
                 }
 
@@ -3165,10 +3208,10 @@ class Launcher:
                         "success": False,
                         "code": "locale_emulator_missing",
                         "error": (
-                            "Locale Emulator is not set up: "
-                            + le_status["reason"]
-                            + " Set it up in Settings > Running games > Japanese locale, or turn off "
-                            + "Run with Locale Emulator for this game."
+                            msg(
+                                "game.message.locale_emulator_not_set_up",
+                                reason=le_status["reason"],
+                            )
                         ),
                     }
                 print(f"Starting through Locale Emulator: {le_status['path']}")
@@ -3189,11 +3232,11 @@ class Launcher:
                 kind = (
                     "HTML"
                     if ext in (".html", ".htm")
-                    else "web player"
+                    else "web player"  # i18n-ignore: for the log
                     if web_kind == "builtin"
                     else ext
                 )
-                note = f"Locale Emulator skipped: {kind} targets are not supported"
+                note = f"Locale Emulator skipped: {kind} targets are not supported"  # i18n-ignore: for the log
                 performance_notes.append(note)
                 print(note)
             if ext in (".bat", ".cmd"):
@@ -3221,14 +3264,16 @@ class Launcher:
                 return execute_html_game()
             return {
                 "success": False,
-                "error": f"Unsupported Windows game target: {exe_path}",
+                "error": msg(
+                    "game.message.unsupported_windows_game_target", path=exe_path
+                ),
             }
 
         if launch_mode == "custom":
             if not args:
                 return {
                     "success": False,
-                    "error": "Custom command mode needs a command",
+                    "error": msg("game.message.custom_command_mode_needs_command"),
                 }
             command = build_command([exe_path], args) if "%command%" in args else args
             return execute_process(command, build_host_tool_env())
@@ -3370,19 +3415,23 @@ class Launcher:
                     return {
                         "success": False,
                         "code": "proton_missing_offline",
-                        "error": "Install or select a local Proton build before launching with No internet.",
+                        "error": msg(
+                            "game.message.install_or_select_local_proton_build"
+                        ),
                     }
             if not locate_umu()[0]:
                 return {
                     "success": False,
                     "code": "umu_missing",
-                    "error": "umu-launcher is missing. Install it in Settings.",
+                    "error": msg("game.message.umu_launcher_missing"),
                 }
             if not runtime_status(proton_path)["ready"]:
                 return {
                     "success": False,
                     "code": "umu_runtime_missing",
-                    "error": "Prepare the Steam Linux Runtime in Settings before launching.",
+                    "error": msg(
+                        "game.message.prepare_steam_linux_runtime_in_settings_2"
+                    ),
                 }
             try:
                 base_cmd, env = build_umu_invocation(

@@ -36,6 +36,7 @@ from core.host_platform import (
     get_host_name,
     host_which,
 )
+from core.messages import msg
 
 EASYRPG_VERSION = "0.8.1.1"
 EASYRPG_DOWNLOADS_PAGE = "https://easyrpg.org/player/downloads/"
@@ -146,17 +147,23 @@ def install_support(
         if arch not in ("x86_64", "amd64"):
             return (
                 False,
-                f"The official build is for x86-64 Linux (this computer: {arch or 'unknown'}). Install EasyRPG Player from your distribution.",
+                msg(
+                    "settings.message.official_build_for_x86_64_linux",
+                    computer=arch or "unknown",
+                ),
             )
         return True, ""
     if host == "windows":
         if arch not in ("amd64", "x86_64", "x86", "i386", "i686"):
             return (
                 False,
-                f"The official build is for x86 Windows (this computer: {arch or 'unknown'}).",
+                msg(
+                    "settings.message.official_build_for_x86_windows_computer",
+                    computer=arch or "unknown",
+                ),
             )
         return True, ""
-    return False, "EasyRPG Player install is available on Linux and Windows."
+    return False, msg("settings.message.easyrpg_player_install_available_on_linux")
 
 
 def easyrpg_status(
@@ -186,7 +193,7 @@ def easyrpg_status(
         expanded = os.path.expanduser(configured)
         if _is_player_file(expanded, windows=windows):
             return {**status, "available": True, "path": expanded, "source": "settings"}
-        status["reason"] = "The EasyRPG Player path in Settings is not a program file."
+        status["reason"] = msg("settings.message.easyrpg_player_path_in_settings")
         return status
     if host == "linux":
         found = (which or host_which)(HOST_COMMAND)
@@ -201,7 +208,7 @@ def easyrpg_status(
             "version": EASYRPG_VERSION,
         }
     status["reason"] = (
-        "EasyRPG Player is not installed." if can_install else install_reason
+        msg("game.easyrpg.easy_rpg_player") if can_install else install_reason
     )
     return status
 
@@ -225,7 +232,7 @@ def _download(
             prefix=".download-", dir=dest_dir, delete=False
         ) as output:
             path = output.name
-            progress("Downloading EasyRPG Player…", 0, 0)
+            progress(msg("settings.message.downloading_easyrpg_player"), 0, 0)
             with cast(
                 HTTPResponse,
                 urllib.request.urlopen(request, context=_ssl_context(), timeout=60),
@@ -235,15 +242,21 @@ def _download(
                 while chunk := response.read(_DOWNLOAD_CHUNK_SIZE):
                     done += len(chunk)
                     if done > _MAX_DOWNLOAD_BYTES:
-                        raise EasyRpgError("The download is larger than expected.")
+                        raise EasyRpgError(
+                            msg("settings.message.download_larger_than_expected")
+                        )
                     _ = output.write(chunk)
                     digest.update(chunk)
-                    progress("Downloading EasyRPG Player…", done, total)
-        progress("Checking the download…", 0, 0)
+                    progress(
+                        msg("settings.message.downloading_easyrpg_player"), done, total
+                    )
+        progress(msg("updates.app.checking_the_download"), 0, 0)
         if digest.hexdigest().lower() != download.sha256.lower():
             raise EasyRpgError(
-                "The download does not match the expected file (SHA-256). "
-                + f"Nothing was installed. Get the player from {EASYRPG_DOWNLOADS_PAGE}."
+                msg(
+                    "settings.message.download_does_not_match_expected_file",
+                    address=EASYRPG_DOWNLOADS_PAGE,
+                )
             )
         return path
     except Exception:
@@ -267,12 +280,12 @@ def _extract_one(archive: str, download: PinnedDownload, target: str) -> None:
             while chunk := reader.read(_DOWNLOAD_CHUNK_SIZE):
                 written += len(chunk)
                 if written > _MAX_PLAYER_BYTES:
-                    raise EasyRpgError("The player file is larger than expected.")
+                    raise EasyRpgError(
+                        msg("settings.message.player_file_larger_than_expected")
+                    )
                 _ = output.write(chunk)
 
-    unexpected = (
-        "The download holds other files than the player. Nothing was installed."
-    )
+    unexpected = msg("settings.message.download_holds_other_files_than_player")
     if download.kind == "tar":
         with tarfile.open(archive, "r:*") as bundle:
             members = [m for m in bundle.getmembers() if _member_name(m.name)]
@@ -314,20 +327,24 @@ def install_easyrpg(
     supported, reason = install_support(platform=platform, machine=machine)
     download = (downloads or DOWNLOADS).get(host)
     if not supported or download is None:
-        raise EasyRpgError(reason or "EasyRPG Player install is not available here.")
+        raise EasyRpgError(
+            reason or msg("settings.message.easyrpg_player_install_not_available_here")
+        )
     base = get_easyrpg_dir()
     os.makedirs(base, exist_ok=True)
     archive = ""
     scratch = ""
     try:
         archive = _download(download, base, notify)
-        notify("Installing EasyRPG Player…", 0, 0)
+        notify(msg("settings.message.installing_easyrpg_player"), 0, 0)
         scratch = tempfile.mkdtemp(prefix=".install-", dir=base)
         player = os.path.join(scratch, download.member)
         try:
             _extract_one(archive, download, player)
         except (tarfile.TarError, zipfile.BadZipFile, EOFError) as exc:
-            raise EasyRpgError("The download is not a valid archive.") from exc
+            raise EasyRpgError(
+                msg("settings.message.download_not_valid_archive")
+            ) from exc
         if host != "windows":
             mode = os.stat(player).st_mode
             os.chmod(player, mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -382,7 +399,7 @@ class EasyRpgInstaller:
                 return False
             self._status = {
                 "state": "running",
-                "stage": "Starting…",
+                "stage": msg("settings.message.starting"),
                 "done": 0,
                 "total": 0,
                 "error": "",
@@ -404,11 +421,17 @@ class EasyRpgInstaller:
             self._finish(error=str(exc))
         except OSError as exc:
             self._finish(
-                error=f"Could not install EasyRPG Player: {exc.strerror or exc}"
+                error=msg(
+                    "settings.message.could_not_install_easyrpg_player",
+                    reason=exc.strerror or exc,
+                )
             )
         except Exception as exc:  # noqa: BLE001 - reported to the UI, never raised
             self._finish(
-                error=f"Could not install EasyRPG Player: {type(exc).__name__}"
+                error=msg(
+                    "settings.message.could_not_install_easyrpg_player",
+                    reason=type(exc).__name__,
+                )
             )
         else:
             self._finish(path=path)

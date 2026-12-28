@@ -30,6 +30,7 @@ from core.host_platform import (
     is_windows,
     no_console_window,
 )
+from core.messages import msg, msg_join
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,8 @@ _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 CommandKind = Literal["before", "after"]
 KIND_LABELS: dict[CommandKind, str] = {
-    "before": "Before launch",
-    "after": "After exit",
+    "before": "Before launch",  # i18n-ignore: for the log
+    "after": "After exit",  # i18n-ignore: for the log
 }
 
 
@@ -74,7 +75,7 @@ def split_windows(line: str) -> list[str]:
             current.append(line[i])
         i += 1
     if quoted:
-        raise LaunchCommandError("A quote is not closed")
+        raise LaunchCommandError(msg("game.commands.quote_is_not_closed"))
     args.append("".join(current))
     while True:
         while i < length and line[i] in " \t":
@@ -110,7 +111,7 @@ def split_windows(line: str) -> list[str]:
             current.append(char)
             i += 1
         if quoted:
-            raise LaunchCommandError("A quote is not closed")
+            raise LaunchCommandError(msg("game.commands.quote_is_not_closed"))
         args.append("".join(current))
 
 
@@ -124,9 +125,11 @@ def split_command(line: str, *, windows: bool | None = None) -> list[str]:
     except ValueError as exc:
         message = str(exc)
         if "quotation" in message:
-            raise LaunchCommandError("A quote is not closed") from exc
+            raise LaunchCommandError(msg("game.commands.quote_is_not_closed")) from exc
         if "escape" in message:
-            raise LaunchCommandError("The line ends with a backslash") from exc
+            raise LaunchCommandError(
+                msg("game.commands.line_ends_with_backslash")
+            ) from exc
         raise LaunchCommandError(message) from exc
 
 
@@ -138,20 +141,20 @@ def normalize_command(value: object, *, windows: bool | None = None) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise LaunchCommandError("The command must be text")
+        raise LaunchCommandError(msg("internal.launch_commands.command_must_text"))
     line = value.strip()
     if "\n" in line or "\r" in line:
-        raise LaunchCommandError("Write the command on one line")
+        raise LaunchCommandError(msg("game.commands.write_the_command"))
     if len(line) > COMMAND_MAX:
         raise LaunchCommandError(
-            f"The command is too long ({COMMAND_MAX} characters at most)"
+            msg("game.commands.command_is_too_long_characters", max=COMMAND_MAX)
         )
     if not line:
         return ""
     args = split_command(line, windows=windows)
     program = [arg for arg in args if not _ENV_ASSIGNMENT.match(arg)]
     if not program or not program[0].strip():
-        raise LaunchCommandError("The command names no program")
+        raise LaunchCommandError(msg("game.commands.command_names_no_program"))
     return line
 
 
@@ -199,7 +202,7 @@ def build_invocation(
         env[key] = expand(value)
     argv = [expand(token) for token in tokens]
     if not argv:
-        raise LaunchCommandError("The command names no program")
+        raise LaunchCommandError(msg("game.commands.command_names_no_program"))
     return argv, env
 
 
@@ -214,16 +217,28 @@ class CommandResult:
 
     def message(self, kind: CommandKind) -> str:
         """The text the launch error or the warning shows."""
-        label = KIND_LABELS[kind]
+        before = kind == "before"
         if self.reason == "timeout":
-            head = f"{label} command did not finish in {TIMEOUT_SECONDS // 60} minutes"
+            minutes = TIMEOUT_SECONDS // 60
+            head = (
+                msg("game.message.before_command_timed_out", minutes=minutes)
+                if before
+                else msg("game.message.after_command_timed_out", minutes=minutes)
+            )
         elif self.reason in ("start_failed", "invalid"):
-            head = f"{label} command could not start: {self.detail}"
+            head = (
+                msg("game.message.before_command_not_started", reason=self.detail)
+                if before
+                else msg("game.message.after_command_not_started", reason=self.detail)
+            )
         else:
-            head = f"{label} command failed (exit code {self.exit_code})"
-        if not self.tail:
-            return head
-        return head + "\n" + "\n".join(self.tail)
+            head = (
+                msg("game.message.before_command_failed", code=self.exit_code)
+                if before
+                else msg("game.message.after_command_failed", code=self.exit_code)
+            )
+        # The last lines of the command itself follow.
+        return msg_join((head, *self.tail), "\n")
 
 
 def _kill_tree(process: subprocess.Popen[bytes]) -> None:

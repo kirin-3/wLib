@@ -433,3 +433,15 @@ def read_message(english: str, record: object) -> str:
     except _Unusable:
         return english
     return found if isinstance(found, Message) and found == english else english
+
+
+def error_fields(message: str) -> dict[str, object]:
+    """An error for another process of wLib: English, and the record beside it,
+    so each side shows it in its own language."""
+    record = to_record(message)
+    return {"error": message, **({"errorMessage": record} if record else {})}
+
+
+def read_error(data: Mapping[str, object]) -> str:
+    """The error of `error_fields()`. An older wLib sends no record."""
+    return read_message(str(data.get("error") or ""), data.get("errorMessage"))

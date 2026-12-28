@@ -20,6 +20,7 @@ from core.host_platform import (
 )
 from core.bridge_exposure import hide_from_js, python_only
 from core.api_mixins.base import ApiBase
+from core.messages import msg, read_message
 
 if TYPE_CHECKING:
     from core.steam_sync import SteamSync
@@ -68,7 +69,9 @@ def _optional_target_text(value: object, field_name: str) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise ValueError(f"Launch target {field_name} must be text")
+        raise ValueError(
+            msg("internal.arguments.launch_target_must_text", name=field_name)
+        )
     return value.strip()
 
 
@@ -165,19 +168,19 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported_platform",
-                "error": "This sandbox installer is unavailable on this host.",
+                "error": msg("game.message.sandbox_installer_unavailable_on_host"),
             }
         with self._status_lock:
             if self._sandbox_install_status["running"]:
                 return {
                     "success": False,
-                    "error": "Sandbox installation is already running.",
+                    "error": msg("game.message.sandbox_installation_already_running"),
                 }
             self._sandbox_install_status: dict[str, object] = {
                 "running": True,
                 "done": 0,
                 "total": 1,
-                "current": "Installing sandbox tool",
+                "current": msg("game.message.installing_sandbox_tool"),
                 "error": "",
             }
 
@@ -209,7 +212,10 @@ class LaunchMixin(ApiBase):
         from core.database import set_sandbox_for_all_games
 
         if not isinstance(enabled, bool):
-            return {"success": False, "error": "Sandbox preference must be a boolean."}
+            return {
+                "success": False,
+                "error": msg("internal.launch.sandbox_preference_must_boolean"),
+            }
         changed = set_sandbox_for_all_games(enabled)
         return {"success": True, "changed": len(changed), "undo_ids": changed}
 
@@ -220,13 +226,19 @@ class LaunchMixin(ApiBase):
         from core.database import set_sandbox_for_games
 
         if not isinstance(enabled, bool):
-            return {"success": False, "error": "Sandbox preference must be a boolean."}
+            return {
+                "success": False,
+                "error": msg("internal.launch.sandbox_preference_must_boolean"),
+            }
         if not isinstance(game_ids, list):
-            return {"success": False, "error": "Game IDs must be a list."}
+            return {
+                "success": False,
+                "error": msg("internal.launch.game_ids_must_list"),
+            }
         ids = [self._coerce_db_id(value) for value in cast(list[object], game_ids)]
         known = [value for value in ids if value is not None]
         if len(known) != len(ids):
-            return {"success": False, "error": "Invalid game ID."}
+            return {"success": False, "error": msg("internal.launch.invalid_game_id")}
         return {"success": True, "changed": set_sandbox_for_games(known, enabled)}
 
     def open_game_sandbox_folder(self, game_id: int) -> dict[str, object]:
@@ -237,7 +249,7 @@ class LaunchMixin(ApiBase):
         if coerced_id is None or get_game(coerced_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         folder = sandbox_folder(coerced_id)
@@ -260,7 +272,7 @@ class LaunchMixin(ApiBase):
         if folder is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -285,13 +297,13 @@ class LaunchMixin(ApiBase):
         if folder is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if os.path.islink(folder) or not os.path.isdir(folder):
             return {
                 "success": False,
-                "error": "The game's exports folder does not exist.",
+                "error": msg("game.message.games_exports_folder_does_not_exist"),
             }
         try:
             return dict(self._open_path_with_system_handler(folder))
@@ -305,27 +317,40 @@ class LaunchMixin(ApiBase):
         import sqlite3
 
         if not isinstance(tool, Mapping):
-            return {"success": False, "error": "Tool definition must be an object"}
+            return {
+                "success": False,
+                "error": msg("internal.launch.tool_definition_must_object"),
+            }
         fields = dict(cast(Mapping[str, object], tool))
         if "id" in fields:
             fields["id"] = self._coerce_db_id(fields["id"])
             if fields["id"] is None:
-                return {"success": False, "error": "Tool ID is invalid"}
+                return {
+                    "success": False,
+                    "error": msg("internal.launch.tool_id_invalid"),
+                }
         try:
             return {"success": True, "tool": database.save_companion_tool(fields)}
         except (ValueError, TypeError, sqlite3.Error) as exc:
-            return {"success": False, "error": f"{fields.get('name', 'Tool')}: {exc}"}
+            return {
+                "success": False,
+                "error": msg(
+                    "common.named_reason",
+                    name=fields.get("name", msg("game.message.tool_2")),
+                    reason=exc,
+                ),
+            }
 
     def delete_companion_tool(self, tool_id: object = None) -> dict[str, object]:
         tool_id = self._coerce_db_id(tool_id)
         if tool_id is None or not database.delete_companion_tool(tool_id):
-            return {"success": False, "error": "Tool was not found"}
+            return {"success": False, "error": msg("common.message.tool_not_found")}
         return {"success": True}
 
     def get_game_companion_tools(self, game_id: object = None) -> dict[str, object]:
         game_id = self._coerce_db_id(game_id)
         if game_id is None or database.get_game(game_id) is None:
-            return {"success": False, "error": "Game was not found"}
+            return {"success": False, "error": msg("common.message.game_not_found")}
         return {"success": True, "tools": database.get_game_companion_tools(game_id)}
 
     def set_game_companion_tool_override(
@@ -334,15 +359,20 @@ class LaunchMixin(ApiBase):
         game_id = self._coerce_db_id(game_id)
         tool_id = self._coerce_db_id(tool_id)
         tool = database.get_companion_tool(tool_id) if tool_id is not None else None
-        name = tool["name"] if tool else "Tool"
+        name = tool["name"] if tool else msg("game.message.tool_2")
         if game_id is None or database.get_game(game_id) is None:
-            return {"success": False, "error": f"{name}: game was not found"}
+            return {
+                "success": False,
+                "error": msg("game.message.game_not_found", name=name),
+            }
         if tool is None or tool_id is None:
-            return {"success": False, "error": "Tool was not found"}
+            return {"success": False, "error": msg("common.message.tool_not_found")}
         if visible is not None and not isinstance(visible, bool):
             return {
                 "success": False,
-                "error": f"{name}: visible must be true, false or null",
+                "error": msg(
+                    "internal.launch.visible_must_true_false_or_null", name=name
+                ),
             }
         database.set_game_companion_tool_override(game_id, tool_id, visible)
         return {"success": True}
@@ -351,10 +381,12 @@ class LaunchMixin(ApiBase):
         self, game_id: object = None
     ) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("Custom tools")
+            return unsupported_on_host(
+                msg("game.message.custom_tools_only_available_on_linux")
+            )
         game_id = self._coerce_db_id(game_id)
         if game_id is None or database.get_game(game_id) is None:
-            return {"success": False, "error": "Game was not found"}
+            return {"success": False, "error": msg("common.message.game_not_found")}
         tools: list[database.CompanionTool] = [
             tool
             for tool in database.get_game_companion_tools(game_id)
@@ -371,20 +403,26 @@ class LaunchMixin(ApiBase):
         game_id = self._coerce_db_id(game_id)
         tool_id = self._coerce_db_id(tool_id)
         tool = database.get_companion_tool(tool_id) if tool_id is not None else None
-        name = tool["name"] if tool else f"Tool {tool_id}"
+        name = tool["name"] if tool else msg("game.message.tool", number=tool_id)
         if not is_linux():
             return unsupported_on_host(name)
         if tool is None:
-            return {"success": False, "error": f"{name}: tool was not found"}
+            return {
+                "success": False,
+                "error": msg("game.message.tool_not_found", name=name),
+            }
         if game_id is None or database.get_game(game_id) is None:
-            return {"success": False, "error": f"{name}: game was not found"}
+            return {
+                "success": False,
+                "error": msg("game.message.game_not_found", name=name),
+            }
         if not any(
             entry["id"] == tool_id and entry["visible"]
             for entry in database.get_game_companion_tools(game_id)
         ):
             return {
                 "success": False,
-                "error": f"{name}: tool is not shown for this game",
+                "error": msg("game.message.tool_not_shown_for_game", name=name),
             }
         return self.launcher.launch_companion_tool(game_id, tool)
 
@@ -417,18 +455,20 @@ class LaunchMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": "Parent game was not found",
+                "error": msg("game.message.parent_game_not_found"),
                 "error_code": "game_not_found",
             }
         game = database.get_game(coerced_game_id)
         if game is None:
             return {
                 "success": False,
-                "error": "Parent game was not found",
+                "error": msg("game.message.parent_game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
-            clean_exe = _optional_target_text(exe_path, "executable path")
+            clean_exe = _optional_target_text(
+                exe_path, "executable path"
+            )  # i18n-ignore: for wrong arguments
             clean_version = _optional_target_text(version, "version")
         except ValueError as exc:
             return {"success": False, "error": str(exc), "error_code": "invalid_target"}
@@ -458,14 +498,16 @@ class LaunchMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": "Parent game was not found",
+                "error": msg("game.message.parent_game_not_found"),
                 "error_code": "game_not_found",
             }
 
         try:
             clean_version = _optional_target_text(version, "version")
             clean_kind = validate_launch_target_version_kind(version_kind)
-            clean_install_root = _optional_target_text(install_root, "install folder")
+            clean_install_root = _optional_target_text(
+                install_root, "install folder"
+            )  # i18n-ignore: for wrong arguments
         except ValueError as exc:
             return {"success": False, "error": str(exc), "error_code": "invalid_target"}
 
@@ -481,7 +523,7 @@ class LaunchMixin(ApiBase):
         ):
             return {
                 "success": False,
-                "error": "Enter a name for the part.",
+                "error": msg("game.message.enter_name_for_part"),
                 "error_code": "invalid_target",
             }
         if clean_kind and (
@@ -521,13 +563,13 @@ class LaunchMixin(ApiBase):
         except sqlite3.IntegrityError:
             return {
                 "success": False,
-                "error": "Parent game was not found",
+                "error": msg("game.message.parent_game_not_found"),
                 "error_code": "game_not_found",
             }
         except (sqlite3.Error, TypeError, OverflowError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not create launch target",
+                "error": str(exc) or msg("game.message.could_not_create_launch_target"),
                 "error_code": "invalid_target",
             }
 
@@ -551,13 +593,13 @@ class LaunchMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
         if fields is not None and not isinstance(fields, Mapping):
             return {
                 "success": False,
-                "error": "Fields must be an object",
+                "error": msg("internal.arguments.fields_must_object"),
                 "error_code": "invalid_target",
             }
 
@@ -567,7 +609,7 @@ class LaunchMixin(ApiBase):
         if existing is None:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
 
@@ -594,7 +636,7 @@ class LaunchMixin(ApiBase):
             if not isinstance(raw_not_version, bool):
                 return {
                     "success": False,
-                    "error": "not_a_version must be a boolean",
+                    "error": msg("internal.launch.not_version_must_boolean"),
                     "error_code": "invalid_target",
                 }
             not_a_version = raw_not_version
@@ -614,7 +656,10 @@ class LaunchMixin(ApiBase):
                 else existing["version_kind"]
             )
             clean_root = (
-                _optional_target_text(raw_fields["install_root"], "install folder")
+                _optional_target_text(
+                    raw_fields["install_root"],
+                    "install folder",  # i18n-ignore: for wrong arguments
+                )
                 if has_root
                 else existing["install_root"]
             )
@@ -639,7 +684,9 @@ class LaunchMixin(ApiBase):
                 if has_version and clean_version:
                     return {
                         "success": False,
-                        "error": "Version kind cannot be empty when setting a version",
+                        "error": msg(
+                            "game.message.version_kind_cannot_empty_when_setting"
+                        ),
                         "error_code": "invalid_target",
                     }
                 db_fields["version"] = ""
@@ -725,14 +772,14 @@ class LaunchMixin(ApiBase):
         except (sqlite3.Error, TypeError, OverflowError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not update launch target",
+                "error": str(exc) or msg("game.message.could_not_update_launch_target"),
                 "error_code": "invalid_target",
             }
 
         if target is None:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
 
@@ -748,7 +795,7 @@ class LaunchMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
 
@@ -759,13 +806,13 @@ class LaunchMixin(ApiBase):
         except (sqlite3.Error, TypeError, OverflowError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not delete launch target",
+                "error": str(exc) or msg("game.message.could_not_delete_launch_target"),
                 "error_code": "target_not_found",
             }
         if not deleted:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
 
@@ -783,7 +830,7 @@ class LaunchMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": "Parent game was not found",
+                "error": msg("game.message.parent_game_not_found"),
                 "error_code": "game_not_found",
             }
 
@@ -795,7 +842,7 @@ class LaunchMixin(ApiBase):
         if isinstance(target_ids, str) or not isinstance(target_ids, Sequence):
             return {
                 "success": False,
-                "error": "Launch target order must be a list of target IDs",
+                "error": msg("internal.launch.launch_target_order_must_list"),
                 "error_code": "invalid_target_order",
             }
 
@@ -811,7 +858,8 @@ class LaunchMixin(ApiBase):
         except (sqlite3.Error, OverflowError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not reorder launch targets",
+                "error": str(exc)
+                or msg("game.message.could_not_reorder_launch_targets"),
                 "error_code": "invalid_target_order",
             }
 
@@ -872,14 +920,14 @@ class LaunchMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": "Parent game was not found",
+                "error": msg("game.message.parent_game_not_found"),
                 "error_code": "game_not_found",
             }
         coerced_target_id = self._coerce_db_id(target_id)
         if coerced_target_id is None:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
 
@@ -887,7 +935,9 @@ class LaunchMixin(ApiBase):
             if coerced_game_id in self.launcher.get_running_games():
                 return {
                     "success": False,
-                    "error": "Close the game before changing its default version.",
+                    "error": msg(
+                        "game.message.close_game_before_changing_default_version"
+                    ),
                     "error_code": "game_running",
                 }
             busy = self._game_busy_reason(coerced_game_id)
@@ -902,20 +952,20 @@ class LaunchMixin(ApiBase):
             if game is None:
                 return {
                     "success": False,
-                    "error": "Parent game was not found",
+                    "error": msg("game.message.parent_game_not_found"),
                     "error_code": "game_not_found",
                 }
             target = get_game_launch_target(coerced_target_id)
             if target is None or target["game_id"] != coerced_game_id:
                 return {
                     "success": False,
-                    "error": "Launch target was not found",
+                    "error": msg("game.message.launch_target_not_found"),
                     "error_code": "target_not_found",
                 }
             if not is_version_launch_target(target):
                 return {
                     "success": False,
-                    "error": "Only version targets can be made the default.",
+                    "error": msg("game.message.only_version_targets_can_made_default"),
                     "error_code": "not_a_version_target",
                 }
 
@@ -923,7 +973,7 @@ class LaunchMixin(ApiBase):
             if not old_exe:
                 return {
                     "success": False,
-                    "error": "This game has no default executable to swap with.",
+                    "error": msg("game.message.game_has_no_default_executable"),
                     "error_code": "not_installed",
                 }
             all_targets = list_game_launch_targets(coerced_game_id)
@@ -1016,13 +1066,14 @@ class LaunchMixin(ApiBase):
             except (ValueError, sqlite3.Error, TypeError, OverflowError) as exc:
                 return {
                     "success": False,
-                    "error": str(exc) or "Could not switch default version",
+                    "error": str(exc)
+                    or msg("game.message.could_not_switch_default_version"),
                     "error_code": "invalid_target",
                 }
             if updated_game is None or updated_target is None:
                 return {
                     "success": False,
-                    "error": "Launch target was not found",
+                    "error": msg("game.message.launch_target_not_found"),
                     "error_code": "target_not_found",
                 }
             updated_targets = list_game_launch_targets(coerced_game_id)
@@ -1057,27 +1108,27 @@ class LaunchMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": "Invalid game id",
+                "error": msg("internal.arguments.invalid_game_id"),
                 "error_code": "invalid_game_id",
             }
         coerced_target_id = self._coerce_db_id(target_id)
         if coerced_target_id is None:
             return {
                 "success": False,
-                "error": "Invalid launch target id",
+                "error": msg("internal.launch.invalid_launch_target_id"),
                 "error_code": "invalid_target_id",
             }
         if get_game(coerced_game_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         target = close_update_trial(coerced_game_id, coerced_target_id)
         if target is None:
             return {
                 "success": False,
-                "error": "Launch target was not found",
+                "error": msg("game.message.launch_target_not_found"),
                 "error_code": "target_not_found",
             }
         self._post_ui_event("wlib-refresh-library", {"game_id": coerced_game_id})
@@ -1160,7 +1211,7 @@ class LaunchMixin(ApiBase):
                 return {
                     "success": False,
                     "code": "already_running",
-                    "error": "Game is already running",
+                    "error": msg("game.message.game_already_running"),
                 }
         if game_id is not None:
             with self._status_lock:
@@ -1252,12 +1303,15 @@ class LaunchMixin(ApiBase):
 
         game = get_game(game_id)
         if game is None:
-            return {"success": False, "error": "Game was not found"}
-        title = str(game.get("title") or "Game")
+            return {"success": False, "error": msg("common.message.game_not_found")}
+        title = str(game.get("title") or msg("common.message.game"))
         try:
             request = request_from_game(game)
         except ValueError as exc:
-            return {"success": False, "error": f"{title}: {exc}"}
+            return {
+                "success": False,
+                "error": msg("common.named_reason", name=title, reason=exc),
+            }
         result = self.launch_game(
             game_id,
             exe_path=str(request["exe_path"]),
@@ -1272,7 +1326,14 @@ class LaunchMixin(ApiBase):
         )
         if result.get("success") is True:
             return result
-        return {**result, "error": f"{title}: {result.get('error') or 'Launch failed'}"}
+        return {
+            **result,
+            "error": msg(
+                "common.named_reason",
+                name=title,
+                reason=result.get("error") or msg("game.message.launch_failed"),
+            ),
+        }
 
     def allow_launch_commands(self, game_id: object = None) -> dict[str, object]:
         """End the review of imported launch commands: a game's (`game_id`),
@@ -1286,13 +1347,13 @@ class LaunchMixin(ApiBase):
         if coerced is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if get_game(coerced) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         _ = update_game(
@@ -1314,7 +1375,7 @@ class LaunchMixin(ApiBase):
         if coerced is None or get_game(coerced) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         _ = update_game(
@@ -1349,7 +1410,7 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         if self.steam_sync is None:
             return {"success": True, "covers": []}
@@ -1363,7 +1424,7 @@ class LaunchMixin(ApiBase):
                 data = source.read_bytes()
                 kind = COVER_TYPES[source.suffix[1:]]
                 if len(data) > MAX_COVER_SIZE:
-                    raise ValueError("Cover is too large")
+                    raise ValueError(msg("internal.launch.cover_too_large"))
             except (OSError, KeyError, ValueError):
                 _ = self.steam_sync.finish_conversion(token, None)
                 continue
@@ -1384,14 +1445,14 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         if (
             self.steam_sync is None
             or not isinstance(token, str)
             or not isinstance(data, str)
         ):
-            return {"success": False, "error": "Invalid cover"}
+            return {"success": False, "error": msg("internal.launch.invalid_cover")}
         import base64
         import binascii
 
@@ -1407,12 +1468,12 @@ class LaunchMixin(ApiBase):
                 or len(png) > 32 * 1024 * 1024
             ):
                 _ = self.steam_sync.finish_conversion(token, None)
-                return {"success": False, "error": "Invalid PNG"}
+                return {"success": False, "error": msg("internal.launch.invalid_png")}
         try:
             if not self.steam_sync.finish_conversion(token, png):
                 return {
                     "success": False,
-                    "error": "Cover is not waiting for conversion",
+                    "error": msg("internal.launch.cover_not_waiting_for_conversion"),
                 }
         except OSError as exc:
             return {"success": False, "error": str(exc)}
@@ -1423,7 +1484,7 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         from core.steam_sync import environment
 
@@ -1444,10 +1505,13 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         if self.steam_sync is None:
-            return {"success": False, "error": "Steam integration is not ready"}
+            return {
+                "success": False,
+                "error": msg("game.message.steam_integration_not_ready"),
+            }
         self.steam_sync.queue_add_wlib()
         return {"success": True, "queued": True}
 
@@ -1456,10 +1520,13 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         if mode not in ("off", "all-installed", "marked"):
-            return {"success": False, "error": "Invalid Steam games mode"}
+            return {
+                "success": False,
+                "error": msg("internal.launch.invalid_steam_games_mode"),
+            }
         database.update_setting("steam_games_mode", str(mode))
         self._schedule_steam_sync()
         return {"success": True}
@@ -1469,14 +1536,17 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         from core.steam_sync import environment
 
         if not isinstance(account, str) or account not in cast(
             list[str], environment()["accounts"]
         ):
-            return {"success": False, "error": "Steam account not found"}
+            return {
+                "success": False,
+                "error": msg("common.message.steam_account_not_found"),
+            }
         database.update_setting("steam_account_id", account)
         self._schedule_steam_sync()
         return {"success": True}
@@ -1486,10 +1556,13 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         if self.steam_sync is None:
-            return {"success": False, "error": "Steam integration is not ready"}
+            return {
+                "success": False,
+                "error": msg("game.message.steam_integration_not_ready"),
+            }
         self.steam_sync.schedule(0, retry_removed=True)
         return {"success": True}
 
@@ -1500,7 +1573,7 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         from core.steam_sync import environment
 
@@ -1510,7 +1583,10 @@ class LaunchMixin(ApiBase):
             or database.get_game(game_id) is None
             or not isinstance(enabled, bool)
         ):
-            return {"success": False, "error": "Invalid game or mark"}
+            return {
+                "success": False,
+                "error": msg("internal.launch.invalid_game_or_mark"),
+            }
         _ = database.update_game(game_id, {"steam_shortcut": enabled})
         account = str(environment()["account_id"])
         if enabled and account:
@@ -1528,13 +1604,13 @@ class LaunchMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported",
-                "error": "Steam integration is Linux only",
+                "error": msg("game.message.steam_integration_linux"),
             }
         from core.steam_sync import environment
 
         game_id = self._coerce_db_id(game_id)
         if game_id is None or (game := database.get_game(game_id)) is None:
-            return {"success": False, "error": "Game was not found"}
+            return {"success": False, "error": msg("common.message.game_not_found")}
         env = environment()
         from core.steam_shortcuts import desired_games
         from pathlib import Path
@@ -1567,18 +1643,22 @@ class LaunchMixin(ApiBase):
         }
 
     def get_startup_launch_error(self) -> dict[str, str]:
-        return {
-            "error": os.environ.pop("WLIB_LAUNCH_ERROR", "")
-            if "--show-launch-error" in sys.argv
-            else ""
-        }
+        # From core/steam_runner.py: English, and the record of the message.
+        error = os.environ.pop("WLIB_LAUNCH_ERROR", "")
+        record = os.environ.pop("WLIB_LAUNCH_ERROR_MESSAGE", "")
+        if "--show-launch-error" not in sys.argv:
+            return {"error": ""}
+        return {"error": read_message(error, record)}
 
     def get_game_play_sessions(self, game_id: object) -> dict[str, object]:
         from core.database import get_play_sessions, get_version_events
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         try:
             return {
                 "success": True,
@@ -1640,7 +1720,7 @@ class LaunchMixin(ApiBase):
                 sandboxed=sandboxed,
                 umu=umu,
                 network_blocked=blocked,
-                title=title or f"Game {game_id}",
+                title=title or msg("common.message.game_2", number=game_id),
                 launch_token=launch_id,
             )
             conflict = self.launcher.reserve_external(game_id, entry)

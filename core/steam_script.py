@@ -22,7 +22,7 @@ def render_launch_script(
 ) -> str:
     if flatpak:
         command = (
-            'flatpak run --env="WLIB_HOST_LD_PRELOAD=${LD_PRELOAD-}" '
+            'flatpak run --env="WLIB_HOST_LD_PRELOAD=${LD_PRELOAD-}" '  # i18n-ignore: a command
             '--env="WLIB_HOST_SteamAppId=${SteamAppId-}" '
             '--env="WLIB_HOST_SteamGameId=${SteamGameId-}" io.github.kirin_3.wLib'
         )

@@ -656,6 +656,8 @@ export interface LaunchGameResponse extends ApiBasicResponse {
   notice?: string;
   /** Set with code "web_media_unsupported". */
   media?: WebMediaInfo;
+  /** Where refused launch commands can be reviewed. */
+  open?: "settings" | "game";
 }
 
 export interface FfmpegInstallHint {

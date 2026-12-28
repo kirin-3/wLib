@@ -25,6 +25,7 @@ from core.api_mixins.types import (
     URLResponseContext,
     proton_download_status,
 )
+from core.messages import msg, msg_join
 
 # Lunar.Engine.zip from visibou/lunarengine v.7.2 (uploaded 2020-11-29, 29738666 bytes).
 LUNAR_ENGINE_SHA256 = "c208f52ca1873007df3f7ef71b61f3c2870a58ad0ddadff7944785f6bf36de23"
@@ -52,9 +53,14 @@ class RuntimesMixin(ApiBase):
         game_id: object = None,
     ) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("Wine prefix tools")
+            return unsupported_on_host(
+                msg("settings.message.wine_prefix_tools_only_available")
+            )
         if tool not in ("winecfg", "winetricks"):
-            return {"success": False, "error": "Unknown Wine prefix tool."}
+            return {
+                "success": False,
+                "error": msg("settings.message.unknown_wine_prefix_tool"),
+            }
         try:
             env, target = self._build_runtime_install_env(
                 prefix_path, proton_path, game_id
@@ -62,12 +68,10 @@ class RuntimesMixin(ApiBase):
             if tool == "winetricks":
                 # The selected Wine build, which winetricks runs (not PATH wine).
                 if not target["is_proton"] and not self._plain_wine_binary(target):
-                    raise ValueError(
-                        "Wine is not installed. Install Wine first, then try again."
-                    )
+                    raise ValueError(msg("game.message.wine_not_installed"))
                 if not (host_which("zenity") or host_which("kdialog")):
                     raise ValueError(
-                        "Winetricks requires zenity or kdialog for its interface."
+                        msg("settings.message.winetricks_requires_zenity_or_kdialog")
                     )
                 cmd, env = self._winetricks_command(target, env)
                 cmd.append("--gui")
@@ -83,9 +87,7 @@ class RuntimesMixin(ApiBase):
             else:
                 wine = self._plain_wine_binary(target)
                 if not wine:
-                    raise ValueError(
-                        "Wine is not installed. Install Wine first, then try again."
-                    )
+                    raise ValueError(msg("game.message.wine_not_installed"))
                 cmd = [wine, "winecfg"]
             from core.game_sandbox import normalize_prefix
 
@@ -97,18 +99,23 @@ class RuntimesMixin(ApiBase):
                 ):
                     return {
                         "success": False,
-                        "error": "Another install is running. Wait for it to finish.",
+                        "error": msg("settings.message.another_install_running"),
                     }
                 if self._prefix_tool_running():
                     return {
                         "success": False,
-                        "error": "Close the open Wine prefix tool first.",
+                        "error": msg(
+                            "settings.message.close_open_wine_prefix_tool_first"
+                        ),
                     }
                 title = self.launcher.game_using_prefix(prefix)
                 if title:
                     return {
                         "success": False,
-                        "error": f"{title} is already running on this Wine prefix.",
+                        "error": msg(
+                            "settings.message.already_running_on_wine_prefix",
+                            title=title,
+                        ),
                     }
                 self._prefix_tool: subprocess.Popen[bytes] | None = subprocess.Popen(
                     host_command(cmd, env=env, supervise=True),
@@ -172,14 +179,19 @@ class RuntimesMixin(ApiBase):
         Downloads the latest Proton-GE release and extracts it to the local share directory.
         """
         if not is_linux():
-            return unsupported_on_host("Proton-GE installation")
+            return unsupported_on_host(
+                msg("settings.message.proton_ge_installation_only_available")
+            )
         with self._status_lock:
             if self._proton_download_status["running"]:
-                return {"success": False, "error": "GE-Proton is already downloading."}
+                return {
+                    "success": False,
+                    "error": msg("settings.message.ge_proton_already_downloading"),
+                }
             cancel = threading.Event()
             self._proton_download_cancel: threading.Event = cancel
             self._proton_download_status: dict[str, object] = proton_download_status(
-                running=True, stage="Fetching release info"
+                running=True, stage=msg("settings.message.fetching_release_info")
             )
         cancelled = False
         try:
@@ -189,7 +201,7 @@ class RuntimesMixin(ApiBase):
             return {
                 "success": False,
                 "cancelled": True,
-                "error": "The GE-Proton download was cancelled.",
+                "error": msg("settings.message.ge_proton_download_cancelled"),
             }
         finally:
             with self._status_lock:
@@ -200,19 +212,21 @@ class RuntimesMixin(ApiBase):
     def cancel_proton_download(self) -> dict[str, object]:
         """Stop the GE-Proton download while the new build is not in place yet."""
         if not is_linux():
-            return unsupported_on_host("Proton-GE installation")
+            return unsupported_on_host(
+                msg("settings.message.proton_ge_installation_only_available")
+            )
         with self._status_lock:
             status = self._proton_download_status
             if not status["running"]:
                 return {
                     "success": False,
-                    "error": "No GE-Proton download is running.",
+                    "error": msg("settings.message.no_ge_proton_download_running"),
                     "error_code": "not_running",
                 }
             if not status["cancellable"]:
                 return {
                     "success": False,
-                    "error": "The new build is already being moved into place; it can no longer be cancelled.",
+                    "error": msg("settings.message.new_build_already_moved_into_place"),
                     "error_code": "not_cancellable",
                 }
             self._proton_download_cancel.set()
@@ -289,12 +303,14 @@ class RuntimesMixin(ApiBase):
             if not download_url:
                 return {
                     "success": False,
-                    "error": "Could not find a valid release tarball.",
+                    "error": msg(
+                        "settings.message.could_not_find_valid_release_tarball"
+                    ),
                 }
             if not checksum_url:
                 return {
                     "success": False,
-                    "error": "Release has no .sha512sum file to verify the download.",
+                    "error": msg("settings.message.release_has_no_sha512sum_file"),
                 }
 
             check_cancel(cancel)
@@ -334,7 +350,7 @@ class RuntimesMixin(ApiBase):
                 length = cast(object, getattr(response, "length", None))
                 total = length if isinstance(length, int) else 0
                 done = 0
-                stage = f"Downloading {release_name}"
+                stage = msg("settings.message.downloading", name=release_name)
                 self._set_proton_download_stage(stage, 0, total)
                 while chunk := response.read(64 * 1024):
                     check_cancel(cancel)
@@ -342,18 +358,20 @@ class RuntimesMixin(ApiBase):
                     done += len(chunk)
                     self._set_proton_download_stage(stage, done, total)
 
-            self._set_proton_download_stage("Verifying download")
+            self._set_proton_download_stage(msg("settings.message.verifying_download"))
 
             with open(tar_path, "rb") as tar_file:
                 actual_sha512 = hashlib.file_digest(tar_file, "sha512").hexdigest()
             if actual_sha512 != expected_sha512:
                 return {
                     "success": False,
-                    "error": "Downloaded GE-Proton archive failed its SHA-512 check.",
+                    "error": msg(
+                        "settings.message.downloaded_ge_proton_archive_failed_sha"
+                    ),
                 }
 
             print(f"Extracting {tar_path}...")
-            self._set_proton_download_stage("Extracting")
+            self._set_proton_download_stage(msg("settings.message.extracting"))
             # Unpack beside the builds and move the finished build into place, so
             # a cancelled or failed run never leaves a partial one to pick.
             staging_dir = tempfile.mkdtemp(prefix=".download-", dir=wlib_share_dir)
@@ -372,13 +390,19 @@ class RuntimesMixin(ApiBase):
             if not os.path.exists(os.path.join(staged_build, "proton")):
                 return {
                     "success": False,
-                    "error": f"Proton executable not found at {proton_executable}",
+                    "error": msg(
+                        "settings.message.proton_executable_not_found",
+                        path=proton_executable,
+                    ),
                 }
 
             with self._status_lock:
                 check_cancel(cancel)
                 self._proton_download_status.update(
-                    stage="Installing", done=0, total=0, cancellable=False
+                    stage=msg("settings.message.installing"),
+                    done=0,
+                    total=0,
+                    cancellable=False,
                 )
             replaced = os.path.join(staging_dir, "replaced-build")
             if os.path.lexists(build_dir):
@@ -449,7 +473,9 @@ class RuntimesMixin(ApiBase):
                 shutil.rmtree(ce_dir)
             _ = shutil.move(backup_dir, ce_dir)
         except Exception as e:
-            return f"failed to restore previous Cheat Engine install: {e}"
+            return msg(
+                "settings.message.failed_to_restore_previous_cheat_engine", reason=e
+            )
         return ""
 
     def download_cheat_engine(self) -> dict[str, object]:
@@ -458,7 +484,9 @@ class RuntimesMixin(ApiBase):
         Lunar Engine is an undetected CE fork that works perfectly in Wine.
         """
         if not is_linux():
-            return unsupported_on_host("Cheat Engine injection support")
+            return unsupported_on_host(
+                msg("settings.message.cheat_engine_injection_support_only_available")
+            )
 
         import os
         import shutil
@@ -498,7 +526,9 @@ class RuntimesMixin(ApiBase):
                 ):
                     return {
                         "success": False,
-                        "error": "Downloaded Cheat Engine archive failed its SHA-256 check.",
+                        "error": msg(
+                            "settings.message.downloaded_cheat_engine_archive_failed_sha"
+                        ),
                     }
 
             print(f"Extracting Cheat Engine to staging directory {extract_dir}...")
@@ -511,7 +541,9 @@ class RuntimesMixin(ApiBase):
             if not staged_executable:
                 return {
                     "success": False,
-                    "error": "Extracted successfully but could not find lunarengine-x86_64.exe",
+                    "error": msg(
+                        "settings.message.extracted_successfully_but_could_not_find"
+                    ),
                 }
 
             if os.path.exists(ce_dir):
@@ -540,16 +572,18 @@ class RuntimesMixin(ApiBase):
                     return {
                         "success": False,
                         "path": check["path"],
-                        "error": "Cheat Engine installed but cleanup failed: "
-                        + "; ".join(cleanup_errors),
+                        "error": msg(
+                            "settings.message.cheat_engine_installed_but_cleanup_failed",
+                            reason=msg_join(cleanup_errors, "; "),
+                        ),
                     }
                 return {"success": True, "path": check["path"]}
 
             restore_error = self._restore_cheat_engine_backup(ce_dir, backup_dir)
             backup_dir = None
-            error = "Extracted successfully but could not find lunarengine-x86_64.exe"
+            error = msg("settings.message.extracted_successfully_but_could_not_find")
             if restore_error:
-                error = f"{error}; {restore_error}"
+                error = msg_join((error, restore_error), "; ")
             return {
                 "success": False,
                 "error": error,

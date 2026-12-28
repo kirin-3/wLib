@@ -19,28 +19,6 @@ ENGLISH = json.loads((ROOT / "locales" / "en.json").read_text(encoding="utf-8"))
 
 # Files whose text is not moved yet, by group of the change.
 WAITING: dict[str, tuple[str, ...]] = {
-    "launching and runtimes": (
-        "core/api_mixins/launch.py",
-        "core/api_mixins/rpgm_runtime.py",
-        "core/api_mixins/runtimes.py",
-        "core/catalog_packages.py",
-        "core/easyrpg.py",
-        "core/game_launch.py",
-        "core/game_run_lock.py",
-        "core/game_sandbox.py",
-        "core/gamescope.py",
-        "core/install_prefixes.py",
-        "core/launch_commands.py",
-        "core/launcher.py",
-        "core/locale_emulator.py",
-        "core/nwjs_downloads.py",
-        "core/nwjs_versions.py",
-        "core/rpgmaker_runner.py",
-        "core/runner_scripts.py",
-        "core/steam_runner.py",
-        "core/steam_script.py",
-        "core/umu.py",
-    ),
     "game tools": (
         "core/_save_io.py",
         "core/api_mixins/game_tools.py",

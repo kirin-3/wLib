@@ -272,10 +272,11 @@ def get_platform_capabilities(platform: str | None = None) -> PlatformCapabiliti
     }
 
 
-def unsupported_on_host(feature: str) -> dict[str, object]:
+def unsupported_on_host(message: str) -> dict[str, object]:
+    """`message` says what is only available on Linux."""
     return {
         "success": False,
-        "error": msg("common.message.only_available_on_linux", feature=feature),
+        "error": message,
         "code": "unsupported_platform",
         "error_code": "unsupported_platform",
     }

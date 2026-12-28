@@ -3786,7 +3786,7 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path, skipSwi
         notify(result.error || t("library.launch.proton_needs_umu_setup"), 'error', t("library.launch.could_not_launch_game"), { label: t("library.launch.open_proton_settings"), run: () => { void router.push('/settings#umu'); } });
         return;
       }
-      const commandError = launchCommandLaunchError(result.code || result.error_code, result.error);
+      const commandError = launchCommandLaunchError(result.code || result.error_code, result.error, result.open);
       if (commandError) {
         const action = commandError.open === "game"
           ? { label: t("library.launch.review_commands"), run: () => { detailInitialTab.value = "Launch commands"; openDetail(game); } }

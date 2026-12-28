@@ -27,6 +27,7 @@ from core.api_mixins.types import (
     URLResponseContext,
     new_progress_status,
 )
+from core.messages import msg, msg_join
 
 RTP_DOWNLOADS_PAGE_URL = "https://www.rpgmakerweb.com/run-time-package"
 KOMODO_RTP_DOWNLOAD_HOSTS = {"dl.komodo.jp"}
@@ -104,7 +105,7 @@ LcmsJWTyXnW0OMGuf1pGg+pRyrbxmRE1a6Vqe8YAsOf4vmSyrcjC8azjUeqkk+B5
 yOGBQMkKW+ESPMFgKuOXwIlCypTPRpgSabuY0MLTDXJLR27lk8QyKGOHQ+SwMj4K
 00u/I5sUKUErmgQfky3xxzlIPK1aEn8=
 -----END CERTIFICATE-----
-"""
+"""  # i18n-ignore: a certificate
 
 # Proton's last processes (winedevice.exe and its container helper) end about
 # two seconds after the wineserver. The install counts as running until then.
@@ -191,18 +192,17 @@ class RpgmRuntimeMixin(ApiBase):
         if hostname in KOMODO_RTP_DOWNLOAD_HOSTS and self._is_tls_verification_error(
             error
         ):
-            return (
-                "download failed because the official RPG Maker file host is serving an incomplete TLS certificate chain. "
-                f"wLib retried with the required Sectigo intermediate certificate but the download still could not be verified. "
-                f"Download it manually from {RTP_DOWNLOADS_PAGE_URL}."
+            return msg(
+                "settings.message.download_failed_because_official_rpg_maker",
+                address=RTP_DOWNLOADS_PAGE_URL,
             )
 
-        return f"download failed ({error})"
+        return msg("settings.message.download_failed", reason=error)
 
     def _get_rtp_packages(self) -> list[dict[str, object]]:
         return [
             {
-                "name": "VX Ace",
+                "name": "VX Ace",  # i18n-ignore: name of a program
                 "url": "https://dl.komodo.jp/rpgmakerweb/run-time-packages/RPGVXAce_RTP.zip",
                 "filename": "vxace_rtp.zip",
                 "sentinels": (
@@ -371,9 +371,11 @@ class RpgmRuntimeMixin(ApiBase):
         until the processes ended, then reports `cancelled`.
         """
         if not is_linux():
-            return unsupported_on_host("Wine-prefix installs")
+            return unsupported_on_host(
+                msg("settings.message.wine_prefix_installs_only_available")
+            )
         if job not in ("deps", "rtps"):
-            return {"success": False, "error": "Unknown install."}
+            return {"success": False, "error": msg("settings.message.unknown_install")}
         with self._status_lock:
             if job == "deps":
                 status, cancel = self._deps_install_status, self._deps_install_cancel
@@ -382,7 +384,7 @@ class RpgmRuntimeMixin(ApiBase):
             if not status["running"]:
                 return {
                     "success": False,
-                    "error": "This install is not running.",
+                    "error": msg("settings.message.install_not_running"),
                     "error_code": "not_running",
                 }
             status["cancelling"] = True
@@ -396,14 +398,20 @@ class RpgmRuntimeMixin(ApiBase):
         Runs winetricks to install the common dependencies needed for RPGMaker/Unity visual novels.
         """
         if not is_linux():
-            return unsupported_on_host("Winetricks dependency installation")
+            return unsupported_on_host(
+                msg(
+                    "settings.message.winetricks_dependency_installation_only_available"
+                )
+            )
 
         try:
             env, target = self._build_runtime_install_env(prefix_path, proton_path)
         except (OSError, ValueError) as exc:
             return {
                 "success": False,
-                "error": f"Could not prepare the Wine prefix: {exc}",
+                "error": msg(
+                    "settings.message.could_not_prepare_wine_prefix", reason=exc
+                ),
             }
         try:
             winetricks_command, env = self._winetricks_command(target, env)
@@ -450,13 +458,16 @@ class RpgmRuntimeMixin(ApiBase):
             if self._prefix_tool_running():
                 return {
                     "success": False,
-                    "error": "Close the open Wine prefix tool first.",
+                    "error": msg("settings.message.close_open_wine_prefix_tool_first"),
                 }
             running_title = self.launcher.game_using_prefix(deps_prefix)
             if running_title:
                 return {
                     "success": False,
-                    "error": f"Close {running_title} first: it is running on this Wine prefix.",
+                    "error": msg(
+                        "settings.message.close_first_running_on_wine_prefix",
+                        title=running_title,
+                    ),
                 }
             # winetricks verbs run wineserver -k/-w, which would break a parallel install.
             if (
@@ -465,7 +476,7 @@ class RpgmRuntimeMixin(ApiBase):
             ):
                 return {
                     "success": False,
-                    "error": "Another install is already running. Wait for it to finish.",
+                    "error": msg("settings.message.another_install_already_running"),
                 }
             status = new_progress_status(
                 running=True,
@@ -495,7 +506,11 @@ class RpgmRuntimeMixin(ApiBase):
                     )
                     if exit_code != 0:
                         raise RuntimeError(
-                            f"Winetricks failed while installing '{verb}' (exit code {exit_code})."
+                            msg(
+                                "settings.message.winetricks_failed_while_installing_exit_code",
+                                name=verb,
+                                code=exit_code,
+                            )
                         )
                 with self._status_lock:
                     status["done"] = len(verbs)
@@ -524,7 +539,9 @@ class RpgmRuntimeMixin(ApiBase):
         Currently downloads the official zips and triggers their setup.exe silently.
         """
         if not is_linux():
-            return unsupported_on_host("Wine-prefix RPG Maker RTP installation")
+            return unsupported_on_host(
+                msg("settings.message.wine_prefix_rpg_maker_rtp_installation")
+            )
 
         import shutil
         import urllib.request
@@ -537,7 +554,9 @@ class RpgmRuntimeMixin(ApiBase):
         except (OSError, ValueError) as exc:
             return {
                 "success": False,
-                "error": f"Could not prepare the Wine prefix: {exc}",
+                "error": msg(
+                    "settings.message.could_not_prepare_wine_prefix", reason=exc
+                ),
             }
         rtps = self._get_rtp_packages()
 
@@ -560,7 +579,7 @@ class RpgmRuntimeMixin(ApiBase):
             if not wine_binary:
                 return {
                     "success": False,
-                    "error": "Wine is not installed. Install Wine first, then try again.",
+                    "error": msg("game.message.wine_not_installed"),
                 }
             runner_command = [wine_binary]
 
@@ -644,7 +663,13 @@ class RpgmRuntimeMixin(ApiBase):
                             shutil.rmtree(staging_path, ignore_errors=True)
                             with suppress(OSError):
                                 os.remove(download_path)
-                            failures.append(f"{rtp_name}: extract failed ({e})")
+                            failures.append(
+                                msg(
+                                    "settings.message.extract_failed",
+                                    name=rtp_name,
+                                    reason=e,
+                                )
+                            )
                             print(f"Failed to extract {rtp_name} RTP: {e}")
                             continue
 
@@ -660,7 +685,12 @@ class RpgmRuntimeMixin(ApiBase):
                 if setup_exe is None:
                     # Likely a half-extracted folder from an earlier build; redo it next time.
                     shutil.rmtree(extract_path, ignore_errors=True)
-                    failures.append(f"{rtp_name}: installer executable not found")
+                    failures.append(
+                        msg(
+                            "settings.message.installer_executable_not_found",
+                            name=rtp_name,
+                        )
+                    )
                     continue
 
                 print(f"Installing {rtp_name} RTP silently in prefix...")
@@ -678,19 +708,26 @@ class RpgmRuntimeMixin(ApiBase):
                         timeout=120,
                     )
                     if exit_code != 0:
-                        raise RuntimeError(f"exit code {exit_code}")
+                        raise RuntimeError(
+                            msg("settings.message.exit_code", code=exit_code)
+                        )
                     if not self._verify_rtp_packages(target["resolved_prefix"]).get(
                         rtp_name, False
                     ):
                         failures.append(
-                            f"{rtp_name}: required runtime files were not found in the prefix after install"
+                            msg(
+                                "settings.message.required_runtime_files_not_found",
+                                name=rtp_name,
+                            )
                         )
                     else:
                         print(f"Finished installing {rtp_name} RTP.")
                 except JobCancelled:
                     raise
                 except Exception as e:
-                    failures.append(f"{rtp_name}: install failed ({e})")
+                    failures.append(
+                        msg("settings.message.install_failed", name=rtp_name, reason=e)
+                    )
                     print(f"Wine failed to run {rtp_name} setup: {e}")
                     # A silently truncated download would otherwise be reused
                     # forever; force the next attempt to download it again.
@@ -702,12 +739,12 @@ class RpgmRuntimeMixin(ApiBase):
 
             final_error = ""
             if failures:
-                final_error = "; ".join(failures)
+                final_error = msg_join(failures, "; ")
 
             if not final_error and not self._rtps_installed_in_prefix(
                 target["resolved_prefix"]
             ):
-                final_error = "Required RTP files were not found in the target prefix after installation."
+                final_error = msg("settings.message.required_rtp_files_not_found")
 
             with self._status_lock:
                 status["done"] = len(rtps)
@@ -732,7 +769,7 @@ class RpgmRuntimeMixin(ApiBase):
                 self._finish_runtime_install(status, cancelled=True)
                 print("RTP installation cancelled.")
             except Exception as exc:
-                message = str(exc) or "RTP installation failed."
+                message = str(exc) or msg("settings.message.rtp_installation_failed")
                 self._finish_runtime_install(status, error=message)
                 print(f"RTP installation stopped unexpectedly: {message}")
 
@@ -743,13 +780,16 @@ class RpgmRuntimeMixin(ApiBase):
             if self._prefix_tool_running():
                 return {
                     "success": False,
-                    "error": "Close the open Wine prefix tool first.",
+                    "error": msg("settings.message.close_open_wine_prefix_tool_first"),
                 }
             running_title = self.launcher.game_using_prefix(rtp_prefix)
             if running_title:
                 return {
                     "success": False,
-                    "error": f"Close {running_title} first: it is running on this Wine prefix.",
+                    "error": msg(
+                        "settings.message.close_first_running_on_wine_prefix",
+                        title=running_title,
+                    ),
                 }
             if (
                 self._deps_install_status["running"]
@@ -757,7 +797,7 @@ class RpgmRuntimeMixin(ApiBase):
             ):
                 return {
                     "success": False,
-                    "error": "Another install is already running. Wait for it to finish.",
+                    "error": msg("settings.message.another_install_already_running"),
                 }
             self._rtp_install_prefix: str = rtp_prefix
             self._rtp_install_status: ProgressStatus = status
@@ -774,7 +814,9 @@ class RpgmRuntimeMixin(ApiBase):
             # idle installers here instead of empty objects.
             return {
                 "success": False,
-                "error": "Wine/Proton runtime installers are only available on Linux.",
+                "error": msg(
+                    "settings.message.wine_proton_runtime_installers_only_available"
+                ),
                 "code": "unsupported_platform",
                 "deps": new_progress_status(),
                 "rtps": new_progress_status(),
@@ -814,7 +856,7 @@ class RpgmRuntimeMixin(ApiBase):
             return {
                 "success": False,
                 "code": "unsupported_platform",
-                "error": "RPG Maker Linux runner installation is only available on Linux.",
+                "error": msg("settings.message.rpg_maker_linux_runner_installation"),
                 "running": False,
                 "target": "",
                 "stage": "",
@@ -844,7 +886,9 @@ class RpgmRuntimeMixin(ApiBase):
         from core import rpgmaker_runner
 
         if not is_linux():
-            return unsupported_on_host("RPG Maker Linux runner installation")
+            return unsupported_on_host(
+                msg("settings.message.rpg_maker_linux_runner_installation")
+            )
 
         installability = rpgmaker_runner.runner_installability()
         if not installability["supported"]:
@@ -855,7 +899,9 @@ class RpgmRuntimeMixin(ApiBase):
             if runner_status["available"]:
                 return {
                     "success": False,
-                    "error": "RPG Maker Linux runner is already installed.",
+                    "error": msg(
+                        "settings.message.rpg_maker_linux_runner_already_installed"
+                    ),
                 }
             if not installability["can_install"]:
                 return {"success": False, "error": installability["reason"]}
@@ -863,18 +909,26 @@ class RpgmRuntimeMixin(ApiBase):
             if not runner_status["available"]:
                 return {
                     "success": False,
-                    "error": "Install the RPG Maker Linux runner before installing mkxp-z.",
+                    "error": msg("settings.message.install_rpg_maker_linux_runner_2"),
                 }
             if runner_status["mkxpz"]["installed"]:
-                return {"success": False, "error": "mkxp-z is already installed."}
+                return {
+                    "success": False,
+                    "error": msg("settings.message.mkxp_z_already_installed"),
+                }
         else:
-            return {"success": False, "error": f"Unknown install target: {target}"}
+            return {
+                "success": False,
+                "error": msg("settings.message.unknown_install_target", folder=target),
+            }
 
         with self._status_lock:
             if self._rpgm_runner_install_status.get("running"):
                 return {
                     "success": False,
-                    "error": "Another RPG Maker Linux runner install is already running. Wait for it to finish.",
+                    "error": msg(
+                        "settings.message.another_rpg_maker_linux_runner_install"
+                    ),
                 }
             self._rpgm_runner_install_status: dict[str, object] = {
                 "running": True,
@@ -899,7 +953,7 @@ class RpgmRuntimeMixin(ApiBase):
                 else:
                     _ = rpgmaker_runner.install_mkxpz(_on_progress)
             except Exception as exc:
-                error = str(exc) or "Installation failed."
+                error = str(exc) or msg("settings.message.installation_failed")
             with self._status_lock:
                 self._rpgm_runner_install_status = {
                     "running": False,
@@ -916,13 +970,13 @@ class RpgmRuntimeMixin(ApiBase):
     def install_rpgmaker_linux_runner(self) -> dict[str, object]:
         """Download, verify, and install the pinned RPG Maker Linux runner in the background."""
         return self._start_rpgmaker_runner_install(
-            "runner", "Starting RPG Maker Linux runner installation"
+            "runner", msg("settings.page.starting_rpgmaker_linux_runner")
         )
 
     def install_rpgmaker_mkxpz(self) -> dict[str, object]:
         """Download, verify, and install the pinned mkxp-z module in the background."""
         return self._start_rpgmaker_runner_install(
-            "mkxpz", "Starting mkxp-z installation"
+            "mkxpz", msg("settings.message.starting_mkxp_z_installation")
         )
 
     # --- EasyRPG Player (core/easyrpg.py) ----------------------------------
@@ -953,7 +1007,7 @@ class RpgmRuntimeMixin(ApiBase):
         if not self._easyrpg_install_job.start():
             return {
                 "success": False,
-                "error": "EasyRPG Player is already being installed.",
+                "error": msg("settings.message.easyrpg_player_already_installed"),
                 "error_code": "busy",
             }
         return {"success": True}
@@ -973,7 +1027,9 @@ class RpgmRuntimeMixin(ApiBase):
         MV or MZ target starts with the runner.
         """
         if not is_linux():
-            return unsupported_on_host("The RPG Maker Linux runner")
+            return unsupported_on_host(
+                msg("settings.message.rpg_maker_linux_runner_only_available")
+            )
         from core import nwjs_downloads, nwjs_versions, rpgmaker_runner, runner_scripts
         from core.database import get_setting, normalize_launch_mode
 
@@ -1048,7 +1104,9 @@ class RpgmRuntimeMixin(ApiBase):
     def get_nwjs_versions(self) -> dict[str, object]:
         """The installed NW.js versions, newest first, with size and use."""
         if not is_linux():
-            return unsupported_on_host("Choosing an NW.js version")
+            return unsupported_on_host(
+                msg("settings.message.choosing_nw_js_version_only_available")
+            )
         from core.database import count_nwjs_version_games
         from core.nwjs_versions import folder_size, installed_versions
 
@@ -1070,7 +1128,9 @@ class RpgmRuntimeMixin(ApiBase):
     def get_nwjs_downloads(self) -> dict[str, object]:
         """Ask nwjs.io for the versions to download (only on the user's click)."""
         if not is_linux():
-            return unsupported_on_host("Choosing an NW.js version")
+            return unsupported_on_host(
+                msg("settings.message.choosing_nw_js_version_only_available")
+            )
         from core.nwjs_downloads import NwjsError, download_support, fetch_versions
 
         reason = download_support()
@@ -1086,7 +1146,9 @@ class RpgmRuntimeMixin(ApiBase):
     ) -> dict[str, object]:
         """Download a version in the background; it becomes the game's choice."""
         if not is_linux():
-            return unsupported_on_host("Choosing an NW.js version")
+            return unsupported_on_host(
+                msg("settings.message.choosing_nw_js_version_only_available")
+            )
         from core.database import update_game
         from core.nwjs_downloads import OLDEST_VERSION, download_support
         from core.nwjs_versions import (
@@ -1097,7 +1159,10 @@ class RpgmRuntimeMixin(ApiBase):
 
         clean = normalize_version(version) if isinstance(version, str) else None
         if not clean or version_key(clean) < version_key(OLDEST_VERSION):
-            return {"success": False, "error": "Choose an NW.js version."}
+            return {
+                "success": False,
+                "error": msg("settings.message.choose_nw_js_version"),
+            }
         chosen_for = self._coerce_db_id(game_id)
         reason = download_support()
         if reason:
@@ -1106,13 +1171,13 @@ class RpgmRuntimeMixin(ApiBase):
         if not files_dir:
             return {
                 "success": False,
-                "error": "Install the RPG Maker Linux runner in Settings first.",
+                "error": msg("settings.message.install_rpg_maker_linux_runner"),
                 "error_code": "runner_missing",
             }
         if any(item.version == clean for item in installed_versions(files_dir)):
             return {
                 "success": False,
-                "error": f"NW.js {clean} is already installed.",
+                "error": msg("settings.message.nw_js_already_installed", version=clean),
                 "error_code": "installed",
             }
 
@@ -1124,7 +1189,7 @@ class RpgmRuntimeMixin(ApiBase):
         if not self._nwjs_download.start(files_dir, clean, finished):
             return {
                 "success": False,
-                "error": "Another NW.js version is downloading. Wait for it to end.",
+                "error": msg("settings.message.another_nw_js_version_downloading"),
                 "error_code": "busy",
             }
         return {"success": True}
@@ -1138,7 +1203,7 @@ class RpgmRuntimeMixin(ApiBase):
         if not self._nwjs_download.cancel():
             return {
                 "success": False,
-                "error": "No NW.js version is downloading.",
+                "error": msg("settings.message.no_nw_js_version_downloading"),
                 "error_code": "not_running",
             }
         return {"success": True}
@@ -1146,7 +1211,9 @@ class RpgmRuntimeMixin(ApiBase):
     def remove_nwjs_version(self, version: object = "") -> dict[str, object]:
         """Remove an installed version; its games go back to the default."""
         if not is_linux():
-            return unsupported_on_host("Choosing an NW.js version")
+            return unsupported_on_host(
+                msg("settings.message.choosing_nw_js_version_only_available")
+            )
         from core.database import clear_nwjs_version
         from core.nwjs_downloads import NwjsError, remove_version
         from core.nwjs_versions import normalize_version
@@ -1154,7 +1221,10 @@ class RpgmRuntimeMixin(ApiBase):
         clean = normalize_version(version) if isinstance(version, str) else None
         files_dir = self._nwjs_files_dir()
         if not clean or not files_dir:
-            return {"success": False, "error": "This NW.js version is not installed."}
+            return {
+                "success": False,
+                "error": msg("settings.message.nw_js_version_not_installed"),
+            }
         games = 0
 
         def removed() -> None:
@@ -1168,6 +1238,8 @@ class RpgmRuntimeMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": f"Could not remove NW.js {clean}: {exc}",
+                "error": msg(
+                    "settings.message.could_not_remove_nw_js", version=clean, reason=exc
+                ),
             }
         return {"success": True, "games": games}

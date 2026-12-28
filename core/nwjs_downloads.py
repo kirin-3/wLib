@@ -25,6 +25,7 @@ from typing import Literal, TypedDict, cast
 
 from core.host_jobs import JobCancelled, check_cancel
 from core.host_platform import get_data_subdir, is_linux
+from core.messages import msg
 from core.nwjs_versions import (
     installed_versions,
     is_version_folder,
@@ -62,12 +63,12 @@ class NwjsError(Exception):
 def download_support() -> str:
     """Why this computer cannot download versions, or ""."""
     if not is_linux():
-        return "NW.js versions are only available on Linux."
+        return msg("settings.message.nw_js_versions_only_available")
     machine = platform.machine().strip()
     if machine != "x86_64":
-        return (
-            "Downloading NW.js is only available on x86_64 Linux "
-            + f"(found {machine or 'unknown'})."
+        return msg(
+            "settings.message.downloading_nw_js_only_available",
+            computer=machine or "unknown",
         )
     return ""
 
@@ -76,7 +77,7 @@ def parse_versions(data: object) -> list[AvailableVersion]:
     """The newest stable version of each release line, newest first."""
     raw = cast(dict[str, object], data).get("versions") if isinstance(data, dict) else 0
     if not isinstance(raw, list):
-        raise NwjsError("The NW.js version list has another form than expected.")
+        raise NwjsError(msg("internal.nwjs_downloads.nw_js_version_list_has_another"))
     lines: dict[tuple[int, ...], AvailableVersion] = {}
     for item in cast(list[object], raw):
         if not isinstance(item, dict):
@@ -124,7 +125,7 @@ def _read_text(url: str) -> str:
     ) as response:
         content = response.read(_MAX_TEXT_BYTES + 1)
     if len(content) > _MAX_TEXT_BYTES:
-        raise ValueError("The answer is larger than expected.")
+        raise ValueError(msg("internal.nwjs_downloads.answer_larger_than_expected"))
     return content.decode("utf-8")
 
 
@@ -134,9 +135,7 @@ def fetch_versions() -> list[AvailableVersion]:
         return parse_versions(cast(object, json.loads(_read_text(VERSIONS_URL))))
     except (OSError, HTTPException, ValueError) as exc:
         _log.info("Could not load the NW.js version list: %s", exc)
-        raise NwjsError(
-            "Could not load the list of NW.js versions. Check your connection."
-        ) from exc
+        raise NwjsError(msg("settings.message.could_not_load_list_of_nw")) from exc
 
 
 def _published_checksum(version: str, file_name: str) -> str:
@@ -153,7 +152,7 @@ def _published_checksum(version: str, file_name: str) -> str:
                 return checksum.lower()
             break
     raise NwjsError(
-        f"NW.js {version} has no published checksum, so wLib does not install it."
+        msg("settings.message.nw_js_has_no_published_checksum", version=version)
     )
 
 
@@ -225,7 +224,7 @@ def install_version(
     archive = staging = ""
     remove_leftovers(files_dir)
     try:
-        progress("Checking the download…", 0, 0)
+        progress(msg("updates.app.checking_the_download"), 0, 0)
         checksum = _published_checksum(version, f"{name}.tar.gz")
         check_cancel(cancel)
         archive = download_verified(
@@ -233,42 +232,53 @@ def install_version(
             checksum,
             dest_dir=get_data_subdir("downloads"),
             prefix=_ARCHIVE_PREFIX,
-            stage=f"Downloading NW.js {version}…",
+            stage=msg("settings.message.downloading_nw_js", version=version),
             progress=progress,
             cancel=cancel,
             manual_url=MANUAL_URL,
         )
-        progress(f"Unpacking NW.js {version}…", 0, 0)
+        progress(msg("settings.message.unpacking_nw_js", version=version), 0, 0)
         staging = _staging_folder(files_dir)
         _unpack(archive, staging, cancel)
         unpacked = os.path.join(staging, name)
         if os.path.islink(unpacked) or not is_version_folder(unpacked):
-            raise NwjsError(f"The download holds no NW.js {version}.")
+            raise NwjsError(
+                msg("settings.message.download_holds_no_nw_js", version=version)
+            )
         os.utime(unpacked, (_OLD_TIME, _OLD_TIME))
         check_cancel(cancel)
         os.makedirs(versions_dir(files_dir), exist_ok=True)
         if os.path.lexists(target):
             if is_version_folder(target):
-                raise NwjsError(f"NW.js {version} is already installed.")
+                raise NwjsError(
+                    msg("settings.message.nw_js_already_installed", version=version)
+                )
             # A half folder from another program.
             os.rename(target, os.path.join(staging, "broken"))
         os.rename(unpacked, target)
     except (tarfile.TarError, EOFError) as exc:
-        raise NwjsError("The download is not a valid archive.") from exc
+        raise NwjsError(msg("settings.message.download_not_valid_archive")) from exc
     except urllib.error.URLError as exc:
         raise NwjsError(
-            f"Could not download NW.js {version}. Check your connection."
+            msg("settings.message.could_not_download_nw_js_2", version=version)
         ) from exc
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
             raise NwjsError(
-                f"There is not enough free space for NW.js {version}."
+                msg("settings.message.there_not_enough_free_space_2", version=version)
             ) from exc
         raise NwjsError(
-            f"Could not install NW.js {version}: {exc.strerror or exc}"
+            msg(
+                "settings.message.could_not_install_nw_js",
+                version=version,
+                reason=exc.strerror or exc,
+            )
         ) from exc
     except (HTTPException, ValueError) as exc:
-        raise NwjsError(str(exc) or f"Could not download NW.js {version}.") from exc
+        raise NwjsError(
+            str(exc)
+            or msg("settings.message.could_not_download_nw_js", version=version)
+        ) from exc
     finally:
         if archive:
             with suppress(OSError):
@@ -300,7 +310,7 @@ class NwjsDownloader:
         return {
             "state": state,
             "version": version,
-            "stage": "Starting…" if state == "running" else "",
+            "stage": msg("settings.message.starting") if state == "running" else "",
             "done": 0,
             "total": 0,
             "cancelling": False,
@@ -359,8 +369,7 @@ class NwjsDownloader:
             except Exception as exc:
                 _log.exception("Could not choose NW.js %s for the game", version)
                 raise NwjsError(
-                    f"NW.js {version} is installed, but wLib could not choose it "
-                    + "for the game."
+                    msg("settings.message.nw_js_installed_but", version=version)
                 ) from exc
         except JobCancelled:
             state = "cancelled"
@@ -368,7 +377,14 @@ class NwjsDownloader:
             state, error = "error", str(exc)
         except Exception as exc:
             _log.exception("The download of NW.js %s failed", version)
-            state, error = "error", f"Could not install NW.js {version}: {exc}"
+            state, error = (
+                "error",
+                msg(
+                    "settings.message.could_not_install_nw_js",
+                    version=version,
+                    reason=exc,
+                ),
+            )
         with self._lock:
             self._status.update(
                 {"state": state, "stage": "", "cancelling": False, "error": error}
@@ -405,26 +421,26 @@ def remove_version(files_dir: str, version: str, removed: Callable[[], None]) ->
             versions = installed_versions(files_dir)
             choice = next((item for item in versions if item.version == version), None)
             if choice is None:
-                raise NwjsError(f"NW.js {version} is not installed.")
+                raise NwjsError(
+                    msg("settings.message.nw_js_not_installed", version=version)
+                )
             if len(versions) < 2:
-                raise NwjsError(
-                    "This is the only NW.js version. The runner needs one, so "
-                    + "download another version first."
-                )
+                raise NwjsError(msg("settings.message.only_nw_js_version"))
             if not idle or _process_in(choice.folders):
-                raise NwjsError("A game is running. Close it, then try again.")
+                raise NwjsError(msg("settings.message.game_running"))
             if any(_foreign_mount(folder) for folder in choice.folders):
-                raise NwjsError(
-                    "The files of a game are still mounted in this version. "
-                    + "Restart the computer, then try again."
-                )
+                raise NwjsError(msg("settings.message.files_of_game_still_mounted"))
             staging = _staging_folder(files_dir)
             for folder in choice.folders:
                 os.rename(folder, os.path.join(staging, os.path.basename(folder)))
             removed()
     except OSError as exc:
         raise NwjsError(
-            f"Could not remove NW.js {version}: {exc.strerror or exc}"
+            msg(
+                "settings.message.could_not_remove_nw_js",
+                version=version,
+                reason=exc.strerror or exc,
+            )
         ) from exc
     finally:
         if staging:

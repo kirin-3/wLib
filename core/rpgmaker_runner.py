@@ -35,6 +35,7 @@ from core.host_platform import (
     runner_install_config_path as runner_install_config_path,
     runner_install_dir as runner_install_dir,
 )
+from core.messages import msg
 
 _log = logging.getLogger("wlib.rpgmaker_runner")
 
@@ -302,7 +303,7 @@ def runner_installability(
             "supported": False,
             "can_install": False,
             "missing_tools": [],
-            "reason": "RPG Maker Linux runner is only available on Linux.",
+            "reason": msg("common.message.rpg_maker_linux_runner_only_available"),
         }
     arch = (platform.machine() if machine is None else machine).strip()
     if arch != "x86_64":
@@ -310,7 +311,10 @@ def runner_installability(
             "supported": False,
             "can_install": False,
             "missing_tools": [],
-            "reason": f"Automatic installation is only available on x86_64 Linux (found {arch or 'unknown'}).",
+            "reason": msg(
+                "settings.message.automatic_installation_only_available_on_x86",
+                computer=arch or "unknown",
+            ),
         }
     missing = (
         [tool for tool in ("bash", "file") if not host_which(tool)]
@@ -323,7 +327,9 @@ def runner_installability(
             "supported": True,
             "can_install": False,
             "missing_tools": missing,
-            "reason": f"Missing required host command: {joined}.",
+            "reason": msg(
+                "settings.message.missing_required_host_command", name=joined
+            ),
         }
     return {
         "supported": True,
@@ -378,17 +384,24 @@ def download_verified(
                         check_cancel(cancel)
                     done += len(chunk)
                     if done > _MAX_DOWNLOAD_BYTES:
-                        raise ValueError("Downloaded archive exceeded the size limit.")
+                        raise ValueError(
+                            msg(
+                                "settings.message.downloaded_archive_exceeded_size_limit"
+                            )
+                        )
                     _ = output.write(chunk)
                     digest.update(chunk)
                     notify(stage, done, total)
-        notify("Verifying SHA-256 checksum", 0, 0)
+        notify(msg("settings.message.verifying_sha_256_checksum"), 0, 0)
         actual = digest.hexdigest().lower()
         if actual != expected_sha256.lower():
             raise ValueError(
-                "Downloaded archive failed SHA-256 hash mismatch check "
-                + f"(expected {expected_sha256[:16]}…, got {actual[:16]}…). "
-                + f"Install manually from {manual_url}."
+                msg(
+                    "settings.message.downloaded_archive_failed_sha_256_hash",
+                    expected=expected_sha256[:16],
+                    actual=actual[:16],
+                    address=manual_url,
+                )
             )
         return archive_path
     except Exception:
@@ -413,27 +426,32 @@ def _find_extracted_install_script(scratch_dir: str) -> str:
             real_candidate = os.path.realpath(candidate)
             if real_candidate.startswith(real_scratch + os.sep):
                 return real_candidate
-    raise RuntimeError("Runner archive does not contain install.sh.")
+    raise RuntimeError(
+        msg("internal.rpgmaker_runner.runner_archive_does_not_contain_install")
+    )
 
 
 def install_runner(progress: ProgressCallback | None = None) -> dict[str, object]:
     """Download, verify, extract, and run the pinned upstream RPG Maker Linux runner installer."""
     notify: ProgressCallback = progress or _noop_progress
     if not is_linux():
-        raise ValueError(
-            "RPG Maker Linux runner installation is only available on Linux."
-        )
+        raise ValueError(msg("settings.message.rpg_maker_linux_runner_installation"))
     arch = platform.machine().strip()
     if arch != "x86_64":
         raise ValueError(
-            f"Automatic runner installation is only supported on x86_64 Linux (found {arch or 'unknown'})."
+            msg(
+                "settings.message.automatic_runner_installation_only_supported",
+                computer=arch or "unknown",
+            )
         )
     if _default_runner_available():
-        raise ValueError("RPG Maker Linux runner is already installed.")
+        raise ValueError(
+            msg("settings.message.rpg_maker_linux_runner_already_installed")
+        )
     for tool in ("bash", "file"):
         if not host_which(tool):
             raise ValueError(
-                f"Required host command '{tool}' was not found. Install '{tool}' and try again."
+                msg("settings.message.required_host_command_not_found", name=tool)
             )
 
     archive_path = ""
@@ -444,18 +462,21 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
             RUNNER_TARBALL_SHA256_X86_64,
             dest_dir=get_data_subdir("downloads"),
             prefix="rpgm-runner-",
-            stage=f"Downloading RPG Maker Linux runner v{RUNNER_VERSION}",
+            stage=msg(
+                "settings.message.downloading_rpg_maker_linux_runner_v",
+                version=RUNNER_VERSION,
+            ),
             progress=notify,
         )
         scratch_parent = get_data_subdir("install-scratch")
         os.makedirs(scratch_parent, exist_ok=True)
         scratch_dir = tempfile.mkdtemp(prefix="rpgm-runner-", dir=scratch_parent)
-        notify("Extracting runner archive", 0, 0)
+        notify(msg("settings.message.extracting_runner_archive"), 0, 0)
         with tarfile.open(archive_path, "r:*") as archive:
             archive.extractall(path=scratch_dir, filter="data")
 
         install_script = _find_extracted_install_script(scratch_dir)
-        notify("Running upstream installer", 0, 0)
+        notify(msg("settings.message.running_upstream_installer"), 0, 0)
         clean_env = _clean_host_env(dict(os.environ))
         command = host_command(["bash", install_script], env=clean_env)
         _log.info("Running RPG Maker Linux runner installer: %s", command)
@@ -475,17 +496,25 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
             _log.info("RPG Maker runner install.sh stderr:\n%s", result.stderr.strip())
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip().splitlines()
-            tail = detail[-1] if detail else f"exit code {result.returncode}"
+            tail = (
+                detail[-1]
+                if detail
+                else msg("settings.message.exit_code", code=result.returncode)
+            )
             raise RuntimeError(
-                f"Upstream install.sh failed (exit code {result.returncode}): {tail}"
+                msg(
+                    "settings.message.upstream_install_sh_failed_exit_code",
+                    code=result.returncode,
+                    reason=tail,
+                )
             )
 
-        notify("Checking runner status", 0, 0)
+        notify(msg("settings.message.checking_runner_status"), 0, 0)
         status = _get_launcher_runner_status()
         if not status.get("available"):
             raise RuntimeError(
                 str(status.get("error") or "")
-                or "RPG Maker Linux runner was not detected after running install.sh."
+                or msg("settings.message.rpg_maker_linux_runner_not_detected")
             )
         return status
     finally:
@@ -498,10 +527,20 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
 
 def _safe_zip_member_path(dest_root: str, member_name: str) -> str:
     if not member_name or "\x00" in member_name or "\\" in member_name:
-        raise ValueError(f"Unsafe path in mkxp-z archive: {member_name!r}")
+        raise ValueError(
+            msg(
+                "internal.rpgmaker_runner.unsafe_path_in_mkxp_z_archive",
+                path=repr(member_name),
+            )
+        )
     pure = PurePosixPath(member_name)
     if pure.is_absolute() or ".." in pure.parts:
-        raise ValueError(f"Unsafe path in mkxp-z archive: {member_name!r}")
+        raise ValueError(
+            msg(
+                "internal.rpgmaker_runner.unsafe_path_in_mkxp_z_archive",
+                path=repr(member_name),
+            )
+        )
     rel_parts = [part for part in pure.parts if part not in ("", ".")]
     if not rel_parts:
         return dest_root
@@ -509,7 +548,12 @@ def _safe_zip_member_path(dest_root: str, member_name: str) -> str:
     real_root = os.path.realpath(dest_root)
     real_target = os.path.realpath(os.path.abspath(target))
     if real_target != real_root and not real_target.startswith(real_root + os.sep):
-        raise ValueError(f"Path escapes destination in mkxp-z archive: {member_name!r}")
+        raise ValueError(
+            msg(
+                "internal.rpgmaker_runner.path_escapes_destination_in_mkxp_z",
+                path=repr(member_name),
+            )
+        )
     return target
 
 
@@ -517,18 +561,21 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
     """Download, verify, unpack, and configure mkxp-z in the runner's install folder."""
     notify: ProgressCallback = progress or _noop_progress
     if not is_linux():
-        raise ValueError("mkxp-z installation is only available on Linux.")
+        raise ValueError(msg("settings.message.mkxp_z_installation_only_available"))
     arch = platform.machine().strip()
     if arch != "x86_64":
         raise ValueError(
-            f"Automatic mkxp-z installation is only supported on x86_64 Linux (found {arch or 'unknown'})."
+            msg(
+                "settings.message.automatic_mkxp_z_installation_only_supported",
+                computer=arch or "unknown",
+            )
         )
     if not _default_runner_available():
-        raise ValueError("Install the RPG Maker Linux runner before installing mkxp-z.")
+        raise ValueError(msg("settings.message.install_rpg_maker_linux_runner_2"))
     install_dir = runner_install_dir()
     target_dir = mkxpz_dir(install_dir)
     if mkxpz_status(install_dir=install_dir, machine=arch)["installed"]:
-        raise ValueError("mkxp-z is already installed.")
+        raise ValueError(msg("settings.message.mkxp_z_already_installed"))
 
     archive_path = ""
     partial_dir = ""
@@ -539,19 +586,22 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
             MKXPZ_ZIP_SHA256_X86_64,
             dest_dir=get_data_subdir("downloads"),
             prefix="rpgm-mkxpz-",
-            stage="Downloading mkxp-z",
+            stage=msg("settings.message.downloading_mkxp_z"),
             progress=notify,
         )
         os.makedirs(install_dir, exist_ok=True)
         partial_dir = tempfile.mkdtemp(prefix="mkxp-z.partial-", dir=install_dir)
-        notify("Unpacking mkxp-z", 0, 0)
+        notify(msg("settings.message.unpacking_mkxp_z"), 0, 0)
         with zipfile.ZipFile(archive_path, "r") as zf:
             for info in zf.infolist():
                 dest_path = _safe_zip_member_path(partial_dir, info.filename)
                 unix_mode = info.external_attr >> 16
                 if stat.S_ISLNK(unix_mode):
                     raise ValueError(
-                        f"Unsafe symlink entry in mkxp-z archive: {info.filename!r}"
+                        msg(
+                            "internal.rpgmaker_runner.unsafe_symlink_entry_in_mkxp_z",
+                            path=repr(info.filename),
+                        )
                     )
                 if info.is_dir():
                     os.makedirs(dest_path, exist_ok=True)
@@ -565,7 +615,7 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
 
         mkxp_json = os.path.join(partial_dir, "mkxp.json")
         if os.path.isfile(mkxp_json):
-            notify("Configuring mkxp.json", 0, 0)
+            notify(msg("settings.message.configuring_mkxp_json"), 0, 0)
             with open(mkxp_json, encoding="utf-8") as fh:
                 content = fh.read()
             updated = content.replace('"RGSS', f'"{target_dir}/RGSS').replace(
@@ -583,11 +633,14 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
             shutil.rmtree(backup_dir, ignore_errors=True)
             backup_dir = ""
 
-        notify("Checking mkxp-z status", 0, 0)
+        notify(msg("settings.message.checking_mkxp_z_status"), 0, 0)
         status = mkxpz_status(install_dir=install_dir, machine=arch)
         if not status["installed"]:
             raise RuntimeError(
-                f"mkxp-z executable was not found at {os.path.join(target_dir, f'mkxp-z.{arch}')} after unpacking."
+                msg(
+                    "settings.message.mkxp_z_executable_not_found",
+                    folder=os.path.join(target_dir, f"mkxp-z.{arch}"),
+                )
             )
         return status
     except Exception:
