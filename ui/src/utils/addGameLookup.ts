@@ -3,6 +3,7 @@
  * The shared Add game input: list options and status text for a reply of
  * `lookup_add_game_input` (see docs/backend.md "Add game lookup").
  */
+import { t, tCountPlain } from "../i18n/index.ts";
 import type {
   AddGameLookupIdentity,
   AddGameLookupOwner,
@@ -31,9 +32,9 @@ export const SITE_LABELS: Record<string, string> = {
 export const siteLabel = (site: string): string => SITE_LABELS[site] ?? site;
 
 const LIBRARY_LABELS: Record<string, string> = {
-  installed: "In library, installed",
-  in_library: "In library",
-  wishlisted: "On wishlist",
+  installed: t("add.lookup.in_library_installed"),
+  in_library: t("add.lookup.in_library"),
+  wishlisted: t("add.lookup.on_wishlist"),
 };
 
 interface OptionBase {
@@ -65,7 +66,7 @@ export type LookupOption =
 const optionId = (text: string): string => text.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 function resultOptions(result: AddGameLookupResult): LookupOption[] {
-  const library = result.library ? LIBRARY_LABELS[result.library.state] ?? "In library" : "";
+  const library = result.library ? LIBRARY_LABELS[result.library.state] ?? t("add.lookup.in_library") : "";
   const developer = result.developer?.trim() ?? "";
   return (result.identities ?? []).map((identity) => ({
     kind: "result" as const,
@@ -95,16 +96,16 @@ export function lookupOptions(reply: AddGameLookupResponse | null, query: string
       const existing = reply.existing ?? null;
       const candidate = reply.candidate ?? null;
       const detail = existing
-        ? `Already in your library as ${existing.title}`
+        ? t("add.lookup.already_as", { title: existing.title })
         : !identity.enabled
-          ? reply.error || `${identity.label} is turned off in Settings.`
+          ? reply.error || t("add.lookup.site_off", { site: identity.label })
           : candidate
             ? `${identity.label} · ${candidate.title}`
-            : `${identity.label} · not in the catalog`;
+            : t("add.lookup.not_in_catalog", { site: identity.label });
       return [{
         kind: "identity",
         id: optionId(`i-${identity.key}`),
-        label: `Add ${identity.label} ${identity.id}`,
+        label: t("add.lookup.add_page", { site: identity.label, id: identity.id }),
         detail,
         disabled: !identity.enabled || !!existing,
         identity,
@@ -115,7 +116,7 @@ export function lookupOptions(reply: AddGameLookupResponse | null, query: string
     case "text": {
       const options = (reply.results ?? []).flatMap(resultOptions);
       if (text) {
-        options.push({ kind: "title", id: "use-title", label: `Use “${text}” as the title`, detail: "", disabled: false, title: text });
+        options.push({ kind: "title", id: "use-title", label: t("add.lookup.use_as_title", { text }), detail: "", disabled: false, title: text });
       }
       return options;
     }
@@ -124,7 +125,7 @@ export function lookupOptions(reply: AddGameLookupResponse | null, query: string
         ? [{
             kind: "bookmark",
             id: "bookmark",
-            label: "Save as personal bookmark",
+            label: t("add.lookup.save_as_personal_bookmark"),
             detail: reply.bookmark.host,
             disabled: false,
             bookmark: reply.bookmark,
@@ -135,8 +136,8 @@ export function lookupOptions(reply: AddGameLookupResponse | null, query: string
       return [{
         kind: "multi",
         id: "multi",
-        label: `Review ${rows.length} pasted links`,
-        detail: "Choose one game or separate games",
+        label: tCountPlain("add.lookup.review_links", rows.length),
+        detail: t("add.lookup.choose_one_game_or_separate"),
         disabled: !rows.length,
         rows,
       }];
@@ -152,29 +153,30 @@ export function lookupOptions(reply: AddGameLookupResponse | null, query: string
  */
 export function lookupStatus(reply: AddGameLookupResponse | null, looking: boolean, query: string): string {
   if (!query.trim()) return "";
-  if (looking) return "Looking up…";
+  if (looking) return t("add.lookup.looking_up");
   if (!reply) return "";
-  if (!reply.success) return reply.error || "Could not look this up. Enter the details below.";
+  if (!reply.success) return reply.error || t("add.lookup.could_not_look_this_up");
   switch (reply.kind) {
     case "text": {
       const count = (reply.results ?? []).length;
-      if (reply.catalog === "off") return "The game catalog is off. Enter the details below.";
-      if (reply.catalog === "not_ready") return "The game catalog is still loading. Enter the details below.";
+      if (reply.catalog === "off") return t("add.lookup.game_catalog_is_off_enter");
+      if (reply.catalog === "not_ready") return t("add.lookup.game_catalog_is_still_loading");
       if (query.trim().length < 2) return "";
-      if (!count) return "No catalog matches. You can still use it as the title.";
-      return count === 1 ? "1 catalog match" : `${count} catalog matches`;
+      if (!count) return t("add.lookup.no_catalog_matches");
+      return tCountPlain("add.lookup.matches", count);
     }
     case "identity":
-      if (reply.existing) return `Already in your library as ${reply.existing.title}.`;
+      if (reply.existing) return t("add.lookup.already_as_sentence", { title: reply.existing.title });
       if (reply.identity && !reply.identity.enabled) return reply.error || "";
-      return reply.candidate ? "Found in the catalog." : "Not in the catalog. You can still add the link.";
+      return reply.candidate ? t("add.lookup.found_in_the_catalog") : t("add.lookup.not_in_the_catalog");
     case "bookmark":
-      return "wLib does not know this site. You can save it as a personal bookmark.";
+      return t("add.lookup.wlib_does_not_know");
     case "unsupported":
     case "invalid":
-      return reply.error || "This is not a game page address.";
+      return reply.error || t("add.lookup.this_is_not_a_game");
     case "multi":
-      return `${(reply.rows ?? []).length} links pasted${reply.truncated ? " (only the first 50)" : ""}.`;
+      return reply.truncated ? tCountPlain("add.lookup.links_pasted_first", (reply.rows ?? []).length)
+        : tCountPlain("add.lookup.links_pasted", (reply.rows ?? []).length);
     default:
       return "";
   }

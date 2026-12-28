@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // State and messages for the "F95 account" tab on the Import / Export page.
+import { t, tCountPlain } from "../i18n/index.ts";
 import type {
   F95AccountImportResponse,
   F95AccountPreview,
@@ -20,55 +21,55 @@ export type F95AccountPhase = "idle" | "starting" | "reading" | "preview" | "imp
 
 const ERROR_MESSAGES: Record<string, string> = {
   no_extension:
-    "No wLib browser extension is connected. Install or pair the wLib extension, keep the browser open, then try again.",
+    t("add.f95.no_wlib_browser_extension"),
   extension_outdated:
-    "Your wLib browser extension is too old to read F95 lists. Update the extension, then try again.",
+    t("add.f95.your_wlib_browser_extension"),
   login_required:
-    "You are signed out of F95Zone in the browser. Sign in to F95Zone in the browser with the wLib extension, then try again.",
+    t("add.f95.you_are_signed_out"),
   blocked:
-    "F95Zone blocked the request. Open f95zone.to in the browser with the wLib extension, keep that tab open, then try again.",
+    t("add.f95.f95zone_blocked_the_request_open"),
   not_a_list:
-    "F95Zone did not return a watched-threads list page. Open f95zone.to/watched/threads in the browser to check it, then try again.",
-  rate_limited: "F95Zone asked wLib to slow down. Wait a minute, then try again.",
-  timeout: "The browser extension did not answer in time. Keep the browser open, then try again.",
-  fetch_failed: "The browser extension could not read the page. Keep the browser open, then try again.",
-  busy: "wLib is already reading your F95 lists.",
-  not_found: "This preview is no longer available. Read your F95 lists again.",
-  expired: "This preview expired. Read your F95 lists again.",
-  empty: "No watched or bookmarked games were found on F95Zone. There is nothing to import.",
-  import_failed: "The import could not be saved. Your library was not changed. Try again.",
+    t("add.f95.f95zone_did_not_return"),
+  rate_limited: t("add.f95.f95zone_asked_wlib_to_slow"),
+  timeout: t("add.f95.browser_extension_did_not_answer"),
+  fetch_failed: t("add.f95.browser_extension_could_not_read"),
+  busy: t("add.f95.wlib_is_already_reading"),
+  not_found: t("add.f95.this_preview_is_no_longer"),
+  expired: t("add.f95.this_preview_expired_read"),
+  empty: t("add.f95.no_watched_or_bookmarked_games"),
+  import_failed: t("add.f95.import_could_not_be_saved"),
 };
 
 /** The message for an error code; it names the fix. */
 export function f95AccountErrorMessage(code: string | undefined, fallback = ""): string {
-  return (code && ERROR_MESSAGES[code]) || fallback || "Reading your F95 lists failed. Try again.";
+  return (code && ERROR_MESSAGES[code]) || fallback || t("add.f95.reading_your_f95_lists_failed");
 }
 
 export function f95AccountProgressText(progress: F95AccountReadProgress | undefined): string {
   if (!progress?.list_label || !progress.page) return "Starting...";
   const found = progress.found ?? 0;
-  const total = typeof progress.total === "number" ? ` of ${progress.total}` : "";
-  return `${progress.list_label}, page ${progress.page}. Found ${found}${total} games.`;
+  const place = { list: progress.list_label, page: progress.page };
+  return typeof progress.total === "number"
+    ? tCountPlain("add.f95.progress_of", progress.total, { ...place, found })
+    : tCountPlain("add.f95.progress", found, place);
 }
 
-const ADD_F95_TAGS_NOW = 'Use Maintenance > "Refresh F95 info" in the library to add them now';
+const ADD_F95_TAGS_NOW = t("add.f95.add_tags_now");
 
 export function f95AccountPreviewNote(preview: F95AccountPreview | null): string {
   const count = preview?.without_tags ?? 0;
   if (count <= 0) return "";
-  const games = count === 1 ? "new game has" : "new games have";
   const later = preview?.catalog_off
-    ? "The game catalog is off. An update check can add these tags later, or the catalog can add them after you turn it on."
-    : "The catalog or an update check can add these tags later.";
-  return `${count} ${games} no F95 tags yet. ${later} ${ADD_F95_TAGS_NOW}.`;
+    ? t("add.f95.game_catalog_is_off")
+    : t("add.f95.catalog_or_an_update_check");
+  return `${tCountPlain("add.f95.new_without_tags", count)} ${later} ${ADD_F95_TAGS_NOW}`;
 }
 
 export function f95AccountResultText(result: F95AccountImportResponse): string {
-  const summary = `${result.added ?? 0} added, ${result.tagged ?? 0} tagged`;
+  const numbers = { added: result.added ?? 0, tagged: result.tagged ?? 0 };
   const count = result.without_tags ?? 0;
-  if (count <= 0) return summary;
-  const games = count === 1 ? "game has" : "games have";
-  return `${summary}. ${count} ${games} no F95 tags yet. ${ADD_F95_TAGS_NOW}.`;
+  if (count <= 0) return t("add.f95.result", numbers);
+  return `${t("add.f95.result_sentence", numbers)} ${tCountPlain("add.f95.without_tags", count)} ${ADD_F95_TAGS_NOW}`;
 }
 
 export class F95AccountImport {
@@ -119,14 +120,14 @@ export class F95AccountImport {
     try {
       const response = await this.client.startF95AccountRead();
       if (!response || response.success === false || !response.read_id) {
-        this.fail(response, "Could not start reading your F95 lists.");
+        this.fail(response, t("add.f95.could_not_start_reading"));
         return false;
       }
       this.readId = response.read_id;
       this.phase = "reading";
       return true;
     } catch (error) {
-      this.fail(undefined, `Could not start reading your F95 lists: ${String(error)}`);
+      this.fail(undefined, t("add.f95.not_started", { reason: String(error) }));
       return false;
     }
   }
@@ -169,7 +170,7 @@ export class F95AccountImport {
     try {
       status = await this.client.getF95AccountReadStatus();
     } catch (error) {
-      this.fail(undefined, `Could not read the progress: ${String(error)}`);
+      this.fail(undefined, t("add.f95.no_progress", { reason: String(error) }));
       return false;
     }
     if (status.read_id && status.read_id !== this.readId) {
@@ -184,7 +185,7 @@ export class F95AccountImport {
       this.phase = "preview";
       return false;
     }
-    this.fail(status, "Reading your F95 lists failed.");
+    this.fail(status, t("add.f95.reading_your_f95_lists_failed_2"));
     return false;
   }
 
@@ -209,7 +210,7 @@ export class F95AccountImport {
     try {
       const response = await this.client.importF95AccountLists(this.readId);
       if (!response || response.success === false) {
-        this.fail(response, "Import failed.");
+        this.fail(response, t("add.f95.import_failed"));
         // The library was not changed and the backend kept the preview: allow a retry.
         if (response?.error_code === "import_failed") this.phase = "preview";
         return false;
@@ -219,7 +220,7 @@ export class F95AccountImport {
       this.phase = "done";
       return true;
     } catch (error) {
-      this.fail(undefined, `Import failed: ${String(error)}`);
+      this.fail(undefined, t("add.f95.import_failed_reason", { reason: String(error) }));
       return false;
     }
   }

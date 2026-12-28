@@ -24,6 +24,7 @@ const fs = require("node:fs");
 const { compileScript, parse } = require("@vue/compiler-sfc");
 const ts = require("typescript");
 const { createRenderer, h, nextTick, ref } = require("vue");
+const { pageModule } = require("../tests/page_module.cjs");
 
 const first = "/downloads/Game-1.zip";
 const second = "/downloads/Game-2.zip";
@@ -57,7 +58,9 @@ const filename = process.argv[1];
 const { descriptor } = parse(fs.readFileSync(filename, "utf8"), { filename });
 const component = load(compileScript(descriptor, { id: "archive-dialog" }).content, {
   "../../services/api": { api },
-  "../../utils/installArchive": load(fs.readFileSync("src/utils/installArchive.ts", "utf8")),
+  "../../i18n": pageModule("src/i18n/index.ts"),
+  "../TText.vue": {},
+  "../../utils/installArchive": pageModule("src/utils/installArchive.ts"),
   "../../utils/toast": {},
   "../../utils/updateTrial": { formatVersionTag: (value) => (value ? "v" + value : "") },
   "../../utils/gameMods": { updateModLines: () => [] },
@@ -66,7 +69,7 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../composables/useVersionDefault": { useVersionDefault: () => ({ makeVersionTargetDefault() {} }) },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../../utils/libraryGames": {},
-  "../../utils/gameParts": load(fs.readFileSync("src/utils/gameParts.ts", "utf8")),
+  "../../utils/gameParts": pageModule("src/utils/gameParts.ts"),
   "../AddedFilesSection.vue": {},
   "../PathStatus.vue": {},
 }).default;
@@ -141,6 +144,7 @@ const fs = require("node:fs");
 const { compileScript, parse } = require("@vue/compiler-sfc");
 const ts = require("typescript");
 const { createRenderer, h, nextTick, ref } = require("vue");
+const { pageModule } = require("../tests/page_module.cjs");
 
 const api = {
   getSettings: async () => ({ library_folder: "/library" }),
@@ -166,7 +170,9 @@ const filename = process.argv[1];
 const { descriptor } = parse(fs.readFileSync(filename, "utf8"), { filename });
 const component = load(compileScript(descriptor, { id: "archive-dialog" }).content, {
   "../../services/api": { api },
-  "../../utils/installArchive": load(fs.readFileSync("src/utils/installArchive.ts", "utf8")),
+  "../../i18n": pageModule("src/i18n/index.ts"),
+  "../TText.vue": {},
+  "../../utils/installArchive": pageModule("src/utils/installArchive.ts"),
   "../../utils/toast": { notifyError() {} },
   "../../utils/updateTrial": { formatVersionTag: (value) => (value ? "v" + value : "") },
   "../../utils/gameMods": { updateModLines: () => [] },
@@ -174,7 +180,7 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../composables/useOpenGameMods": { useOpenGameMods: () => () => {} },
   "../../composables/useVersionDefault": { useVersionDefault: () => ({ makeVersionTargetDefault() {} }) },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
-  "../../utils/gameParts": load(fs.readFileSync("src/utils/gameParts.ts", "utf8")),
+  "../../utils/gameParts": pageModule("src/utils/gameParts.ts"),
   "../../utils/libraryGames": { formatVersionTargetLabel: (value) => "v" + value, isInstalled: () => true, isWishlisted: () => false, defaultTargetLabel: () => "" },
   "../AddedFilesSection.vue": {},
   "../PathStatus.vue": {},

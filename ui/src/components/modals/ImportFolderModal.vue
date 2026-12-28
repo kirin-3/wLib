@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { IconLoader2, IconX } from "@tabler/icons-vue";
+import { t, tCountPlain } from "../../i18n";
 import { api, type LibraryFolder, type ScannedGame } from "../../services/api";
 import {
   buildImportRowMatchState,
@@ -36,6 +37,7 @@ import { notify, notifyError } from "../../utils/toast";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import PathStatus from "../PathStatus.vue";
 import MatchIdentityPicker from "../MatchIdentityPicker.vue";
+import TText from "../TText.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ (event: "copies-started"): void }>();
@@ -94,7 +96,7 @@ const planCopies = async () => {
       const answer = await api.planImportCopy(batch.map((game) => game.folder), copyFolder.value, scannedRoot.value);
       if (token !== planToken) return;
       if (!answer?.success || !answer.folders) {
-        notifyError(`Could not check the copies: ${answer?.error || "Unknown error"}`);
+        notifyError(t("add.import.could_not_check_the_copies", { reason: answer?.error || t("frame.unknown_error") }));
         return;
       }
       const plans = { ...copyPlans.value };
@@ -105,7 +107,7 @@ const planCopies = async () => {
       copyPlans.value = plans;
       copyFree.value = answer.free_bytes ?? null;
     } catch (e) {
-      if (token === planToken) notifyError(`Could not check the copies: ${String(e)}`);
+      if (token === planToken) notifyError(t("add.import.could_not_check_the_copies", { reason: String(e) }));
       return;
     }
   }
@@ -187,7 +189,7 @@ const scan = async () => {
     const result = await api.scanGamesFolder(path, pattern.value.trim());
     if (!current()) return;
     if (!result?.success) {
-      notifyError(`Could not scan folder: ${result?.error || "Unknown error"}`);
+      notifyError(t("add.import.could_not_scan_folder", { reason: result?.error || t("frame.unknown_error") }));
       return;
     }
     games.value = result.games || [];
@@ -213,7 +215,7 @@ const scan = async () => {
     }
   } catch (e) {
     if (!current()) return;
-    notifyError(`Could not scan folder: ${String(e)}`);
+    notifyError(t("add.import.could_not_scan_folder", { reason: String(e) }));
   } finally {
     if (token === scanToken) scanning.value = false;
   }
@@ -225,7 +227,7 @@ const useSettingsPattern = async () => {
     const settings = await api.getSettings();
     if (isOpen.value) pattern.value = settings.library_folder_pattern || DEFAULT_FOLDER_PATTERN;
   } catch (e) {
-    notifyError(`Could not read the pattern from Settings: ${String(e)}`);
+    notifyError(t("add.import.could_not_read_the_pattern", { reason: String(e) }));
   }
 };
 
@@ -292,7 +294,7 @@ const importSelected = async () => {
   try {
     const payload = toImportGameInputs(chosen, matchStates.value);
     const { added, errors, games: addedGames } = await api.importGames(payload);
-    if (errors.length) notifyError(`Some games could not be added:\n\n${errors.join("\n")}`);
+    if (errors.length) notifyError(`${t("add.import.some_not_added")}\n\n${errors.join("\n")}`);
     const copies = copyTo ? copyItems(addedGames ?? [], chosen, plans) : [];
     let queued = 0;
     if (copies.length) {
@@ -301,13 +303,13 @@ const importSelected = async () => {
         success: false, error: String(e), queued: [] as number[],
       }));
       queued = started.queued?.length ?? 0;
-      if (!started.success) notifyError(`The games stay in place. Could not start the copies: ${started.error || "Unknown error"}`);
+      if (!started.success) notifyError(t("add.import.copies_not_started", { reason: started.error || t("frame.unknown_error") }));
       if (queued) emit("copies-started");
     }
     if (added) notify(importedText(added, queued), "success");
   } catch (e) {
     console.error("Failed to import games", e);
-    notifyError(`Failed to import games: ${String(e)}`);
+    notifyError(t("add.import.failed_to_import_games", { reason: String(e) }));
     return;
   } finally {
     importing.value = false;
@@ -334,17 +336,16 @@ const importSelected = async () => {
       >
         <div>
           <h3 id="import-folder-title" class="ui-dialog-title ui-dialog-title--large" style="color: var(--text-primary)">
-            Import folder
+            {{ t("add.import.import_folder") }}
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
-            Each subfolder with a game executable becomes one game. Titles, versions and engines are
-            guessed from folder names and files, or read with a folder pattern. Check them before importing.
+            {{ t("add.import.each_subfolder_with_a_game") }}
           </p>
         </div>
         <button
           @click="close"
-          aria-label="Close"
-          title="Close (Esc)"
+          :aria-label="t('common.button.close')"
+          :title="t('add.import.close_esc')"
           class="close-btn shrink-0 ml-4 p-1 rounded-lg"
         >
           <IconX class="w-5 h-5" />
@@ -356,23 +357,23 @@ const importSelected = async () => {
           <input
             v-model="folder"
             type="text"
-            placeholder="/path/to/games"
-            aria-label="Games folder"
+            :placeholder="t('add.import.path_to_games')"
+            :aria-label="t('add.import.games_folder')"
             class="modal-input flex-1 text-sm font-mono"
             @keydown.enter="scan"
           />
-          <button @click="browse" class="modal-btn">Browse</button>
+          <button @click="browse" class="modal-btn">{{ t("common.button.browse") }}</button>
           <button @click="scan" :disabled="!folder.trim() || !!patternProblem || scanning" class="modal-btn">
             <IconLoader2 v-if="scanning" class="w-4 h-4 animate-spin" />
-            <span v-else>Scan</span>
+            <span v-else>{{ t("add.import.scan") }}</span>
           </button>
         </div>
         <PathStatus :path="folder" kind="dir" />
 
         <div class="space-y-1.5" data-import-pattern>
           <div class="flex flex-wrap items-baseline justify-between gap-x-3">
-            <label for="import-folder-pattern" class="text-sm font-medium" style="color: var(--text-secondary)">Folder pattern (optional)</label>
-            <button type="button" class="link-btn text-xs font-semibold" :disabled="importing" @click="useSettingsPattern">Use the pattern from Settings</button>
+            <label for="import-folder-pattern" class="text-sm font-medium" style="color: var(--text-secondary)">{{ t("add.import.folder_pattern_optional") }}</label>
+            <button type="button" class="link-btn text-xs font-semibold" :disabled="importing" @click="useSettingsPattern">{{ t("add.import.use_the_pattern_from_settings") }}</button>
           </div>
           <input
             id="import-folder-pattern"
@@ -387,43 +388,43 @@ const importSelected = async () => {
           />
           <p id="import-pattern-help" class="text-xs break-words" role="status" :style="{ color: patternProblem ? 'var(--danger-text)' : 'var(--text-muted)' }" data-pattern-help>
             <template v-if="patternProblem">{{ patternProblem }}</template>
-            <template v-else-if="pattern.trim()">Fits folders like <span class="font-mono">{{ importPatternExample(pattern) }}</span></template>
-            <template v-else>For games in developer or version folders, for example <span class="font-mono">{{ DEFAULT_FOLDER_PATTERN }}</span></template>
+            <template v-else-if="pattern.trim()"><TText name="add.import.fits_folders" :values="{ example: importPatternExample(pattern) }"><template #code="{ text }"><span class="font-mono">{{ text }}</span></template></TText></template>
+            <template v-else><TText name="add.import.pattern_help" :values="{ example: DEFAULT_FOLDER_PATTERN }"><template #code="{ text }"><span class="font-mono">{{ text }}</span></template></TText></template>
           </p>
         </div>
 
         <p v-if="limitReached" class="text-sm" style="color: var(--warning, var(--text-muted))" role="status" data-scan-limit>
-          This folder is too large for a complete scan. Choose a folder that holds only games.
+          {{ t("add.import.this_folder_is_too_large") }}
         </p>
         <p v-if="scanned && !games.length" class="text-sm" style="color: var(--text-muted)">
-          No games found in this folder's subfolders.
+          {{ t("add.import.no_games_found") }}
         </p>
 
         <fieldset v-if="newGames.length" class="file-choice space-y-2 rounded-lg p-3" :disabled="importing">
-          <legend class="text-sm font-medium px-1" style="color: var(--text-secondary)">Game files</legend>
+          <legend class="text-sm font-medium px-1" style="color: var(--text-secondary)">{{ t("add.import.game_files") }}</legend>
           <label class="flex items-start gap-3 text-sm cursor-pointer">
             <input v-model="fileChoice" type="radio" name="import-files" value="keep" class="mt-0.5" />
             <span>
-              <span class="block" style="color: var(--text-primary)">Keep in place</span>
-              <span class="block text-xs" style="color: var(--text-muted)">The games start from this folder.</span>
+              <span class="block" style="color: var(--text-primary)">{{ t("add.import.keep_in_place") }}</span>
+              <span class="block text-xs" style="color: var(--text-muted)">{{ t("add.import.games_start_from_this_folder") }}</span>
             </span>
           </label>
           <label class="flex items-start gap-3 text-sm" :class="copyFolderReady ? 'cursor-pointer' : 'ui-choice-disabled'">
             <input v-model="fileChoice" type="radio" name="import-files" value="copy" class="mt-0.5" :disabled="!copyFolderReady" aria-describedby="import-copy-help" />
             <span>
-              <span class="block" style="color: var(--text-primary)">Copy to library folder</span>
-              <span id="import-copy-help" class="block text-xs" style="color: var(--text-muted)">A copy keeps the folders that the game has in the scanned folder. The original files are not changed. You can play a game when its copy is done.</span>
+              <span class="block" style="color: var(--text-primary)">{{ t("add.import.copy_to_library_folder") }}</span>
+              <span id="import-copy-help" class="block text-xs" style="color: var(--text-muted)">{{ t("add.import.copy_keeps_the_folders") }}</span>
             </span>
           </label>
           <p v-if="!copyFolderReady" class="pl-7 text-xs" style="color: var(--text-muted)" data-copy-no-folder>
-            {{ libraryFolders.length ? "No library folder is available. Mount its drive first." : "Add a library folder first." }}
-            <router-link to="/settings#library" class="link-btn font-semibold">Open library settings</router-link>
+            {{ libraryFolders.length ? t("add.import.no_library_folder_is_available") : t("add.import.add_a_library_folder_first") }}
+            <router-link to="/settings#library" class="link-btn font-semibold">{{ t("add.import.open_library_settings") }}</router-link>
           </p>
           <div v-if="copying" class="pl-7 space-y-2">
-            <label for="import-copy-folder" class="sr-only">Library folder</label>
+            <label for="import-copy-folder" class="sr-only">{{ t("add.import.library_folder") }}</label>
             <select id="import-copy-folder" v-model="copyFolder" class="modal-input w-full text-sm">
               <option v-for="entry in libraryFolders" :key="entry.path" :value="entry.path" :disabled="!entry.available">
-                {{ entry.path }}{{ entry.available ? (entry.free_bytes !== null ? ` (${formatBytes(entry.free_bytes)} free)` : "") : " (unavailable)" }}
+                {{ !entry.available ? t("add.import.folder_unavailable", { folder: entry.path }) : entry.free_bytes === null ? entry.path : t("add.import.folder_free", { folder: entry.path, size: formatBytes(entry.free_bytes) }) }}
               </option>
             </select>
             <p v-if="copyProblem" class="text-xs" style="color: var(--danger-text)" role="alert" data-copy-space>{{ copyProblem }}</p>
@@ -434,14 +435,14 @@ const importSelected = async () => {
         <div v-if="games.length" class="space-y-2">
           <div class="flex items-center justify-between text-xs" style="color: var(--text-muted)">
             <span>
-              Found {{ games.length }}
+              {{ tCountPlain("add.import.found", games.length) }}
               <template v-if="games.length !== newGames.length">
-                · {{ games.length - newGames.length }} already in library
+                {{ tCountPlain("add.import.already_there", games.length - newGames.length) }}
               </template>
-              <template v-if="patternCountText(games)">· {{ patternCountText(games) }}</template>
+              <template v-if="patternCountText(games)">{{ " " }}· {{ patternCountText(games) }}</template>
             </span>
             <button v-if="newGames.length" @click="toggleAll" class="link-btn">
-              {{ selectedGames.length === newGames.length ? "Select none" : "Select all" }}
+              {{ selectedGames.length === newGames.length ? t("add.import.select_none") : t("add.import.select_all") }}
             </button>
           </div>
           <ul class="scan-list rounded-lg overflow-hidden">
@@ -458,10 +459,10 @@ const importSelected = async () => {
                     <span class="block text-sm font-medium truncate" style="color: var(--text-primary)">
                       {{ game.title }}
                       <span v-if="game.version" class="font-mono text-xs" style="color: var(--text-muted)">
-                        v{{ game.version }}
+                        {{ t("add.import.v", { version: game.version }) }}
                       </span>
                       <span v-if="game.developer" class="text-xs font-normal" style="color: var(--text-muted)" data-scan-developer>
-                        by {{ game.developer }}
+                        {{ " " }}{{ t("add.import.by", { developer: game.developer }) }}
                       </span>
                     </span>
                     <span class="block text-xs font-mono truncate" style="color: var(--text-muted)" :title="game.exe_path">
@@ -471,8 +472,8 @@ const importSelected = async () => {
                       {{ patternRowNote(game) }}
                     </span>
                   </span>
-                  <span v-if="game.in_library" class="text-xs shrink-0" style="color: var(--text-muted)">In library</span>
-                  <span v-else-if="game.copy_in_library" class="text-xs shrink-0" style="color: var(--text-muted)" data-copy-in-library>A copy is in your library</span>
+                  <span v-if="game.in_library" class="text-xs shrink-0" style="color: var(--text-muted)">{{ t("add.import.in_library") }}</span>
+                  <span v-else-if="game.copy_in_library" class="text-xs shrink-0" style="color: var(--text-muted)" data-copy-in-library>{{ t("add.import.copy_is_in_your_library") }}</span>
                   <span v-else-if="game.engine" class="engine-tag text-xs shrink-0">{{ game.engine }}</span>
                 </label>
 
@@ -482,15 +483,15 @@ const importSelected = async () => {
                   data-match-kind="linked"
                 >
                   <span class="match-linked truncate">
-                    Linked: {{ formatCandidateLabel(matchStates[game.exe_path]!.chosen!) }}
+                    {{ t("add.import.linked", { candidate: formatCandidateLabel(matchStates[game.exe_path]!.chosen!) }) }}
                   </span>
                   <button
                     type="button"
                     class="match-remove-btn shrink-0"
-                    :aria-label="`Remove match for ${game.title}`"
+                    :aria-label="t('add.import.remove_match', { title: game.title })"
                     @click="removeMatch(game.exe_path)"
                   >
-                    Remove
+                    {{ t("common.button.remove") }}
                   </button>
                 </div>
                 <MatchIdentityPicker
@@ -506,7 +507,7 @@ const importSelected = async () => {
                   class="match-bar mt-1.5 pl-7 text-xs match-conflict"
                   data-match-kind="conflict"
                 >
-                  Already in your library as {{ matchStates[game.exe_path]!.conflict!.title }}
+                  {{ t("add.import.already_in_your_library", { title: matchStates[game.exe_path]!.conflict!.title }) }}
                 </div>
 
                 <div
@@ -515,7 +516,7 @@ const importSelected = async () => {
                   data-match-kind="unsure"
                 >
                   <label :for="`import-match-${game.exe_path}`" class="shrink-0" style="color: var(--text-muted)">
-                    Match:
+                    {{ t("add.import.match") }}
                   </label>
                   <select
                     :id="`import-match-${game.exe_path}`"
@@ -523,14 +524,14 @@ const importSelected = async () => {
                     :value="matchStates[game.exe_path]?.chosen?.key ?? ''"
                     @change="pickCandidate(game.exe_path, ($event.target as HTMLSelectElement).value)"
                   >
-                    <option value="">None</option>
+                    <option value="">{{ t("add.import.none") }}</option>
                     <option
                       v-for="cand in matchStates[game.exe_path]!.candidates"
                       :key="cand.key"
                       :value="cand.key"
                       :disabled="!!cand.conflict"
                     >
-                      {{ formatCandidateLabel(cand) }}{{ cand.conflict ? ` — Already in your library as ${cand.conflict.title}` : "" }}
+                      {{ cand.conflict ? t("add.import.candidate_in_library", { candidate: formatCandidateLabel(cand), title: cand.conflict.title }) : formatCandidateLabel(cand) }}
                     </option>
                   </select>
                 </div>
@@ -548,7 +549,7 @@ const importSelected = async () => {
                   class="match-bar mt-1 pl-7 text-xs match-conflict"
                   data-match-kind="shared"
                 >
-                  Another folder in this list has the same game. This one is added without links.
+                  {{ t("add.import.another_folder_in_this_list") }}
                 </div>
                 <div
                   v-if="copying && !game.in_library && copyRowNote(copyPlans[game.folder])"
@@ -573,7 +574,7 @@ const importSelected = async () => {
           class="px-5 py-2.5 rounded-lg text-sm font-medium"
           style="color: var(--text-secondary)"
         >
-          Cancel
+          {{ t("common.button.cancel") }}
         </button>
         <button
           @click="importSelected"
@@ -584,12 +585,12 @@ const importSelected = async () => {
         >
           {{
             importing
-              ? "Adding…"
+              ? t("add.import.adding")
               : matching && selectedGames.length
-                ? "Looking up titles…"
+                ? t("add.import.looking_up_titles")
               : selectedGames.length
-                ? `Add ${selectedGames.length} game${selectedGames.length === 1 ? "" : "s"}`
-                : "Add games"
+                ? tCountPlain("add.import.add_games", selectedGames.length)
+                : t("add.import.add_games_button")
           }}
         </button>
       </div>

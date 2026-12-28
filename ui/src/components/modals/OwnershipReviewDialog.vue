@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { IconCheck, IconSparkles, IconX } from "@tabler/icons-vue";
+import { formatFixed, t } from "../../i18n";
 import type { OwnershipReviewCandidate } from "../../services/api";
 import {
   formatOwnershipEvidence,
@@ -95,17 +96,17 @@ const keepAsWishlist = () => {
           </span>
           <div class="min-w-0 flex-1">
             <h3 id="ownership-review-title" class="ui-dialog-title" style="color: var(--text-primary)">
-              Review past games
+              {{ t("add.ownership_review.review_past_games") }}
             </h3>
             <p class="mt-1 text-sm" style="color: var(--text-secondary)">
-              These uninstalled games were in Wishlist before ownership was separated from installation, and have past play or install history. Check any games you own to mark them Owned. Unchecked games stay on Wishlist.
+              {{ t("add.ownership_review.these_uninstalled_games") }}
             </p>
           </div>
           <button
             type="button"
             class="ui-icon-btn p-1.5 rounded-lg shrink-0"
-            aria-label="Close review for now"
-            title="Close for now"
+            :aria-label="t('add.ownership_review.close_review_for_now')"
+            :title="t('add.ownership_review.close_for_now')"
             :disabled="submitting"
             @click="close"
           >
@@ -114,7 +115,7 @@ const keepAsWishlist = () => {
         </div>
 
         <div class="px-6 py-3 flex items-center justify-between gap-2 border-b text-xs" style="border-color: var(--border); color: var(--text-secondary)">
-          <span>{{ selectedCount }} of {{ candidates.length }} selected</span>
+          <span>{{ t("add.ownership_review.of_selected", { selected_count: formatFixed(selectedCount), number: formatFixed(candidates.length) }) }}</span>
           <div class="flex items-center gap-2">
             <button
               type="button"
@@ -122,7 +123,7 @@ const keepAsWishlist = () => {
               :disabled="submitting || allSelected"
               @click="selectAll"
             >
-              Select all
+              {{ t("add.ownership_review.select_all") }}
             </button>
             <button
               type="button"
@@ -130,7 +131,7 @@ const keepAsWishlist = () => {
               :disabled="submitting || selectedCount === 0"
               @click="clearSelection"
             >
-              Clear
+              {{ t("common.button.clear") }}
             </button>
           </div>
         </div>
@@ -139,7 +140,7 @@ const keepAsWishlist = () => {
           <p v-if="error" role="alert" class="text-xs font-medium" style="color: var(--danger-text)">
             {{ error }}
           </p>
-          <ul class="space-y-2" aria-label="Wishlist games with past history">
+          <ul class="space-y-2" :aria-label="t('add.ownership_review.wishlist_games_with_past_history')">
             <li
               v-for="candidate in candidates"
               :key="candidate.id"
@@ -191,7 +192,7 @@ const keepAsWishlist = () => {
             data-testid="ownership-review-dismiss"
             @click="keepAsWishlist"
           >
-            Keep all as Wishlist
+            {{ t("add.ownership_review.keep_all_as_wishlist") }}
           </button>
           <div class="flex items-center gap-2">
             <button
@@ -200,7 +201,7 @@ const keepAsWishlist = () => {
               :disabled="submitting"
               @click="close"
             >
-              Later
+              {{ t("add.ownership_review.later") }}
             </button>
             <button
               type="button"
@@ -211,7 +212,7 @@ const keepAsWishlist = () => {
               @click="submitSelected"
             >
               <IconCheck class="w-4 h-4" aria-hidden="true" />
-              <span>{{ submitting ? "Saving…" : selectedCount > 0 ? `Mark ${selectedCount} as Owned` : "Mark selected as Owned" }}</span>
+              <span>{{ submitting ? t("add.ownership_review.saving") : selectedCount > 0 ? t("add.ownership_review.mark_as_owned", { selected_count: formatFixed(selectedCount) }) : t("add.ownership_review.mark_selected_as_owned") }}</span>
             </button>
           </div>
         </div>

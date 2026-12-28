@@ -8,7 +8,7 @@ import ts from "typescript";
 export const NAMES = [
   "wLib",
   // Sites and stores
-  "F95Zone", "LewdCorner", "DLsite", "VNDB", "Ryuugames", "Anime-Sharing", "Steam Linux Runtime", "Steam Deck", "Steam", "itch.io", "Patreon", "Discord", "GitHub", "SubscribeStar", "Ko-fi", "Gumroad", "Fanza", "DMM",
+  "F95Zone", "LewdCorner", "DLsite", "VNDB", "Ryuugames", "Anime-Sharing", "Steam Linux Runtime", "Steam Deck", "Steam", "itch.io", "Patreon", "Discord", "GitHub", "SubscribeStar", "Ko-fi", "Gumroad", "Fanza", "FANZA", "DMM",
   // Engines
   "Ren'Py", "RPG Maker", "RPGM", "Unity", "Unreal Engine", "Godot", "Flash", "Java", "HTML", "WebGL", "Wolf RPG", "Tads", "RAGS", "QSP", "ADRIFT", "Twine", "EasyRPG", "NW.js",
   // Systems and tools
@@ -35,7 +35,7 @@ const LONGEST_FIRST = [...NAMES].sort((a, b) => b.length - a.length);
 const withoutNames = (text: string) => LONGEST_FIRST.reduce((rest, name) => rest.replaceAll(name, ""), text);
 const hasLetters = (text: string) => /\p{L}/u.test(withoutNames(text));
 /** A sentence or label: a capital letter first, or wLib, and a space. */
-const looksLikeSentence = (text: string) => /^\s*(\p{Lu}|wLib)/u.test(text) && /\p{L}\S* +\S/u.test(text) && hasLetters(text);
+const looksLikeSentence = (text: string) => /^\s*(\p{Lu}|wLib|e\.g\. )/u.test(text) && /\p{L}\S* +\S/u.test(text) && hasLetters(text);
 /** One word such as "Installed" or "Loading…". "ArrowLeft" is the name of a key. */
 const looksLikeWord = (text: string) => /^\p{Lu}\p{Ll}+(-\p{L}+)*[.!?…:]?$/u.test(text) && hasLetters(text);
 /** Two words in a row ("needs you"), which no key or class name has. */

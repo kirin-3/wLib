@@ -4,6 +4,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { api } from "../../services/api";
 import { gamesStore } from "../../composables/useGamesStore";
+import { t } from "../../i18n";
 import { closeGamePartOffer, gamePartOffer } from "../../utils/gamePartOffer";
 import { isInstalled } from "../../utils/libraryGames";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
@@ -55,7 +56,7 @@ const save = async () => {
       closeGamePartOffer(partName);
       return;
     }
-    error.value = result?.error || "Could not add the part.";
+    error.value = result?.error || t("add.part.could_not_add_the_part");
     if (result?.error_code === "installed_name_required") {
       asksInstalledName.value = true;
       installedName.value ||= result.installed_name ?? "";
@@ -64,7 +65,7 @@ const save = async () => {
     }
   } catch (cause) {
     console.error("Could not add a part", cause);
-    error.value = "Could not add the part. Try again.";
+    error.value = t("add.part.could_not_add_the_part_try");
   } finally {
     saving.value = false;
   }
@@ -87,33 +88,30 @@ const save = async () => {
       >
         <div class="px-6 pt-6 pb-5 space-y-4 overflow-y-auto min-h-0">
           <div>
-            <h3 id="add-part-title" class="ui-dialog-title" style="color: var(--text-primary)">Add as a part of {{ offer.title }}</h3>
+            <h3 id="add-part-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ t("add.part.add_as_a_part", { title: offer.title }) }}</h3>
             <p id="add-part-text" class="mt-2 text-sm" style="color: var(--text-secondary)">
-              {{ becomesDefault
-                ? "This game has no file to start yet, so Play will start this one."
-                : "The launch menu of the game will offer this file. Play keeps starting the same part as before." }}
-              wLib moves and changes no files.
+              {{ becomesDefault ? t("add.part.this_game_has_no_file") : t("add.part.launch_menu_of_the_game") }}
             </p>
             <p class="mt-2 text-xs font-mono break-all" style="color: var(--text-muted)">{{ offer.exePath }}</p>
           </div>
           <label class="block">
-            <span class="settings-field-label">Name of this part</span>
-            <input id="add-part-name" ref="nameInput" v-model="name" type="text" class="settings-input w-full" placeholder="Season 2" required :disabled="saving" aria-describedby="add-part-error" />
+            <span class="settings-field-label">{{ t("add.part.name_of_this_part") }}</span>
+            <input id="add-part-name" ref="nameInput" v-model="name" type="text" class="settings-input w-full" :placeholder="t('add.part.season')" required :disabled="saving" aria-describedby="add-part-error" />
           </label>
           <label v-if="asksInstalledName" class="block">
-            <span class="settings-field-label">Name of the installed part</span>
-            <input id="add-part-installed-name" ref="installedInput" v-model="installedName" type="text" class="settings-input w-full" placeholder="Season 1" required :disabled="saving" aria-describedby="add-part-error" />
+            <span class="settings-field-label">{{ t("add.part.name_of_the_installed_part") }}</span>
+            <input id="add-part-installed-name" ref="installedInput" v-model="installedName" type="text" class="settings-input w-full" :placeholder="t('add.part.season_placeholder')" required :disabled="saving" aria-describedby="add-part-error" />
           </label>
           <label class="block">
-            <span class="settings-field-label">Version (optional)</span>
+            <span class="settings-field-label">{{ t("add.part.version_optional") }}</span>
             <input id="add-part-version" v-model="version" type="text" class="settings-input w-full font-mono" :disabled="saving" />
           </label>
           <p id="add-part-error" class="text-sm" :class="{ 'sr-only': !error }" style="color: var(--error-text)" role="alert">{{ error }}</p>
         </div>
         <div data-toast-floor class="px-6 py-4 flex justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <button type="button" class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" :disabled="saving" @click="cancel">Cancel</button>
+          <button type="button" class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" :disabled="saving" @click="cancel">{{ t("common.button.cancel") }}</button>
           <button type="submit" class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed" style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)" :disabled="!ready">
-            {{ saving ? "Adding…" : "Add part" }}
+            {{ saving ? t("add.part.adding") : t("add.part.add_part") }}
           </button>
         </div>
       </form>

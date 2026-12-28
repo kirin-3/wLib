@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Import folder with "Copy to library folder": which rows are copied, the space they need
 // and why the import must wait. `plans` holds one backend answer for each scanned folder.
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { AddedImportGame, ImportCopyFolder, ImportCopyItem, LibraryFolder, ScannedGame } from "../services/api.ts";
 import { formatBytes } from "./gameFiles.ts";
 
@@ -49,20 +50,21 @@ export const copySummary = (selected: readonly ScannedGame[], plans: ImportCopyP
 /** Why the import cannot start with these copies, or "". An unknown free space blocks nothing. */
 export const copySpaceProblem = (summary: ImportCopySummary, free: number | null): string =>
   free !== null && summary.needed > free
-    ? `Not enough free space: the copies need ${formatBytes(summary.needed)}, and ${formatBytes(free)} is free. Select fewer games, another folder or "Keep in place".`
+    ? t("add.import.no_space", { needed: formatBytes(summary.needed), free: formatBytes(free) })
     : "";
 
 /** "2 games to copy, 4.2 GB. 500.0 GB free." */
 export const copySpaceText = (summary: ImportCopySummary, free: number | null): string => {
-  if (!summary.count) return summary.blocked ? "No selected game can be copied. The games stay in place." : "";
-  const size = summary.counting ? "counting the size…" : formatBytes(summary.needed);
-  const room = free === null ? "Free space unknown." : `${formatBytes(free)} free.`;
-  return `${summary.count} game${summary.count === 1 ? "" : "s"} to copy, ${size}${summary.counting ? "" : "."} ${room}`;
+  if (!summary.count) return summary.blocked ? t("add.import.no_selected_game") : "";
+  const copy = summary.counting
+    ? tCountPlain("add.import.to_copy_counting", summary.count)
+    : tCountPlain("add.import.to_copy", summary.count, { size: formatBytes(summary.needed) });
+  return `${copy} ${free === null ? t("add.import.free_unknown") : t("add.import.free", { size: formatBytes(free) })}`;
 };
 
 /** The note of a row whose folder cannot be copied, or "". */
 export const copyRowNote = (plan: ImportCopyFolder | undefined): string =>
-  plan?.problem ? `${plan.problem} This game stays in place.` : "";
+  plan?.problem ? `${plan.problem} ${t("add.import.stays_in_place")}` : "";
 
 /** The copies to start for the games that were added. The backend checks each folder again. */
 export const copyItems = (
@@ -79,7 +81,7 @@ export const copyItems = (
 
 /** The toast after the import. `queued` counts the copies that run in the background. */
 export const importedText = (added: number, queued: number): string => {
-  const text = `Added ${added} game${added === 1 ? "" : "s"} to your library.`;
+  const text = tCountPlain("add.import.added", added);
   if (!queued) return text;
-  return `${text} ${queued === 1 ? "1 game is" : `${queued} games are`} copied in the background. Keep the original folder until the copies are done.`;
+  return `${text} ${tCountPlain("add.import.copied_in_background", queued)}`;
 };

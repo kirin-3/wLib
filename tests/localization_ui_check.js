@@ -334,6 +334,72 @@ async page => {
         await page.evaluate(section => document.getElementById(section)?.scrollIntoView(), section);
       }]),
     })),
+    add: [{
+      path: '/', store: { [SETTINGS]: { onboarding: 'done', catalog_enabled: true, lc_enabled: true, library_folders: ['/home/k/Games', '/mnt/Games'], library_folder: '/home/k/Games' }, 'wlib-mock-games': libraryGames, 'wlib-mock-scan-games': [
+        { title: 'Eternum', version: '0.8', engine: "Ren'Py", exe_path: '/old/Eternum-0.8/Eternum.exe' }, { title: 'Gamma', version: '', engine: '', exe_path: '/old/Gamma/Gamma.exe' },
+      ] },
+      own: ['Qame', 'Quest', 'zz', '/old', '/home/k/Games', '/mnt/Games', '/path/to/games', '/path/to/game.exe', '/games/Archive-1.2.zip', 'Eternum', 'RJ123456', 'https://', 'example.com', 'f95zone.to', 'dlsite.com', 'threads', 'maniax', 'work', 'product_id', 'html', '{creator}', '{title}', '{version}', 'Archive', 'zip', 'Game.exe', '%command%'],
+      steps: [
+        ['add a game', async () => {
+          await press('library.header.add_game');
+          await page.locator('#add-game-lookup').waitFor();
+          await page.evaluate(() => { for (const closed of document.querySelectorAll('[role="dialog"] button[aria-expanded="false"]')) closed.click(); });
+        }],
+        ['add a game, lookup', async () => {
+          await page.locator('#add-game-lookup').fill('Quest');
+          await page.locator('[data-lookup-option="result"]').first().waitFor();
+        }],
+        ['add a game, chosen', async () => {
+          await page.locator('[data-lookup-option="result"]').first().click();
+          await page.locator('[data-selected-item]').first().waitFor();
+        }],
+        ['add a game, many links', async () => {
+          await page.locator('#add-game-lookup').evaluate(field => {
+            const data = new DataTransfer();
+            data.setData('text', 'https://f95zone.to/threads/5150/\nhttps://example.com/page\nzz');
+            field.focus();
+            field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+          });
+          await page.locator('[data-lookup-option="multi"]').click();
+          await page.locator('[data-paste-confirm]').first().waitFor();
+        }],
+      ],
+    }, {
+      path: '/', store: { [SETTINGS]: { onboarding: 'done', catalog_enabled: true, library_folders: ['/home/k/Games', '/mnt/Games'], library_folder: '/home/k/Games' }, 'wlib-mock-games': libraryGames, 'wlib-mock-scan-games': [
+        { title: 'Eternum', version: '0.8', engine: "Ren'Py", exe_path: '/old/Eternum-0.8/Eternum.exe' }, { title: 'Gamma', version: '', engine: '', exe_path: '/old/Gamma/Gamma.exe' },
+      ] },
+      own: ['/old', 'Eternum', '/home/k/Games', '/mnt/Games', '/path/to/games', '{creator}', '{title}', '{version}', 'Archive', 'zip', 'Game.exe'],
+      steps: [
+        ['import a folder', async () => {
+          await press('library.header.more_ways_to_add');
+          await press('library.header.import_folder', {}, 'menuitem');
+          await page.getByRole('dialog').locator('input').first().fill('/old');
+          await press('add.import.scan');
+          await page.locator('[data-match-kind], .scan-item').first().waitFor();
+          await page.locator('input[type="radio"][value="copy"]').click();
+        }],
+        ['install an archive', async () => {
+          await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
+          await press('library.header.more_ways_to_add');
+          await press('library.header.install_from_archive', {}, 'menuitem');
+          await page.locator('#install-archive-file').fill('/games/Archive-1.2.zip');
+          await page.locator('#install-archive-file').press('Tab');
+          await page.waitForTimeout(700);
+        }],
+      ],
+    }, {
+      path: '/import-export', store: { 'wlib-mock-games': libraryGames, 'wlib-mock-dlsite': 'connected' },
+      own: ['Games.fic', 'f95zone-library.json', '/home/user/'],
+      steps: [
+        ['another app', async () => { await page.locator('.backup-tab').nth(2).click(); await page.waitForTimeout(400); }],
+        ['DLsite', async () => {
+          await id('backup-tab-dlsite').click();
+          await press('add.dlsite.read_my_purchases');
+          await page.locator('.dlsite-row-title').first().waitFor();
+        }],
+      ],
+    }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {

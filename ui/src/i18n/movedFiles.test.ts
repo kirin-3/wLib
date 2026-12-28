@@ -15,14 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "7. Add, import, install": [
-    "components/DlsitePurchasesPanel.vue", "components/ExternalImportPanel.vue", "components/FindLinksReviewDialog.vue",
-    "components/MatchIdentityPicker.vue", "components/modals/AddGameModal.vue", "components/modals/AddGamePartDialog.vue",
-    "components/modals/ImportFolderModal.vue", "components/modals/InstallArchiveModal.vue", "components/modals/OwnershipReviewDialog.vue",
-    "utils/addGameForm.ts", "utils/addGameLookup.ts", "utils/addGamePaste.ts", "utils/dlsitePurchases.ts", "utils/f95AccountImport.ts",
-    "utils/gameMatch.ts", "utils/importCopy.ts", "utils/importPattern.ts", "utils/installArchive.ts", "utils/matchReview.ts",
-    "utils/ownershipReview.ts",
-  ],
   "8. Updates and downloads": [
     "components/ChangelogDialog.vue", "components/UpdateSettingsDialog.vue", "components/downloads/DownloadQuickSettings.vue",
     "components/downloads/DownloadRow.vue", "components/downloads/DownloadSpeedSummary.vue", "components/downloads/UpdateBuildGroup.vue",
@@ -78,6 +70,7 @@ const SAMPLES: [string, string, boolean][] = [
   ["a sentence in the script", page("<p />", 'const note = "Nothing to show";'), true],
   ["a template string in the script", page("<p />", "const note = `Could not load ${reason}`;"), true],
   ["a sentence that starts with wLib", page("<p />", 'const note = "wLib shows it later";'), true],
+  ["an example", page("<p />", 'const example = "e.g. --fullscreen";'), true],
   ["a template string that starts with a value", page("<p />", "show(`${title} is on your wishlist.`);"), true],
   ["a number and a word", page("<p />", "const line = `${count} games`;"), true],
   ["words in lower case", page("<p />", 'const reason = "needs a restart";'), true],

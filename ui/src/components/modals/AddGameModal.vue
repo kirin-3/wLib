@@ -38,6 +38,7 @@ import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { useControllerActions } from "../../utils/controllerActions";
 import { ADD_GAME_HANDOFF_EVENT, openInstallArchive, type AddGameHandoffDetail } from "../../utils/installArchive";
 import { useEventListener } from "../../composables/useEventListener";
+import { t, tCountPlain } from "../../i18n";
 import PathStatus from "../PathStatus.vue";
 import CoverImage from "../CoverImage.vue";
 import MatchIdentityPicker from "../MatchIdentityPicker.vue";
@@ -128,6 +129,7 @@ import {
   validateBookmarkLabel,
   validateBookmarkUrl,
 } from "../../utils/personalBookmarks";
+import TText from "../TText.vue";
 
 interface AddGamePayload {
   catalog_match?: CatalogMatchSelection;
@@ -245,7 +247,7 @@ const confirmPendingBookmark = async () => {
     return;
   }
   if (added.duplicate) {
-    pendingBookmarkError.value = "This bookmark address is already listed.";
+    pendingBookmarkError.value = t("add.form.this_bookmark_address_is_already");
     return;
   }
   personalBookmarks.value = added.bookmarks;
@@ -284,7 +286,7 @@ const addDraftBookmark = async () => {
   const classified = await api.classifyManualLink(urlRes.url, f95Url.value, lcUrl.value).catch(() => null);
   if (input !== newBookmarkUrl.value || !isOpen.value) return;
   if (!classified?.success && classified?.kind !== "thread_conflict") {
-    newBookmarkError.value = classified?.error || "Could not check this address. Try again.";
+    newBookmarkError.value = classified?.error || t("add.form.could_not_check_this_address");
     return;
   }
   const added = addPersonalBookmark(personalBookmarks.value, {
@@ -296,7 +298,7 @@ const addDraftBookmark = async () => {
     return;
   }
   if (added.duplicate) {
-    newBookmarkError.value = "This bookmark address is already listed.";
+    newBookmarkError.value = t("add.form.this_bookmark_address_is_already");
     return;
   }
   personalBookmarks.value = added.bookmarks;
@@ -332,7 +334,7 @@ const saveEditDraftBookmark = async () => {
     const classified = await api.classifyManualLink(urlRes.url, f95Url.value, lcUrl.value).catch(() => null);
     if (input !== editBookmarkUrl.value || !isOpen.value || index !== editingBookmarkIndex.value || personalBookmarks.value[index] !== current) return;
     if (!classified?.success && classified?.kind !== "thread_conflict") {
-      editBookmarkError.value = classified?.error || "Could not check this address. Try again.";
+      editBookmarkError.value = classified?.error || t("add.form.could_not_check_this_address");
       return;
     }
   }
@@ -629,8 +631,8 @@ const collectionsToSend = computed(() =>
   collectionsState.value === "ready" ? chosenCollections(tickedCollections.value, newGameCollection.value) : undefined,
 );
 const collectionsStateText = computed(() => {
-  if (collectionsState.value === "loading") return "Loading…";
-  return collectionsState.value === "failed" ? "Could not load" : collectionsSummary(tickedCollections.value);
+  if (collectionsState.value === "loading") return t("add.form.loading");
+  return collectionsState.value === "failed" ? t("add.form.could_not_load") : collectionsSummary(tickedCollections.value);
 });
 
 const loadCollections = async (settings = api.getSettings()) => {
@@ -674,7 +676,7 @@ const addCollection = async () => {
   if (creatingCollection.value) return;
   const name = newCollectionName.value.trim();
   if (!name) {
-    newCollectionError.value = "Enter a collection name.";
+    newCollectionError.value = t("add.form.enter_a_collection_name");
     return;
   }
   const draft = draftRequestId;
@@ -684,7 +686,7 @@ const addCollection = async () => {
     const result = await api.createCollection(name);
     if (draft !== draftRequestId) return;
     if (!result?.success) {
-      newCollectionError.value = result?.error || "Could not create the collection.";
+      newCollectionError.value = result?.error || t("add.form.could_not_create_the_collection");
       return;
     }
     // A list that is still loading does not have the new collection.
@@ -695,7 +697,7 @@ const addCollection = async () => {
     newCollectionName.value = "";
   } catch (error) {
     console.error("Could not create the collection", error);
-    if (draft === draftRequestId) newCollectionError.value = "Could not create the collection.";
+    if (draft === draftRequestId) newCollectionError.value = t("add.form.could_not_create_the_collection");
   } finally {
     creatingCollection.value = false;
   }
@@ -916,17 +918,17 @@ watch([newBookmarkUrl, newBookmarkLabel], () => { newBookmarkError.value = ""; }
 // A bookmark and a new collection need their own Add. Never silently drop their inputs on Save.
 const unfinishedInput = () => {
   if (editingBookmarkIndex.value !== null) {
-    editBookmarkError.value ||= "Save or cancel this bookmark edit first.";
+    editBookmarkError.value ||= t("add.form.save_or_cancel_this_bookmark");
     editBookmarkLabelInput.value?.[0]?.focus();
     return true;
   }
   if (newCollectionName.value.trim()) {
-    newCollectionError.value ||= "Add this collection or clear its name first.";
+    newCollectionError.value ||= t("add.form.add_this_collection_or_clear");
     void openGroup(collectionsOpen, collectionsGroup).then(() => newCollectionInput.value?.focus());
     return true;
   }
   if (!hasNewBookmark.value) return false;
-  newBookmarkError.value ||= "Add this bookmark or clear its fields first.";
+  newBookmarkError.value ||= t("add.form.add_this_bookmark_or_clear");
   newBookmarkUrlInput.value?.focus();
   return true;
 };
@@ -1122,10 +1124,10 @@ const requestClose = async () => {
     closePromptOpen = true;
     try {
       const discard = await confirmAction({
-        title: "Discard this game?",
-        message: "The details you entered are not saved.",
-        confirmLabel: "Discard",
-        cancelLabel: "Keep editing",
+        title: t("add.form.request_close.title"),
+        message: t("add.form.request_close.message"),
+        confirmLabel: t("common.button.discard"),
+        cancelLabel: t("add.form.request_close.cancel_button"),
         danger: true,
       });
       if (!discard || !isOpen.value) return;
@@ -1154,7 +1156,7 @@ const installFromArchive = async () => {
       dismissedBookmarkCandidateUrl.value = "";
       archiveLinkError.value = {
         field: "site",
-        message: result?.error || "Check this site page before installing.",
+        message: result?.error || t("add.form.check_this_site_page_before"),
         ...(result?.kind === "unknown_host" && result.url
           ? { bookmarkCandidate: { url: result.url, host: result.host || "" } } : {}),
       };
@@ -1347,7 +1349,7 @@ const inspectExePath = async () => {
     }
   } catch (e) {
     console.error("Failed to inspect game path", e);
-    if (request === inspectRequest && isOpen.value) exeError.value = "Could not read this file. Check the path.";
+    if (request === inspectRequest && isOpen.value) exeError.value = t("add.form.could_not_read_this_file");
   }
 };
 
@@ -1362,7 +1364,7 @@ const browseExe = async () => {
     }
   } catch (e) {
     console.error("Failed to browse file", e);
-    if (isOpen.value) exeError.value = "Could not open the file picker. Type the path instead.";
+    if (isOpen.value) exeError.value = t("add.form.could_not_open_the_file");
   }
 };
 
@@ -1385,7 +1387,7 @@ const saveBlock = computed(() => addGameSaveBlock({
 const canSave = computed(() => !pasteRows.value && saveBlock.value === null);
 // The fields Save needs now. The label says "Required" and the field has aria-required.
 const required = addGameRequired();
-const saveReason = computed(() => pasteRows.value ? "Finish reviewing the pasted links first." : saveBlock.value?.reason ?? "");
+const saveReason = computed(() => pasteRows.value ? t("add.form.finish_reviewing_the_pasted_links") : saveBlock.value?.reason ?? "");
 // Values read from the chosen file. Catalog values show in the lookup line.
 const detectedText = computed(() => {
   if (!exePath.value.trim()) return "";
@@ -1409,8 +1411,8 @@ const showPreview = computed(() => shownLookup.value?.state === "found" || !!cov
 const previewCover = computed(() => ({ cover_image_path: coverImage.value.trim() }));
 const previewHasCover = computed(() => !!gameCoverSrc(previewCover.value));
 const previewVersion = computed(() => {
-  if (version.value.trim()) return { label: "Installed", value: displayVersion(version.value) };
-  if (remote.value.value) return { label: "Latest", value: displayVersion(remote.value.value) };
+  if (version.value.trim()) return { label: t("add.form.installed"), value: displayVersion(version.value) };
+  if (remote.value.value) return { label: t("add.form.latest"), value: displayVersion(remote.value.value) };
   return null;
 });
 const previewStates = computed(() => threadStateFacts({
@@ -1559,7 +1561,7 @@ const runLookup = async () => {
   } catch (error) {
     console.error("Could not look up the Add game input", error);
     if (!token.current || !isOpen.value) return;
-    lookupReply.value = { success: false, error: "Could not look this up. Enter the details below." };
+    lookupReply.value = { success: false, error: t("add.form.could_not_look_this_up") };
     lookupReplyFor.value = text;
   } finally {
     if (token.current) lookupLooking.value = false;
@@ -1698,14 +1700,14 @@ const selectIdentity = (identity: AddGameLookupIdentity | { key: string; site: s
   listOpen.value = false;
   if (candidate?.conflict) {
     lookupMessage.value = {
-      text: `Already in your library as ${candidate.conflict.title}.`,
+      text: t("add.form.already_in_your_library", { title: candidate.conflict.title }),
       gameId: candidate.conflict.id,
       owner: ownerOfThread(candidate.conflict, candidateIdentities(candidate).map((item) => item.key)),
     };
     return;
   }
   if (siteTaken(identity.site, identity.id, draftIdentities(!candidate))) {
-    lookupMessage.value = { text: `This game already has a ${siteLabel(identity.site)} link. Remove it first.` };
+    lookupMessage.value = { text: t("add.form.this_game_already", { site: siteLabel(identity.site) }) };
     return;
   }
   if (candidate) applyMatchCandidate(candidate, [identity.key], "search");
@@ -1796,13 +1798,13 @@ const pasteAdded = computed(() => pasteRows.value?.filter((item) => item.status 
 const pasteFailed = computed(() => pasteRows.value?.filter((item) => item.status === "failed").length ?? 0);
 const pasteDone = computed(() => !!pasteRows.value && pasteMode.value === "separate" && pasteFinished(pasteRows.value));
 const pasteConfirmLabel = computed(() => {
-  if (pasteMode.value === "one") return "Use for this game";
+  if (pasteMode.value === "one") return t("add.form.use_for_this_game");
   if (pasteMode.value === "separate") {
     const count = pasteRows.value ? rowsToSubmit(pasteRows.value, "separate").length : 0;
-    if (pasteFailed.value && !pasteBusy.value) return count === 1 ? "Retry 1 game" : `Retry ${count} games`;
-    return count === 1 ? "Add 1 game" : `Add ${count} games`;
+    if (pasteFailed.value && !pasteBusy.value) return tCountPlain("add.form.retry_games", count);
+    return tCountPlain("add.form.add_games", count);
   }
-  return "Choose how to add";
+  return t("add.form.choose_how_to_add");
 });
 const pasteRegion = useTemplateRef<HTMLElement>("pasteRegion");
 const newRequestId = (): string =>
@@ -1838,7 +1840,7 @@ const togglePasteRow = (item: PasteRow) => {
 
 const submitPastedRow = (item: PasteRow): Promise<AddGameResponse> => {
   const identity = item.row.identity;
-  if (!identity) return Promise.resolve({ success: false, error: "This line is not a game link." });
+  if (!identity) return Promise.resolve({ success: false, error: t("add.form.this_line") });
   const candidate = item.row.candidate && !item.row.candidate.conflict ? item.row.candidate : null;
   const requestId = pasteRequestIds.get(item.row.index) ?? newRequestId();
   pasteRequestIds.set(item.row.index, requestId);
@@ -1906,7 +1908,7 @@ const confirmPaste = async () => {
         item.gameId = result.id;
       } else {
         item.status = "failed";
-        item.error = result?.error || "Could not add this game. Try again.";
+        item.error = result?.error || t("add.form.could_not_add_this_game");
         if (typeof result?.existing_game_id === "number") item.gameId = result.existing_game_id;
         // A retry of the row then works without the lost collection.
         if (result?.collection) dropLostCollection(result.collection);
@@ -2075,9 +2077,9 @@ const chooseDraftCover = async () => {
       if (draft !== draftRequestId || !useDroppedCover({ stageId: selected.stage_id, previewUrl: selected.preview_url, name: selected.name || "" })) {
         void api.discardDroppedCover(selected.stage_id).catch(() => undefined);
       }
-    } else if (draft === draftRequestId) coverPickError.value = selected.error || "Could not load the cover.";
+    } else if (draft === draftRequestId) coverPickError.value = selected.error || t("add.form.could_not_load_the_cover");
   } catch {
-    if (draft === draftRequestId) coverPickError.value = "Could not open the image picker.";
+    if (draft === draftRequestId) coverPickError.value = t("add.form.could_not_open_the_image");
   } finally {
     choosingCover.value = false;
   }
@@ -2116,13 +2118,13 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
       >
         <h2 id="add-game-title-heading" class="add-game-heading ui-section-heading">
           <IconLibraryPlus class="ui-section-icon" aria-hidden="true" />
-          Add game
+          {{ t("add.form.add_game") }}
         </h2>
         <button
           type="button"
           @click="requestClose"
-          aria-label="Close"
-          title="Close (Esc)"
+          :aria-label="t('common.button.close')"
+          :title="t('add.form.close_esc')"
           data-toast-ceiling
           class="add-game-close ui-icon-btn -mr-2 rounded-lg"
         >
@@ -2134,14 +2136,14 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
         <!-- Links first: a thread link fills the title, developer, tags, cover and version. -->
         <section class="add-game-section" aria-labelledby="add-game-links-heading" aria-describedby="add-game-links-hint">
           <div class="add-game-section-heading">
-            <h3 id="add-game-links-heading" class="detail-group-heading">Links</h3>
+            <h3 id="add-game-links-heading" class="detail-group-heading">{{ t("add.form.links") }}</h3>
             <p id="add-game-links-hint" class="add-game-hint">
-              Search by title, or paste a game page link or code. wLib fills in the details and checks it for updates.
+              {{ t("add.form.search_by_title_or_paste") }}
             </p>
           </div>
 
           <div class="add-game-lookup-field" @focusout="onLookupFocusOut">
-            <label for="add-game-lookup" class="add-game-label settings-field-label">Title, game link or code</label>
+            <label for="add-game-lookup" class="add-game-label settings-field-label">{{ t("add.form.title_game_link_or_code") }}</label>
             <input
               id="add-game-lookup"
               ref="lookupInput"
@@ -2156,20 +2158,20 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
               :aria-expanded="shownOptions.length > 0"
               :aria-activedescendant="activeOptionId"
               aria-describedby="add-game-lookup-hint add-game-search-status"
-              placeholder="Eternum, https://…, RJ123456"
+              :placeholder="t('add.form.eternum_https_rj123456')"
               class="settings-input w-full"
               @input="onLookupInput"
               @paste="onLookupPaste"
               @keydown="onLookupKeydown"
             />
             <p id="add-game-lookup-hint" class="sr-only">
-              Type a title to search the catalog, or paste a game page link or code. Use the arrow keys to choose a result.
+              {{ t("add.form.type_a_title_to_search") }}
             </p>
             <div
               :hidden="!shownOptions.length"
               id="add-game-lookup-list"
               role="listbox"
-              aria-label="Suggestions"
+              :aria-label="t('add.form.suggestions')"
               class="add-game-suggestions"
               data-lookup-list
               @keydown="onListKeydown"
@@ -2204,14 +2206,14 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 class="ui-card-btn"
                 @click="emit('open-game', lookupMessage.gameId)"
               >
-                Open the game
+                {{ t("add.form.open_the_game") }}
               </button>
-              <button v-if="partOwner && lookupOwner" type="button" class="ui-card-btn" data-testid="lookup-offer-part" @click="offerPart({ partOf: partOwner })">Add the file below to it as a part…</button>
+              <button v-if="partOwner && lookupOwner" type="button" class="ui-card-btn" data-testid="lookup-offer-part" @click="offerPart({ partOf: partOwner })">{{ t("add.form.add_the_file_below") }}</button>
             </p>
             <div v-if="fieldError('site')" id="add-game-site-error" class="add-game-error" role="alert">
               <span>{{ fieldError('site')?.message }}</span>
-              <button v-if="fieldError('site')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('site')?.gameId ?? 0)">Open the game</button>
-              <button v-if="fieldError('site')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('site'))">Add this file to it as a part…</button>
+              <button v-if="fieldError('site')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('site')?.gameId ?? 0)">{{ t("add.form.open_the_game") }}</button>
+              <button v-if="fieldError('site')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('site'))">{{ t("add.form.add_this_file") }}</button>
             </div>
           </div>
 
@@ -2223,16 +2225,16 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             aria-labelledby="add-game-paste-heading"
             data-paste-preview
           >
-            <h4 id="add-game-paste-heading" class="add-game-label settings-field-label">Pasted links</h4>
+            <h4 id="add-game-paste-heading" class="add-game-label settings-field-label">{{ t("add.form.pasted_links") }}</h4>
             <fieldset class="add-game-paste-mode" :disabled="pasteBusy || pasteAdded > 0">
-              <legend class="add-game-hint">Add these links as:</legend>
+              <legend class="add-game-hint">{{ t("add.form.add_these_links") }}</legend>
               <label>
                 <input v-model="pasteMode" type="radio" name="add-game-paste-mode" value="one" data-paste-mode="one" />
-                One game
+                {{ t("add.form.one_game") }}
               </label>
               <label>
                 <input v-model="pasteMode" type="radio" name="add-game-paste-mode" value="separate" data-paste-mode="separate" />
-                Separate games
+                {{ t("add.form.separate_games") }}
               </label>
             </fieldset>
             <ul class="add-game-paste-rows">
@@ -2254,7 +2256,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   <span class="min-w-0">
                     <span class="block truncate text-sm" style="color: var(--text-primary)">
                       <template v-if="item.row.identity">{{ item.row.identity.label }} <span class="font-mono">{{ item.row.identity.id }}</span></template>
-                      <template v-else-if="item.row.bookmark">Bookmark: {{ item.row.bookmark.host }}</template>
+                      <template v-else-if="item.row.bookmark">{{ t("add.form.bookmark", { host: item.row.bookmark.host }) }}</template>
                       <template v-else>{{ item.row.text }}</template>
                     </span>
                     <span v-if="item.row.candidate" class="block truncate add-game-hint">{{ item.row.candidate.title }}</span>
@@ -2264,7 +2266,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   <input
                     :id="`add-game-paste-link-${item.row.index}`"
                     v-model="pasteEdit.text"
-                    :aria-label="`Link or code for row ${item.row.index + 1}`"
+                    :aria-label="t('add.form.link_or_code_for_row', { value: item.row.index + 1 })"
                     :disabled="pasteEdit.checking"
                     class="settings-input w-full"
                     @keydown.enter.prevent="checkPasteEdit(item)"
@@ -2272,9 +2274,9 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   />
                   <p v-if="pasteEdit.error" role="alert" class="add-game-error">{{ pasteEdit.error }}</p>
                   <button type="button" class="ui-card-btn" :disabled="pasteEdit.checking" :data-paste-check="item.row.index" @click="checkPasteEdit(item)">
-                    {{ pasteEdit.checking ? "Checking…" : "Check link" }}
+                    {{ pasteEdit.checking ? t("add.form.checking") : t("add.form.check_link") }}
                   </button>
-                  <button type="button" class="ui-card-btn" @click="pasteEdit = null">Cancel edit</button>
+                  <button type="button" class="ui-card-btn" @click="pasteEdit = null">{{ t("add.form.cancel_edit") }}</button>
                 </div>
                 <button
                   v-else-if="item.status !== 'added'"
@@ -2283,38 +2285,38 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   :data-paste-edit="item.row.index"
                   class="ui-card-btn"
                   @click="beginPasteEdit(item)"
-                >Edit link</button>
+                >{{ t("add.form.edit_link") }}</button>
                 <input
                   v-if="pasteMode === 'separate' && item.row.kind === 'identity' && item.selected"
                   v-model="item.title"
                   type="text"
                   autocomplete="off"
                   class="settings-input w-full"
-                  :aria-label="`Title for ${item.row.text}`"
+                  :aria-label="t('add.form.title', { text: item.row.text })"
                   :disabled="pasteBusy || item.status === 'added'"
-                  placeholder="Game title"
+                  :placeholder="t('add.form.game_title')"
                 />
                 <p
                   :id="`add-game-paste-note-${item.row.index}`"
                   class="add-game-hint"
                   :class="{ 'add-game-error': item.status === 'failed' || pasteProblemMap.has(item.row.index) }"
                 >
-                  {{ item.status === "failed" ? item.error : pasteProblemMap.get(item.row.index) || (item.status === "saving" ? "Adding…" : rowNote(item, pasteMode)) }}
+                  {{ item.status === "failed" ? item.error : pasteProblemMap.get(item.row.index) || (item.status === "saving" ? t("add.form.adding") : rowNote(item, pasteMode)) }}
                   <button
                     v-if="item.gameId && (item.status === 'added' || item.status === 'failed' || item.row.existing || item.row.candidate?.conflict)"
                     type="button"
                     class="ui-card-btn"
                     @click="emit('open-game', item.gameId ?? 0)"
                   >
-                    Open the game
+                    {{ t("add.form.open_the_game") }}
                   </button>
                 </p>
               </li>
             </ul>
             <p v-if="pasteError" class="add-game-error" role="alert">{{ pasteError }}</p>
             <p class="add-game-hint" role="status">
-              <template v-if="pasteAdded">Added {{ pasteAdded }} of {{ pasteAdded + pasteFailed }}.</template>
-              <template v-if="pasteFailed"> {{ pasteFailed }} failed. Fix them and retry.</template>
+              <template v-if="pasteAdded">{{ t("add.form.pasted_added", { paste_added: pasteAdded, paste_failed: pasteAdded + pasteFailed }) }}</template>
+              <template v-if="pasteFailed"> {{ t("add.form.failed_fix_them_and_retry", { paste_failed: pasteFailed }) }}</template>
             </p>
             <div class="add-game-title-warning-actions">
               <button
@@ -2325,23 +2327,23 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 :aria-disabled="pasteCanConfirm ? undefined : 'true'"
                 @click="confirmPaste"
               >
-                {{ pasteBusy ? "Adding…" : pasteConfirmLabel }}
+                {{ pasteBusy ? t("add.form.adding") : pasteConfirmLabel }}
               </button>
               <button type="button" class="ui-card-btn" data-paste-cancel :disabled="pasteBusy" @click="closePastePreview">
-                {{ pasteAdded ? "Done" : "Cancel" }}
+                {{ pasteAdded ? t("common.button.done") : t("common.button.cancel") }}
               </button>
             </div>
           </div>
 
           <div v-if="selectedItems.length" class="space-y-1" data-selected-items>
-            <h4 class="add-game-label settings-field-label">Selected links</h4>
+            <h4 class="add-game-label settings-field-label">{{ t("add.form.selected_links") }}</h4>
             <ul class="add-game-selected">
               <li v-for="item in selectedItems" :key="item.key" class="add-game-selected-item" :data-selected-item="item.key">
                 <span class="min-w-0 truncate" :title="item.url">{{ item.label }} <span class="font-mono">{{ item.id }}</span></span>
                 <button
                   type="button"
                   class="ui-icon-btn add-game-selected-remove"
-                  :aria-label="`Remove ${item.label} ${item.id}`"
+                  :aria-label="t('add.form.remove', { item: item.label, id: item.id })"
                   :data-remove-item="item.key"
                   @click="removeSelected(item)"
                 >
@@ -2352,14 +2354,14 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             <p v-if="shownF95Error" id="add-game-f95-error" class="add-game-error" role="alert">{{ shownF95Error }}</p>
             <div v-else-if="fieldError('f95')" id="add-game-f95-error" class="add-game-error" role="alert">
               <span>{{ fieldError('f95')?.message }}</span>
-              <button v-if="fieldError('f95')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('f95')?.gameId ?? 0)">Open the game</button>
-              <button v-if="fieldError('f95')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('f95'))">Add this file to it as a part…</button>
+              <button v-if="fieldError('f95')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('f95')?.gameId ?? 0)">{{ t("add.form.open_the_game") }}</button>
+              <button v-if="fieldError('f95')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('f95'))">{{ t("add.form.add_this_file") }}</button>
             </div>
             <p v-if="shownLcError" id="add-game-lc-error" class="add-game-error" role="alert">{{ shownLcError }}</p>
             <div v-else-if="fieldError('lc')" id="add-game-lc-error" class="add-game-error" role="alert">
               <span>{{ fieldError('lc')?.message }}</span>
-              <button v-if="fieldError('lc')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('lc')?.gameId ?? 0)">Open the game</button>
-              <button v-if="fieldError('lc')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('lc'))">Add this file to it as a part…</button>
+              <button v-if="fieldError('lc')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('lc')?.gameId ?? 0)">{{ t("add.form.open_the_game") }}</button>
+              <button v-if="fieldError('lc')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('lc'))">{{ t("add.form.add_this_file") }}</button>
             </div>
           </div>
 
@@ -2367,7 +2369,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                the page so screen readers announce each change; empty, it takes no room. -->
           <p id="add-game-lookup-status" role="status" class="add-game-hint add-game-lookup">{{ lookupText }}</p>
           <div v-if="offeredLinks.length" class="add-game-match-candidates" data-suggested-links>
-            <p class="add-game-hint">The catalog links these pages to this game. They are saved only if you select them.</p>
+            <p class="add-game-hint">{{ t("add.form.catalog_links_these_pages") }}</p>
             <MatchIdentityPicker
               :identities="suggestedIdentities"
               :selected="chosenSuggestions"
@@ -2380,28 +2382,27 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             data-partner-offer
           >
             <p class="add-game-hint">
-              The catalog pairs this thread with {{ partnerOffer.site === "f95" ? "an F95Zone" : "a LewdCorner" }} thread:
-              {{ partnerOffer.url }}. It is not saved unless you add it.
+              {{ partnerOffer.site === "f95" ? t("add.form.catalog_pairs_this_thread", { url: partnerOffer.url }) : t("add.form.catalog_pairs_this_thread_with_a", { url: partnerOffer.url }) }}
             </p>
             <button type="button" class="ui-card-btn" data-partner-accept @click="acceptPartnerOffer">
-              Add this link too
+              {{ t("add.form.add_this_link_too") }}
             </button>
           </div>
 
-          <div v-if="activeBookmarkCandidate" class="add-game-bookmark-confirm" role="region" aria-label="Confirm personal bookmark" data-bookmark-confirm>
+          <div v-if="activeBookmarkCandidate" class="add-game-bookmark-confirm" role="region" :aria-label="t('add.form.confirm_personal_bookmark')" data-bookmark-confirm>
             <p class="add-game-hint">
-              wLib does not know this site. Save <span class="font-mono" style="color: var(--text-primary)">{{ activeBookmarkCandidate.url }}</span> as a personal bookmark?
+              <TText name="add.form.save_as_bookmark_question" :values="{ url: activeBookmarkCandidate.url }"><template #address="{ text }"><span class="font-mono" style="color: var(--text-primary)">{{ text }}</span></template></TText>
             </p>
-            <p class="add-game-hint">Bookmarks are personal references only and travel with your library, including query strings.</p>
+            <p class="add-game-hint">{{ t("add.form.bookmarks_are_personal_references_only") }}</p>
             <div>
-              <label for="add-game-bookmark-confirm-label" class="add-game-label settings-field-label">Label (optional)</label>
+              <label for="add-game-bookmark-confirm-label" class="add-game-label settings-field-label">{{ t("add.form.label_optional") }}</label>
               <input
                 id="add-game-bookmark-confirm-label"
                 ref="addBookmarkConfirmLabelInput"
                 v-model="pendingBookmarkLabel"
                 type="text"
                 autocomplete="off"
-                placeholder="Creator page, devlog…"
+                :placeholder="t('add.form.creator_page_devlog')"
                 class="settings-input w-full"
                 @keydown.enter.prevent="confirmPendingBookmark"
                 @keydown.esc.stop.prevent="cancelPendingBookmark"
@@ -2409,15 +2410,15 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
               <p v-if="pendingBookmarkError" class="add-game-error" role="alert">{{ pendingBookmarkError }}</p>
             </div>
             <div class="add-game-title-warning-actions">
-              <button type="button" class="ui-card-btn ui-card-btn--primary" data-confirm-bookmark @click="confirmPendingBookmark">Save as bookmark</button>
-              <button type="button" class="ui-card-btn" data-cancel-bookmark @click="cancelPendingBookmark">Cancel</button>
+              <button type="button" class="ui-card-btn ui-card-btn--primary" data-confirm-bookmark @click="confirmPendingBookmark">{{ t("add.form.save_as_bookmark") }}</button>
+              <button type="button" class="ui-card-btn" data-cancel-bookmark @click="cancelPendingBookmark">{{ t("common.button.cancel") }}</button>
             </div>
           </div>
 
           <div class="space-y-2" data-add-personal-bookmarks>
-            <h4 class="add-game-label settings-field-label">Personal bookmarks</h4>
+            <h4 class="add-game-label settings-field-label">{{ t("add.form.personal_bookmarks") }}</h4>
             <p class="add-game-hint">
-              Personal web links for your own reference. They never match games, check updates or fetch pages. Bookmarks travel with your library, including query strings.
+              {{ t("add.form.personal_web_links") }}
             </p>
             <ul v-if="personalBookmarks.length" class="space-y-2">
               <li v-for="(bm, index) in personalBookmarks" :key="bm.url" class="add-game-bookmark-item">
@@ -2428,8 +2429,8 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                       v-model="editBookmarkLabel"
                       type="text"
                       autocomplete="off"
-                      placeholder="Label (optional)"
-                      aria-label="Bookmark label"
+                      :placeholder="t('add.form.label_optional')"
+                      :aria-label="t('add.form.bookmark_label')"
                       class="settings-input w-full"
                       @keydown.enter.prevent="saveEditDraftBookmark"
                       @keydown.esc.stop.prevent="cancelEditDraftBookmark"
@@ -2438,16 +2439,16 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                       v-model="editBookmarkUrl"
                       type="url"
                       autocomplete="off"
-                      placeholder="https://…"
-                      aria-label="Bookmark URL"
+                      :placeholder="t('add.form.https')"
+                      :aria-label="t('add.form.bookmark_url')"
                       class="settings-input w-full font-mono"
                       @keydown.enter.prevent="saveEditDraftBookmark"
                       @keydown.esc.stop.prevent="cancelEditDraftBookmark"
                     />
                     <p v-if="editBookmarkError" class="add-game-error" role="alert">{{ editBookmarkError }}</p>
                     <div class="add-game-title-warning-actions">
-                      <button type="button" class="ui-card-btn ui-card-btn--primary" @click="saveEditDraftBookmark">Save</button>
-                      <button type="button" class="ui-card-btn" @click="cancelEditDraftBookmark">Cancel</button>
+                      <button type="button" class="ui-card-btn ui-card-btn--primary" @click="saveEditDraftBookmark">{{ t("common.button.save") }}</button>
+                      <button type="button" class="ui-card-btn" @click="cancelEditDraftBookmark">{{ t("common.button.cancel") }}</button>
                     </div>
                   </div>
                 </template>
@@ -2457,9 +2458,9 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                     <div class="truncate text-xs font-mono" style="color: var(--text-muted)" :title="bm.url">{{ bookmarkDisplayHost(bm.url) }}</div>
                   </div>
                   <div class="flex items-center gap-1.5 shrink-0">
-                    <button type="button" class="ui-card-btn" :aria-label="`Open bookmark ${bookmarkDisplayLabel(bm)}`" @click="openDraftBookmark(bm.url)">Open</button>
-                    <button type="button" class="ui-card-btn" :aria-label="`Edit bookmark ${bookmarkDisplayLabel(bm)}`" :data-bookmark-edit="index" @click="startEditDraftBookmark(index)">Edit</button>
-                    <button type="button" class="ui-card-btn" :aria-label="`Remove bookmark ${bookmarkDisplayLabel(bm)}`" @click="removeDraftBookmark(index)">Remove</button>
+                    <button type="button" class="ui-card-btn" :aria-label="t('add.form.open_bookmark', { bookmark_display: bookmarkDisplayLabel(bm) })" @click="openDraftBookmark(bm.url)">{{ t("common.button.open") }}</button>
+                    <button type="button" class="ui-card-btn" :aria-label="t('add.form.edit_bookmark', { bookmark_display: bookmarkDisplayLabel(bm) })" :data-bookmark-edit="index" @click="startEditDraftBookmark(index)">{{ t("common.button.edit") }}</button>
+                    <button type="button" class="ui-card-btn" :aria-label="t('add.form.remove_bookmark', { bookmark_display: bookmarkDisplayLabel(bm) })" @click="removeDraftBookmark(index)">{{ t("common.button.remove") }}</button>
                   </div>
                 </template>
               </li>
@@ -2471,8 +2472,8 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 v-model="newBookmarkUrl"
                 type="url"
                 autocomplete="off"
-                placeholder="https://example.com/page"
-                aria-label="Personal bookmark URL"
+                :placeholder="t('add.form.https_example_com_page')"
+                :aria-label="t('add.form.personal_bookmark_url')"
                 class="settings-input w-full font-mono"
                 :aria-invalid="!!(newBookmarkError || fieldError('bookmarks'))"
                 @keydown.enter.prevent="addDraftBookmark"
@@ -2483,12 +2484,12 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   v-model="newBookmarkLabel"
                   type="text"
                   autocomplete="off"
-                  placeholder="Label (optional)"
-                  aria-label="Personal bookmark label"
+                  :placeholder="t('add.form.label_optional')"
+                  :aria-label="t('add.form.personal_bookmark_label')"
                   class="settings-input min-w-0 flex-1"
                   @keydown.enter.prevent="addDraftBookmark"
                 />
-                <button type="button" class="ui-card-btn" :disabled="!newBookmarkUrl.trim()" @click="addDraftBookmark">Add</button>
+                <button type="button" class="ui-card-btn" :disabled="!newBookmarkUrl.trim()" @click="addDraftBookmark">{{ t("common.button.add") }}</button>
               </div>
             </div>
             <p v-if="newBookmarkError || fieldError('bookmarks')" class="add-game-error" role="alert">
@@ -2502,13 +2503,13 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             role="status"
             data-match-conflict
           >
-            <span>Already in your library as {{ matchConflict.title }}.</span>
+            <span>{{ t("add.form.already_in_your_library", { title: matchConflict.title }) }}</span>
             <button
               type="button"
               class="ui-card-btn"
               @click="emit('open-game', matchConflict.id)"
             >
-              Open the game
+              {{ t("add.form.open_the_game") }}
             </button>
           </div>
 
@@ -2518,7 +2519,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             data-match-applied
           >
             <p class="add-game-hint">
-              Catalog match: {{ formatCandidateLabel(appliedMatch.candidate) }}. Selected links are saved; partners are not.
+              {{ t("add.form.catalog_match_selected_links", { candidate: formatCandidateLabel(appliedMatch.candidate) }) }}
             </p>
             <MatchIdentityPicker
               :identities="candidateIdentities(appliedMatch.candidate)"
@@ -2534,7 +2535,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             data-match-candidates
           >
             <p class="add-game-hint">
-              Possible catalog matches<template v-if="matchReasons.length"> ({{ formatMatchReasons(matchReasons) }})</template>:
+              {{ matchReasons.length ? t("add.form.possible_matches_why", { reasons: formatMatchReasons(matchReasons) }) : t("add.form.possible_matches") }}
             </p>
             <div class="add-game-match-list">
               <button
@@ -2543,33 +2544,33 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 type="button"
                 class="ui-card-btn add-game-match-btn"
                 :disabled="!!cand.conflict"
-                :title="cand.conflict ? `Already in your library as ${cand.conflict.title}` : undefined"
+                :title="cand.conflict ? t('add.form.already_in_your_library_hint', { title: cand.conflict.title }) : undefined"
                 @click="applyMatchCandidate(cand)"
               >
                 <span>{{ formatCandidateLabel(cand) }}</span>
                 <span v-if="cand.conflict" class="add-game-match-reason">
-                  Already in your library as {{ cand.conflict.title }}
+                  {{ t("add.form.already_in_your_library_button", { title: cand.conflict.title }) }}
                 </span>
               </button>
             </div>
           </div>
         </section>
 
-        <section class="add-game-section" aria-label="Game">
+        <section class="add-game-section" :aria-label="t('add.form.game')">
           <!-- The game the links point to: the cover confirms the lookup found the right one. -->
-          <div v-if="showPreview" class="add-game-preview" role="group" aria-label="Game preview">
+          <div v-if="showPreview" class="add-game-preview" role="group" :aria-label="t('add.form.game_preview')">
             <div class="add-game-preview-cover">
-              <img v-if="droppedCover" :src="droppedCover.previewUrl" :alt="`${title.trim() || 'Game'} cover`" class="w-full h-full object-cover" />
+              <img v-if="droppedCover" :src="droppedCover.previewUrl" :alt="t('game.header.cover', { title: title.trim() || t('add.form.game') })" class="w-full h-full object-cover" />
               <CoverImage v-else-if="previewHasCover" :game="previewCover" img-class="w-full h-full object-cover" />
               <CoverPlaceholder v-else class="w-full h-full" :title="title" />
             </div>
             <div class="min-w-0">
-              <p class="add-game-preview-title">{{ title.trim() || "Untitled" }}</p>
-              <p v-if="developer.trim()" class="add-game-preview-developer">by {{ developer.trim() }}</p>
+              <p class="add-game-preview-title">{{ title.trim() || t("add.form.untitled") }}</p>
+              <p v-if="developer.trim()" class="add-game-preview-developer">{{ t("add.form.by", { trim: developer.trim() }) }}</p>
               <p v-if="engine.trim() || previewVersion || rating.trim() || previewStates.length" class="add-game-preview-facts">
                 <span v-if="engine.trim()">{{ engine.trim() }}</span>
                 <span v-if="previewVersion">{{ previewVersion.label }} <span class="font-mono" style="color: var(--text-primary)">{{ previewVersion.value }}</span></span>
-                <span v-if="rating.trim()" class="add-game-preview-rating"><IconStarFilled class="w-3 h-3" aria-hidden="true" /><span class="sr-only">Rating </span>{{ rating.trim() }}</span>
+                <span v-if="rating.trim()" class="add-game-preview-rating"><IconStarFilled class="w-3 h-3" aria-hidden="true" /><span class="sr-only">{{ t("add.form.rating") }}{{ " " }}</span>{{ rating.trim() }}</span>
                 <span v-for="state in previewStates" :key="state.tone" class="add-game-fact" :class="`add-game-fact--${state.tone}`">{{ state.label }}</span>
               </p>
             </div>
@@ -2577,7 +2578,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
 
           <div>
             <label for="add-game-title" class="add-game-label settings-field-label">
-              Game title <span v-if="required.title" class="add-game-required" aria-hidden="true">Required</span>
+              {{ t("add.form.game_title") }} <span v-if="required.title" class="add-game-required" aria-hidden="true">{{ t("add.form.required") }}</span>
             </label>
             <input
               id="add-game-title"
@@ -2601,9 +2602,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             >
               <span>
                 {{
-                  titleMatches.length === 1
-                    ? `A game named “${titleMatches[0]?.title}” is already in your library. Continuing saves a separate entry.`
-                    : `${titleMatches.length} games named “${titleMatches[0]?.title}” are already in your library. Continuing saves a separate entry.`
+                  tCountPlain("add.form.games_named_are_already", titleMatches.length, { title: titleMatches[0]?.title })
                 }}
               </span>
               <div class="add-game-title-warning-actions">
@@ -2612,14 +2611,14 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   class="ui-card-btn"
                   @click="emit('open-game', titleMatches[0]?.id ?? 0)"
                 >
-                  Open existing
+                  {{ t("add.form.open_existing") }}
                 </button>
                 <button
                   type="button"
                   class="ui-card-btn"
                   @click="acknowledgeTitleWarning"
                 >
-                  Continue
+                  {{ t("common.button.continue") }}
                 </button>
               </div>
             </div>
@@ -2627,7 +2626,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
 
           <div>
             <label for="add-game-exe" class="add-game-label settings-field-label">
-              Path to executable <span v-if="required.exe" class="add-game-required" aria-hidden="true">Required</span>
+              {{ t("add.form.path_to_executable") }} <span v-if="required.exe" class="add-game-required" aria-hidden="true">{{ t("add.form.required") }}</span>
             </label>
             <div class="flex gap-2">
               <input
@@ -2636,7 +2635,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 v-model="exePath"
                 type="text"
                 autocomplete="off"
-                placeholder="/path/to/game.exe"
+                :placeholder="t('add.form.path_to_game_exe')"
                 class="settings-input flex-1 font-mono"
                 :aria-required="required.exe ? 'true' : undefined"
                 :aria-invalid="!!(exeError || fieldError('exe'))"
@@ -2644,27 +2643,26 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 @change="inspectExePath"
                 @keydown.enter.prevent="attemptSave"
               />
-              <button type="button" @click="browseExe" class="ui-card-btn">Browse</button>
+              <button type="button" @click="browseExe" class="ui-card-btn">{{ t("common.button.browse") }}</button>
             </div>
             <PathStatus :path="exePath" kind="file" />
             <p v-if="exeError || fieldError('exe')" id="add-game-exe-error" class="add-game-error" role="alert">{{ exeError || fieldError('exe')?.message }}</p>
             <!-- The thread belongs to a library game: the file can be another season or episode of it. -->
             <div v-if="partOwner" class="add-game-match-conflict mt-2" data-testid="exe-offer-part">
-              <span>{{ partOwner.title }} already has this thread.</span>
-              <button type="button" class="ui-card-btn" @click="offerPart({ partOf: partOwner })">Add this file to it as a part…</button>
+              <span>{{ t("add.form.already_has_this_thread", { title: partOwner.title }) }}</span>
+              <button type="button" class="ui-card-btn" @click="offerPart({ partOf: partOwner })">{{ t("add.form.add_this_file") }}</button>
             </div>
             <p id="add-game-exe-hint" class="add-game-hint mt-2">
-              The .exe or .sh file that launches the game.
-              <span>Leave empty to keep it not installed.</span>
+              {{ t("add.form.launch_file") }}
+              <span>{{ t("add.form.leave_empty_to_keep") }}</span>
               <template v-if="detectedText">
-                Detected in the file:
-                <span style="color: var(--text-secondary)">{{ detectedText }}</span>
+                {{ " " }}<TText name="add.form.detected" :values="{ found: detectedText }"><template #found="{ text }"><span style="color: var(--text-secondary)">{{ text }}</span></template></TText>
               </template>
             </p>
           </div>
           <div>
             <label for="add-game-ownership" class="add-game-label settings-field-label">
-              Ownership
+              {{ t("add.form.ownership") }}
             </label>
             <select
               id="add-game-ownership"
@@ -2683,9 +2681,9 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
           </div>
         </section>
 
-        <section class="add-game-section" aria-label="Details">
+        <section class="add-game-section" :aria-label="t('add.form.details')">
           <div>
-            <label for="add-game-developer" class="add-game-label settings-field-label">Developer</label>
+            <label for="add-game-developer" class="add-game-label settings-field-label">{{ t("add.form.developer") }}</label>
             <input
               id="add-game-developer"
               v-model="developer"
@@ -2696,15 +2694,15 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
               @keydown.enter.prevent="attemptSave"
             />
             <p v-if="f95Url.trim() && !developer.trim() && layers.typed.developer === undefined" id="add-game-developer-hint" class="add-game-hint mt-2">
-              Filled from the F95 thread when left empty.
+              {{ t("add.form.filled_from_the_f95_thread") }}
             </p>
           </div>
           <div>
-            <label for="add-game-engine" class="add-game-label settings-field-label">Engine</label>
+            <label for="add-game-engine" class="add-game-label settings-field-label">{{ t("add.form.engine") }}</label>
             <input id="add-game-engine" v-model="engine" type="text" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
           </div>
           <div>
-            <label for="add-game-version" class="add-game-label settings-field-label">Installed version</label>
+            <label for="add-game-version" class="add-game-label settings-field-label">{{ t("add.form.installed_version") }}</label>
             <input
               id="add-game-version"
               v-model="version"
@@ -2717,22 +2715,22 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             <p id="add-game-version-hint" class="add-game-hint mt-2">{{ versionHint }}</p>
           </div>
           <div>
-            <label for="add-game-tags" class="add-game-label settings-field-label">Tags</label>
-            <input id="add-game-tags" v-model="tags" type="text" autocomplete="off" class="settings-input w-full" placeholder="Comma-separated tags" @keydown.enter.prevent="attemptSave" />
+            <label for="add-game-tags" class="add-game-label settings-field-label">{{ t("add.form.tags") }}</label>
+            <input id="add-game-tags" v-model="tags" type="text" autocomplete="off" class="settings-input w-full" :placeholder="t('add.form.comma_separated_tags')" @keydown.enter.prevent="attemptSave" />
           </div>
           <div>
-            <label for="add-game-cover" class="add-game-label settings-field-label">Cover image URL</label>
+            <label for="add-game-cover" class="add-game-label settings-field-label">{{ t("add.form.cover_image_url") }}</label>
             <input id="add-game-cover" v-model="coverImage" type="url" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
-            <button type="button" class="ui-card-btn w-full mt-2" :disabled="!acceptsDrops()" @click="chooseDraftCover">Choose image file…</button>
+            <button type="button" class="ui-card-btn w-full mt-2" :disabled="!acceptsDrops()" @click="chooseDraftCover">{{ t("add.form.choose_image_file") }}</button>
             <p v-if="coverPickError" role="alert" class="add-game-error">{{ coverPickError }}</p>
             <div v-if="droppedCover" class="add-game-dropped-cover" data-testid="add-game-dropped-cover">
-              <span class="min-w-0 truncate">Local cover: {{ droppedCover.name }}. It is saved with the game.</span>
-              <button type="button" class="ui-card-btn" data-testid="add-game-remove-dropped-cover" @click="removeDroppedCover">Remove</button>
+              <span class="min-w-0 truncate">{{ t("add.form.local_cover_it_is_saved", { dropped_cover: droppedCover.name }) }}</span>
+              <button type="button" class="ui-card-btn" data-testid="add-game-remove-dropped-cover" @click="removeDroppedCover">{{ t("common.button.remove") }}</button>
             </div>
           </div>
         </section>
 
-        <section class="add-game-launch" aria-label="Collections" data-add-game-collections>
+        <section class="add-game-launch" :aria-label="t('add.form.collections')" data-add-game-collections>
           <button
             type="button"
             class="add-game-disclosure"
@@ -2741,19 +2739,19 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             @click="toggleCollections"
           >
             <IconChevronDown class="add-game-disclosure-chevron" aria-hidden="true" />
-            <span class="detail-group-heading">Collections</span>
+            <span class="detail-group-heading">{{ t("add.form.collections") }}</span>
             <span class="add-game-hint add-game-collections-summary">{{ collectionsStateText }}</span>
           </button>
           <div id="add-game-collections" ref="collectionsGroup" :hidden="!collectionsOpen">
             <div class="add-game-section pt-3">
               <p v-if="fieldError('collections')" class="add-game-error" role="alert">{{ fieldError('collections')?.message }}</p>
-              <p v-if="collectionsState === 'loading'" class="add-game-hint" role="status">Loading the collections…</p>
+              <p v-if="collectionsState === 'loading'" class="add-game-hint" role="status">{{ t("add.form.loading_the_collections") }}</p>
               <div v-else-if="collectionsState === 'failed'" class="add-game-error" role="alert">
-                <span>Could not load the collections. You can still save: the game goes into the collection for new games, if Settings has one.</span>
-                <button type="button" class="ui-card-btn" @click="loadCollections()">Try again</button>
+                <span>{{ t("add.form.could_not_load_the_collections") }}</span>
+                <button type="button" class="ui-card-btn" @click="loadCollections()">{{ t("common.button.try_again") }}</button>
               </div>
               <template v-else>
-                <div v-if="collectionOptions.length" class="add-game-collection-list" role="group" aria-label="Collections of this game">
+                <div v-if="collectionOptions.length" class="add-game-collection-list" role="group" :aria-label="t('add.form.collections_of_this_game')">
                   <button
                     v-for="name in collectionOptions"
                     :key="name"
@@ -2768,9 +2766,9 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                     <span class="min-w-0 truncate leading-normal">{{ name }}</span>
                   </button>
                 </div>
-                <p v-else class="add-game-hint">No collections yet.</p>
+                <p v-else class="add-game-hint">{{ t("add.form.no_collections_yet") }}</p>
                 <div>
-                  <label for="add-game-new-collection" class="add-game-label settings-field-label">New collection</label>
+                  <label for="add-game-new-collection" class="add-game-label settings-field-label">{{ t("add.form.new_collection") }}</label>
                   <div class="flex gap-2">
                     <input
                       id="add-game-new-collection"
@@ -2783,17 +2781,17 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                       :aria-describedby="newCollectionError ? 'add-game-new-collection-error' : undefined"
                       @keydown.enter.prevent="addCollection"
                     />
-                    <button type="button" class="ui-card-btn" aria-label="Add collection" :disabled="pasteBusy" @click="addCollection">Add</button>
+                    <button type="button" class="ui-card-btn" :aria-label="t('add.form.add_collection')" :disabled="pasteBusy" @click="addCollection">{{ t("common.button.add") }}</button>
                   </div>
                   <p v-if="newCollectionError" id="add-game-new-collection-error" class="add-game-error" role="alert">{{ newCollectionError }}</p>
                 </div>
               </template>
-              <p v-if="hasSmartCollections" class="add-game-hint">Smart collections are not listed: they fill themselves from their rules.</p>
+              <p v-if="hasSmartCollections" class="add-game-hint">{{ t("add.form.smart_collections_are_not_listed") }}</p>
             </div>
           </div>
         </section>
 
-        <section class="add-game-launch" aria-label="Launch options">
+        <section class="add-game-launch" :aria-label="t('add.form.launch_options')">
           <button
             type="button"
             class="add-game-disclosure"
@@ -2802,14 +2800,14 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             @click="toggleLaunchOptions"
           >
             <IconChevronDown class="add-game-disclosure-chevron" aria-hidden="true" />
-            <span class="detail-group-heading">Launch options</span>
+            <span class="detail-group-heading">{{ t("add.form.launch_options") }}</span>
             <span class="add-game-hint">{{ launchSummary }}</span>
           </button>
           <div id="add-game-launch-options" ref="launchOptions" :hidden="!launchOpen">
             <div class="add-game-section pt-3">
               <!-- Hidden when the platform offers one mode only (Windows: Auto detect). -->
               <div v-if="launchModeOptions.length > 1">
-                <label for="add-game-launch-mode" class="add-game-label settings-field-label">Launch mode</label>
+                <label for="add-game-launch-mode" class="add-game-label settings-field-label">{{ t("add.form.launch_mode") }}</label>
                 <select id="add-game-launch-mode" v-model="launchMode" class="settings-input w-full" aria-describedby="add-game-launch-help">
                   <option
                     v-for="option in launchModeOptions"
@@ -2822,7 +2820,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                 <p id="add-game-launch-help" class="add-game-hint mt-2">{{ launchHelp }}</p>
               </div>
               <div>
-                <label for="add-command" class="add-game-label settings-field-label">{{ launchMode === 'custom' ? 'Command' : 'Command-line arguments' }}</label>
+                <label for="add-command" class="add-game-label settings-field-label">{{ launchMode === 'custom' ? t("add.form.command") : t("add.form.command_line_arguments") }}</label>
                 <input
                   id="add-command"
                   v-model="commandLineArgs"
@@ -2833,7 +2831,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
                   :aria-describedby="launchMode === 'custom' ? 'add-command-help' : undefined"
                   @keydown.enter.prevent="attemptSave"
                 />
-                <p v-if="launchMode === 'custom'" id="add-command-help" class="add-game-hint mt-2">Use %command% for the target path, or run a command as written in the game folder.</p>
+                <p v-if="launchMode === 'custom'" id="add-command-help" class="add-game-hint mt-2">{{ t("add.form.use_command_for_the_target") }}</p>
               </div>
             </div>
           </div>
@@ -2847,8 +2845,8 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
       >
         <div v-if="fieldError('form')" class="add-game-error basis-full" role="alert">
           <span>{{ fieldError('form')?.message }}</span>
-          <button v-if="fieldError('form')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('form')?.gameId ?? 0)">Open the game</button>
-              <button v-if="fieldError('form')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('form'))">Add this file to it as a part…</button>
+          <button v-if="fieldError('form')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('form')?.gameId ?? 0)">{{ t("add.form.open_the_game") }}</button>
+              <button v-if="fieldError('form')?.partOf" type="button" class="ui-card-btn" data-testid="offer-part" @click="offerPart(fieldError('form'))">{{ t("add.form.add_this_file") }}</button>
         </div>
         <!-- An archive on disk: the install dialog adds the game with these details. -->
         <button
@@ -2858,12 +2856,12 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
           @click="installFromArchive"
         >
           <IconArchive class="ui-action-icon" aria-hidden="true" />
-          Install from archive
+          {{ t("add.form.install_from_archive") }}
         </button>
         <!-- Why Save is blocked: beside the buttons, or on its own line above them when narrow. -->
         <p v-if="saveReason" id="add-game-save-reason" class="add-game-save-reason">{{ saveReason }}</p>
         <div class="add-game-footer-actions">
-          <button type="button" class="ui-card-btn" @click="requestClose">Cancel</button>
+          <button type="button" class="ui-card-btn" @click="requestClose">{{ t("common.button.cancel") }}</button>
           <button
             type="button"
             class="ui-card-btn ui-card-btn--primary"
@@ -2871,7 +2869,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
             :aria-describedby="saveReason ? 'add-game-save-reason' : undefined"
             @click="attemptSave"
           >
-            {{ (saving || isSubmitting) ? "Adding…" : "Save to library" }}
+            {{ (saving || isSubmitting) ? t("add.form.adding") : t("add.form.save_to_library") }}
           </button>
         </div>
       </div>
