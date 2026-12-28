@@ -19,19 +19,6 @@ ENGLISH = json.loads((ROOT / "locales" / "en.json").read_text(encoding="utf-8"))
 
 # Files whose text is not moved yet, by group of the change.
 WAITING: dict[str, tuple[str, ...]] = {
-    "add, import and install": (
-        "core/add_game_lookup.py",
-        "core/api_mixins/dlsite.py",
-        "core/api_mixins/match_review.py",
-        "core/archive_install.py",
-        "core/dlsite_account.py",
-        "core/dlsite_purchases.py",
-        "core/external_import.py",
-        "core/game_lookup.py",
-        "core/match_selection.py",
-        "core/single_file.py",
-        "core/unpack_memory.py",
-    ),
     "catalog and Discover": (
         "core/api_mixins/discover.py",
         "core/api_mixins/discover_hidden.py",

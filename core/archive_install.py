@@ -24,7 +24,7 @@ import threading
 import time
 import zipfile
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Iterable, Callable, Mapping, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple, Self, cast, override
@@ -80,6 +80,13 @@ from core.host_platform import (
     is_flatpak,
     no_console_window,
 )
+from core.messages import (
+    msg,
+    msg_count,
+    msg_join,
+    msg_list,
+    size_text,
+)
 from core.versions import compare_versions, has_update
 
 if TYPE_CHECKING:
@@ -91,13 +98,15 @@ if TYPE_CHECKING:
 _INVALID_SEGMENT_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 ARCHIVE_EXTENSIONS = ARCHIVE_SUFFIXES
-_ARCHIVE_TYPES = (
-    ".zip, .7z, .rar, .tar, .tar.gz, .tgz, .tar.bz2, .tbz2, .tbz, .tar.xz or .txz"
+_ARCHIVE_TYPES = msg_list(
+    (
+        *(".zip", ".7z", ".rar", ".tar", ".tar.gz", ".tgz"),
+        *(".tar.bz2", ".tbz2", ".tbz", ".tar.xz", ".txz"),
+    ),
+    "or",
 )
-UNSUPPORTED_FORMAT_MESSAGE = (
-    f"Unsupported archive format. Choose a {_ARCHIVE_TYPES} file."
-)
-APPIMAGE_LINUX_MESSAGE = "An .AppImage file runs only on Linux."
+UNSUPPORTED_FORMAT_MESSAGE = msg("add.archive.unsupported_format", types=_ARCHIVE_TYPES)
+APPIMAGE_LINUX_MESSAGE = msg("downloads.file_type.linux_only_alone")
 STAGING_PREFIX = ".wlib-staging-"
 TRASH_PREFIX = ".wlib-trash-"
 # Every wLib version names trash `TRASH_PREFIX + str(time.time_ns())`, which
@@ -142,9 +151,9 @@ class ArchivePasswordRequired(ArchiveInstallError):
 
     def __init__(
         self,
-        message: str = "This archive needs a password. Enter it in the install dialog and try again.",
+        message: str = "",
     ) -> None:
-        super().__init__(message)
+        super().__init__(message or msg("add.archive.archive_needs_password"))
 
 
 class ArchivePasswordWrong(ArchiveInstallError):
@@ -152,15 +161,15 @@ class ArchivePasswordWrong(ArchiveInstallError):
 
     error_code: str = "archive_password_wrong"
 
-    def __init__(self, message: str = "The archive password is wrong.") -> None:
-        super().__init__(message)
+    def __init__(self, message: str = "") -> None:
+        super().__init__(message or msg("add.archive.archive_password_wrong"))
 
 
 class InstallCancelled(ArchiveInstallError):
     """The user cancelled the install before the new version moved into place."""
 
     def __init__(self) -> None:
-        super().__init__("The install was cancelled. Nothing was changed.")
+        super().__init__(msg("add.archive.install_cancelled"))
 
 
 class NoLauncherChosenError(ArchiveInstallError):
@@ -172,7 +181,7 @@ class NoLauncherChosenError(ArchiveInstallError):
 
     def __init__(self, candidates: list[str]) -> None:
         super().__init__(
-            "No launchable file could be picked automatically. Choose the file to launch."
+            msg("add.archive.no_launchable_file_could_picked_automatically")
         )
         self.candidates: list[str] = candidates
 
@@ -378,22 +387,30 @@ def suggest_library_folder(
     return suggestion
 
 
+def _first_items(items: Iterable[str], limit: int) -> str:
+    """ "a, b, c", or "a, b, c…" when there are more than `limit`."""
+    found = list(items)
+    names = msg_list(found[:limit])
+    return msg_join((names, "…"), "") if len(found) > limit else names
+
+
 def check_volume_set(volumes: VolumeSet) -> None:
     """Refuse a multi-part archive with parts missing or ambiguous, naming them."""
     if volumes.complete:
         return
     if volumes.ambiguous:
-        names = ", ".join(os.path.basename(part) for part in volumes.ambiguous[:4])
-        more = "…" if len(volumes.ambiguous) > 4 else ""
         raise ArchiveInstallError(
-            f"Some parts of this multi-part archive have names that differ only in letter case or in the zeros of the part number ({names}{more}). Keep only one set of parts in the folder first."
+            msg(
+                "add.archive.parts_ambiguous",
+                names=_first_items(map(os.path.basename, volumes.ambiguous), 4),
+            )
         )
-    numbers = ", ".join(str(n) for n in volumes.missing[:5])
-    more = "…" if len(volumes.missing) > 5 else ""
-    noun = "Part" if len(volumes.missing) == 1 else "Parts"
-    verb = "is" if len(volumes.missing) == 1 else "are"
     raise ArchiveInstallError(
-        f"{noun} {numbers}{more} of this multi-part archive {verb} missing. Download every part into the same folder first."
+        msg_count(
+            "add.archive.parts_missing",
+            len(volumes.missing),
+            parts=_first_items(map(str, volumes.missing), 5),
+        )
     )
 
 
@@ -432,10 +449,10 @@ def single_file_problem(path: str) -> str:
         return ""
     if any_single_file_suffix(path) == APPIMAGE_SUFFIX:
         return APPIMAGE_LINUX_MESSAGE
-    *types, last = accepted_single_files()
-    return (
-        f"wLib cannot install this file type. Choose an archive ({_ARCHIVE_TYPES}) "
-        + f"or a single game file ({', '.join(types)} or {last})."
+    return msg(
+        "add.archive.unsupported_file_type",
+        archives=_ARCHIVE_TYPES,
+        files=msg_list(accepted_single_files(), "or"),
     )
 
 
@@ -520,7 +537,10 @@ def detect_archive_tool(
     if fmt in ("zip", "tar"):
         return None, None
     if fmt not in ("7z", "rar"):
-        return None, f"Unsupported archive format: {archive_path or '(none)'}"
+        return None, msg(
+            "add.archive.unsupported_archive_format",
+            path=archive_path or msg("add.archive.none"),
+        )
 
     if (
         is_flatpak()
@@ -554,20 +574,20 @@ def detect_archive_tool(
         # It still unpacks RAR archives stored without compression.
         return without_rar, None
     if _is_windows(platform):
-        return None, "Install 7-Zip to extract .7z/.rar archives."
+        return None, msg("add.archive.install_7_zip_to_extract_7z")
     if password and bsdtar:
         return (
             None,
-            "Install 7-Zip (7z) to extract password-protected .7z or .rar archives.",
+            msg("add.archive.install_7_zip_for_password"),
         )
     if multi_part:
-        return None, "Install 7-Zip (7z) to extract archives split into several parts."
+        return None, msg("add.archive.install_7_zip_for_parts")
     if fmt == "rar":
         return (
             None,
-            "Install unrar, 7-Zip with RAR support, or bsdtar to extract .rar archives.",
+            msg("add.archive.install_unrar_7_zip_with_rar"),
         )
-    return None, "Install 7-Zip (7z) or bsdtar to extract .7z archives."
+    return None, msg("add.archive.install_7_zip_7z_or_bsdtar")
 
 
 # The RAR decoder in the "Codecs:" list of `7z i`. A 7-Zip without it (Debian's
@@ -603,11 +623,9 @@ def _no_rar_format_failure(
         return None
     # bsdtar reads neither (see detect_archive_tool).
     needs_unrar = bool(password) or volume_set(archive_path) is not None
-    return ArchiveInstallError(
-        f"{what}: this 7-Zip has no RAR support. Install unrar "
-        + "(on Fedora, the one from RPM Fusion)"
-        + ("." if needs_unrar else " or bsdtar.")
-    )
+    if needs_unrar:
+        return ArchiveInstallError(msg("add.archive.no_rar_support_unrar", what=what))
+    return ArchiveInstallError(msg("add.archive.no_rar_support", what=what))
 
 
 def _unrar() -> str | None:
@@ -665,22 +683,34 @@ def _is_absolute_entry(entry: str) -> bool:
 def check_archive_entry_safe(entry: str, *, allow_reserved: bool = False) -> None:
     """Raise ArchiveSafetyError for absolute paths, `..` components, or device names."""
     if not entry or entry.strip() == "":
-        raise ArchiveSafetyError(f"Archive entry has an empty name: {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_has_empty_name", entry=repr(entry))
+        )
     if "\x00" in entry:
-        raise ArchiveSafetyError(f"Archive entry contains null byte: {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_contains_null_byte", entry=repr(entry))
+        )
     normalized = entry.replace("\\", "/")
     if _is_absolute_entry(entry) or _is_absolute_entry(normalized):
-        raise ArchiveSafetyError(f"Archive entry is unsafe (absolute path): {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_unsafe_absolute_path", entry=repr(entry))
+        )
     parts = [p for p in normalized.split("/") if p not in ("", ".")]
     if not parts:
-        raise ArchiveSafetyError(f"Archive entry is unsafe: {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_unsafe", entry=repr(entry))
+        )
     if any(p == ".." for p in parts):
-        raise ArchiveSafetyError(f"Archive entry is unsafe: {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_unsafe", entry=repr(entry))
+        )
     # Windows strips trailing dots and spaces from every path component before
     # it resolves `..`, so ".. " (or "..." / ".. .") leaves the destination
     # just like "..". Reject components made only of dots and spaces.
     if any(not p.strip(". ") for p in parts):
-        raise ArchiveSafetyError(f"Archive entry is unsafe: {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_unsafe", entry=repr(entry))
+        )
     if not allow_reserved:
         for part in parts:
             # A colon starts a device stream on Windows (CON:foo, COM1:data), so
@@ -688,7 +718,10 @@ def check_archive_entry_safe(entry: str, *, allow_reserved: bool = False) -> Non
             base = part.split(".")[0].split(":")[0].rstrip(" ").upper()
             if base in _WINDOWS_RESERVED_NAMES:
                 raise ArchiveSafetyError(
-                    f"Archive entry uses reserved device name: {entry!r}"
+                    msg(
+                        "add.archive.archive_entry_uses_reserved_device_name",
+                        entry=repr(entry),
+                    )
                 )
 
 
@@ -698,7 +731,9 @@ def _target_inside_staging(staging: str, entry: str) -> str:
     target = os.path.abspath(os.path.join(staging, normalized))
     staging_real = os.path.abspath(staging)
     if target != staging_real and not target.startswith(staging_real + os.sep):
-        raise ArchiveSafetyError(f"Archive entry is unsafe: {entry!r}")
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_unsafe", entry=repr(entry))
+        )
     return target
 
 
@@ -1294,7 +1329,9 @@ def extract_zip(
                         raise ArchivePasswordRequired()
                 name = _zip_entry_name(info, name_encoding)
                 if name == "" or (name.endswith("/") and name.strip("/") == ""):
-                    raise ArchiveSafetyError(f"Archive entry is unsafe: {name!r}")
+                    raise ArchiveSafetyError(
+                        msg("add.archive.archive_entry_unsafe", entry=repr(name))
+                    )
                 check_archive_entry_safe(name, allow_reserved=limit_names)
                 if not limit_names:
                     # With limit_names, Windows abspath turns reserved names like
@@ -1335,7 +1372,7 @@ def extract_zip(
                 if os.path.normcase(target).casefold() in folder_keys:
                     name = os.path.relpath(target, staging_dir)
                     raise ArchiveSafetyError(
-                        f"Archive has a file and a folder with the same name: {name!r}"
+                        msg("add.archive.archive_has_file_and_folder", name=repr(name))
                     )
             files: list[tuple[zipfile.ZipInfo, str]] = [
                 (info, target)
@@ -1416,17 +1453,17 @@ def extract_zip(
     except NotImplementedError as exc:
         detail = _sanitize_error_detail(str(exc), password)
         raise ZipMethodUnsupportedError(
-            f"Archive uses a compression method wLib can't read: {detail}"
+            msg("add.archive.archive_uses_compression_method_wlib_cant", reason=detail)
         ) from exc
     except (zipfile.BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
-        msg = str(exc)
-        if _PASSWORD_ERROR_RE.search(msg):
+        text = str(exc)
+        if _PASSWORD_ERROR_RE.search(text):
             raise _password_failure(password) from exc
         if encrypted and password:
             raise ArchivePasswordWrong() from exc
-        detail = _sanitize_error_detail(msg, password)
+        detail = _sanitize_error_detail(text, password)
         raise ArchiveInstallError(
-            f"Archive is corrupt or incomplete: {detail}"
+            msg("add.archive.archive_corrupt_or_incomplete", reason=detail)
         ) from exc
     check_symlinks_inside_staging(staging_dir)
     _log_renamed_entries(archive_path, logged_changes)
@@ -1485,7 +1522,7 @@ def _tar_codec_error(archive_path: str) -> str:
     try:
         _ = importlib.import_module(module)
     except ImportError:
-        return f"This build of wLib cannot read {suffix} archives."
+        return msg("add.archive.archive_type_unreadable", suffix=suffix)
     return ""
 
 
@@ -1523,7 +1560,7 @@ def _disk_full(exc: BaseException) -> bool:
     )
 
 
-_DISK_FULL_MESSAGE = "Not enough free space: the library drive filled up while the archive was extracted."
+_DISK_FULL_MESSAGE = msg("add.archive.drive_full_while_extracting")
 
 
 # The parameter of TarInfo.fromtarfile hides the module name inside it.
@@ -1549,7 +1586,7 @@ class _StrictTarInfo(tarfile.TarInfo):
             # The subclasses are not in the type stubs.
             if type(exc).__name__ in ("InvalidHeaderError", "TruncatedHeaderError"):
                 raise _TarReadError(
-                    f"Archive has a broken member header: {exc}"
+                    msg("add.archive.archive_has_broken_member_header", reason=exc)
                 ) from exc
             raise
 
@@ -1633,14 +1670,20 @@ def extract_tar(
                         earlier_raw = seen_raw.get(raw_key)
                         if earlier_raw is not None and not (earlier_raw and is_dir):
                             raise ArchiveSafetyError(
-                                f"Archive has duplicate or colliding entry: {name!r}"
+                                msg(
+                                    "add.archive.archive_has_duplicate_or_colliding_entry",
+                                    entry=repr(name),
+                                )
                             )
                         seen_raw[raw_key] = is_dir
                     if not (
                         is_dir or member.isreg() or member.issym() or member.islnk()
                     ):
                         raise ArchiveSafetyError(
-                            f"Archive entry is a device or special file: {name!r}"
+                            msg(
+                                "add.archive.archive_entry_device_or_special_file",
+                                entry=repr(name),
+                            )
                         )
                     mapped_linkname = member.linkname
                     if member.islnk():
@@ -1660,7 +1703,10 @@ def extract_tar(
                             link_key = _resolved_key(link_path)
                         if link_key not in files:
                             raise ArchiveSafetyError(
-                                f"Archive hard link does not point to an earlier file in the archive: {name!r}"
+                                msg(
+                                    "add.archive.archive_hard_link_does_not_point",
+                                    name=repr(name),
+                                )
                             )
                     if mapper is not None:
                         mapped_path = mapper.map(path, is_dir=is_dir)
@@ -1673,7 +1719,10 @@ def extract_tar(
                     earlier = seen.get(key)
                     if earlier is not None and not (earlier and is_dir):
                         raise ArchiveSafetyError(
-                            f"Archive has duplicate or colliding entry: {name!r}"
+                            msg(
+                                "add.archive.archive_has_duplicate_or_colliding_entry",
+                                entry=repr(name),
+                            )
                         )
                     seen[key] = is_dir
                     if member.isreg() or member.islnk():
@@ -1707,23 +1756,31 @@ def extract_tar(
                     pass
         _copy_refused_symlinks(copies, staging_dir)
     except tarfile.FilterError as exc:
-        raise ArchiveSafetyError(f"Archive entry is unsafe: {exc}") from exc
+        raise ArchiveSafetyError(
+            msg("add.archive.archive_entry_unsafe", entry=exc)
+        ) from exc
     except ArchiveInstallError:
         raise
     except tarfile.CompressionError as exc:
         raise ArchiveInstallError(
-            f"This build of wLib cannot read this archive's compression: {exc}"
+            msg("add.archive.compression_unreadable", reason=exc)
         ) from exc
     except OSError as exc:
         if _disk_full(exc):
             raise ArchiveInstallError(_DISK_FULL_MESSAGE) from exc
-        raise ArchiveInstallError(f"Extraction failed: {exc}") from exc
+        raise ArchiveInstallError(
+            msg("add.archive.extraction_failed_reason", reason=exc)
+        ) from exc
     except (tarfile.TarError, EOFError, KeyError, zlib.error, ValueError) as exc:
-        raise ArchiveInstallError(f"Extraction failed: {exc}") from exc
+        raise ArchiveInstallError(
+            msg("add.archive.extraction_failed_reason", reason=exc)
+        ) from exc
     except Exception as exc:
         # lzma.LZMAError; lzma itself may be missing from the build.
         if type(exc).__name__ == "LZMAError":
-            raise ArchiveInstallError(f"Extraction failed: {exc}") from exc
+            raise ArchiveInstallError(
+                msg("add.archive.extraction_failed_reason", reason=exc)
+            ) from exc
         raise
     check_symlinks_inside_staging(staging_dir)
     _log_renamed_entries(archive_path, logged_changes)
@@ -1744,7 +1801,10 @@ def _extract_windows_symlink(
     target = os.path.join(staging_dir, *checked.name.replace("\\", "/").split("/"))
     if os.path.lexists(target):
         raise ArchiveSafetyError(
-            f"Archive has duplicate or colliding entry: {member.name!r}"
+            msg(
+                "add.archive.archive_has_duplicate_or_colliding_entry",
+                entry=repr(member.name),
+            )
         )
     os.makedirs(os.path.dirname(target), exist_ok=True)
     link = checked.linkname.replace("/", os.sep)
@@ -1777,13 +1837,19 @@ def _copy_refused_symlinks(copies: list[tuple[str, str]], staging_dir: str) -> N
             source_real = os.path.realpath(source)
             if not is_within_real(source_real, staging_real):
                 raise ArchiveSafetyError(
-                    f"Archive link points outside the archive: {target!r}"
+                    msg(
+                        "add.archive.archive_link_points_outside_archive",
+                        entry=repr(target),
+                    )
                 )
             target_real = os.path.realpath(target)
             if os.path.isfile(source_real):
                 if os.path.lexists(target):
                     raise ArchiveSafetyError(
-                        f"Archive has duplicate or colliding entry: {target!r}"
+                        msg(
+                            "add.archive.archive_has_duplicate_or_colliding_entry",
+                            entry=repr(target),
+                        )
                     )
                 _ = shutil.copy2(source_real, target)
             elif os.path.isdir(source_real):
@@ -1791,7 +1857,10 @@ def _copy_refused_symlinks(copies: list[tuple[str, str]], staging_dir: str) -> N
                     source_real, target_real
                 ):
                     raise ArchiveSafetyError(
-                        f"Archive link points into itself: {target!r}"
+                        msg(
+                            "add.archive.archive_link_points_into_itself",
+                            entry=repr(target),
+                        )
                     )
                 # Later members may have gone "through" the link name into a
                 # real folder; both names then get every file, as with a link.
@@ -1822,7 +1891,7 @@ _PASSWORD_ERROR_RE = re.compile(
 
 def _sanitize_error_detail(detail: str, password: str) -> str:
     if password and password in detail:
-        return "command failed"
+        return msg("add.archive.command_failed")
     return detail
 
 
@@ -1845,19 +1914,16 @@ def _tool_failure(
     raw_detail = (
         (completed.stderr or "").strip()
         or (completed.stdout or "").strip()
-        or f"exit {completed.returncode}"
+        or msg("add.archive.exit", code=completed.returncode)
     )
     if _PASSWORD_ERROR_RE.search(raw_detail):
         return _password_failure(password)
     if "Unsupported Method" in raw_detail and _RAR_TYPE_RE.search(
         completed.stdout or ""
     ):
-        return ArchiveInstallError(
-            f"{what}: this 7-Zip cannot unpack this RAR archive. Install unrar, "
-            + "or RAR support for 7-Zip (7zip-rar on Debian and Ubuntu)."
-        )
+        return ArchiveInstallError(msg("add.archive.rar_unreadable", what=what))
     detail = _sanitize_error_detail(raw_detail, password)
-    return ArchiveInstallError(f"{what} ({detail})")
+    return ArchiveInstallError(msg("add.archive.tool_error", what=what, detail=detail))
 
 
 def _ending_signal(returncode: int, tool: str) -> int:
@@ -1884,23 +1950,24 @@ def _killed_failure(
     try:
         name = signal.Signals(number).name
     except ValueError:
-        name = f"signal {number}"
+        name = msg("add.archive.signal", number=number)
     label = os.path.basename(tool)
     if number != getattr(signal, "SIGKILL", 9):
-        return ArchiveInstallError(f"{what}: {label} was stopped ({name}).")
-    message = (
-        f"{what}: the system stopped {label} before it finished ({name}),"
-        + " most likely because the machine ran out of memory."
-    )
+        return ArchiveInstallError(
+            msg("add.archive.tool_stopped", what=what, tool=label, signal=name)
+        )
     if need >= 64 * unpack_memory.MiB:
-        message += (
-            f" This archive needs about {unpack_memory.describe(need)}"
-            + " of memory to unpack."
+        return ArchiveInstallError(
+            msg(
+                "add.archive.tool_out_of_memory_size",
+                what=what,
+                tool=label,
+                signal=name,
+                size=unpack_memory.describe(need),
+            )
         )
     return ArchiveInstallError(
-        message
-        + " Free some memory, or give the machine (or its container) more,"
-        + " then install again."
+        msg("add.archive.tool_out_of_memory", what=what, tool=label, signal=name)
     )
 
 
@@ -2044,7 +2111,9 @@ def list_tool_entries(
         completed = _run_tool(tool, ["lb", pw_arg, archive_path], env)
         if completed.returncode != 0:
             raise _tool_failure(
-                completed, "Could not list archive contents", password=password
+                completed,
+                msg("add.archive.could_not_list_archive_contents"),
+                password=password,
             )
         if links is not None:
             links.extend(
@@ -2059,9 +2128,7 @@ def list_tool_entries(
         ]
     if "bsdtar" in base or base == "tar":
         if password and archive_format(archive_path) != "zip":
-            raise ArchiveInstallError(
-                "Install 7-Zip (7z) to extract password-protected .7z or .rar archives."
-            )
+            raise ArchiveInstallError(msg("add.archive.install_7_zip_for_password"))
         list_args = (
             ["--passphrase", password, "-tf", archive_path]
             if password
@@ -2070,7 +2137,9 @@ def list_tool_entries(
         completed = _run_tool(tool, list_args, env)
         if completed.returncode != 0:
             raise _tool_failure(
-                completed, "Could not list archive contents", password=password
+                completed,
+                msg("add.archive.could_not_list_archive_contents"),
+                password=password,
             )
         entries: list[str] = []
         for line in (completed.stdout or "").splitlines():
@@ -2083,7 +2152,7 @@ def list_tool_entries(
     # 7z/7zz/7za (also a raw 7z.exe path on Windows).
     completed = _run_tool(tool, ["l", "-slt", f"-p{password}", archive_path], env)
     if completed.returncode != 0:
-        what = "Could not list archive contents"
+        what = msg("add.archive.could_not_list_archive_contents")
         raise _no_rar_format_failure(
             tool, archive_path, what, password
         ) or _tool_failure(completed, what, password=password)
@@ -2116,8 +2185,11 @@ def list_tool_entries(
                 if any(len(mode) == 10 and mode.startswith("l") for mode in modes):
                     skipped_links[current] = size
             for field, is_hard in (
-                ("Symbolic Link = ", False),
-                ("Hard Link = ", True),
+                (
+                    "Symbolic Link = ",  # i18n-ignore: words of the output of the tool
+                    False,
+                ),
+                ("Hard Link = ", True),  # i18n-ignore: words of the output of the tool
                 ("Link = ", False),
             ):
                 if line.startswith(field):
@@ -2137,7 +2209,9 @@ def list_tool_entries(
                 or len(length) > 5
                 or not 0 < int(length) <= 32767
             ):
-                raise ArchiveSafetyError(f"Could not check archive link: {entry!r}")
+                raise ArchiveSafetyError(
+                    msg("add.archive.could_not_check_archive_link", entry=repr(entry))
+                )
             target = _run_tool(
                 tool,
                 ["x", "-so", "-spd", f"-p{password}", f"-i!{entry}", archive_path],
@@ -2145,10 +2219,14 @@ def list_tool_entries(
             )
             if target.returncode != 0:
                 raise _tool_failure(
-                    target, "Could not check archive link", password=password
+                    target,
+                    msg("add.archive.link_check_failed"),
+                    password=password,
                 )
             if not target.stdout:
-                raise ArchiveSafetyError(f"Could not check archive link: {entry!r}")
+                raise ArchiveSafetyError(
+                    msg("add.archive.could_not_check_archive_link", entry=repr(entry))
+                )
             links.append((entry, target.stdout, False))
     return entries
 
@@ -2169,7 +2247,10 @@ def check_archive_links_safe(
         normalized = target.replace("\\", "/")
         if _is_absolute_entry(target) or _is_absolute_entry(normalized):
             raise ArchiveSafetyError(
-                f"Archive link points outside the destination: {path!r}"
+                msg(
+                    "add.archive.archive_link_points_outside_destination",
+                    path=repr(path),
+                )
             )
         # A hard link names another member from the archive root; a symlink
         # resolves from its own folder.
@@ -2177,7 +2258,10 @@ def check_archive_links_safe(
         resolved = posixpath.normpath(posixpath.join(base, normalized))
         if resolved == ".." or resolved.startswith("../"):
             raise ArchiveSafetyError(
-                f"Archive link points outside the destination: {path!r}"
+                msg(
+                    "add.archive.archive_link_points_outside_destination",
+                    path=repr(path),
+                )
             )
     if not link_paths:
         return
@@ -2186,7 +2270,10 @@ def check_archive_links_safe(
         for depth in range(1, len(parts)):
             if "/".join(parts[:depth]) in link_paths:
                 raise ArchiveSafetyError(
-                    f"Archive entry is written through a link: {entry!r}"
+                    msg(
+                        "add.archive.archive_entry_written_through_link",
+                        entry=repr(entry),
+                    )
                 )
 
 
@@ -2214,7 +2301,10 @@ def _make_dirs_traversable(staging_dir: str) -> None:
 
 def _unreadable_staging(path: str, staging_dir: str) -> ArchiveSafetyError:
     return ArchiveSafetyError(
-        f"Archive folder could not be checked: {os.path.relpath(path, staging_dir)!r}"
+        msg(
+            "add.archive.archive_folder_could_not_checked",
+            folder=repr(os.path.relpath(path, staging_dir)),
+        )
     )
 
 
@@ -2255,7 +2345,10 @@ def check_symlinks_inside_staging(staging_dir: str) -> None:
                 staging_real + os.sep
             ):
                 raise ArchiveSafetyError(
-                    f"Archive link points outside the destination: {os.path.relpath(path, staging_dir)!r}"
+                    msg(
+                        "add.archive.archive_link_points_outside_destination",
+                        path=repr(os.path.relpath(path, staging_dir)),
+                    )
                 )
         # Belt and braces: files list from walk for platforms where scandir missed.
         for name in files:
@@ -2268,7 +2361,10 @@ def check_symlinks_inside_staging(staging_dir: str) -> None:
                         staging_real + os.sep
                     ):
                         raise ArchiveSafetyError(
-                            f"Archive link points outside the destination: {os.path.relpath(path, staging_dir)!r}"
+                            msg(
+                                "add.archive.archive_link_points_outside_destination",
+                                path=repr(os.path.relpath(path, staging_dir)),
+                            )
                         )
                 else:
                     key = (st.st_dev, st.st_ino)
@@ -2283,7 +2379,10 @@ def check_symlinks_inside_staging(staging_dir: str) -> None:
             key = (st.st_dev, st.st_ino)
             if st.st_nlink > inode_counts.get(key, 0):
                 raise ArchiveSafetyError(
-                    f"Archive link points outside the destination: {os.path.relpath(path, staging_dir)!r}"
+                    msg(
+                        "add.archive.archive_link_points_outside_destination",
+                        path=repr(os.path.relpath(path, staging_dir)),
+                    )
                 )
 
 
@@ -2301,13 +2400,19 @@ def check_archive_entries_no_collisions(entries: list[str]) -> None:
         # one path extraction writes to.
         key = posixpath.normpath(raw.replace("\\", "/"))
         if key in seen_exact:
-            raise ArchiveSafetyError(f"Archive has duplicate entry: {raw!r}")
+            raise ArchiveSafetyError(
+                msg("add.archive.archive_has_duplicate_entry", entry=repr(raw))
+            )
         seen_exact.add(key)
         folded = key.casefold()
         first = seen_fold.get(folded)
         if first is not None and first != key:
             raise ArchiveSafetyError(
-                f"Archive entries collide (differ only by case): {first!r} and {raw!r}"
+                msg(
+                    "add.archive.archive_entries_collide_differ",
+                    first=repr(first),
+                    second=repr(raw),
+                )
             )
         _ = seen_fold.setdefault(folded, key)
 
@@ -2323,7 +2428,9 @@ def _check_bsdtar_junk_entries(
     completed = _run_tool(tool, args, env)
     if completed.returncode != 0:
         raise _tool_failure(
-            completed, "Could not list archive contents", password=password
+            completed,
+            msg("add.archive.could_not_list_archive_contents"),
+            password=password,
         )
     details = [
         fields
@@ -2331,19 +2438,26 @@ def _check_bsdtar_junk_entries(
         if (fields := line.split(maxsplit=8)) and fields[-1] != "./"
     ]
     if len(details) != len(entries):
-        raise ArchiveSafetyError("Could not check the types of the archive entries.")
+        raise ArchiveSafetyError(msg("add.archive.could_not_check_types_of_archive"))
     links: list[tuple[str, str, bool]] = []
     for entry, fields in zip(entries, details, strict=True):
         kind = fields[0][0]
         if kind in ("l", "h"):
-            separator = " -> " if kind == "l" else " link to "
+            separator = (
+                " -> " if kind == "l" else " link to "
+            )  # i18n-ignore: words of the output of the tool
             description = fields[-1].removeprefix("./")
             if not description.startswith(entry + separator):
-                raise ArchiveSafetyError(f"Could not check archive link: {entry!r}")
+                raise ArchiveSafetyError(
+                    msg("add.archive.could_not_check_archive_link", entry=repr(entry))
+                )
             links.append((entry, description[len(entry + separator) :], kind == "h"))
         elif kind not in ("-", "d") and _fixed_junk_path(entry.replace("\\", "/")):
             raise ArchiveSafetyError(
-                f"Archive entry is a device or special file: {entry!r}"
+                msg(
+                    "add.archive.archive_entry_device_or_special_file",
+                    entry=repr(entry),
+                )
             )
     check_archive_links_safe(links, entries)
 
@@ -2365,9 +2479,7 @@ def extract_with_tool(
         and password
         and archive_format(archive_path) != "zip"
     ):
-        raise ArchiveInstallError(
-            "Install 7-Zip (7z) to extract password-protected .7z or .rar archives."
-        )
+        raise ArchiveInstallError(msg("add.archive.install_7_zip_for_password"))
     os.makedirs(staging_dir, exist_ok=True)
     is_windows = _is_windows()
     is_seven_zip = "unrar" not in base and "bsdtar" not in base and base != "tar"
@@ -2393,9 +2505,11 @@ def extract_with_tool(
             if path_needs_drive_mapping(entry):
                 folder_label = target_folder or staging_dir
                 raise ArchiveInstallError(
-                    f"This archive has file names that the drive of {folder_label} "
-                    + f"does not allow (for example {entry}). "
-                    + "Install it to a folder on a different drive."
+                    msg(
+                        "add.archive.archive_has_file_names_drive",
+                        folder=folder_label,
+                        entry=entry,
+                    )
                 )
     env = None if tool == BUNDLED_7ZZ else build_host_open_env()
     technical = "\n".join(listing)
@@ -2427,13 +2541,14 @@ def extract_with_tool(
                 completed = run([])
     except unpack_memory.NotEnoughMemory as exc:
         raise ArchiveInstallError(
-            f"Not enough memory to unpack this archive: {exc}. Free some memory,"
-            + " or give the machine (or its container) more, then install again."
+            msg("add.archive.not_enough_memory", reason=exc)
         ) from None
     if completed.returncode != 0:
         raise _killed_failure(
-            completed, "Extraction failed", tool, dictionary
-        ) or _tool_failure(completed, "Extraction failed", password=password)
+            completed, msg("add.archive.extraction_failed"), tool, dictionary
+        ) or _tool_failure(
+            completed, msg("add.archive.extraction_failed"), password=password
+        )
     check_symlinks_inside_staging(staging_dir)
     return len(meaningful)
 
@@ -2501,7 +2616,9 @@ def _run_extraction(
             completed = _run_tool(tool, args, env)
         except OSError as exc:
             detail = _sanitize_error_detail(str(exc), password)
-            raise ArchiveInstallError(f"Extraction failed: {detail}") from exc
+            raise ArchiveInstallError(
+                msg("add.archive.extraction_failed_reason", reason=detail)
+            ) from exc
         return completed
     try:
         process = subprocess.Popen(
@@ -2516,7 +2633,9 @@ def _run_extraction(
         )
     except OSError as exc:
         detail = _sanitize_error_detail(str(exc), password)
-        raise ArchiveInstallError(f"Extraction failed: {detail}") from exc
+        raise ArchiveInstallError(
+            msg("add.archive.extraction_failed_reason", reason=detail)
+        ) from exc
     while True:
         try:
             stdout, stderr = process.communicate(timeout=0.5)
@@ -2690,11 +2809,7 @@ def _windows_long_path_error(exc: BaseException) -> str:
     # Folders stop at 248 characters, files at 260.
     if not any(len(name) >= 248 for name in names):
         return ""
-    return (
-        "A file in this archive would have a path longer than Windows allows "
-        + "(260 characters). Choose a library folder with a shorter path, or turn "
-        + "on Windows long path support, then install again."
-    )
+    return msg("add.archive.file_in_archive_would_have_path")
 
 
 def cleanup_staging_dir(path: str) -> None:
@@ -3079,10 +3194,12 @@ def ensure_free_space(library_folder: str, required_bytes: int | None) -> None:
     except OSError:
         return
     if free < required_bytes:
-        required_gb = required_bytes / (1024**3)
-        free_gb = free / (1024**3)
         raise ArchiveInstallError(
-            f"Not enough free space: need {required_gb:.1f} GB, have {free_gb:.1f} GB."
+            msg(
+                "add.archive.not_enough_space",
+                needed=size_text(required_bytes / (1024**3), "gb"),
+                free=size_text(free / (1024**3), "gb"),
+            )
         )
 
 
@@ -3189,7 +3306,7 @@ def copy_infolder_saves(
                 copied.append(rel)
         except OSError as exc:
             raise ArchiveInstallError(
-                f"Could not carry saves into the new version: {exc}"
+                msg("add.archive.could_not_carry_saves_into_new", reason=exc)
             ) from exc
     return copied
 
@@ -3219,7 +3336,7 @@ def copy_override_saves(old_override: str, rel: str, staging: str) -> int:
         return copy_folder_contents(old_override, os.path.join(staging, rel))
     except OSError as exc:
         raise ArchiveInstallError(
-            f"Could not carry saves into the new version: {exc}"
+            msg("add.archive.could_not_carry_saves_into_new", reason=exc)
         ) from exc
 
 
@@ -3279,46 +3396,60 @@ def can_remove_old_folder(
     """
     cand_real = _real(candidate) if candidate else ""
     if not candidate or not cand_real:
-        return {"removable": False, "reason": "The previous folder is unknown."}
+        return {
+            "removable": False,
+            "reason": msg("add.archive.previous_folder_unknown"),
+        }
     if _is_root(cand_real):
-        return {"removable": False, "reason": "Refusing to remove a drive root."}
+        return {
+            "removable": False,
+            "reason": msg("add.archive.refusing_to_remove_drive_root"),
+        }
     # A mounted drive's root is the filesystem root for that drive: deleting it
     # removes every unrelated file on the mount (rmtree would empty it and then
     # fail to remove the mount point).
     if os.path.ismount(cand_real):
         return {
             "removable": False,
-            "reason": "Refusing to remove a mounted drive root.",
+            "reason": msg("add.archive.refusing_to_remove_mounted_drive_root"),
         }
     home_real = _real("~")
     if cand_real == home_real:
-        return {"removable": False, "reason": "Refusing to remove your home folder."}
+        return {
+            "removable": False,
+            "reason": msg("add.archive.refusing_to_remove_home_folder"),
+        }
     if _is_within(home_real, cand_real):
         return {
             "removable": False,
-            "reason": "Refusing to remove a folder that contains your home folder.",
+            "reason": msg("add.archive.refusing_to_remove_folder_contains_home"),
         }
     library_reals = [_real(folder) for folder in library_folders or [] if folder]
     if any(cand_real == folder for folder in library_reals):
-        return {"removable": False, "reason": "Refusing to remove the library folder."}
+        return {
+            "removable": False,
+            "reason": msg("add.archive.refusing_to_remove_library_folder"),
+        }
     # A game added by hand straight into a parent folder (~/Games/Foo.sh) has
     # that parent as its folder; removing it would take the library with it.
     if any(_is_within(folder, cand_real) for folder in library_reals):
         return {
             "removable": False,
-            "reason": "Refusing to remove a folder that contains a library folder.",
+            "reason": msg("add.archive.refusing_to_remove_folder_contains_library"),
         }
     if downloads_folder:
         downloads_real = _real(downloads_folder)
         if cand_real == downloads_real:
             return {
                 "removable": False,
-                "reason": "Refusing to remove the Downloads folder.",
+                "reason": msg("add.archive.refusing_to_remove_downloads_folder"),
             }
         if _is_within(downloads_real, cand_real):
             return {
                 "removable": False,
-                "reason": "Refusing to remove a folder that contains the Downloads folder.",
+                "reason": msg(
+                    "add.archive.refusing_to_remove_folder_contains_downloads"
+                ),
             }
     if new_destination:
         new_real = _real(new_destination)
@@ -3327,7 +3458,7 @@ def can_remove_old_folder(
         if cand_real != new_real and _is_within(new_real, cand_real):
             return {
                 "removable": False,
-                "reason": "Refusing to remove a parent of the new install.",
+                "reason": msg("add.archive.refusing_to_remove_parent_of_new"),
             }
     if old_exe:
         old_exe_path = _absolute_game_path(old_exe)
@@ -3339,12 +3470,15 @@ def can_remove_old_folder(
         if not exe_exists or not _is_within(old_exe_real, cand_real):
             return {
                 "removable": False,
-                "reason": "The old folder no longer contains the game's executable.",
+                "reason": msg("add.archive.old_folder_no_longer_contains_games"),
             }
     else:
         # Without an exe to anchor on, refuse empty/missing candidates only.
         if not os.path.isdir(candidate):
-            return {"removable": False, "reason": "The previous folder is missing."}
+            return {
+                "removable": False,
+                "reason": msg("add.archive.previous_folder_missing"),
+            }
     for other in other_paths or []:
         if not other:
             continue
@@ -3352,7 +3486,7 @@ def can_remove_old_folder(
         if _is_within(other_real, cand_real):
             return {
                 "removable": False,
-                "reason": "The folder contains another library game.",
+                "reason": msg("add.archive.folder_contains_another_library_game"),
             }
     in_place = bool(new_destination) and cand_real == _real(new_destination)
     if not in_place and holds_prefix(cand_real, own_prefixes):
@@ -3363,7 +3497,10 @@ def can_remove_old_folder(
     if nested:
         return {
             "removable": False,
-            "reason": f"Refusing to remove a folder that contains a mounted folder ({nested[0]}).",
+            "reason": msg(
+                "add.archive.refusing_to_remove_folder_contains_mounted",
+                folder=nested[0],
+            ),
         }
     return {"removable": True, "reason": ""}
 
@@ -3536,7 +3673,7 @@ def remove_tree_collect(path: str) -> list[str]:
     """
     mounts = mount_points_within(path)
     if mounts:
-        return [f"{mount} is a mounted folder; unmount it first" for mount in mounts]
+        return [msg("add.archive.mounted_folder", folder=mount) for mount in mounts]
     errors: list[str] = []
 
     def _onerror(_func: object, p: str, _exc: object) -> None:
@@ -3749,7 +3886,9 @@ def version_destination(
 
     game = get_game(game_id)
     if not game or not absolute_game_path(game.get("exe_path")):
-        raise ArchiveInstallError("Install the game before adding another version.")
+        raise ArchiveInstallError(
+            msg("add.archive.install_game_before_adding_another_version")
+        )
     folders, _ = get_library_folders()
     if library_folder not in folders:
         folders.append(library_folder)
@@ -3920,10 +4059,10 @@ def _target_to_update(game_id: int, target_id: int) -> LaunchTarget:
         if target["id"] == target_id:
             if is_version_launch_target(target) and not is_part_target(target):
                 raise ArchiveInstallError(
-                    "Version targets cannot be replaced by an update."
+                    msg("common.message.version_targets_cannot_replaced_by_update")
                 )
             return target
-    raise ArchiveInstallError("The launch target does not belong to this game.")
+    raise ArchiveInstallError(msg("common.message.launch_target_does_not_belong"))
 
 
 def pattern_destination(
@@ -4047,7 +4186,7 @@ def _add_part_row(
         last_installed_at=last_installed_at,
     )
     if row is None:
-        raise ArchiveInstallError("The game to update was not found.")
+        raise ArchiveInstallError(msg("add.archive.game_to_update_not_found"))
     return None if make_default else row
 
 
@@ -4159,20 +4298,20 @@ def part_names_problem(
     from core.game_parts import same_part
 
     if not name.strip():
-        return "Enter a name for the new part."
+        return msg("add.install.enter_a_name")
     default_name = (
         str(game.get("default_target_label") or "").strip() or installed_name.strip()
     )
     if not default_name:
-        return "Enter the name of the installed part."
+        return msg("add.install.enter_the_name")
     taken = [
         default_name,
         *(str(t["label"]) for t in targets if t["version_kind"] == "part"),
     ]
     if any(same_part(name, other) for other in taken):
-        return f"The game already has the part {name.strip()}."
+        return msg("add.archive.game_already_has_part", name=name.strip())
     if any(same_part(default_name, other) for other in taken[1:]):
-        return f"The game already has the part {default_name}."
+        return msg("add.archive.game_already_has_part", name=default_name)
     return ""
 
 
@@ -4297,7 +4436,7 @@ def _checked_exe_relpath(exe_relpath: str) -> str:
         or re.match(r"^[A-Za-z]:", rel)
         or any(part == ".." for part in parts)
     ):
-        raise ArchiveInstallError("The chosen launch file path is not valid.")
+        raise ArchiveInstallError(msg("add.archive.chosen_launch_file_path_not_valid"))
     return "/".join(parts)
 
 
@@ -4311,10 +4450,10 @@ def in_torrent_area(path: str) -> bool:
 def _checked_torrent_folder(path: str) -> str:
     folder = os.path.abspath(os.path.expanduser(str(path or "").strip()))
     if not folder or not os.path.isdir(folder) or os.path.islink(folder):
-        raise ArchiveInstallError("The downloaded folder was not found.")
+        raise ArchiveInstallError(msg("add.archive.downloaded_folder_not_found"))
     if not in_torrent_area(folder):
         raise ArchiveInstallError(
-            "Only folders downloaded by wLib's torrent downloads can be installed this way."
+            msg("common.message.only_folders_downloaded_by_wlibs_torrent")
         )
     return folder
 
@@ -4364,7 +4503,7 @@ def _checked_source_file(path: str) -> tuple[str, VolumeSet | None, str]:
     The format is "zip", "7z", "rar", "tar", or "file" for a single game file.
     """
     if not path or not os.path.isfile(path):
-        raise ArchiveInstallError("Archive file was not found.")
+        raise ArchiveInstallError(msg("common.message.archive_file_not_found"))
     volumes = volume_set(path)
     if volumes is not None:
         check_volume_set(volumes)
@@ -4387,7 +4526,7 @@ def _file_bytes(path: str) -> int:
         return os.path.getsize(path)
     except OSError as exc:
         raise ArchiveInstallError(
-            f"Could not read the file: {exc.strerror or exc}"
+            msg("add.archive.could_not_read_file", reason=exc.strerror or exc)
         ) from exc
 
 
@@ -4412,7 +4551,9 @@ def _place_file(
         with open(source, "rb") as reader:
             info = os.fstat(reader.fileno())
             if not stat.S_ISREG(info.st_mode):
-                raise ArchiveInstallError("The chosen file is not a regular file.")
+                raise ArchiveInstallError(
+                    msg("add.archive.chosen_file_not_regular_file")
+                )
             done = 0
             reported = time.monotonic()
             with open(target, "xb") as writer:
@@ -4425,18 +4566,16 @@ def _place_file(
                         reported = now
                         bytes_cb(min(done, info.st_size), info.st_size)
         if done != info.st_size:
-            raise ArchiveInstallError(
-                "The file changed while wLib copied it. Nothing was changed. Try again."
-            )
+            raise ArchiveInstallError(msg("add.archive.file_changed_while_wlib_copied"))
         with contextlib.suppress(OSError):
             os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
     except OSError as exc:
         if _disk_full(exc):
             raise ArchiveInstallError(
-                "Not enough free space: the library drive filled up while the file was copied."
+                msg("add.archive.drive_full_while_copying")
             ) from exc
         raise ArchiveInstallError(
-            f"Could not copy the file: {exc.strerror or exc}"
+            msg("add.archive.could_not_copy_file", reason=exc.strerror or exc)
         ) from exc
     with contextlib.suppress(OSError):
         _ = apply_execute_bits(staging)
@@ -4590,7 +4729,7 @@ def extract_archive(
     """
     archive_path = os.path.expanduser(str(archive_path or "").strip())
     if not archive_path or not os.path.isfile(archive_path):
-        raise ArchiveInstallError("Archive file was not found.")
+        raise ArchiveInstallError(msg("common.message.archive_file_not_found"))
     volumes = volume_set(archive_path)
     if volumes is not None:
         check_volume_set(volumes)
@@ -4639,7 +4778,7 @@ def extract_archive(
                 tool = find_7zip_tool(archive_path, library_folder=library_folder)
                 if tool is None:
                     raise ArchiveInstallError(
-                        f"{exc}. Install 7-Zip (7z) to extract this archive."
+                        msg("add.archive.reason_install_7_zip", reason=exc)
                     ) from exc
                 _empty_dir(staging)
         if fmt != "zip" or tool is not None:
@@ -4686,7 +4825,7 @@ def resolve_old_version_choice(
         choice = str(old_version).strip().lower()
         if choice not in OLD_VERSION_CHOICES:
             raise ArchiveInstallError(
-                "Invalid old version choice. Use 'remove', 'try', 'keep', or 'leave'."
+                msg("internal.archive_install.invalid_old_version_choice")
             )
         return choice
     return "remove" if remove_old else "leave"
@@ -4770,7 +4909,7 @@ def find_replaced_install(
 
     game = get_game(game_id)
     if game is None:
-        raise ArchiveInstallError("The game to update was not found.")
+        raise ArchiveInstallError(msg("add.archive.game_to_update_not_found"))
     default_exe = _absolute_game_path(game.get("exe_path"))
     target = _target_to_update(game_id, target_id) if target_id is not None else None
     exe = _absolute_game_path(target["exe_path"]) if target else default_exe
@@ -4808,6 +4947,30 @@ def _replaced_mods_folder(old_root: str, default_exe: str, is_part: bool) -> str
     return old_root if is_part or _real(default_root) == _real(old_root) else ""
 
 
+def _delete_archive(
+    archive_path: str, volumes: VolumeSet | None, kept_reason: str
+) -> str:
+    """Delete an installed archive. Returns `kept_reason`, with the error if any."""
+    try:
+        # Every part of a multi-part set goes, not only the first.
+        for volume in volumes.parts if volumes is not None else (archive_path,):
+            os.remove(volume)
+    except OSError as exc:
+        if kept_reason:
+            return msg(
+                "add.archive.reason_archive_not_deleted",
+                reason=kept_reason,
+                error=exc,
+            )
+        return msg("add.archive.could_not_delete_archive", reason=exc)
+    return kept_reason
+
+
+def _of_mode(adding_part: bool, of_part: str, of_version: str) -> str:
+    """The text for the mode that adds files beside the installed ones."""
+    return of_part if adding_part else of_version
+
+
 def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> str:
     """Turn the same mods on again in the previous install. Returns error or ""."""
     if carry is None or not root or not os.path.isdir(root):
@@ -4819,7 +4982,7 @@ def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> str:
         return ""
     except Exception as exc:
         _log.error("Could not turn the mods on again in %s: %s", root, exc)
-        return str(exc) or "Could not restore mods"
+        return str(exc) or msg("add.archive.could_not_restore_mods")
 
 
 def _save_added_rpgm_plugins(
@@ -4858,11 +5021,7 @@ def _remove_old_install(
         # remove only the files it is not using, so the folder is kept instead.
         if defer_remove_tree(folder, trash):
             return True, ""
-        return False, (
-            f"{folder} could not be moved to the trash, so it "
-            + "was kept. A program may still use it: close it, "
-            + "then delete the folder."
-        )
+        return False, (msg("add.archive.could_not_moved_to_trash", folder=folder))
     # On a network share deleting thousands of files takes as long as
     # extracting them; move the old version aside (instant) and delete it in
     # the background.
@@ -4870,7 +5029,9 @@ def _remove_old_install(
         return True, ""
     errors = remove_tree_collect(folder)
     if errors:
-        return False, f"Could not fully remove {folder}: {errors[0]}"
+        return False, msg(
+            "add.archive.could_not_fully_remove", folder=folder, reason=errors[0]
+        )
     return True, ""
 
 
@@ -5003,15 +5164,23 @@ def install_archive(
     if mode not in ("new", "update", "version", "part") or (mode == "new") != (
         game_id is None
     ):
-        raise ArchiveInstallError("Invalid install mode for this game.")
+        raise ArchiveInstallError(
+            msg("internal.archive_install.invalid_install_mode_for_game")
+        )
     part = part.strip()
     adding_part = mode == "part"
     # Both add files beside the installed ones and replace nothing.
     adding_version = mode in ("version", "part")
     if mode == "version" and not version_name.strip():
-        raise ArchiveInstallError("Enter a version name.")
+        raise ArchiveInstallError(msg("add.install.enter_a_version_name"))
     if adding_version and target_id is not None:
-        raise ArchiveInstallError(f"Adding a {mode} cannot replace a launch target.")
+        raise ArchiveInstallError(
+            _of_mode(
+                adding_part,
+                msg("add.archive.part_replaces_target"),
+                msg("add.archive.version_replaces_target"),
+            )
+        )
     old_version_choice = (
         "leave"
         if adding_version
@@ -5043,9 +5212,9 @@ def install_archive(
         archive_path, volumes, fmt = _checked_source_file(archive_path)
     file_source = fmt == "file"
     if not title.strip():
-        raise ArchiveInstallError("A title is required.")
+        raise ArchiveInstallError(msg("add.archive.title_required"))
     if not library_folder.strip():
-        raise ArchiveInstallError("Choose a library folder first.")
+        raise ArchiveInstallError(msg("common.message.choose_library_folder_first"))
 
     default_exe = ""
     old_exe = ""
@@ -5062,7 +5231,7 @@ def install_archive(
             (g for g in get_all_games() if str(g.get("id")) == str(game_id)), None
         )
         if found_game is None:
-            raise ArchiveInstallError("The game to update was not found.")
+            raise ArchiveInstallError(msg("add.archive.game_to_update_not_found"))
         old_game = found_game
         old_exe = _absolute_game_path(old_game.get("exe_path"))
         old_override = _absolute_game_path(old_game.get("save_path_override"))
@@ -5071,7 +5240,13 @@ def install_archive(
             engine = str(old_game.get("engine") or "")
         default_exe = old_exe
         if adding_version and not default_exe:
-            raise ArchiveInstallError(f"Install the game before adding another {mode}.")
+            raise ArchiveInstallError(
+                _of_mode(
+                    adding_part,
+                    msg("add.archive.no_game_for_part"),
+                    msg("add.archive.no_game_for_version"),
+                )
+            )
         if adding_part:
             problem = part_names_problem(
                 old_game, list_game_launch_targets(game_id), part, installed_part
@@ -5087,7 +5262,9 @@ def install_archive(
             chosen_target = _target_to_update(game_id, target_id)
             old_exe = _absolute_game_path(chosen_target["exe_path"])
     elif target_id is not None:
-        raise ArchiveInstallError("A game is required when choosing a launch target.")
+        raise ArchiveInstallError(
+            msg("internal.archive_install.game_required_when_choosing_launch_target")
+        )
 
     from core.database import get_setting, get_library_folders
 
@@ -5133,13 +5310,11 @@ def install_archive(
             replacing=old_exe if old_root else "",
         )
         if adding_version and expected_destination not in ("", destination):
-            raise ArchiveInstallError(
-                "The destination changed. Review the new folder and install again."
-            )
+            raise ArchiveInstallError(msg("add.archive.destination_changed"))
         dest_real = _real(destination)
         if os.path.lexists(destination) and dest_real != old_real:
             raise ArchiveInstallError(
-                f"The destination folder already exists: {destination}. Change the version or destination."
+                msg("add.archive.destination_folder_already_exists", folder=destination)
             )
         if old_root and dest_real == old_real and os.path.lexists(destination):
             # An in-place update renames the whole folder aside, which would
@@ -5147,12 +5322,19 @@ def install_archive(
             for other in other_game_paths(game_id):
                 if other and _is_within(_real(other), dest_real):
                     raise ArchiveInstallError(
-                        f"{destination} also contains another library game. Change the destination pattern so the update goes to a new folder."
+                        msg(
+                            "add.archive.also_contains_another_library_game",
+                            folder=destination,
+                        )
                     )
             blocked = _part_in_folder(game_id, target_id, dest_real)
             if blocked:
                 raise ArchiveInstallError(
-                    f"{destination} also contains {blocked}. Change the version so the update goes to a new folder."
+                    msg(
+                        "add.archive.also_contains_change_version_so_update",
+                        folder=destination,
+                        part=blocked,
+                    )
                 )
         guard: dict[str, object] = (
             can_remove_old_folder(
@@ -5177,7 +5359,7 @@ def install_archive(
     old_real = _real(old_install) if old_install else ""
     destination, dest_real, guard = _resolve_destination(engine)
 
-    _progress("preparing")
+    _progress(msg("add.progress.preparing"))
     _ = cleanup_stale_staging(library_folder)
     # Resume background deletes only where this install could have left one,
     # so a fresh install never touches unrelated (possibly offline) shares.
@@ -5239,7 +5421,11 @@ def install_archive(
     install_files = InstallFiles(lambda: _check_cancel(cancel), keep_added_files)
     try:
         if not folder_source:
-            _progress("copying" if file_source else "extracting")
+            _progress(
+                msg("add.progress.copying")
+                if file_source
+                else msg("add.progress.extracting")
+            )
         limit_names = False if folder_source else drive_limits_names(staging)
         # tar reports progress itself, as the part of the archive read so far,
         # and so does the copy of a single file.
@@ -5264,7 +5450,7 @@ def install_archive(
                     progress=_progress,
                     required_bytes=required_bytes,
                 )
-                _progress("fixing permissions")
+                _progress(msg("add.progress.fixing_permissions"))
                 try:
                     _ = apply_execute_bits(staging)
                 except OSError:
@@ -5289,7 +5475,7 @@ def install_archive(
                     )
                     if fallback is None:
                         raise ArchiveInstallError(
-                            f"{exc}. Install 7-Zip (7z) to extract this archive."
+                            msg("add.archive.reason_install_7_zip", reason=exc)
                         ) from exc
                     _empty_dir(staging)
                     if not network or not _extract_tool_via_local_scratch(
@@ -5317,7 +5503,7 @@ def install_archive(
                             limit_names=limit_names,
                             target_folder=library_folder,
                         )
-                        _progress("fixing permissions")
+                        _progress(msg("add.progress.fixing_permissions"))
                         with contextlib.suppress(OSError):
                             _ = apply_execute_bits(staging)
             elif (
@@ -5348,7 +5534,7 @@ def install_archive(
                     cancel=cancel,
                     limit_names=limit_names,
                 )
-                _progress("fixing permissions")
+                _progress(msg("add.progress.fixing_permissions"))
                 try:
                     _ = apply_execute_bits(staging)
                 except OSError:
@@ -5384,7 +5570,7 @@ def install_archive(
                     limit_names=limit_names,
                     target_folder=library_folder,
                 )
-                _progress("fixing permissions")
+                _progress(msg("add.progress.fixing_permissions"))
                 try:
                     _ = apply_execute_bits(staging)
                 except OSError:
@@ -5418,9 +5604,9 @@ def install_archive(
                 or not os.path.isfile(chosen_path)
             ):
                 raise ArchiveInstallError(
-                    "The copied file is gone. A virus scanner may have removed it."
+                    msg("add.archive.copied_file_gone")
                     if file_source
-                    else "The chosen launch file is not in the archive."
+                    else msg("add.archive.chosen_launch_file_not_in_archive")
                 )
             picked_exe = chosen_path
         elif (
@@ -5434,7 +5620,7 @@ def install_archive(
             if candidates:
                 raise NoLauncherChosenError(candidates)
             raise ArchiveInstallError(
-                "No launchable file was found in the archive. Nothing was changed."
+                msg("add.archive.no_launchable_file_found_in_archive")
             )
         if picked_exe:
             picked_dir = os.path.dirname(picked_exe)
@@ -5479,7 +5665,7 @@ def install_archive(
             # The update replaces the mods' folder: turn them off first, so
             # save carry-over and the file comparison read the game's own files.
             _check_cancel(cancel)
-            _progress("turning mods off")
+            _progress(msg("add.progress.turning_mods_off"))
             try:
                 mod_carry = turn_off_for_update(old_root, int(game_id))
                 mods_rel = _relative_inside(old_root, old_install or old_root) or ""
@@ -5491,7 +5677,7 @@ def install_archive(
                     )
             except ModError as exc:
                 raise ArchiveInstallError(
-                    f"Could not turn the game's mods off: {exc} Nothing was changed."
+                    msg("add.archive.mods_not_off", reason=exc)
                 ) from exc
 
         install_files.find_added(
@@ -5509,7 +5695,7 @@ def install_archive(
         override_from_install = False
         if old_root and os.path.isdir(old_root):
             _check_cancel(cancel)
-            _progress("carrying saves")
+            _progress(msg("add.progress.carrying_saves"))
             # Save folders linked to a target that cleanup would delete but
             # that cannot be copied keep the old folder on disk.
             skipped_saves: list[str] = []
@@ -5556,7 +5742,9 @@ def install_archive(
                         )
                     except OSError as exc:
                         raise ArchiveInstallError(
-                            f"Could not carry saves into the new version: {exc}"
+                            msg(
+                                "add.archive.could_not_carry_saves_into_new", reason=exc
+                            )
                         ) from exc
                 _ = copy_override_saves(old_override, override_rel, override_into)
             if override_rel == ".":
@@ -5565,12 +5753,15 @@ def install_archive(
                 # patterns were carried; keep the old folder for the rest.
                 guard = {
                     "removable": False,
-                    "reason": "The saves folder is the game folder itself, so the old folder was kept in case it holds other saves.",
+                    "reason": msg("add.archive.saves_folder_game_folder_itself"),
                 }
             elif skipped_saves:
                 guard = {
                     "removable": False,
-                    "reason": f'The save folder "{skipped_saves[0]}" is a link that could not be copied, so the old folder was kept.',
+                    "reason": msg(
+                        "add.archive.save_folder_link_could_not_copied",
+                        name=skipped_saves[0],
+                    ),
                 }
             check_symlinks_inside_staging(staging)
 
@@ -5579,15 +5770,13 @@ def install_archive(
         ) or ""
         # Last point to cancel: from here on the library changes.
         _check_cancel(cancel)
-        _progress("moving into place")
+        _progress(msg("add.progress.moving_into_place"))
         # A cancel that came in before the stage above was published was
         # accepted, so check again: no later cancel is accepted.
         _check_cancel(cancel)
         old_backup = ""
         if adding_version and os.path.lexists(destination):
-            raise ArchiveInstallError(
-                "The destination is now in use. Review the folder and install again."
-            )
+            raise ArchiveInstallError(msg("add.archive.destination_now_in_use"))
         try:
             os.makedirs(os.path.dirname(destination) or destination, exist_ok=True)
         except OSError:
@@ -5605,12 +5794,10 @@ def install_archive(
                     # Windows cannot rename a folder while a program has a
                     # file in it open or runs from it.
                     raise ArchiveInstallError(
-                        f"{destination} is in use. Close the game and any program "
-                        + "or File Explorer window using files in it, then install "
-                        + "again. The current version was not changed."
+                        msg("add.archive.in_use", folder=destination)
                     ) from exc
                 raise ArchiveInstallError(
-                    f"Could not replace the current folder: {exc}"
+                    msg("add.archive.could_not_replace_current_folder", reason=exc)
                 ) from exc
             old_root_for_targets = old_backup
             try:
@@ -5621,7 +5808,7 @@ def install_archive(
                 except OSError:
                     pass
                 raise ArchiveInstallError(
-                    f"Could not move the new version into place: {exc}"
+                    msg("add.archive.could_not_move_new_version_into", reason=exc)
                 ) from exc
             staging = ""  # moved
         else:
@@ -5629,7 +5816,7 @@ def install_archive(
                 os.rename(staging, destination)
             except OSError as exc:
                 raise ArchiveInstallError(
-                    f"Could not move the new version into place: {exc}"
+                    msg("add.archive.could_not_move_new_version_into", reason=exc)
                 ) from exc
             staging = ""
             old_root_for_targets = old_root
@@ -5710,29 +5897,29 @@ def install_archive(
             _log.error("Could not find the new version's folder for the mods: %s", exc)
             restore_err = _undo_mod_carry(mod_carry, old_mods_root)
             if keeping_old and restore_err:
-                kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
-            return (
-                f"Could not move the mods to the new version: {exc} "
-                + "The previous version was kept with its mods."
-            )
+                kept_mods_restore_error = msg(
+                    "add.archive.could_not_turn_mods_back", reason=restore_err
+                )
+            return msg("add.archive.mods_not_moved", reason=exc)
         if not new_mods_root or _real(new_mods_root) == _real(old_mods_root):
             # The game still runs from the previous folder.
             restore_err = _undo_mod_carry(mod_carry, old_mods_root)
             if keeping_old and restore_err:
-                kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
+                kept_mods_restore_error = msg(
+                    "add.archive.could_not_turn_mods_back", reason=restore_err
+                )
             return ""
-        _progress("moving mods")
+        _progress(msg("add.progress.moving_mods"))
         if keeping_old:
             try:
                 copy_mods_folder(old_mods_root, new_mods_root)
             except ModError as exc:
                 restore_err = _undo_mod_carry(mod_carry, old_mods_root)
                 if restore_err:
-                    kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
-                return (
-                    f"Could not copy the mods to the new version: {exc} "
-                    + "The previous version was kept with its mods."
-                )
+                    kept_mods_restore_error = msg(
+                        "add.archive.could_not_turn_mods_back", reason=restore_err
+                    )
+                return msg("add.archive.mods_not_copied", reason=exc)
             try:
                 _ = finish_update(
                     new_mods_root,
@@ -5746,16 +5933,15 @@ def install_archive(
             mods_turned_off = len(mod_carry.enabled)
             restore_err = _undo_mod_carry(mod_carry, old_mods_root)
             if restore_err:
-                kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
+                kept_mods_restore_error = msg(
+                    "add.archive.could_not_turn_mods_back", reason=restore_err
+                )
             return ""
         try:
             move_mods_folder(old_mods_root, new_mods_root)
         except ModError as exc:
             _ = _undo_mod_carry(mod_carry, old_mods_root)
-            return (
-                f"Could not move the mods to the new version: {exc} "
-                + "The previous version was kept with its mods."
-            )
+            return msg("add.archive.mods_not_moved", reason=exc)
         try:
             _ = finish_update(
                 new_mods_root,
@@ -5772,7 +5958,7 @@ def install_archive(
     unmoved: list[dict[str, object]] = []
     library_updated = False
     try:
-        _progress("updating library")
+        _progress(msg("add.progress.updating_library"))
         from core.game_scan import detect_engine as _detect_engine
 
         # Reuse the executable picked in staging: carried saves can add
@@ -5793,9 +5979,7 @@ def install_archive(
             game_id is None or (not default_exe and target_id is None)
         )
         if not exe_path and not needs_executable:
-            raise ArchiveInstallError(
-                "No launchable file was found. The extracted folder was kept; choose the executable manually."
-            )
+            raise ArchiveInstallError(msg("add.archive.no_launchable_file_found"))
         # Where the game actually runs from. For archives that keep the game
         # below the archive root this is not `destination`, and saves, the
         # saves override and launch targets are relative to it.
@@ -5980,7 +6164,7 @@ def install_archive(
                             "label": str(
                                 old_game.get("default_target_label") or ""
                             ).strip()
-                            or "Default",
+                            or msg("common.version.default_unnamed"),
                             "exe_path": default_exe,
                         }
                     )
@@ -6035,14 +6219,17 @@ def install_archive(
                 if inside is not None:
                     guard = {
                         "removable": False,
-                        "reason": f'The folder still contains this game\'s "{inside["label"]}" target.',
+                        "reason": msg(
+                            "add.archive.folder_still_contains_games_target",
+                            name=inside["label"],
+                        ),
                     }
 
         stay_reasons = [
             own_prefixes.move_back(old_backup, destination, game_id),
             "" if adding_version else _carry_mods(),
         ]
-        stay_reason = " ".join(filter(None, stay_reasons))
+        stay_reason = msg_join(filter(None, stay_reasons))
         if stay_reason:
             guard = {"removable": False, "reason": stay_reason}
             if not removing_old:
@@ -6057,7 +6244,7 @@ def install_archive(
         )
         guard = install_files.guard_old_folder(guard, old_backup or old_install)
 
-        _progress("cleaning up")
+        _progress(msg("add.progress.cleaning_up"))
         removed_old = False
         pruned_versions: list[dict[str, object]] = []
         prune_notes: list[str] = []
@@ -6092,29 +6279,20 @@ def install_archive(
                         cleanup_root, library_folders
                     )
                 else:
-                    kept_reason = "The old and new folders are the same."
+                    kept_reason = msg("add.archive.old_and_new_folders_same")
             else:
                 kept_reason = str(guard.get("reason") or "")
         elif old_backup:
             # Same-folder update with remove unticked: the old contents were
             # already replaced, so report where the renamed backup was kept.
-            kept_reason = f"Previous contents kept at {old_backup}."
+            kept_reason = msg("add.archive.previous_contents_kept", folder=old_backup)
             if stay_reason:
-                kept_reason = f"{stay_reason} {kept_reason}"
+                kept_reason = msg_join((stay_reason, kept_reason))
 
         # Archive deletion is always last and only on success.
         # A torrent's files go with the torrent (see TorrentSupervisor), never here.
         if delete_archive and not folder_source and not in_torrent_area(archive_path):
-            try:
-                # Every part of a multi-part set goes, not only the first.
-                for volume in volumes.parts if volumes is not None else (archive_path,):
-                    os.remove(volume)
-            except OSError as exc:
-                kept_reason = (
-                    f"{kept_reason}; could not delete archive: {exc}"
-                    if kept_reason
-                    else f"Could not delete archive: {exc}"
-                )
+            kept_reason = _delete_archive(archive_path, volumes, kept_reason)
 
         return {
             "success": True,
@@ -6157,7 +6335,11 @@ def install_archive(
                 raise
             _ = _undo_mod_carry(mod_carry, old_root)
             raise ArchiveInstallError(
-                f"{str(exc) or 'The update could not be completed.'} The extracted folder was kept at {kept_new} and the previous version was restored."
+                msg(
+                    "add.archive.previous_restored",
+                    reason=str(exc) or msg("add.archive.update_failed"),
+                    folder=kept_new,
+                )
             ) from exc
         if not library_updated:
             # The previous folder was left as it was, and so was the library.

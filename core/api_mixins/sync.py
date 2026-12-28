@@ -356,16 +356,13 @@ class SyncMixin(ApiBase):
         return checkable_ids
 
     def browse_external_library_file(self, source: str, start_path: str = "") -> str:
-        from core.external_import import (
-            EXTERNAL_IMPORT_FILE_FILTERS,
-            normalize_source,
-        )
+        from core.external_import import file_filters, normalize_source
 
         try:
             key = normalize_source(source)
         except Exception:
             return ""
-        file_types = EXTERNAL_IMPORT_FILE_FILTERS.get(key, ())
+        file_types = file_filters(key)
         if sys.platform.startswith("linux"):
             return self._browse_linux_dialog(
                 "file", directory=start_path, file_types=file_types

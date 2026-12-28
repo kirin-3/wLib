@@ -3160,7 +3160,7 @@ export class MockBackend {
         return mockAddedGameFiles(args[1]);
       case "cancel_archive_install":
         if (!this._mockArchiveStatus.running) return { success: false, mock: true, error: "No install is running.", error_code: "not_running" };
-        this._mockArchiveStatus = { ...this._mockArchiveStatus, stage: "cancelling", cancellable: false };
+        this._mockArchiveStatus = { ...this._mockArchiveStatus, stage: "cancelling", measured: false, cancellable: false };
         return { success: true, mock: true };
       case "install_archive": {
         // Like the backend, answer only when the install ends; the dialog
@@ -3182,7 +3182,7 @@ export class MockBackend {
             launch_candidates: ["PC/Game/Game.exe", "Mac/Game/Game.sh"],
           };
         }
-        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" ? "copying" : "extracting", done: 0, total, cancellable: true };
+        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" ? "copying" : "extracting", done: 0, total, measured: true, cancellable: true };
         const installMods = localStorage.getItem("wlib-mock-install-mods") ?? "";
         return new Promise((resolve) => {
           let step = 0;

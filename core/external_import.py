@@ -54,6 +54,8 @@ from core.sources.base import format_rating
 from core.store_links import StoreLink, coerce_store_links, link_from_id
 from core.game_scan import find_launcher
 from core.host_platform import host_config_home, host_data_home, is_windows
+from core.i18n import file_type
+from core.messages import msg
 
 
 def _validation_error(
@@ -81,42 +83,34 @@ SOURCE_LABELS = {
     "f69": "f69",
     "playnite": "Playnite",
     "gamelist": "Game-List",
-    "f95zone_library": "F95zone Library",
-    "lewdcorner_launcher": "LewdCorner Launcher",
+    "f95zone_library": "F95zone Library",  # i18n-ignore: names of programs
+    "lewdcorner_launcher": "LewdCorner Launcher",  # i18n-ignore: names of programs
 }
 
-# pywebview rejects a filter whose patterns are not all "*.ext" (see
-# webview.util.parse_file_type), which would make browse_external_library_file
-# raise on the Qt dialog path. The wildcard patterns still match the default
-# file names, and the Linux backends parse the same strings.
-EXTERNAL_IMPORT_FILE_FILTERS = {
-    "gamelist": ("Game-List Games (*.fic)", "All files (*.*)"),
-    "playnite": ("Playnite Library (*.db)", "All files (*.*)"),
-    "f95checker": (
-        "F95Checker Databases (*.sqlite3;*.db)",
-        "All files (*.*)",
-    ),
-    "atlas": (
-        "Atlas Databases (*.db)",
-        "All files (*.*)",
-    ),
-    "xlibrary": (
-        "XLibrary Libraries (*.json)",
-        "All files (*.*)",
-    ),
-    "f69": (
-        "f69 Databases (*.db)",
-        "All files (*.*)",
-    ),
-    "f95zone_library": (
-        "F95zone Library Exports (*.json)",
-        "All files (*.*)",
-    ),
-    "lewdcorner_launcher": (
-        "LewdCorner Launcher Libraries (*.json)",
-        "All files (*.*)",
-    ),
+# The file types of each source. pywebview rejects a filter whose patterns are
+# not all "*.ext" (see webview.util.parse_file_type), which would make
+# browse_external_library_file raise on the Qt dialog path. The wildcard
+# patterns still match the default file names, and the Linux backends parse the
+# same strings.
+_FILE_PATTERNS = {
+    "gamelist": "*.fic",
+    "playnite": "*.db",
+    "f95checker": "*.sqlite3;*.db",
+    "atlas": "*.db",
+    "xlibrary": "*.json",
+    "f69": "*.db",
+    "f95zone_library": "*.json",
+    "lewdcorner_launcher": "*.json",
 }
+
+
+def file_filters(source: str) -> tuple[str, str]:
+    """The entries of the file picker for the library of `source`."""
+    return (
+        file_type(f"add.external.file_type.{source}", _FILE_PATTERNS[source]),
+        file_type("common.file_type.all_files", "*.*"),
+    )
+
 
 F95CHECKER_OS_KEYS = {"windows": ("1", "0", "windows"), "linux": ("2", "linux")}
 #: Columns that identify F95Checker's games table. Other apps (including wLib's
@@ -141,44 +135,44 @@ ATLAS_GAME_MARKERS = frozenset(
 XLIBRARY_FAMILY = "library.games"
 
 XLIBRARY_COMPLETION_MAP = {
-    "in progress": "Playing",
-    "completed": "Completed",
-    "in queue": "Plan to Play",
-    "waiting for update": "Waiting For Update",
-    "abandoned": "Archived",
+    "in progress": "Playing",  # i18n-ignore: saved with the game
+    "completed": "Completed",  # i18n-ignore: saved with the game
+    "in queue": "Plan to Play",  # i18n-ignore: saved with the game
+    "waiting for update": "Waiting For Update",  # i18n-ignore: saved with the game
+    "abandoned": "Archived",  # i18n-ignore: saved with the game
 }
 
 ATLAS_PLAYSTATE_MAP = {
-    "finished": "Completed",
-    "played": "Playing",
-    "dropped": "Archived",
-    "on_hold": "On Hold",
-    "planned": "Plan to Play",
+    "finished": "Completed",  # i18n-ignore: saved with the game
+    "played": "Playing",  # i18n-ignore: saved with the game
+    "dropped": "Archived",  # i18n-ignore: saved with the game
+    "on_hold": "On Hold",  # i18n-ignore: saved with the game
+    "planned": "Plan to Play",  # i18n-ignore: saved with the game
 }
 
 F69_COMPLETION_MAP = {
-    "in_queue": "Plan to Play",
-    "in_progress": "Playing",
-    "replaying": "Playing",
-    "completed": "Completed",
-    "waiting_for_update": "Waiting For Update",
-    "abandoned": "Archived",
+    "in_queue": "Plan to Play",  # i18n-ignore: saved with the game
+    "in_progress": "Playing",  # i18n-ignore: saved with the game
+    "replaying": "Playing",  # i18n-ignore: saved with the game
+    "completed": "Completed",  # i18n-ignore: saved with the game
+    "waiting_for_update": "Waiting For Update",  # i18n-ignore: saved with the game
+    "abandoned": "Archived",  # i18n-ignore: saved with the game
 }
 
 F95ZONE_LIBRARY_STATUS_MAP = {
-    "playing": "Playing",
-    "wait": "Waiting For Update",
-    "next": "Plan to Play",
-    "done": "Completed",
-    "hold": "On Hold",
+    "playing": "Playing",  # i18n-ignore: saved with the game
+    "wait": "Waiting For Update",  # i18n-ignore: saved with the game
+    "next": "Plan to Play",  # i18n-ignore: saved with the game
+    "done": "Completed",  # i18n-ignore: saved with the game
+    "hold": "On Hold",  # i18n-ignore: saved with the game
 }
 
 LEWDCORNER_LAUNCHER_STATUS_MAP = {
-    "playing": "Playing",
-    "plan": "Plan to Play",
-    "onhold": "On Hold",
-    "completed": "Completed",
-    "dropped": "Archived",
+    "playing": "Playing",  # i18n-ignore: saved with the game
+    "plan": "Plan to Play",  # i18n-ignore: saved with the game
+    "onhold": "On Hold",  # i18n-ignore: saved with the game
+    "completed": "Completed",  # i18n-ignore: saved with the game
+    "dropped": "Archived",  # i18n-ignore: saved with the game
 }
 
 LEWDCORNER_LAUNCHER_ENGINE_MAP = {
@@ -190,7 +184,7 @@ LEWDCORNER_LAUNCHER_ENGINE_MAP = {
     "unreal": "Unreal Engine",
     "godot": "Godot",
     "html": "HTML",
-    "other": "Others",
+    "other": "Others",  # i18n-ignore: saved with the game
 }
 
 # f69 engine enum names mapped to the F95 thread prefix labels wLib stores.
@@ -204,7 +198,7 @@ F69_ENGINE_MAP = {
     "html": "HTML",
     "flash": "Flash",
     "java": "Java",
-    "wolf_rpg": "Wolf RPG",
+    "wolf_rpg": "Wolf RPG",  # i18n-ignore: saved with the game
     "qsp": "QSP",
     "tyranobuilder": "Tyrano",
     "twine": "Twine",
@@ -212,7 +206,7 @@ F69_ENGINE_MAP = {
     "rags": "RAGS",
     "tads": "Tads",
     "webgl": "WebGL",
-    "other": "Others",
+    "other": "Others",  # i18n-ignore: saved with the game
 }
 THREAD_ENGINE_LABELS = {
     normalize_prefix_label(label): label for label in F69_ENGINE_MAP.values()
@@ -223,7 +217,7 @@ def normalize_source(source: object) -> str:
     key = str(source or "").strip().lower()
     if key not in EXTERNAL_SOURCES:
         raise _validation_error(
-            f"Unknown library source: {source}. Choose F95Checker, Atlas, XLibrary, f69, Playnite, Game-List, F95zone Library, or LewdCorner Launcher.",
+            msg("add.external.unknown_source", name=source),
             "unknown_source",
         )
     return key
@@ -375,7 +369,7 @@ def _backup_sqlite_snapshot(path: str, copy_path: str) -> None:
                     status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
                     and time.monotonic() >= deadline
                 ):
-                    raise TimeoutError("database is locked")
+                    raise TimeoutError("database is locked")  # i18n-ignore: never shown
 
             src.backup(
                 dst,
@@ -644,26 +638,28 @@ def _parse_json_list(value: object) -> list[str]:
 
 def read_f95checker_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
     if not os.path.isfile(path):
-        raise _validation_error("F95Checker database was not found.", "file_not_found")
+        raise _validation_error(
+            msg("add.external.f95checker_database_not_found"), "file_not_found"
+        )
     try:
         with open_snapshot(path) as conn:
             if not table_exists(conn, "games"):
                 raise _validation_error(
-                    "The file is not an F95Checker library.", "invalid_source"
+                    msg("add.external.file_not_f95checker_library"), "invalid_source"
                 )
             columns = table_columns(conn, "games")
             if "name" not in columns or not F95CHECKER_GAME_MARKERS.intersection(
                 columns
             ):
                 raise _validation_error(
-                    "The file is not an F95Checker library.", "invalid_source"
+                    msg("add.external.file_not_f95checker_library"), "invalid_source"
                 )
             base_dir = _f95checker_base_dir(conn)
             try:
                 rows = _fetch_rows(conn, "SELECT * FROM games")
             except sqlite3.Error as exc:
                 raise _validation_error(
-                    "The file is not an F95Checker library.", "invalid_source"
+                    msg("add.external.file_not_f95checker_library"), "invalid_source"
                 ) from exc
             has_playtime = "playtime" in columns
             games: list[dict[str, object]] = []
@@ -681,11 +677,12 @@ def read_f95checker_library(path: str) -> tuple[dict[str, object], dict[str, obj
                 games.append(game)
     except sqlite3.Error as exc:
         raise _validation_error(
-            "The file is not an F95Checker library.", "invalid_source"
+            msg("add.external.file_not_f95checker_library"), "invalid_source"
         ) from exc
     except OSError as exc:
         raise _validation_error(
-            f"Could not read F95Checker database: {exc}", "read_failed"
+            msg("add.external.could_not_read_f95checker_database", reason=exc),
+            "read_failed",
         ) from exc
     backup = _external_backup("f95checker", games)
     return backup, {
@@ -701,7 +698,9 @@ def _title_metadata(title: str, f95_url: str) -> dict[str, object]:
     get the placeholder from the insert default."""
     if title:
         return {"title": title}
-    return {} if f95_url else {"title": "Imported Game"}
+    return (
+        {} if f95_url else {"title": "Imported Game"}
+    )  # i18n-ignore: saved as the title
 
 
 def _translate_f95checker_game(
@@ -723,11 +722,11 @@ def _translate_f95checker_game(
         "no",
     )
     if archived:
-        play_status = "Archived"
+        play_status = "Archived"  # i18n-ignore: saved with the game
     elif finished:
-        play_status = "Completed"
+        play_status = "Completed"  # i18n-ignore: saved with the game
     elif installed:
-        play_status = "Playing"
+        play_status = "Playing"  # i18n-ignore: saved with the game
     else:
         play_status = ""
 
@@ -809,24 +808,24 @@ def _xlibrary_games(payload: object) -> tuple[list[Mapping[str, object]], object
                 games.append(entry)
         if not games and payload:
             raise _validation_error(
-                "The file is not an XLibrary library.", "invalid_source"
+                msg("add.external.file_not_xlibrary_library"), "invalid_source"
             )
         return games, ""
     mapping = _as_dict(payload)
     if not mapping:
         raise _validation_error(
-            "The file is not an XLibrary library.", "invalid_source"
+            msg("add.external.file_not_xlibrary_library"), "invalid_source"
         )
     if "documents" in mapping:
         family = _as_str(mapping.get("family"))
         if family and family != XLIBRARY_FAMILY:
             raise _validation_error(
-                "The file is not an XLibrary library.", "invalid_source"
+                msg("add.external.file_not_xlibrary_library"), "invalid_source"
             )
         documents = mapping.get("documents")
         if not isinstance(documents, list):
             raise _validation_error(
-                "The file is not an XLibrary library.", "invalid_source"
+                msg("add.external.file_not_xlibrary_library"), "invalid_source"
             )
         for raw_document in _as_list(cast(list[object], documents)):
             data = _as_dict(raw_document).get("data")
@@ -838,7 +837,7 @@ def _xlibrary_games(payload: object) -> tuple[list[Mapping[str, object]], object
         games_value = mapping.get("games")
         if not isinstance(games_value, list):
             raise _validation_error(
-                "The file is not an XLibrary library.", "invalid_source"
+                msg("add.external.file_not_xlibrary_library"), "invalid_source"
             )
         settings = _as_dict(mapping.get("settings"))
         schema_version: object = mapping.get("schemaVersion", "")
@@ -849,7 +848,9 @@ def _xlibrary_games(payload: object) -> tuple[list[Mapping[str, object]], object
             if entry:
                 games.append(entry)
         return games, schema_version
-    raise _validation_error("The file is not an XLibrary library.", "invalid_source")
+    raise _validation_error(
+        msg("add.external.file_not_xlibrary_library"), "invalid_source"
+    )
 
 
 def _xlibrary_f95_url(data: Mapping[str, object]) -> str:
@@ -985,22 +986,23 @@ def _translate_xlibrary_game(
 def read_xlibrary_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
     if not os.path.isfile(path):
         raise _validation_error(
-            "XLibrary library file was not found.", "file_not_found"
+            msg("add.external.xlibrary_library_file_not_found"), "file_not_found"
         )
     try:
         with open(path, encoding="utf-8-sig") as handle:
             payload = cast(object, json.load(handle))
     except json.JSONDecodeError as exc:
         raise _validation_error(
-            "The file is not an XLibrary library.", "invalid_source"
+            msg("add.external.file_not_xlibrary_library"), "invalid_source"
         ) from exc
     except (UnicodeDecodeError, RecursionError) as exc:
         raise _validation_error(
-            "The file is not an XLibrary library.", "invalid_source"
+            msg("add.external.file_not_xlibrary_library"), "invalid_source"
         ) from exc
     except OSError as exc:
         raise _validation_error(
-            f"Could not read XLibrary library file: {exc}", "read_failed"
+            msg("add.external.could_not_read_xlibrary_library_file", reason=exc),
+            "read_failed",
         ) from exc
     raw_games, schema_version = _xlibrary_games(payload)
     games: list[dict[str, object]] = []
@@ -1187,7 +1189,9 @@ def _translate_atlas_game(
         if not exe_path:
             exe_path = kept
         else:
-            targets.append({"label": f"v{version_text}", "exe_path": kept})
+            targets.append(
+                {"label": f"v{version_text}", "exe_path": kept}
+            )  # i18n-ignore: saved as the label
 
     if not _has_import_identity(
         f95_url or lc_url, coerce_store_links(metadata.get("links")), exe_path
@@ -1205,7 +1209,9 @@ def _translate_atlas_game(
 
 def read_atlas_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
     if not os.path.isfile(path):
-        raise _validation_error("Atlas database was not found.", "file_not_found")
+        raise _validation_error(
+            msg("add.external.atlas_database_not_found"), "file_not_found"
+        )
     try:
         with open_snapshot(path) as conn:
             columns = (
@@ -1217,7 +1223,7 @@ def read_atlas_library(path: str) -> tuple[dict[str, object], dict[str, object]]
                 columns
             ) or not ATLAS_GAME_MARKERS.intersection(columns):
                 raise _validation_error(
-                    "The file is not an Atlas library.", "invalid_source"
+                    msg("add.external.file_not_atlas_library"), "invalid_source"
                 )
             version_columns = (
                 table_columns(conn, "versions")
@@ -1228,7 +1234,7 @@ def read_atlas_library(path: str) -> tuple[dict[str, object], dict[str, object]]
                 game_rows = _fetch_rows(conn, "SELECT * FROM games")
             except sqlite3.Error as exc:
                 raise _validation_error(
-                    "The file is not an Atlas library.", "invalid_source"
+                    msg("add.external.file_not_atlas_library"), "invalid_source"
                 ) from exc
             version_rows: list[sqlite3.Row] = []
             if version_columns:
@@ -1325,11 +1331,11 @@ def read_atlas_library(path: str) -> tuple[dict[str, object], dict[str, object]]
                 games.append(game)
     except sqlite3.Error as exc:
         raise _validation_error(
-            "The file is not an Atlas library.", "invalid_source"
+            msg("add.external.file_not_atlas_library"), "invalid_source"
         ) from exc
     except OSError as exc:
         raise _validation_error(
-            f"Could not read Atlas database: {exc}", "read_failed"
+            msg("add.external.could_not_read_atlas_database", reason=exc), "read_failed"
         ) from exc
     backup = _external_backup("atlas", games)
     return backup, {
@@ -1439,7 +1445,9 @@ def _translate_f69_game(
         label = _as_str(install.get("name"))
         if not label:
             version_text = _as_str(install.get("version"))
-            label = f"v{version_text}" if version_text else _target_label(exe)
+            label = (
+                f"v{version_text}" if version_text else _target_label(exe)
+            )  # i18n-ignore: saved as the label
         targets.append({"label": label, "exe_path": exe})
 
     if not _has_import_identity(
@@ -1495,7 +1503,9 @@ def _f69_schema_version(conn: sqlite3.Connection) -> str:
 
 def read_f69_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
     if not os.path.isfile(path):
-        raise _validation_error("f69 database was not found.", "file_not_found")
+        raise _validation_error(
+            msg("add.external.f69_database_not_found"), "file_not_found"
+        )
     try:
         with open_snapshot(path) as conn:
             if not table_exists(conn, "games") or not {
@@ -1503,13 +1513,13 @@ def read_f69_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
                 "name",
             } <= table_columns(conn, "games"):
                 raise _validation_error(
-                    "The file is not an f69 library.", "invalid_source"
+                    msg("add.external.file_not_f69_library"), "invalid_source"
                 )
             try:
                 game_rows = _fetch_rows(conn, "SELECT * FROM games")
             except sqlite3.Error as exc:
                 raise _validation_error(
-                    "The file is not an f69 library.", "invalid_source"
+                    msg("add.external.file_not_f69_library"), "invalid_source"
                 ) from exc
             installs_by_game: dict[int, list[dict[str, object]]] = {}
             if table_exists(conn, "installs"):
@@ -1541,11 +1551,11 @@ def read_f69_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
                 games.append(game)
     except sqlite3.Error as exc:
         raise _validation_error(
-            "The file is not an f69 library.", "invalid_source"
+            msg("add.external.file_not_f69_library"), "invalid_source"
         ) from exc
     except OSError as exc:
         raise _validation_error(
-            f"Could not read f69 database: {exc}", "read_failed"
+            msg("add.external.could_not_read_f69_database", reason=exc), "read_failed"
         ) from exc
     backup = _external_backup("f69", games)
     return backup, {
@@ -1560,13 +1570,13 @@ def read_f69_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
 # ---------------------------------------------------------------------------
 
 PLAYNITE_COLLECTIONS = {
-    "games": "Game",
+    "games": "Game",  # i18n-ignore: words of the file
     "completionstatuses": "CompletionStatus",
-    "companies": "Company",
-    "categories": "Category",
-    "tags": "Tag",
+    "companies": "Company",  # i18n-ignore: words of the file
+    "categories": "Category",  # i18n-ignore: words of the file
+    "tags": "Tag",  # i18n-ignore: words of the file
     "features": "GameFeature",
-    "genres": "Genre",
+    "genres": "Genre",  # i18n-ignore: words of the file
 }
 
 
@@ -1644,13 +1654,16 @@ def _translate_playnite_game(
         for status in CANONICAL_PLAY_STATUSES
         if status != "Not Started"
     }
-    statuses["beaten"] = "Completed"
+    statuses["beaten"] = "Completed"  # i18n-ignore: saved with the game
     if status_name in statuses:
         state["play_status"] = statuses[status_name]
     seconds = _coerce_playtime_seconds(record.get("Playtime"))
     if seconds is not None:
         state["playtime_seconds"] = seconds
-    for source, target in (("LastActivity", "last_played"), ("Added", "date_added")):
+    for source, target in (
+        ("LastActivity", "last_played"),
+        ("Added", "date_added"),  # i18n-ignore: saved with the game
+    ):
         timestamp = parse_timestamp(record.get(source))
         if timestamp:
             state[target] = timestamp
@@ -1743,18 +1756,26 @@ def _translate_playnite_game(
 def read_playnite_library(path: str) -> tuple[dict[str, object], dict[str, object]]:
     source = Path(path)
     if not _playnite_data_path_allowed(source):
-        raise _validation_error("Choose games.db from Playnite's library folder.")
+        raise _validation_error(
+            msg("add.external.choose_games_db_from_playnites_library")
+        )
     if not source.is_file():
-        raise _validation_error("Playnite library was not found.", "file_not_found")
+        raise _validation_error(
+            msg("add.external.playnite_library_not_found"), "file_not_found"
+        )
     if source.name.casefold() != "games.db":
-        raise _validation_error("Choose games.db from a Playnite library.")
+        raise _validation_error(
+            msg("add.external.choose_games_db_from_playnite_library")
+        )
     folder = source.parent
 
     def check_journals() -> None:
         if any(
             (folder / f"{name}-journal.db").exists() for name in PLAYNITE_COLLECTIONS
         ):
-            raise _validation_error("Close Playnite and try again.", "source_locked")
+            raise _validation_error(
+                msg("add.external.close_playnite_and_try_again"), "source_locked"
+            )
 
     try:
         check_journals()
@@ -1766,7 +1787,9 @@ def read_playnite_library(path: str) -> tuple[dict[str, object], dict[str, objec
                 file = folder / name
                 if file.is_file():
                     if not _playnite_data_path_allowed(file):
-                        raise _validation_error("The file is not a Playnite library.")
+                        raise _validation_error(
+                            msg("add.external.file_not_playnite_library")
+                        )
                     _ = shutil.copy2(file, Path(temp, name))
             check_journals()
             version_file = Path(temp, "database.json")
@@ -1782,12 +1805,12 @@ def read_playnite_library(path: str) -> tuple[dict[str, object], dict[str, objec
                 )
             if version > 4:
                 raise _validation_error(
-                    "Playnite's library format is newer than wLib supports.",
+                    msg("add.external.playnites_library_format_newer"),
                     "unsupported_format_version",
                 )
             if version < 4:
                 raise _validation_error(
-                    "Update Playnite before importing this library.",
+                    msg("add.external.update_playnite_before_importing_library"),
                     "unsupported_format_version",
                 )
             related: dict[str, dict[str, str]] = {}
@@ -1802,7 +1825,9 @@ def read_playnite_library(path: str) -> tuple[dict[str, object], dict[str, objec
                             model, allow_missing=True
                         )
                     }
-            records = LiteDBReader(Path(temp, "games.db")).read_collection("Game")
+            records = LiteDBReader(Path(temp, "games.db")).read_collection(
+                "Game"
+            )  # i18n-ignore: words of the file
             games: list[dict[str, object]] = []
             skipped = dropped = 0
             for record in records:
@@ -1816,12 +1841,12 @@ def read_playnite_library(path: str) -> tuple[dict[str, object], dict[str, objec
                     games.append(game)
     except PermissionError as exc:
         raise _validation_error(
-            "Close Playnite and try again.", "source_locked"
+            msg("add.external.close_playnite_and_try_again"), "source_locked"
         ) from exc
     except (OSError, ValueError) as exc:
         if isinstance(exc, BackupValidationError):
             raise
-        raise _validation_error("The file is not a Playnite library.") from exc
+        raise _validation_error(msg("add.external.file_not_playnite_library")) from exc
     return _external_backup("playnite", games), {
         "skipped_no_identity": skipped,
         "dropped_paths": dropped,
@@ -1997,25 +2022,26 @@ def read_f95zone_library_library(
 ) -> tuple[dict[str, object], dict[str, object]]:
     if not os.path.isfile(path):
         raise _validation_error(
-            "F95zone Library export was not found.", "file_not_found"
+            msg("add.external.f95zone_library_export_not_found"), "file_not_found"
         )
     try:
         with open(path, encoding="utf-8-sig") as handle:
             payload = cast(object, json.load(handle))
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         raise _validation_error(
-            "The file is not an F95zone Library export.", "invalid_source"
+            msg("add.external.file_not_f95zone_library_export"), "invalid_source"
         ) from exc
     except OSError as exc:
         raise _validation_error(
-            f"Could not read F95zone Library export: {exc}", "read_failed"
+            msg("add.external.could_not_read_f95zone_library_export", reason=exc),
+            "read_failed",
         ) from exc
 
     mapping = _as_dict(payload)
     raw_games = mapping.get("games")
     if mapping.get("app") != "F95zone Library" or not isinstance(raw_games, list):
         raise _validation_error(
-            "The file is not an F95zone Library export.", "invalid_source"
+            msg("add.external.file_not_f95zone_library_export"), "invalid_source"
         )
 
     games: list[dict[str, object]] = []
@@ -2294,23 +2320,24 @@ def read_lewdcorner_launcher_library(
 ) -> tuple[dict[str, object], dict[str, object]]:
     if not os.path.isfile(path):
         raise _validation_error(
-            "LewdCorner Launcher library was not found.", "file_not_found"
+            msg("add.external.lewdcorner_launcher_library_not_found"), "file_not_found"
         )
     try:
         with open(path, encoding="utf-8-sig") as handle:
             payload = cast(object, json.load(handle))
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
         raise _validation_error(
-            "The file is not a LewdCorner Launcher library.", "invalid_source"
+            msg("add.external.file_not_lewdcorner_library"), "invalid_source"
         ) from exc
     except OSError as exc:
         raise _validation_error(
-            "Could not read LewdCorner Launcher library.", "read_failed"
+            msg("add.external.could_not_read_lewdcorner_launcher_library"),
+            "read_failed",
         ) from exc
 
     if not isinstance(payload, Mapping):
         raise _validation_error(
-            "The file is not a LewdCorner Launcher library.", "invalid_source"
+            msg("add.external.file_not_lewdcorner_library"), "invalid_source"
         )
     mapping = cast(Mapping[object, object], payload)
     version = mapping.get("version")
@@ -2321,11 +2348,11 @@ def read_lewdcorner_launcher_library(
         or not isinstance(raw_games, list)
     ):
         raise _validation_error(
-            "The file is not a LewdCorner Launcher library.", "invalid_source"
+            msg("add.external.file_not_lewdcorner_library"), "invalid_source"
         )
     if version != 1:
         raise _validation_error(
-            "The file is not a LewdCorner Launcher library wLib can read.",
+            msg("add.external.lewdcorner_library_unreadable"),
             "invalid_source",
         )
     # Only pass the game list onward so `settings` (API key, device secret) is
@@ -2400,7 +2427,9 @@ def read_external_library(
     key = normalize_source(source)
     library_path = os.path.expanduser(_as_str(path))
     if not library_path:
-        raise _validation_error("Choose a library file to import.", "missing_path")
+        raise _validation_error(
+            msg("add.external.choose_library_file_to_import"), "missing_path"
+        )
     if key == "f95checker":
         return read_f95checker_library(library_path)
     if key == "atlas":
@@ -2459,7 +2488,9 @@ def locate_external_library(source: object) -> dict[str, object]:
                 try:
                     if not _playnite_data_path_allowed(Path(config_path)):
                         raise ValueError(
-                            "Private add-on settings are not library configuration"
+                            msg(
+                                "internal.external_import.private_add_on_settings_not_library"
+                            )
                         )
                     with open(config_path, encoding="utf-8-sig") as handle:
                         config = _as_dict(cast(object, json.load(handle)))

@@ -31,6 +31,7 @@ from collections.abc import Callable, Collection, Iterable
 from typing import Literal, TypedDict, cast
 
 from core import catalog_discover, game_match, match_selection
+from core.messages import msg
 from core.personal_bookmarks import classify_manual_link_url
 from core.store_links import KNOWN_SITE_LABELS, StoreLink, link_from_id
 
@@ -150,7 +151,7 @@ def _identity(
 
 def _site_off_error(identity: LookupIdentity) -> dict[str, str]:
     return {
-        "error": f"{identity['label']} is turned off in Settings.",
+        "error": msg("add.lookup.site_off", site=identity["label"]),
         "error_code": "site_off",
     }
 
@@ -293,7 +294,9 @@ class Lookup:
             }
         return {
             "kind": "unsupported" if kind == "malformed_known_site" else "invalid",
-            "error": str(result.get("error") or "Enter a valid web address."),
+            "error": str(
+                result.get("error") or msg("add.lookup.enter_valid_web_address")
+            ),
             "error_code": str(result.get("error_code") or "invalid_site_url"),
         }
 
@@ -304,7 +307,7 @@ class Lookup:
         if link is None:
             return {
                 "kind": "invalid",
-                "error": "This is not a supported game code.",
+                "error": msg("add.lookup.not_supported_game_code"),
                 "error_code": "invalid_code",
             }
         return self._identity_reply(
@@ -369,7 +372,7 @@ class Lookup:
             else:
                 reply = {
                     "kind": "invalid",
-                    "error": "Each line must be a game page address or game code.",
+                    "error": msg("add.lookup.each_line_must_game_page_address"),
                     "error_code": "not_a_link",
                 }
             row: dict[str, object] = {"index": index, "text": line, **reply}
@@ -385,7 +388,7 @@ class Lookup:
                         "text": line,
                         "kind": "repeat",
                         "repeat_of": seen[repeat_key],
-                        "error": "This link is already in the list.",
+                        "error": msg("add.paste.this_link_is_already"),
                         "error_code": "repeated_link",
                     }
                 else:
@@ -427,7 +430,7 @@ def lookup_input(
     if not isinstance(text, str):
         return {
             "success": False,
-            "error": "Enter a title, game address or game code.",
+            "error": msg("add.lookup.enter_title_game_address_or_game"),
             "error_code": "invalid_query",
         }
     return Lookup(

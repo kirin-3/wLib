@@ -1746,6 +1746,9 @@ class DownloadsMixin(ApiBase):
         with self._status_lock:
             return dict(self._archive_install_status)
 
+    # Stages with a known share of the bytes done, while `total` is known.
+    _MEASURED_INSTALL_STAGES: frozenset[str] = frozenset({"extracting", "copying"})
+
     # Stages before the library changes; the install can still be cancelled.
     _CANCELLABLE_INSTALL_STAGES: frozenset[str] = frozenset(
         {
@@ -1779,12 +1782,13 @@ class DownloadsMixin(ApiBase):
                 and self._archive_install_cancel.is_set()
                 and stage in self._CANCELLABLE_INSTALL_STAGES
             ):
-                stage = "cancelling"
+                stage = msg("add.progress.cancelling")
             self._archive_install_status: dict[str, object] = {
                 "running": running,
                 "stage": stage,
                 "done": previous.get("done", 0) if done is None else done,
                 "total": previous.get("total", 0) if total is None else total,
+                "measured": stage in self._MEASURED_INSTALL_STAGES,
                 "cancellable": running
                 and stage in self._CANCELLABLE_INSTALL_STAGES
                 and not self._archive_install_cancel.is_set(),
@@ -1812,7 +1816,8 @@ class DownloadsMixin(ApiBase):
             self._archive_install_status = {
                 **status,
                 "cancellable": False,
-                "stage": "cancelling",
+                "measured": False,
+                "stage": msg("add.progress.cancelling"),
             }
         return {"success": True}
 
@@ -2100,7 +2105,7 @@ class DownloadsMixin(ApiBase):
             self._archive_install_cancel.clear()
             self._archive_install_status = {
                 "running": True,
-                "stage": "starting",
+                "stage": msg("add.progress.starting"),
                 "done": 0,
                 "total": 0,
                 "cancellable": True,
@@ -2161,14 +2166,18 @@ class DownloadsMixin(ApiBase):
                 keep_added_files=payload.get("keep_added_files") is not False,
             )
         except InstallCancelled as exc:
-            self._set_archive_install_status(running=False, stage="cancelled")
+            self._set_archive_install_status(
+                running=False, stage=msg("add.progress.cancelled")
+            )
             return {
                 "success": False,
                 "error": str(exc),
                 "error_code": "install_cancelled",
             }
         except NoLauncherChosenError as exc:
-            self._set_archive_install_status(running=False, stage="failed")
+            self._set_archive_install_status(
+                running=False, stage=msg("add.progress.failed")
+            )
             return {
                 "success": False,
                 "error": str(exc),
@@ -2176,27 +2185,35 @@ class DownloadsMixin(ApiBase):
                 "launch_candidates": exc.candidates,
             }
         except (ArchivePasswordRequired, ArchivePasswordWrong) as exc:
-            self._set_archive_install_status(running=False, stage="failed")
+            self._set_archive_install_status(
+                running=False, stage=msg("add.progress.failed")
+            )
             return {
                 "success": False,
                 "error": str(exc),
                 "error_code": exc.error_code,
             }
         except ArchiveInstallError as exc:
-            self._set_archive_install_status(running=False, stage="failed")
+            self._set_archive_install_status(
+                running=False, stage=msg("add.progress.failed")
+            )
             return {"success": False, "error": str(exc)}
         except sqlite3.IntegrityError:
-            self._set_archive_install_status(running=False, stage="failed")
+            self._set_archive_install_status(
+                running=False, stage=msg("add.progress.failed")
+            )
             return {
                 "success": False,
                 "error": msg("add.message.game_with_url_already_in_library"),
                 "error_code": "duplicate_url",
             }
         except Exception as exc:
-            self._set_archive_install_status(running=False, stage="failed")
+            self._set_archive_install_status(
+                running=False, stage=msg("add.progress.failed")
+            )
             return {"success": False, "error": str(exc)}
 
-        self._set_archive_install_status(running=False, stage="done")
+        self._set_archive_install_status(running=False, stage=msg("add.progress.done"))
         if torrent_source:
             torrent_supervisor.release(archive_path, installed=True)
         # An installed download leaves "Ready to install".

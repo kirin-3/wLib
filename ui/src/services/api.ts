@@ -1744,6 +1744,8 @@ export interface ArchiveInstallStatus {
   /** Extracted bytes so far and the archive's unpacked size (0 when unknown). */
   done: number;
   total: number;
+  /** True while `done` counts toward `total` (extracting or copying). */
+  measured?: boolean;
   /** True until the new version starts moving into place. */
   cancellable?: boolean;
 }

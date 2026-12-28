@@ -10,6 +10,7 @@ from typing import cast
 from core import dlsite_import
 from core.api_mixins.base import ApiBase
 from core.dlsite_purchases import PurchaseRead
+from core.messages import msg
 
 _log = logging.getLogger("wlib.dlsite")
 
@@ -22,7 +23,7 @@ class DlsiteMixin(ApiBase):
         from core.network_policy import require_explicit_network_action
 
         if blocked := require_explicit_network_action(
-            action="DLsite purchase read",
+            action=msg("frame.network.action.dlsite_purchase_read"),
             site="dlsite",
             allow_network_once=allow_network_once,
         ):
@@ -42,7 +43,10 @@ class DlsiteMixin(ApiBase):
     ) -> dict[str, object]:
         """Add the selected new purchases as owned games and link matched games."""
         if not isinstance(read_id, str) or not isinstance(worknos, list):
-            return {"success": False, "error": "Choose the purchases to import"}
+            return {
+                "success": False,
+                "error": msg("add.dlsite.choose_purchases_to_import"),
+            }
         chosen = [
             item.strip()
             for item in cast(list[object], worknos)
@@ -57,7 +61,9 @@ class DlsiteMixin(ApiBase):
             _log.exception("DLsite purchase import failed")
             return {
                 "success": False,
-                "error": f"The import could not be saved, and the library was not changed: {exc}",
+                "error": msg(
+                    "add.dlsite.import_could_not_saved_and_library", reason=exc
+                ),
                 "error_code": "import_failed",
             }
         changed = cast(list[int], result["added_ids"]) + cast(
