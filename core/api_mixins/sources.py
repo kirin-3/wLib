@@ -236,7 +236,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
@@ -356,7 +356,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         from core import game_lookup
@@ -498,7 +498,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         detail = sources_for_games_detailed([game]).get(gid)
@@ -616,7 +616,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
@@ -662,7 +662,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
@@ -752,7 +752,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         normalized_site = str(site or "").strip().lower()
@@ -862,7 +862,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         detail = sources_for_games_detailed([game], with_listings=True).get(gid)
@@ -982,7 +982,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         with self._status_lock:
@@ -1040,7 +1040,7 @@ class SourcesMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 

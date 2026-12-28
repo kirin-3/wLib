@@ -226,7 +226,8 @@ def prepare_root(folder: str) -> str:
     except OSError as exc:
         remove_empty(reversed(made))
         return msg(
-            "tools.message.wlib_cannot_write_to_folder", reason=exc.strerror or exc
+            "tools.message.wlib_cannot_write_to_folder_reason",
+            reason=exc.strerror or exc,
         )
     return ""
 

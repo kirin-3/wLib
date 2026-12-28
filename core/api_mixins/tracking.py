@@ -149,7 +149,7 @@ class TrackingMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         game["links"] = database.get_game_links(gid)
@@ -203,7 +203,7 @@ class TrackingMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         stored, changed = written

@@ -571,7 +571,9 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
             )
         )
     if not _default_runner_available():
-        raise ValueError(msg("settings.message.install_rpg_maker_linux_runner_2"))
+        raise ValueError(
+            msg("settings.message.install_rpg_maker_linux_runner_before_mkxp_z")
+        )
     install_dir = runner_install_dir()
     target_dir = mkxpz_dir(install_dir)
     if mkxpz_status(install_dir=install_dir, machine=arch)["installed"]:

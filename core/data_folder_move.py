@@ -614,7 +614,7 @@ class DataMove:
             if not stat.S_ISREG(info.st_mode) or info.st_mtime_ns != item.mtime:
                 raise MoveError(
                     msg(
-                        "settings.message.another_program_changed_during_move_2",
+                        "settings.message.another_program_changed_during_move",
                         path=old,
                     )
                 )
@@ -732,7 +732,7 @@ class DataMove:
             if before.get(path) != after.get(path):
                 raise MoveError(
                     msg(
-                        "settings.message.another_program_changed_during_move",
+                        "settings.message.another_program_changed_try_again",
                         path=_native(source, path),
                     )
                 )

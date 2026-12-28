@@ -180,20 +180,20 @@ def _write_atomic(path: str, data: bytes) -> None:
 
 def _parse_entry_dict(raw: object) -> dict[str, object]:
     if not isinstance(raw, dict):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     raw_map = cast(dict[object, object], raw)
     name = raw_map.get("name")
     status = raw_map.get("status")
     description = raw_map.get("description", "")
     parameters = raw_map.get("parameters", {})
     if not isinstance(name, str) or not name:
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if type(status) is not bool:
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(description, str):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(parameters, dict):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     params_map = cast(dict[object, object], parameters)
     return {
         "name": name,
@@ -205,7 +205,7 @@ def _parse_entry_dict(raw: object) -> dict[str, object]:
 
 def _parse_shelf_plugin(raw: object) -> ShelfPlugin:
     if not isinstance(raw, dict):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     item = cast(dict[object, object], raw)
     name = item.get("name")
     sha256 = item.get("sha256")
@@ -214,22 +214,20 @@ def _parse_shelf_plugin(raw: object) -> ShelfPlugin:
     targets = item.get("targets", [])
     added_at = item.get("added_at", "")
     if not isinstance(name, str) or not name:
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(sha256, str) or not _SHA256_RE.match(sha256):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if type(size) is not int or size < 0:
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(description, str) or not isinstance(added_at, str):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(targets, list):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     target_list = cast(list[object], targets)
     parsed_targets: list[str] = []
     for target in target_list:
         if not isinstance(target, str):
-            raise ShelfUnavailableError(
-                msg("tools.message.plugin_shelf_file_damaged_2")
-            )
+            raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
         parsed_targets.append(target)
     return ShelfPlugin(
         name=name,
@@ -243,18 +241,18 @@ def _parse_shelf_plugin(raw: object) -> ShelfPlugin:
 
 def _parse_game_record(raw: object) -> GamePluginRecord:
     if not isinstance(raw, dict):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     item = cast(dict[object, object], raw)
     name = item.get("name")
     sha256 = item.get("sha256")
     wrote_file = item.get("wrote_file")
     entry = _parse_entry_dict(item.get("entry"))
     if not isinstance(name, str) or not name:
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(sha256, str) or not _SHA256_RE.match(sha256):
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if type(wrote_file) is not bool:
-        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged_2"))
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     return GamePluginRecord(
         name=name,
         sha256=sha256,

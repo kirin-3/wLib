@@ -193,7 +193,7 @@ def _games_reason(folder: str) -> str:
         if folders.is_inside(folder, library):
             return msg("tools.message.folder_inside_library_folder", folder=library)
     for game in database.get_all_games():
-        title = str(game.get("title") or msg("common.message.a_game_2"))
+        title = str(game.get("title") or msg("common.message.some_game"))
         override = str(game.get("save_path_override") or "").strip()
         if override and folders.is_inside(folder, override):
             return msg("tools.message.folder_inside_saves_folder", title=title)
@@ -247,7 +247,7 @@ def validate_folder(raw: object) -> tuple[str, str]:
     if reason:
         return "", reason
     if not os.access(folder, os.W_OK | os.X_OK):
-        return "", msg("tools.message.wlib_cannot_write_to_folder_2")
+        return "", msg("tools.message.wlib_cannot_write_to_folder")
     return folder, ""
 
 

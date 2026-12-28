@@ -1400,7 +1400,7 @@ class Launcher:
                 if run is None or run.proc is None:
                     return {
                         "success": False,
-                        "error": msg("game.message.game_not_running_2", name=name),
+                        "error": msg("game.message.named_game_not_running", name=name),
                     }
                 if tool["kind"] == "wine" and (
                     run.wine_context is None or run.sandboxed
@@ -1460,7 +1460,7 @@ class Launcher:
                     )
                 if tool["kind"] != "command" and not os.path.isfile(tool["path"]):
                     raise ValueError(
-                        msg("game.message.executable_not_found_2", path=tool["path"])
+                        msg("game.message.executable_missing", path=tool["path"])
                     )
                 cwd = (
                     os.path.dirname(run.game_exe)
@@ -2286,7 +2286,7 @@ class Launcher:
                 log_file=None,
                 prefix=prefix,
                 sandboxed=sandboxed,
-                title=game_title or (msg("common.message.game_2", number=game_id)),
+                title=game_title or (msg("common.message.game_number", number=game_id)),
                 wine_context=wine_context if not sandboxed else None,
                 game_exe=path_module.abspath(exe_path),
                 host_native=not is_wine_executable,
@@ -3430,7 +3430,7 @@ class Launcher:
                     "success": False,
                     "code": "umu_runtime_missing",
                     "error": msg(
-                        "game.message.prepare_steam_linux_runtime_in_settings_2"
+                        "game.message.prepare_steam_linux_runtime_before_launch"
                     ),
                 }
             try:

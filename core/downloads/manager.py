@@ -353,7 +353,7 @@ class DownloadManager:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
-                raise DownloadError(msg("downloads.message.download_not_found_2"))
+                raise DownloadError(msg("downloads.message.no_such_download"))
             return job
 
     def _spawn(self, job: _Job, work: Callable[[_Signals], None]) -> None:
@@ -630,7 +630,7 @@ class DownloadManager:
             needed += remaining
         if needed and shutil.disk_usage(target_dir).free < needed:
             raise DownloadError(
-                msg("downloads.message.not_enough_disk_space", needed=needed)
+                msg("downloads.message.not_enough_disk_space_bytes", needed=needed)
             )
         with self._lock:
             job.samples.clear()

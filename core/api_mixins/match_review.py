@@ -110,7 +110,7 @@ class MatchReviewMixin(DiscoverMixin):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         try:
@@ -193,7 +193,7 @@ class MatchReviewMixin(DiscoverMixin):
         if database.get_game(gid) is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         try:
@@ -220,7 +220,7 @@ class MatchReviewMixin(DiscoverMixin):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         cleared = len(
@@ -312,7 +312,7 @@ class MatchReviewMixin(DiscoverMixin):
                     games = database.get_games_by_ids([gid]) if gid is not None else []
                     game = games[0] if games else None
                     if gid is None or game is None:
-                        fail(gid, "not_found", msg("common.message.game_not_found_3"))
+                        fail(gid, "not_found", msg("common.message.no_such_game"))
                         continue
                     row = self.match_review.row(gid)
                     if row is None:

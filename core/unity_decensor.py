@@ -318,7 +318,7 @@ def get_release(
     except (OSError, HTTPException, ValueError, TypeError, KeyError) as exc:
         release, error = (
             None,
-            msg("tools.message.release_could_not_loaded_3", reason=exc),
+            msg("tools.message.release_could_not_loaded_reason", reason=exc),
         )
     with _release_lock:
         _release_cache[pack] = (now(), release, error)
@@ -830,10 +830,10 @@ def pack_rows(
             row["reason"] = msg("tools.message.needs_bepinex_5_for_mono_games")
         elif release is None:
             row["reason_code"] = "release_unavailable"
-            row["reason"] = error or msg("tools.message.release_could_not_loaded_2")
+            row["reason"] = error or msg("tools.message.release_could_not_loaded")
         elif find_asset(release, build) is None:
             row["reason_code"] = "asset_missing"
-            row["reason"] = msg("tools.message.release_has_no_file_for_bepinex_2")
+            row["reason"] = msg("tools.message.release_has_no_file_for_bepinex")
         else:
             row["available"] = True
             row["options"] = len(build.options)

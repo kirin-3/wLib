@@ -51,7 +51,7 @@ def _load_game(game_id: int) -> dict[str, object] | None:
 def _not_found() -> dict[str, object]:
     return {
         "success": False,
-        "error": msg("common.message.game_not_found_3"),
+        "error": msg("common.message.no_such_game"),
         "error_code": "game_not_found",
     }
 

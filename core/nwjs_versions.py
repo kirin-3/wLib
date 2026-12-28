@@ -43,7 +43,9 @@ class MissingVersionError(ValueError):
     """The chosen NW.js version is not installed."""
 
     def __init__(self, version: str) -> None:
-        super().__init__(msg("settings.message.nw_js_not_installed_2", version=version))
+        super().__init__(
+            msg("settings.message.nw_js_not_installed_choose_again", version=version)
+        )
 
 
 @dataclass(frozen=True)

@@ -1322,7 +1322,7 @@ class LibraryMixin(ApiBase):
             if coerced_game_id is None:
                 return {
                     "success": False,
-                    "error": msg("common.message.game_not_found_3"),
+                    "error": msg("common.message.no_such_game"),
                     "error_code": "game_not_found",
                 }
 
@@ -1407,7 +1407,7 @@ class LibraryMixin(ApiBase):
         if coerced_game_id is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         coerced_names = self._coerce_names_sequence(names)

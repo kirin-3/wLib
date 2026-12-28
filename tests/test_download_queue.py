@@ -559,7 +559,7 @@ def test_queue_survives_a_restart(worker, clock):
     assert restored.get(d).state == QUEUED and restored.get(b).state == QUEUED
 
 
-_NO_SPACE = "downloads.message.not_enough_disk_space"
+_NO_SPACE = "downloads.message.not_enough_disk_space_bytes"
 
 
 def _failed_job(worker, clock):

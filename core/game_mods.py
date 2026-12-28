@@ -1210,7 +1210,7 @@ def _valid_id(value: str) -> bool:
 
 def staging_dir(root: str, staged_id: str) -> str:
     if not _valid_id(staged_id):
-        raise ModError(msg("tools.message.mod_preview_not_valid_any_more_2"))
+        raise ModError(msg("tools.message.mod_preview_expired"))
     return to_os(root, staging_rel(staged_id))
 
 

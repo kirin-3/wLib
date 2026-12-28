@@ -349,7 +349,7 @@ def _not_in_app_error(host: str) -> str:
     if host == "pixeldrain":
         return msg("downloads.message.pixeldrain_folder_links_not_supported")
     if host == "mega":
-        return msg("downloads.message.unsupported_mega_link_2")
+        return msg("downloads.message.unsupported_mega_folder_link")
     if host == "buzzheavier":
         return msg("downloads.message.buzzheavier_link_cannot_downloaded_in_app")
     return msg("downloads.message.mirror_cannot_downloaded_in_app")
@@ -453,7 +453,7 @@ class UpdateDownloads:
             return {
                 "success": False,
                 "code": "not_found",
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
             }
         if not uses_source(game, site):
             return {
@@ -521,7 +521,7 @@ class UpdateDownloads:
         except sqlite3.Error:
             game = database.get_game(game_id)
         if not game:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         lc_id = lewdcorner.extract_thread_id(game.get("lc_url"))
         catalog = game_lookup.lc_thread_entries([lc_id]).get(lc_id, {}) if lc_id else {}
         lc_enabled = bool(lc_id) and lewdcorner.setting_enabled(
@@ -1062,9 +1062,7 @@ class UpdateDownloads:
                     and (copy is None or link.key.copy == copy)
                 ] or links
             if len({link.key for link in links}) > 1:
-                raise DownloadError(
-                    msg("downloads.message.mirror_no_longer_available_3")
-                )
+                raise DownloadError(msg("downloads.message.mirror_unclear"))
         if not links:
             raise DownloadError(_gone(job.version))
         if len({link.key for link in links}) > 1:
@@ -1073,9 +1071,7 @@ class UpdateDownloads:
                 or "kind" in source
                 or len({link.key.kind for link in links}) > 1
             ):
-                raise DownloadError(
-                    msg("downloads.message.mirror_no_longer_available_3")
-                )
+                raise DownloadError(msg("downloads.message.mirror_unclear"))
             # Within a single kind, legacy copy numbers use the same order.
             links = [link for link in links if link.key.copy == copy]
             if not links:
@@ -1254,6 +1250,7 @@ def _full_match(key: _LinkKey) -> Callable[[_LinkKey], bool]:
 def _gone(version: str) -> str:
     if version.strip():
         return msg(
-            "downloads.message.mirror_no_longer_available_2", version=version.strip()
+            "downloads.message.mirror_no_longer_available_for_version",
+            version=version.strip(),
         )
     return msg("downloads.message.mirror_no_longer_available")

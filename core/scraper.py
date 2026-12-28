@@ -162,7 +162,10 @@ def _run_paced_f95_request[T](
             # Every further request would be refused too and extends the ban.
             raise _F95RequestError(
                 "rate_limited",
-                msg("updates.message.rate_limited_by_f95zone_2", seconds=int(wait) + 1),
+                msg(
+                    "updates.message.rate_limited_by_f95zone_seconds",
+                    seconds=int(wait) + 1,
+                ),
             )
         if _f95_last_request_finished is not None:
             remaining = get_request_interval_seconds() - (
@@ -1224,7 +1227,7 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
             error={
                 "success": False,
                 "code": "extension_unavailable",
-                "error": msg("updates.message.open_browser_with_wlib_extension_2"),
+                "error": msg("updates.message.open_browser_with_wlib_extension"),
             },
         )
     try:
@@ -1237,7 +1240,9 @@ def _read_thread_page(url: str, site: lewdcorner.Site = "f95") -> _ThreadPageRea
             error={
                 "success": False,
                 "code": "extension_unavailable",
-                "error": msg("updates.message.open_browser_with_wlib_extension"),
+                "error": msg(
+                    "updates.message.open_browser_with_wlib_extension_and_try_again"
+                ),
             },
         )
     except _F95RequestError as exc:

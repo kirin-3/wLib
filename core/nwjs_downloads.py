@@ -260,12 +260,15 @@ def install_version(
         raise NwjsError(msg("settings.message.download_not_valid_archive")) from exc
     except urllib.error.URLError as exc:
         raise NwjsError(
-            msg("settings.message.could_not_download_nw_js_2", version=version)
+            msg(
+                "settings.message.could_not_download_nw_js_check_connection",
+                version=version,
+            )
         ) from exc
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
             raise NwjsError(
-                msg("settings.message.there_not_enough_free_space_2", version=version)
+                msg("settings.message.not_enough_free_space_for_nw_js", version=version)
             ) from exc
         raise NwjsError(
             msg(

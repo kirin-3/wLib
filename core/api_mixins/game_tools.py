@@ -53,7 +53,7 @@ class GameToolsMixin(ApiBase):
     def _get_urm_game_dir(self, game_id: int, target_id: object = None) -> str:
         game = self._tool_game(game_id, target_id)
         if not game or not game[1]:
-            raise ValueError(msg("common.message.game_not_found_3"))
+            raise ValueError(msg("common.message.no_such_game"))
         return game[1]
 
     def get_urm_status(
@@ -68,7 +68,7 @@ class GameToolsMixin(ApiBase):
             if gid is None:
                 return {
                     "success": False,
-                    "error": msg("common.message.game_not_found_3"),
+                    "error": msg("common.message.no_such_game"),
                 }
             folder = self._get_urm_game_dir(gid, target_id=target_id)
             raw_source = str(get_setting("urm_rpa_path") or "").strip()
@@ -105,7 +105,7 @@ class GameToolsMixin(ApiBase):
             }
         game_id = self._coerce_db_id(game_id)
         if game_id is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         status = self.get_urm_status(game_id, target_id=target_id)
         if not status.get("success"):
             return status
@@ -255,7 +255,7 @@ class GameToolsMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "engine": "",
             }
         return {"success": True, "engine": detect_engine(game[1], game[2])}
@@ -306,7 +306,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id, folder, exe_path = game
         engine = detect_engine(folder, exe_path)
         try:
@@ -394,7 +394,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id, folder, exe_path = game
         if detect_engine(folder, exe_path) != engine:
             label = {
@@ -438,7 +438,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         unity = unity_tools.detect_unity(game[1], game[2])
         if unity is None:
             return {"success": False, "error": msg("tools.message.game_not_unity_game")}
@@ -562,7 +562,7 @@ class GameToolsMixin(ApiBase):
             }
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
 
         def body(
             folder: str, progress: ProgressFn, cancelled: CancelFn
@@ -600,7 +600,7 @@ class GameToolsMixin(ApiBase):
             }
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
 
         def body(
             folder: str, _progress: ProgressFn, _cancelled: CancelFn
@@ -626,7 +626,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
 
         def body(
             folder: str, _progress: ProgressFn, _cancelled: CancelFn
@@ -704,12 +704,12 @@ class GameToolsMixin(ApiBase):
         release, error = unity_decensor.get_release(pack)
         if release is None:
             raise GameToolError(
-                error or msg("tools.message.release_could_not_loaded", name=name)
+                error or msg("tools.message.named_release_could_not_loaded", name=name)
             )
         asset = unity_decensor.find_asset(release, build)
         if asset is None:
             raise GameToolError(
-                msg("tools.message.release_has_no_file_for_bepinex", name=name)
+                msg("tools.message.named_release_has_no_file_for_bepinex", name=name)
             )
         archive = unity_tools.download_cached(
             asset.url,
@@ -794,7 +794,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id = game[0]
 
         def body(
@@ -831,7 +831,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id, folder, exe_path = game
         if detect_engine(folder, exe_path) != ENGINE_UNITY:
             return {"success": False, "error": msg("tools.message.game_not_unity_game")}
@@ -922,7 +922,7 @@ class GameToolsMixin(ApiBase):
             }
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id = game[0]
 
         def body(
@@ -958,7 +958,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id = game[0]
         exhausted = False
 
@@ -1029,7 +1029,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
 
         def body(
             folder: str, _progress: ProgressFn, _cancelled: CancelFn
@@ -1159,7 +1159,7 @@ class GameToolsMixin(ApiBase):
 
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_id, folder, exe_path = game
         root = (
             rpgm_data_root(folder)
@@ -1334,7 +1334,7 @@ class GameToolsMixin(ApiBase):
             }
         game = self._tool_game(game_id, target_id=target_id)
         if game is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         _coerced_id, folder, exe_path = game
         root = (
             rpgm_data_root(folder)

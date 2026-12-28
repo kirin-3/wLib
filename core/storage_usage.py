@@ -1270,7 +1270,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         gid = _game_id_of(game)
         if gid is None:
             continue
-        title = str(game.get("title") or msg("common.message.game_2", number=gid))
+        title = str(game.get("title") or msg("common.message.game_number", number=gid))
         exe = absolute_game_path(game.get("exe_path"))
         root_res = storage_root(game, ctx)
         versions: list[VersionReport] = []
@@ -1375,9 +1375,9 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             gid = user_ids[0]
             game = games_by_id.get(gid)
             title = (
-                str(game.get("title") or msg("common.message.game_2", number=gid))
+                str(game.get("title") or msg("common.message.game_number", number=gid))
                 if game
-                else msg("common.message.game_2", number=gid)
+                else msg("common.message.game_number", number=gid)
             )
             _ = add_unit(
                 "wine_prefixes",
@@ -1413,7 +1413,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             entry.shared_with = [
                 game_entries[oid].title
                 if oid in game_entries
-                else msg("common.message.game_2", number=oid)
+                else msg("common.message.game_number", number=oid)
                 for oid in other_ids
             ]
 
@@ -1432,7 +1432,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             owner = (gid, "torrent")
             title = str(
                 games_by_id[gid].get("title")
-                or msg("common.message.game_2", number=gid)
+                or msg("common.message.game_number", number=gid)
             )
             label = msg("storage.item.torrent", title=title)
             if gid not in game_entries:
@@ -2070,7 +2070,7 @@ class StorageScanService:
             label = (
                 row["title"]
                 if row is not None
-                else msg("common.message.game_2", number=game_id)
+                else msg("common.message.game_number", number=game_id)
             )
 
         # Read the recount conditions without the state lock: they take other

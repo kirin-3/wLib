@@ -1965,7 +1965,7 @@ def _move_folder(
     how = trash_root(root, context.library_folders)
     warning = ""
     if how == "in_place":
-        warning = msg("game.message.old_folder_could_not_moved_2")
+        warning = msg("game.message.old_folder_deleted_in_place")
     elif how == "kept":
         warning = msg("game.message.old_folder_could_not_moved", folder=root)
     return MoveOutcome("moved", warning=warning)

@@ -60,7 +60,7 @@ def _protected_places() -> list[tuple[str, str]]:
     for game in database.get_all_games():
         if not absolute_game_path(game.get("exe_path")):
             continue
-        title = str(game.get("title") or msg("common.message.a_game_2"))
+        title = str(game.get("title") or msg("common.message.some_game"))
         places += [
             (item.root, msg("settings.message.folder_inside_game_folder", title=title))
             for item in game_roots(game, context)

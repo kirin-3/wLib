@@ -5183,7 +5183,7 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
             ).fetchone(),
         )
         if row is None:
-            raise sqlite3.IntegrityError(msg("common.message.game_not_found_2"))
+            raise sqlite3.IntegrityError(msg("common.message.the_game_not_found"))
         own_version = default_part_version(dict(row))
         changed: dict[str, object] = {}
         for column in _REPOINT_GAME_COLUMNS:
@@ -5262,7 +5262,7 @@ def clear_game_install(game_id: int) -> None:
                 ).fetchone(),
             )
             if game_row is None:
-                raise sqlite3.IntegrityError(msg("common.message.game_not_found_2"))
+                raise sqlite3.IntegrityError(msg("common.message.the_game_not_found"))
             version_target_rows = cast(
                 list[sqlite3.Row],
                 conn.execute(
@@ -5275,7 +5275,7 @@ def clear_game_install(game_id: int) -> None:
                 (OWNERSHIP_OWNED, game_id),
             )
             if cursor.rowcount == 0:
-                raise sqlite3.IntegrityError(msg("common.message.game_not_found_2"))
+                raise sqlite3.IntegrityError(msg("common.message.the_game_not_found"))
             _ = conn.execute(
                 "DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,)
             )

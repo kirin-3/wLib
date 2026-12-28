@@ -55,7 +55,7 @@ def runner_token(data_dir: str | None = None) -> str:
 
 def _path(game_id: int, data_dir: str | None = None) -> Path:
     if game_id <= 0:
-        raise ValueError(msg("internal.arguments.invalid_game_id_2"))
+        raise ValueError(msg("internal.arguments.invalid_game_id_capital"))
     return Path(data_dir or get_data_dir()) / "runs" / f"{game_id}.json"
 
 
@@ -180,7 +180,9 @@ def running_claims(
             continue
         try:
             record = cast(dict[str, object], json.loads(path.read_text("utf-8")))
-            entry = _record_claim(record, msg("common.message.game_2", number=game_id))
+            entry = _record_claim(
+                record, msg("common.message.game_number", number=game_id)
+            )
         except (OSError, ValueError, AttributeError):
             continue
         if entry is not None:
@@ -470,7 +472,9 @@ def run(game_id: int) -> int:
         return 1
     if game is None:
         report_error(
-            game_id, msg("game.message.game_not_found_2", number=game_id), launch_id
+            game_id,
+            msg("game.message.game_number_not_found", number=game_id),
+            launch_id,
         )
         return 2
     window = _window_request("/api/running")

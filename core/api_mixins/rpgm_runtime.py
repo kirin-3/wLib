@@ -909,7 +909,9 @@ class RpgmRuntimeMixin(ApiBase):
             if not runner_status["available"]:
                 return {
                     "success": False,
-                    "error": msg("settings.message.install_rpg_maker_linux_runner_2"),
+                    "error": msg(
+                        "settings.message.install_rpg_maker_linux_runner_before_mkxp_z"
+                    ),
                 }
             if runner_status["mkxpz"]["installed"]:
                 return {

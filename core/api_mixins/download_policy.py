@@ -137,7 +137,7 @@ class DownloadPolicyMixin(ApiBase):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         own = normalize_download_policy(game.get("download_policy"))
@@ -212,7 +212,7 @@ class DownloadPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         before, after = written

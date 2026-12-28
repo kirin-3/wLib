@@ -215,7 +215,7 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         return tag_sources_payload(written[0])
@@ -275,7 +275,7 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         return self._tag_change_result(gid, written)
@@ -316,7 +316,7 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         if locked:
@@ -362,7 +362,7 @@ class TagPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         if conflict:

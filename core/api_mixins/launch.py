@@ -336,7 +336,7 @@ class LaunchMixin(ApiBase):
                 "success": False,
                 "error": msg(
                     "common.named_reason",
-                    name=fields.get("name", msg("game.message.tool_2")),
+                    name=fields.get("name", msg("game.message.tool")),
                     reason=exc,
                 ),
             }
@@ -359,7 +359,7 @@ class LaunchMixin(ApiBase):
         game_id = self._coerce_db_id(game_id)
         tool_id = self._coerce_db_id(tool_id)
         tool = database.get_companion_tool(tool_id) if tool_id is not None else None
-        name = tool["name"] if tool else msg("game.message.tool_2")
+        name = tool["name"] if tool else msg("game.message.tool")
         if game_id is None or database.get_game(game_id) is None:
             return {
                 "success": False,
@@ -403,7 +403,7 @@ class LaunchMixin(ApiBase):
         game_id = self._coerce_db_id(game_id)
         tool_id = self._coerce_db_id(tool_id)
         tool = database.get_companion_tool(tool_id) if tool_id is not None else None
-        name = tool["name"] if tool else msg("game.message.tool", number=tool_id)
+        name = tool["name"] if tool else msg("game.message.tool_number", number=tool_id)
         if not is_linux():
             return unsupported_on_host(name)
         if tool is None:
@@ -1720,7 +1720,7 @@ class LaunchMixin(ApiBase):
                 sandboxed=sandboxed,
                 umu=umu,
                 network_blocked=blocked,
-                title=title or msg("common.message.game_2", number=game_id),
+                title=title or msg("common.message.game_number", number=game_id),
                 launch_token=launch_id,
             )
             conflict = self.launcher.reserve_external(game_id, entry)

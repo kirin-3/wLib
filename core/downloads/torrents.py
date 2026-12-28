@@ -903,7 +903,7 @@ class TorrentSupervisor:
         if free < meta.size:
             raise DownloadError(
                 msg(
-                    "downloads.message.not_enough_disk_space_2",
+                    "downloads.message.not_enough_disk_space",
                     needed=_size_text(meta.size),
                     free=_size_text(free),
                 )

@@ -1157,7 +1157,7 @@ class DiscoverMixin(LibraryMixin):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         with self._status_lock:
@@ -1332,7 +1332,7 @@ class DiscoverMixin(LibraryMixin):
         if snapshot_state is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         snapshot_cols, snapshot_f95_posts = snapshot_state
@@ -1450,7 +1450,7 @@ class DiscoverMixin(LibraryMixin):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         with self._status_lock:
@@ -1494,7 +1494,7 @@ class DiscoverMixin(LibraryMixin):
         if snapshot_state is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         snapshot_cols, snapshot_f95_posts = snapshot_state
@@ -1580,7 +1580,7 @@ class DiscoverMixin(LibraryMixin):
         if game is None:
             return {
                 "success": False,
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         with self._status_lock:

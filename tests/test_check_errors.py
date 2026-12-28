@@ -31,6 +31,6 @@ def test_a_result_without_an_error_stays_as_it_is():
 
 
 def test_the_reason_of_a_failed_run_stays_a_message():
-    reason = msg("common.message.game_not_found_3")
+    reason = msg("common.message.no_such_game")
     failed = msg("updates.message.update_check_failed", reason=reason)
     assert error_fields(failed)["error_reason"] is reason

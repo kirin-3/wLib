@@ -285,7 +285,7 @@ class DownloadsMixin(ApiBase):
             return {
                 "success": False,
                 "code": "invalid_game",
-                "error": msg("internal.arguments.invalid_game_id_2"),
+                "error": msg("internal.arguments.invalid_game_id_capital"),
             }
         if site != "f95" and site != "lc":
             return {
@@ -299,7 +299,7 @@ class DownloadsMixin(ApiBase):
             return {
                 "success": False,
                 "code": "not_found",
-                "error": msg("common.message.game_not_found_3"),
+                "error": msg("common.message.no_such_game"),
             }
         if not uses_source(game, wanted_site, off=()):
             return {
@@ -808,7 +808,7 @@ class DownloadsMixin(ApiBase):
         coerced_id = self._coerce_db_id(game_id)
         game = database.get_game(coerced_id) if coerced_id is not None else None
         if not game:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         blocked, permit = _network_gate(
             msg("frame.network.action.rpdl_search"), allow_network_once
         )
@@ -847,7 +847,7 @@ class DownloadsMixin(ApiBase):
         coerced_id = self._coerce_db_id(game_id)
         game = database.get_game(coerced_id) if coerced_id is not None else None
         if coerced_id is None or not game:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         if (
             isinstance(torrent_id, bool)
             or not isinstance(torrent_id, int)
@@ -1717,7 +1717,7 @@ class DownloadsMixin(ApiBase):
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
-            return {"success": False, "error": msg("common.message.game_not_found_3")}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         coerced_target = self._coerce_db_id(target_id)
         if target_id is not None and coerced_target is None:
             return {

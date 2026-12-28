@@ -99,7 +99,7 @@ class ModsMixin(ApiBase):
         if isinstance(exc, OSError):
             return {
                 "success": False,
-                "error": msg("tools.message.could_not_change_mods_2", reason=exc),
+                "error": msg("tools.message.could_not_change_mods_reason", reason=exc),
             }
         return {"success": False, "error": msg("tools.message.could_not_change_mods")}
 
@@ -452,7 +452,7 @@ class ModsMixin(ApiBase):
         if staged is None or staged[1] != root:
             return {
                 "success": False,
-                "error": msg("tools.message.mod_preview_not_valid_any_more_2"),
+                "error": msg("tools.message.mod_preview_expired"),
             }
         payload = _options(choice)
         mod_root = payload.get("root")

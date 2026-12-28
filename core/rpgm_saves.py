@@ -105,7 +105,7 @@ def decode_save(data: bytes, fmt: str) -> JsonDict:
         RecursionError,
     ) as exc:
         raise UnsupportedSaveFormat(
-            msg("tools.message.save_format_not_supported_may_encrypted_2")
+            msg("tools.message.save_format_may_encrypted_by_plugin")
         ) from exc
     if not isinstance(tree, dict):
         raise UnsupportedSaveFormat(msg("tools.message.save_does_not_hold_json_object"))

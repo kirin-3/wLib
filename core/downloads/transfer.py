@@ -304,7 +304,7 @@ def transfer(
             ):
                 raise DownloadError(
                     msg(
-                        "downloads.message.not_enough_disk_space",
+                        "downloads.message.not_enough_disk_space_bytes",
                         needed=info.size - offset,
                     )
                 )

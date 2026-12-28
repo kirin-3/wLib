@@ -117,7 +117,7 @@ def solve_hashcash(
         if int.from_bytes(digest[:4], "big") <= threshold:
             return f"1:{token_text}:{_encode(prefix)}"
         nonce += 1
-    raise DownloadError(msg("downloads.message.mega_refused_request_2"))
+    raise DownloadError(msg("downloads.message.mega_refused_request_try_another"))
 
 
 def _key_parts(raw: bytes) -> tuple[bytes, bytes, bytes]:
@@ -206,7 +206,7 @@ def _request(
                 continue
             if exc.code == 402:
                 raise DownloadError(
-                    msg("downloads.message.mega_refused_request_2")
+                    msg("downloads.message.mega_refused_request_try_another")
                 ) from exc
             raise DownloadError(classify_error(exc.code)) from exc
         except (URLError, OSError, ValueError) as exc:

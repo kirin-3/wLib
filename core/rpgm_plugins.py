@@ -174,7 +174,7 @@ def _decode(text: str, pos: int) -> tuple[object, int]:
         value, end = cast(tuple[object, int], _DECODER.raw_decode(text, pos))
     except json.JSONDecodeError as exc:
         raise PluginListError(
-            msg("internal.rpgm_plugins.plugins_array_not_valid_json_2", reason=exc)
+            msg("internal.rpgm_plugins.plugins_array_not_valid_json", reason=exc)
         ) from exc
     return value, end
 
@@ -183,7 +183,7 @@ def _invalid(text: str, pos: int, expected: str) -> PluginListError:
     line = text.count("\n", 0, pos) + 1
     return PluginListError(
         msg(
-            "internal.rpgm_plugins.plugins_array_not_valid_json",
+            "internal.rpgm_plugins.plugins_array_expected",
             expected=expected,
             line=line,
         )
@@ -727,7 +727,10 @@ def _find_plugin_file_ci(plugins_dir: str, name: str) -> tuple[str | None, str |
         names = sorted(os.listdir(plugins_dir))
     except OSError as exc:
         raise PluginListError(
-            msg("tools.message.js_plugins_cannot_read_2", reason=exc.strerror or exc)
+            msg(
+                "tools.message.js_plugins_folder_cannot_read",
+                reason=exc.strerror or exc,
+            )
         ) from exc
     exact = name + ".js"
     if exact in names:
