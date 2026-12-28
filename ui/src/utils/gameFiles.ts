@@ -83,9 +83,7 @@ export const moveLabel = (state: MoveState["state"], percent: number, copy: bool
     ? copy ? t("game.files.copying_percent", { percent }) : t("game.files.moving_percent", { percent })
     : state === "waiting" ? t("game.files.waiting") : "";
 
-const isCopying = (status: MoveStatus | null): boolean => !!status?.current && status.copies.includes(status.current.game_id);
-/** "Copying" while the queue's current game is copied, else "Moving". */
-export const currentMoveVerb = (status: MoveStatus | null): string => (isCopying(status) ? t("game.files.copying") : t("game.files.moving"));
+export const isCopying = (status: MoveStatus | null): boolean => !!status?.current && status.copies.includes(status.current.game_id);
 
 export const moveStateFor = (status: MoveStatus | null, gameId: number): MoveState => {
   if (!status) return NO_MOVE;

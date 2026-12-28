@@ -5,6 +5,7 @@
 // The open game is marked; choosing another game opens it.
 import { computed } from "vue";
 import { IconCircleCheck } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
@@ -23,8 +24,8 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
 
 <template>
   <div v-if="members.length > 1" class="space-y-3" data-testid="game-series-list">
-    <h3 class="detail-group-heading mb-2">In this series</h3>
-    <ol class="series-list" :aria-label="`Games in the series ${game.series}`">
+    <h3 class="detail-group-heading mb-2">{{ t("library.series.in_this_series") }}</h3>
+    <ol class="series-list" :aria-label="t('library.series.games_in_the_series', { series: game.series ?? '' })">
       <li v-for="member in members" :key="member.id">
         <!-- The open game is a plain row, not a disabled button: Game Detail gives
              disabled buttons a muted, dashed look that hid the "This game" mark. -->
@@ -47,11 +48,11 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
               <component :is="getGamePlayStatusMeta(member).icon" class="w-3.5 h-3.5" :class="getGamePlayStatusMeta(member).toneClass" aria-hidden="true" />
               {{ getGamePlayStatusMeta(member).label }}
               <span aria-hidden="true">·</span>
-              <span v-if="!isInstalled(member)">Not installed</span>
-              <span v-else class="inline-flex items-center gap-1"><IconCircleCheck class="w-3.5 h-3.5" aria-hidden="true" />Installed</span>
+              <span v-if="!isInstalled(member)">{{ t("library.series.not_installed") }}</span>
+              <span v-else class="inline-flex items-center gap-1"><IconCircleCheck class="w-3.5 h-3.5" aria-hidden="true" />{{ t("library.series.installed") }}</span>
             </span>
           </span>
-          <span v-if="member.id === game.id" class="series-current">This game</span>
+          <span v-if="member.id === game.id" class="series-current">{{ t("library.series.this_game") }}</span>
         </component>
       </li>
     </ol>

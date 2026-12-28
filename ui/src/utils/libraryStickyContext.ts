@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure geometry and presentation helpers for the Library sticky context bar.
+import { formatFixed, t, tCountPlain } from "../i18n/index.ts";
 
 export interface StickyContextVisibilityInput {
   /** Bottom edge of the scrolling header/tabs/toolbar block in CSS pixels. */
@@ -63,15 +64,15 @@ export interface StickyContextSummary {
 
 export function formatStickyContextSummary(input: StickyContextSummaryInput): StickyContextSummary {
   const trimmed = input.activeCollection.trim();
-  const tabLabel = trimmed || "All";
+  const tabLabel = trimmed || t("library.sticky.all");
   const isSmart = input.activeCollectionKind === "smart" && trimmed !== "";
   const countText =
     input.filteredCount !== input.totalCount
-      ? `${input.filteredCount} of ${input.totalCount}`
-      : `${input.totalCount} ${input.totalCount === 1 ? "game" : "games"}`;
+      ? t("library.sticky.of", { filtered_count: formatFixed(input.filteredCount), total_count: formatFixed(input.totalCount) })
+      : tCountPlain("common.count.games", input.totalCount);
   const filterBadgeText =
     input.activeFilterCount > 0
-      ? `${input.activeFilterCount} ${input.activeFilterCount === 1 ? "filter" : "filters"}`
+      ? tCountPlain("common.count.filters", input.activeFilterCount)
       : null;
   return { tabLabel, isSmart, countText, filterBadgeText };
 }

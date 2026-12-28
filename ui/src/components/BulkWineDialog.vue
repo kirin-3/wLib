@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconGlass } from "@tabler/icons-vue";
+import { formatFixed, t } from "../i18n";
 import { api, type GameRecord, type RunnerInfo } from "../services/api";
 import { wineApplicable } from "../utils/bulkActions";
 import { useModalKeyboard } from "../utils/modalKeyboard";
@@ -31,11 +32,11 @@ const applicableCount = computed(() => props.games.filter((game) => wineApplicab
 const trimmedPath = computed(() => prefixPath.value.trim());
 const pathValid = computed(() => trimmedPath.value.startsWith("/"));
 const reason = computed(() => {
-  if (prefixMode.value === "keep" && runnerMode.value === "keep") return "Choose a prefix or a runner to change";
-  if (prefixMode.value === "folder" && !trimmedPath.value) return "Enter a prefix folder";
-  if (prefixMode.value === "folder" && !pathValid.value) return "The prefix folder must be an absolute path";
-  if (runnerMode.value === "set" && !runnerPath.value) return "Choose a runner";
-  if (!applicableCount.value) return "No selected game uses Wine/Proton without a sandbox";
+  if (prefixMode.value === "keep" && runnerMode.value === "keep") return t("library.bulk_wine.choose_a_prefix");
+  if (prefixMode.value === "folder" && !trimmedPath.value) return t("library.bulk_wine.enter_a_prefix_folder");
+  if (prefixMode.value === "folder" && !pathValid.value) return t("library.bulk_wine.prefix_folder_must");
+  if (runnerMode.value === "set" && !runnerPath.value) return t("library.bulk_wine.choose_a_runner");
+  if (!applicableCount.value) return t("library.bulk_wine.no_selected_game_uses_wine");
   return "";
 });
 
@@ -75,43 +76,43 @@ const apply = () => {
           <div class="flex gap-4">
             <span class="wine-icon" aria-hidden="true"><IconGlass class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
-              <h3 id="bulk-wine-title" class="ui-dialog-title" style="color: var(--text-primary)">Set Wine/Proton</h3>
-              <p class="mt-1 text-sm" style="color: var(--text-secondary)">{{ applicableCount }} of {{ games.length }} selected games can change. Native, custom, sandboxed and running games are skipped.</p>
+              <h3 id="bulk-wine-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ t("library.bulk_wine.set_wine_proton") }}</h3>
+              <p class="mt-1 text-sm" style="color: var(--text-secondary)">{{ t("library.bulk_wine.of_selected_games_can_change", { applicable_count: formatFixed(applicableCount), number: formatFixed(games.length) }) }}</p>
             </div>
           </div>
 
           <fieldset class="space-y-2">
-            <legend class="wine-label">Wine prefix</legend>
-            <label class="flex items-center gap-2 text-sm"><input v-model="prefixMode" type="radio" value="keep" /> Leave unchanged</label>
-            <label class="flex items-center gap-2 text-sm"><input v-model="prefixMode" type="radio" value="folder" /> Use this folder</label>
+            <legend class="wine-label">{{ t("library.bulk_wine.wine_prefix") }}</legend>
+            <label class="flex items-center gap-2 text-sm"><input v-model="prefixMode" type="radio" value="keep" /> {{ t("library.bulk_wine.leave_unchanged") }}</label>
+            <label class="flex items-center gap-2 text-sm"><input v-model="prefixMode" type="radio" value="folder" /> {{ t("library.bulk_wine.use_this_folder") }}</label>
             <div v-if="prefixMode === 'folder'" class="pl-6 space-y-1">
               <div class="flex gap-2">
-                <input v-model="prefixPath" type="text" aria-label="Prefix folder" placeholder="/home/user/games/shared_prefix" class="wine-input flex-1 font-mono text-xs" />
-                <button type="button" class="ui-action-btn wine-browse px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="browse">Browse</button>
+                <input v-model="prefixPath" type="text" :aria-label="t('library.bulk_wine.prefix_folder')" :placeholder="t('library.bulk_wine.home_user_games_shared_prefix')" class="wine-input flex-1 font-mono text-xs" />
+                <button type="button" class="ui-action-btn wine-browse px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="browse">{{ t("common.button.browse") }}</button>
               </div>
               <PathStatus :path="prefixPath" kind="dir" />
-              <p class="text-xs" style="color: var(--text-muted)">Games sharing a prefix can only run one at a time. The first launch creates the prefix.</p>
+              <p class="text-xs" style="color: var(--text-muted)">{{ t("library.bulk_wine.games_sharing_a_prefix") }}</p>
             </div>
-            <label class="flex items-center gap-2 text-sm"><input v-model="prefixMode" type="radio" value="default" /> Use the default prefix</label>
+            <label class="flex items-center gap-2 text-sm"><input v-model="prefixMode" type="radio" value="default" /> {{ t("library.bulk_wine.use_the_default_prefix") }}</label>
           </fieldset>
 
           <fieldset class="space-y-2">
-            <legend class="wine-label">Runner</legend>
-            <label class="flex items-center gap-2 text-sm"><input v-model="runnerMode" type="radio" value="keep" /> Leave unchanged</label>
-            <label class="flex items-center gap-2 text-sm"><input v-model="runnerMode" type="radio" value="set" /> Use this runner</label>
+            <legend class="wine-label">{{ t("library.bulk_wine.runner") }}</legend>
+            <label class="flex items-center gap-2 text-sm"><input v-model="runnerMode" type="radio" value="keep" /> {{ t("library.bulk_wine.leave_unchanged") }}</label>
+            <label class="flex items-center gap-2 text-sm"><input v-model="runnerMode" type="radio" value="set" /> {{ t("library.bulk_wine.use_this_runner") }}</label>
             <div v-if="runnerMode === 'set'" class="pl-6">
-              <select v-model="runnerPath" aria-label="Runner" class="wine-input w-full text-sm">
-                <option value="">{{ loadingRunners ? "Loading runners..." : "Choose a runner" }}</option>
+              <select v-model="runnerPath" :aria-label="t('library.bulk_wine.runner')" class="wine-input w-full text-sm">
+                <option value="">{{ loadingRunners ? t("library.bulk_wine.loading_runners") : t("library.bulk_wine.choose_a_runner") }}</option>
                 <option v-for="runner in runners" :key="runner.path" :value="runner.path">{{ runner.name }}</option>
               </select>
             </div>
-            <label class="flex items-center gap-2 text-sm"><input v-model="runnerMode" type="radio" value="global" /> Use the global runner</label>
+            <label class="flex items-center gap-2 text-sm"><input v-model="runnerMode" type="radio" value="global" /> {{ t("library.bulk_wine.use_the_global_runner") }}</label>
           </fieldset>
         </div>
         <div class="px-6 py-4 flex items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <span v-if="reason" class="mr-auto text-xs" style="color: var(--text-muted)">{{ reason }}</span>
-          <button class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
-          <button class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)" :disabled="!!reason" :title="reason" @click="apply">Apply</button>
+          <button class="ui-cancel-btn px-5 py-2.5 rounded-lg text-sm" @click="close">{{ t("common.button.cancel") }}</button>
+          <button class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)" :disabled="!!reason" :title="reason" @click="apply">{{ t("common.button.apply") }}</button>
         </div>
       </section>
     </div>

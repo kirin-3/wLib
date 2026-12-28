@@ -13,7 +13,7 @@ type Name = keyof typeof en;
 export type CountName = Name extends infer Each ? (Each extends `${infer Base}_other` ? Base : never) : never;
 export type TextName = Exclude<Name, `${CountName}_one` | `${CountName}_other`>;
 export type Texts = Readonly<Record<string, string>>;
-export type Values = Readonly<Record<string, string | number>>;
+export type Values = Readonly<Record<string, string | number | null | undefined>>;
 
 const ENGLISH = "en";
 const english: Texts = en;
@@ -59,10 +59,10 @@ const unknown = (message: string): void => {
   console.error(message);
 };
 
-/** Puts the values in, in one pass: braces inside a value stay. */
+/** Puts the values in, in one pass: braces inside a value stay. As in a template, null shows nothing. */
 export const fillText = (name: string, text: string, values: Values): string =>
   text.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (written, key: string) => {
-    const value = Object.hasOwn(values, key) ? values[key] : undefined;
+    const value = Object.hasOwn(values, key) ? values[key] ?? "" : undefined;
     if (value !== undefined) return String(value);
     unknown(`The text "${name}" got no value for "${key}".`); // i18n-ignore: for developers
     return written;

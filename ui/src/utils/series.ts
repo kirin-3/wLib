@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Series order rules (library-features, design decisions 1 and 2).
+import { t } from "../i18n/index.ts";
 
 export const SERIES_NAME_MAX = 80;
 export const SERIES_ORDER_MAX = 20;
@@ -67,16 +68,16 @@ export const compareBySeries = (left: SeriesGame, right: SeriesGame, direction: 
 
 /** Text to show for a series name the user typed; "" when it is fine. */
 export const seriesNameError = (value: string): string =>
-  value.trim().length > SERIES_NAME_MAX ? `The series name is too long (${SERIES_NAME_MAX} characters at most)` : "";
+  value.trim().length > SERIES_NAME_MAX ? t("library.series.series_name_is_too_long", { series_name_max: SERIES_NAME_MAX }) : "";
 
 export const seriesOrderError = (value: string): string =>
-  value.trim().length > SERIES_ORDER_MAX ? `The position is too long (${SERIES_ORDER_MAX} characters at most)` : "";
+  value.trim().length > SERIES_ORDER_MAX ? t("library.series.position_is_too_long_characters", { series_order_max: SERIES_ORDER_MAX }) : "";
 
 /** The filter value of "No series". A series name never holds a control
  *  character (core/series.py removes them), so this value is never a name. */
 export const NO_SERIES_FILTER = "\u0000none";
 
-export const seriesFilterLabel = (value: string): string => (value === NO_SERIES_FILTER ? "No series" : value);
+export const seriesFilterLabel = (value: string): string => (value === NO_SERIES_FILTER ? t("library.series.no_series") : value);
 
 /** Include and exclude by series name (letter case ignored) or "No series". */
 export const matchesSeriesFilter = (
@@ -137,7 +138,7 @@ export const seriesFilterOptions = (
     byKey.set(seriesKey(name), entry);
   }
   const options = [...byKey.values()].sort((a, b) => textCompare(a.label, b.label));
-  if (without && options.length) options.push({ value: NO_SERIES_FILTER, label: "No series", count: without });
+  if (without && options.length) options.push({ value: NO_SERIES_FILTER, label: t("library.series.no_series"), count: without });
   return options;
 };
 

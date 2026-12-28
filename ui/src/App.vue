@@ -794,7 +794,7 @@ const handleLaunchCommandWarning = (event: Event) => {
   const detail = (event as CustomEvent<{ gameId?: number | null; error?: string }>).detail;
   if (!detail?.error) return;
   const title = gamesStore.games.value.find((game) => game.id === detail.gameId)?.title;
-  notify(detail.error, "error", title ? t("frame.notice.after_exit_command_2", { title }) : t("frame.notice.after_exit_command"));
+  notify(detail.error, "error", title ? t("frame.notice.game_after_exit_command", { title }) : t("frame.notice.after_exit_command"));
 };
 
 // The automatic save backup after a session, or before a launch, failed.
@@ -802,7 +802,7 @@ const handleSaveBackup = (event: Event) => {
   const detail = (event as CustomEvent<{ gameId?: number | null; success?: boolean; error?: string }>).detail;
   if (!detail || detail.success !== false || !detail.error) return;
   const title = gamesStore.games.value.find((game) => game.id === detail.gameId)?.title;
-  notify(detail.error, "error", title ? t("frame.notice.saves_not_backed_up_2", { title }) : t("frame.notice.saves_not_backed_up"));
+  notify(detail.error, "error", title ? t("frame.notice.game_saves_not_backed_up", { title }) : t("frame.notice.saves_not_backed_up"));
 };
 
 // A move of the save backups ended; it goes on when the user leaves Settings.

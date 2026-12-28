@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure helpers for protecting the Play/Stop toggle from accidental double-presses
 // and for building the Stop confirmation prompt and controller X hint.
+import { t } from "../i18n/index.ts";
 import { isInstalled } from "./libraryGames.ts";
 
 /** Milliseconds after a launch starts during which a second Play/Stop press is ignored. */
@@ -61,12 +62,12 @@ export interface StopGameConfirmOptions {
 }
 
 export function stopGameConfirmOptions(title?: string | null): StopGameConfirmOptions {
-  const label = (title ?? "").trim() || "this game";
+  const label = (title ?? "").trim();
   return {
-    title: "Stop game?",
-    message: `Stop ${label}? Unsaved progress in the game is lost.`,
-    confirmLabel: "Stop game",
-    cancelLabel: "Cancel",
+    title: t("library.launch.stop_game.title"),
+    message: label ? t("library.launch.stop_game.message", { label }) : t("library.launch.stop_game.message_unnamed"),
+    confirmLabel: t("library.launch.stop_game.confirm_button"),
+    cancelLabel: t("common.button.cancel"),
     danger: true,
   };
 }
@@ -74,9 +75,9 @@ export function stopGameConfirmOptions(title?: string | null): StopGameConfirmOp
 export function focusedGameActionHint(
   game: { id: number; exe_path?: string | null | undefined } | null | undefined,
   runningIds: ReadonlySet<number>,
-): "Play" | "Stop" | "Set up" {
-  if (!game) return "Play";
-  if (!isInstalled({ exe_path: game.exe_path ?? "" })) return "Set up";
-  if (runningIds.has(game.id)) return "Stop";
-  return "Play";
+): string {
+  if (!game) return t("library.card.play");
+  if (!isInstalled({ exe_path: game.exe_path ?? "" })) return t("library.card.set_up");
+  if (runningIds.has(game.id)) return t("library.card.stop");
+  return t("library.card.play");
 }

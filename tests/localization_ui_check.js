@@ -12,7 +12,7 @@ async page => {
   const url = page.url();
   const LANGUAGES = 'wlib-mock-languages', TEXTS = 'wlib-mock-language-texts', FILE = 'wlib-mock-translation-file', CHOICE = 'wlib-mock-translation-choice';
   const SETTINGS = 'wlib-mock-settings', SAVE_FAIL = 'wlib-mock-save-settings-fail';
-  const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion'];
+  const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-mock-smart-collections', 'wlib-library-view-state', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion'];
   const wanted = new URL(url).searchParams.get('check')?.split(',') ?? null;
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
@@ -66,6 +66,10 @@ async page => {
     return `[${parts.map((part, i) => i % 2 ? part : [...part].map(c => TO[FROM.indexOf(c)] ?? c).join('')).join('')}${'š'.repeat(Math.max(1, Math.round(letters * 0.4)))}]`;
   };
   const testTexts = Object.fromEntries(Object.entries(english).map(([name, text]) => [name, pseudo(text)]));
+  let testing = false;
+  /** The text of this name as the page shows it now, for a locator. */
+  const say = (name, values = {}) => (testing ? testTexts : english)[name].replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
+  const press = (name, values, role = 'button') => page.getByRole(role, { name: say(name, values), exact: true }).first().click();
   const languages = [{ code: 'en', name: 'English' }, { code: 'de', name: 'Deutsch' }, { code: 'en-XA', name: '[Test language]' }];
   const german = { 'settings.language.label': 'Sprache', 'stats.title': 'Statistik', 'stats.recap.lead': 'Gespielt: <time>{{time}}</time>', 'settings.language.next_start': '' };
 
@@ -90,7 +94,7 @@ async page => {
   /** What is wrong with the text and the controls that show now, each with its place in the page. */
   const problems = (own, inside) => page.evaluate(([names, own, inside]) => {
     const found = [];
-    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(el => el.checkVisibility());
+    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(el => el.checkVisibility() && !el.closest('[inert], [aria-hidden="true"]'));
     const root = dialogs.at(-1) ?? document.querySelector(inside);
     const placeOf = el => { const path = []; for (let at = el; at && at !== root; at = at.parentElement) path.unshift(`${at.localName}${[...at.parentElement?.children ?? []].indexOf(at)}`); return path.join('>'); };
     const add = (kind, el, text) => found.push({ kind, place: placeOf(el), text: text.replace(/\s+/g, ' ').slice(0, 120) });
@@ -109,6 +113,8 @@ async page => {
     // On top at its middle: not under a sticky header, a menu or a dialog, and not scrolled away.
     const onTop = (el, box) => { const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2); return !!hit && (el.contains(hit) || hit.contains(el)); };
     const scrolls = el => { for (let at = el; at && at !== document.body; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowX) && at.scrollWidth > at.clientWidth + 1) return true; return false; };
+    // The whole text is there on hover.
+    const hinted = (el, text) => !!el.closest('[title]')?.title.includes(text);
     let count = 0;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), shown = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -125,7 +131,7 @@ async page => {
       for (let box = parent; box && box !== root; box = box.parentElement) {
         const style = getComputedStyle(box);
         if (style.overflowX === 'visible') continue;
-        if (!/auto|scroll/.test(style.overflowX) && box.scrollWidth > box.clientWidth + 1 && style.textOverflow !== 'ellipsis' && !box.title) add('cut', parent, text);
+        if (!/auto|scroll/.test(style.overflowX) && box.scrollWidth > box.clientWidth + 1 && !hinted(box, text)) add(style.textOverflow === 'ellipsis' ? 'shortened' : 'cut', parent, text);
         break;
       }
       if (boxes.some(box => box.right > innerWidth + 1) && !scrolls(parent)) add('outside', parent, text);
@@ -151,6 +157,12 @@ async page => {
     return { found, count };
   }, [names, own, inside]);
 
+  const libraryGames = Array.from({ length: 9 }, (_, i) => ({
+    id: i + 1, title: `Qame ${i + 1}`, exe_path: i === 3 ? '' : `/g/${i}/game.sh`, engine: ["Ren'Py", 'Unity', 'Others'][i % 3], tags: 'sandbox, romance', developer: 'Qev',
+    play_status: ['Playing', 'Completed', 'Not Started'][i % 3], version: '1.0', latest_version: i % 2 ? '1.1' : '1.0', f95_url: `https://f95zone.to/threads/${i + 1}/`,
+    rating: '4.5 (100 reviews)', rating_count: 100, is_favorite: i === 0, thread_completed: i === 1, thread_onhold: i === 2 ? 1 : 0, series: i < 2 ? 'Qeries' : '', playtime_seconds: i * 4000,
+    last_played: i % 2 ? '2026-12-01T12:00:00Z' : null, date_added: '2025-01-01T12:00:00Z', collections: i === 4 ? ['Backlog'] : [],
+  }));
   const statuses = ['Playing', 'Completed', 'On Hold', 'Not Started'];
   const statsGames = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, title: `Qame ${i + 1}`, exe_path: `/g/${i}.sh`, tags: 'sandbox, romance', play_status: statuses[i % 4], date_added: '2025-01-01T12:00:00Z' }));
   /**
@@ -176,10 +188,55 @@ async page => {
         }],
       ],
     }],
+    library: [{
+      path: '/', store: {
+        'wlib-mock-games': libraryGames,
+        [SETTINGS]: { onboarding: 'done', collections: ['Backlog'], library_filter_presets: [{ name: 'Smart one', filterEngines: ["Ren'Py"], filterStatuses: ['Playing'], sortBy: 'title', sortDir: 'asc' }] },
+      },
+      own: ['Backlog', 'Smart one', 'sandbox', 'romance', 'XS', 'XL'],
+      steps: [
+        ['grid', () => page.locator('[data-game-id]').first().waitFor()],
+        ['actions of a game', async () => {
+          await page.locator('[data-game-id]').first().click({ button: 'right' });
+          await page.locator('#context-remove-hint').waitFor({ state: 'attached' });
+        }],
+        ['view menu', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('.library-view-menu button').first().click();
+          await page.locator('.library-view-menu [role^="menuitem"]').first().waitFor();
+        }],
+        ['list', async () => {
+          await page.getByRole('menuitemradio', { name: say('library.header.list') }).first().click();
+          await page.keyboard.press('Escape');
+          await page.locator('table tbody tr').first().waitFor();
+        }],
+        ['filters', async () => {
+          if (await page.locator('.library-toolbar-controls button').first().getAttribute('aria-expanded') !== 'true') await page.locator('.library-toolbar-controls button').first().click();
+          await page.locator('#library-filter-status button').first().click();
+          await page.locator('#library-filter-sources [data-filter-exclude]').nth(2).click({ force: true });
+        }],
+        ['selection', async () => {
+          if (await page.locator('.filters-backdrop').count()) await press('library.filter.close_filters');
+          await press('common.button.select');
+          for (const row of [0, 1]) await page.locator('[data-game-id] input[type="checkbox"], [data-game-id] [role="checkbox"], .row-selection-mark').nth(row).click();
+          await page.locator('[data-bulk-menu]').first().waitFor();
+        }],
+        ['bulk menu', async () => {
+          await page.locator('[data-bulk-menu]').last().click();
+          await page.getByRole('menu').waitFor();
+        }],
+        ['nothing found', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('.library-search-input').last().fill('zzz');
+          await page.waitForTimeout(400);
+        }],
+      ],
+    }, {
+      path: '/', store: { 'wlib-mock-games': [] },
+      steps: [['first run', () => page.locator('#library-first-run-title').waitFor()]],
+    }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
-      // These come from files that still have text of their own.
-      own: ['Finished', 'On hold', 'Not started', 'Show games with this tag'],
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {
         await page.locator(`[data-stats-kind="${kind}"]`).click();
         await until('The numbers', () => id('stats-content').getAttribute('aria-busy'), 'false');
@@ -188,9 +245,11 @@ async page => {
   };
 
   let texts = 0;
+  const all = [];
   const checkArea = async (area, layouts = [['dark', '100', 1280], ['light', '100', 900], ['light', '150', 1280]]) => {
     for (const { path, store = {}, own = [], inside = 'main', steps } of AREAS[area]) for (const [theme, scale, width] of layouts) {
       const open = async language => {
+        testing = !!language;
         for (const key of new Set([...keys, ...Object.keys(store)])) await set(key, null);
         for (const [key, value] of Object.entries({ [SETTINGS]: { onboarding: 'done' }, [LANGUAGES]: languages, [TEXTS]: testTexts, 'wlib-ui-motion': 'off', 'wlib-theme': theme, 'wlib-interface-scale': scale, ...store })) await set(key, value);
         await page.setViewportSize({ width, height: 900 });
@@ -225,7 +284,7 @@ async page => {
       }
       part = where;
       const left = wrong.filter(({ step, kind, place }) => kind.startsWith('not') || !same.has(`${step} ${kind} ${place}`)).map(({ step, kind, text }) => `${step}: ${kind}: ${text}`);
-      check(!left.length, `${left.length} problems\n${[...new Set(left)].slice(0, 40).join('\n')}`);
+      if (left.length) all.push(`${where}: ${left.length} problems`, ...new Set(left));
     }
   };
 
@@ -241,6 +300,7 @@ async page => {
         check(Object.hasOwn(AREAS, area), `There is no area "${area}"`);
         await checkArea(area);
       }
+      check(!all.length, `\n${all.slice(0, 80).join('\n')}`);
       check(!errors.length, `Errors in the page: ${errors.join('\n')}`);
       return `ok, ${texts} texts of ${wanted.join(', ')}`;
     }
@@ -335,6 +395,7 @@ async page => {
 
     await page.addInitScript(collect);
     await checkArea('stats');
+    check(!all.length, `\n${all.slice(0, 40).join('\n')}`);
     check(texts > 250, `Only ${texts} texts were checked`);
     await page.setViewportSize({ width: 1280, height: 900 });
     for (const key of ['wlib-theme', 'wlib-interface-scale', 'wlib-mock-games']) await set(key, null);

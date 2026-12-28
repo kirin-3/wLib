@@ -12,6 +12,7 @@
 // contextmenu and Shift+F10 handlers, go to the main button, not the wrapper.
 import { computed, nextTick, useAttrs, useTemplateRef } from "vue";
 import { IconBan, IconCheck, IconEyeOff, IconLock, IconMinus } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import type { FilterValueState } from "../utils/libraryGames";
 
 defineOptions({ inheritAttrs: false });
@@ -31,7 +32,7 @@ const canExclude = computed(() => !!props.excludable && !props.locked && props.s
 
 const mainTitle = computed(() =>
   props.locked
-    ? "Locked by this smart collection. Choose Edit rules to change it."
+    ? t("library.filter_pill.locked_by_this_smart_collection")
     : typeof attrs.title === "string"
       ? attrs.title
       : undefined,
@@ -101,18 +102,18 @@ function onKeydown(event: KeyboardEvent): void {
       <IconLock v-if="props.locked" class="filter-pill-lock" aria-hidden="true" />
       <!-- The pill is relative so this absolute span stays inside the filter
            pane's scroll area; otherwise it can stretch <main> past the window. -->
-      <span v-if="props.state === 'exclude'" class="sr-only">, excluded</span>
-      <span v-if="props.state === 'hidden'" class="sr-only">, hidden</span>
-      <span v-if="props.locked" class="sr-only">, locked by smart collection</span>
+      <span v-if="props.state === 'exclude'" class="sr-only">{{ t("library.filter_pill.excluded") }}</span>
+      <span v-if="props.state === 'hidden'" class="sr-only">{{ t("library.filter_pill.hidden") }}</span>
+      <span v-if="props.locked" class="sr-only">{{ t("library.filter_pill.locked_by_smart_collection") }}</span>
     </button>
     <button
       v-if="canExclude"
       type="button"
       class="filter-pill-exclude"
       data-filter-exclude
-      :aria-label="`Exclude ${props.label}`"
+      :aria-label="t('library.filter_pill.exclude', { name: props.label })"
       :aria-pressed="props.state === 'exclude'"
-      :title="props.state === 'exclude' ? `Stop excluding ${props.label}` : `Exclude ${props.label} (Alt+click the pill, or press −)`"
+      :title="props.state === 'exclude' ? t('library.filter_pill.stop_excluding', { name: props.label }) : t('library.filter_pill.exclude_alt_click_the_pill', { name: props.label })"
       @click="emitExclude"
     >
       <IconMinus class="w-3 h-3" aria-hidden="true" stroke-width="2.5" />

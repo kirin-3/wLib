@@ -186,7 +186,7 @@ const turnOff = async () => {
 };
 
 // A page in the tray may be unloaded (utils/pageResume.ts); utils/pageAppState.ts keeps the period.
-usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" : "")); // i18n-ignore: only for the log
+usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" : ""));
 </script>
 
 <template>

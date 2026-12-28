@@ -6,7 +6,7 @@ import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, Sor
 import { comparePartNames } from "./gameParts.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { ratingSiteName } from "./gameSources.ts";
-import { automaticTags } from "./threadDetails.ts";
+import { automaticTags, DEVELOPER_TAG_PREFIX, LANGUAGE_TAG_PREFIX } from "./threadDetails.ts";
 import { compareVersions, hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
 import {
   gameOwnership,
@@ -281,8 +281,12 @@ export const tagFilterKey = (tag: string): string =>
 
 export const NO_TAGS_FILTER = "\u0000none";
 
+/** A tag as shown. The tags made from the game's fields are saved in filters with an English start. */
 export const tagFilterLabel = (tag: string): string =>
-  tag === NO_TAGS_FILTER ? t("library.no_tags") : tag;
+  tag === NO_TAGS_FILTER ? t("library.no_tags")
+    : tag.startsWith(DEVELOPER_TAG_PREFIX) ? t("library.filter.developer_tag", { name: tag.slice(DEVELOPER_TAG_PREFIX.length) })
+      : tag.startsWith(LANGUAGE_TAG_PREFIX) ? t("library.filter.language_tag", { name: tag.slice(LANGUAGE_TAG_PREFIX.length) })
+        : tag;
 
 export const countUntaggedGames = (games: readonly Pick<GameRecord, "tags">[]): number =>
   games.reduce((count, game) => count + (gameTags(game).length === 0 ? 1 : 0), 0);
@@ -409,7 +413,7 @@ export const orderTagOptions = (
   const query = search.trim().toLowerCase();
   const rest = options
     .filter((option) => !pinnedSet.has(tagFilterKey(option.label)))
-    .filter((option) => !query || option.label.toLowerCase().includes(query))
+    .filter((option) => !query || option.label.toLowerCase().includes(query) || tagFilterLabel(option.label).toLowerCase().includes(query))
     .sort((a, b) => compareTagLabels(a.label, b.label));
   return { pinned, rest };
 };

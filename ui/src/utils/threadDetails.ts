@@ -4,8 +4,8 @@
 
 import type { GameRecord } from "../services/api.ts";
 
-export const DEVELOPER_TAG_PREFIX = "Developer: ";
-export const LANGUAGE_TAG_PREFIX = "Language: ";
+export const DEVELOPER_TAG_PREFIX = "Developer: "; // i18n-ignore: saved in filters; tagFilterLabel() shows it
+export const LANGUAGE_TAG_PREFIX = "Language: "; // i18n-ignore: saved in filters; tagFilterLabel() shows it
 
 // Same rules as parse_languages() in catalog_server/sources/f95_threads.py.
 const LANGUAGE_SPLIT = /,|;|\/|&|\+|\band\b|\|/i;

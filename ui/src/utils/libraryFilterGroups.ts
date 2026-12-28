@@ -190,7 +190,7 @@ export const removeChipFromFilterSet = (
       else next.filterSeries = removeSeriesFilterValue(next.filterSeries, chip.value);
       break;
     case "collection":
-      next.filterCollection = "All";
+      next.filterCollection = "All"; // i18n-ignore: a saved value
       break;
   }
   return next;

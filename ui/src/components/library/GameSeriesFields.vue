@@ -5,6 +5,7 @@
 import { ref, useId, watch } from "vue";
 import FieldSaveFeedback from "../FieldSaveFeedback.vue";
 import { useFieldAutosave } from "../../composables/useFieldAutosave";
+import { t } from "../../i18n";
 import { api, type GameRecord } from "../../services/api";
 import { SERIES_NAME_MAX, SERIES_ORDER_MAX, seriesNameError, seriesOrderError } from "../../utils/series";
 
@@ -20,7 +21,7 @@ const position = ref(props.game.series_order || "");
 
 const saveField = async (field: "series" | "series_order", value: string): Promise<string> => {
   const result = await api.updateGame(props.game.id, { [field]: value.trim() });
-  if (!result.success) throw new Error(result.error || "Could not save");
+  if (!result.success) throw new Error(result.error || t("library.series.could_not_save"));
   return value.trim();
 };
 
@@ -57,7 +58,7 @@ watch(
 <template>
   <div class="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_9rem]" data-testid="game-series-fields">
     <div class="min-w-0">
-      <label :for="`${id}-series`" class="settings-field-label mb-1">Series</label>
+      <label :for="`${id}-series`" class="settings-field-label mb-1">{{ t("library.series.series") }}</label>
       <input
         :id="`${id}-series`"
         v-model="series"
@@ -65,7 +66,7 @@ watch(
         class="settings-input w-full"
         :maxlength="SERIES_NAME_MAX + 20"
         :list="`${id}-series-names`"
-        placeholder="No series"
+        :placeholder="t('library.series.no_series')"
         autocomplete="off"
         :aria-invalid="seriesSave.state.value === 'error' ? 'true' : undefined"
         @focus="focused = 'series'"
@@ -78,14 +79,14 @@ watch(
       <FieldSaveFeedback :state="seriesSave.state.value" :error="seriesSave.error.value" :retry="seriesSave.retry.value" />
     </div>
     <div class="min-w-0">
-      <label :for="`${id}-position`" class="settings-field-label mb-1">Position</label>
+      <label :for="`${id}-position`" class="settings-field-label mb-1">{{ t("library.series.position") }}</label>
       <input
         :id="`${id}-position`"
         v-model="position"
         type="text"
         class="settings-input w-full"
         :maxlength="SERIES_ORDER_MAX + 10"
-        placeholder="1, 2, Side story…"
+        :placeholder="t('library.series.1_2_side_story')"
         autocomplete="off"
         :aria-invalid="positionSave.state.value === 'error' ? 'true' : undefined"
         @focus="focused = 'position'"

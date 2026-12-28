@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from '../i18n/index.ts';
+import { engineLabel } from './engines.ts';
 import type { GameRecord } from '../services/api.ts';
 import {
   gameOwnership,
@@ -28,6 +30,7 @@ import {
   type FilterOwnership,
   type SourceIssueFilter,
   type ThreadStateFilter,
+  quickFilterLabel,
 } from './libraryViewState.ts';
 import { normalizePlayStatus } from './playStatus.ts';
 import { matchesSeriesFilter, seriesFilterLabel } from './series.ts';
@@ -54,7 +57,7 @@ export interface LibraryFilterSet {
 
 export function emptyFilterSet(): LibraryFilterSet {
   return {
-    filterCollection: 'All',
+    filterCollection: 'All', // i18n-ignore: a saved value
     filterStatuses: [],
     filterOwnership: '',
     filterInstallState: '',
@@ -190,28 +193,28 @@ export function activeFilterChips(input: FilterChipInput): FilterChip[] {
   const chips: FilterChip[] = [];
   const add = (kind: FilterKind, title: string, value: string, display = value) =>
     chips.push({ kind, value, label: `${title}: ${display}`, key: `${kind}:${value}`, excluded: false });
-  const addNot = (kind: FilterKind, title: string, value: string, display = value) =>
-    chips.push({ kind, value, label: `Excluded ${title.toLowerCase()}: ${display}`, key: `${kind}:not:${value}`, excluded: true });
-  const sourceTitle = input.sourceMatch === 'any' ? 'Any source' : 'Source';
-  const tagTitle = input.tagMatch === 'any' ? 'Any tag' : 'Tag';
-  for (const value of input.statuses) add('status', 'Status', value, input.statusLabels[value.toLowerCase()] || value);
+  const addNot = (kind: 'source' | 'engine' | 'tag' | 'series', value: string, display = value) =>
+    chips.push({ kind, value, label: t(`library.filter.excluded.${kind}`, { value: display }), key: `${kind}:not:${value}`, excluded: true });
+  const sourceTitle = input.sourceMatch === 'any' ? t('library.filter.any_source') : t('library.filter.source');
+  const tagTitle = input.tagMatch === 'any' ? t('library.filter.any_tag') : t('library.filter.tag');
+  for (const value of input.statuses) add('status', t('library.filter.status'), value, input.statusLabels[value.toLowerCase()] || value);
   if (input.ownership) {
     const label = OWNERSHIP_LABELS[input.ownership as GameOwnership] || input.ownership;
-    add('ownership', 'Ownership', input.ownership, label);
+    add('ownership', t('library.filter.ownership'), input.ownership, label);
   }
-  if (input.install) add('install', 'Install state', input.install, input.install === 'installed' ? 'Installed' : 'Not installed');
-  if (input.minRating) add('rating', 'Rating (adj.)', input.minRating, `${input.minRating}+`);
-  for (const value of input.threadStates ?? []) add('thread', 'Thread state', value, THREAD_STATE_FILTER_LABELS[value]);
-  for (const value of input.sourceIssues ?? []) add('sourceIssue', 'Source issue', value, SOURCE_ISSUE_FILTER_LABELS[value]);
+  if (input.install) add('install', t('library.filter.install_state'), input.install, input.install === 'installed' ? t('library.filter.installed') : t('library.filter.not_installed'));
+  if (input.minRating) add('rating', t('library.filter.rating_adj'), input.minRating, `${input.minRating}+`);
+  for (const value of input.threadStates ?? []) add('thread', t('library.filter.thread_state'), value, THREAD_STATE_FILTER_LABELS[value]);
+  for (const value of input.sourceIssues ?? []) add('sourceIssue', t('library.filter.source_issue'), value, SOURCE_ISSUE_FILTER_LABELS[value]);
   for (const value of input.sources) add('source', sourceTitle, value, input.sourceLabels[value] || value);
-  for (const value of input.excludedSources ?? []) addNot('source', 'Source', value, input.sourceLabels[value] || value);
-  for (const value of input.engines) add('engine', 'Engine', value);
-  for (const value of input.excludedEngines ?? []) addNot('engine', 'Engine', value);
+  for (const value of input.excludedSources ?? []) addNot('source', value, input.sourceLabels[value] || value);
+  for (const value of input.engines) add('engine', t('library.filter.engine'), value, engineLabel(value));
+  for (const value of input.excludedEngines ?? []) addNot('engine', value, engineLabel(value));
   for (const value of input.tags) add('tag', tagTitle, value, tagFilterLabel(value));
-  for (const value of input.excludedTags ?? []) addNot('tag', 'Tag', value, tagFilterLabel(value));
-  for (const value of input.series ?? []) add('series', 'Series', value, seriesFilterLabel(value));
-  for (const value of input.excludedSeries ?? []) addNot('series', 'Series', value, seriesFilterLabel(value));
-  if (input.collection !== 'All') add('collection', 'Quick filter', input.collection);
+  for (const value of input.excludedTags ?? []) addNot('tag', value, tagFilterLabel(value));
+  for (const value of input.series ?? []) add('series', t('library.filter.series'), value, seriesFilterLabel(value));
+  for (const value of input.excludedSeries ?? []) addNot('series', value, seriesFilterLabel(value));
+  if (input.collection !== 'All') add('collection', t('library.filter.quick_filter'), input.collection, quickFilterLabel(input.collection));
   return chips;
 }
 export function removeFilterValue(values: string[], value: string): string[] {

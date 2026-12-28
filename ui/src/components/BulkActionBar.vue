@@ -3,6 +3,7 @@
 import { useSitesOff } from "../composables/useSitesOff";
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
+import { formatFixed, t } from "../i18n";
 import { useWindowCssWidth } from "../utils/windowWidth";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from "@tabler/icons-vue";
@@ -15,7 +16,7 @@ import {
   removeTagCsv,
   type FindLinksCatalogState,
 } from "../utils/bulkActions";
-import { ENGINE_OPTIONS, isEngine } from "../utils/engines";
+import { ENGINE_OPTIONS, engineLabel, isEngine } from "../utils/engines";
 import { gameTags, isInstalled } from "../utils/libraryGames";
 import { formatSelectionSummary } from "../utils/librarySelectionSummary";
 import { normalizePlayStatus } from "../utils/playStatus";
@@ -69,12 +70,12 @@ const triggers = new Map<MenuId, HTMLElement>();
 const hasRuntimeMenu = computed(() => props.platform === "linux" || props.platform === "windows");
 const isLinux = computed(() => props.platform === "linux");
 const menus = computed<{ id: MenuId; label: string }[]>(() => [
-  { id: "status", label: "Status" },
-  { id: "collections", label: "Collections" },
-  { id: "updates", label: "Updates" },
-  ...(hasRuntimeMenu.value ? [{ id: "runtime" as const, label: "Runtime" }] : []),
-  { id: "metadata", label: "Metadata" },
-  { id: "maintenance", label: "Maintenance" },
+  { id: "status", label: t("library.bulk.status") },
+  { id: "collections", label: t("library.bulk.collections") },
+  { id: "updates", label: t("library.bulk.updates") },
+  ...(hasRuntimeMenu.value ? [{ id: "runtime" as const, label: t("library.bulk.runtime") }] : []),
+  { id: "metadata", label: t("library.bulk.metadata") },
+  { id: "maintenance", label: t("library.bulk.maintenance") },
 ]);
 
 // Use the scaled viewport so TV mode and large interface scales get the same
@@ -82,9 +83,9 @@ const menus = computed<{ id: MenuId; label: string }[]>(() => [
 const viewportHeight = ref(window.innerHeight);
 const windowWidth = useWindowCssWidth();
 const compact = computed(() => toCssPx(viewportHeight.value) < 700 || windowWidth.value < 1100);
-const menuButtons = computed(() => compact.value ? [{ id: "actions" as const, label: "Actions" }] : menus.value);
+const menuButtons = computed(() => compact.value ? [{ id: "actions" as const, label: t("library.bulk.actions") }] : menus.value);
 const triggerId = (id: MenuId) => compact.value ? "actions" : id;
-const menuTitle = computed(() => menus.value.find(menu => menu.id === openMenu.value)?.label ?? "Bulk");
+const menuTitle = computed(() => menus.value.find(menu => menu.id === openMenu.value)?.label ?? t("library.bulk.bulk"));
 
 const installedCount = computed(() => props.games.filter((game) => isInstalled(game)).length);
 const hiddenCountValue = computed(() => props.hiddenCount ?? 0);
@@ -188,7 +189,7 @@ useEventListener(window, "resize", onResize);
 defineExpose({ closeMenu, focusFirst: () => root.value?.querySelector<HTMLElement>(compact.value ? "[data-bulk-menu]" : "button:not(:disabled)")?.focus() });
 
 // Each unavailable item shows its reason under its label (see BulkMenuItem).
-const BUSY_REASON = "Wait for the running bulk action to finish";
+const BUSY_REASON = t("library.bulk.wait_for_the_running_bulk");
 const unavailable = (...reasons: (string | false)[]): string =>
   props.busy ? BUSY_REASON : reasons.find((reason): reason is string => !!reason) ?? "";
 const statusSetNothing = (value: string) => props.games.every((game) => normalizePlayStatus(game.play_status, game.status) === value);
@@ -196,16 +197,16 @@ const allFavorite = computed(() => props.games.every((game) => game.is_favorite)
 const noneFavorite = computed(() => props.games.every((game) => !game.is_favorite));
 const hasCollection = (game: GameRecord, name: string) => (game.collections || []).some((entry) => entry.toLowerCase() === name.toLowerCase());
 const collectionAddReason = computed(() => {
-  if (!collectionChoice.value) return "Choose a collection first";
-  return props.games.every((game) => hasCollection(game, collectionChoice.value)) ? "Every selected game is already in this collection" : "";
+  if (!collectionChoice.value) return t("library.bulk.choose_a_collection_first");
+  return props.games.every((game) => hasCollection(game, collectionChoice.value)) ? t("library.bulk.every_selected_game_is_already") : "";
 });
 const collectionRemoveReason = computed(() => {
-  if (!collectionChoice.value) return "Choose a collection first";
-  return props.games.every((game) => !hasCollection(game, collectionChoice.value)) ? "No selected game is in this collection" : "";
+  if (!collectionChoice.value) return t("library.bulk.choose_a_collection_first");
+  return props.games.every((game) => !hasCollection(game, collectionChoice.value)) ? t("library.bulk.no_selected_game") : "";
 });
 const checkReason = computed(() => {
-  if (!props.eligibleChecks) return "Selected games have no active update thread";
-  return props.checking ? "An update check is running" : "";
+  if (!props.eligibleChecks) return t("library.bulk.selected_games_have_no_active");
+  return props.checking ? t("library.bulk.update_check_is_running") : "";
 });
 
 const removableTags = computed(() => {
@@ -214,18 +215,18 @@ const removableTags = computed(() => {
   return [...seen.values()].sort((a, b) => a.localeCompare(b));
 });
 const addTagReason = computed(() => {
-  if (!tagInput.value.trim()) return "Type a tag to add";
-  return props.games.some((game) => addTagCsv(game, tagInput.value) !== null) ? "" : "Every selected game already has this tag";
+  if (!tagInput.value.trim()) return t("library.bulk.type_a_tag_to_add");
+  return props.games.some((game) => addTagCsv(game, tagInput.value) !== null) ? "" : t("library.bulk.every_selected_game_already");
 });
 const removeTagReason = computed(() => {
-  if (!removableTags.value.length) return "No selected game has tags";
-  if (!removeTagChoice.value) return "Choose a tag to remove";
-  return props.games.some((game) => removeTagCsv(game, removeTagChoice.value) !== null) ? "" : "No selected game has that tag";
+  if (!removableTags.value.length) return t("library.bulk.no_selected_game_has_tags");
+  if (!removeTagChoice.value) return t("library.bulk.choose_a_tag_to_remove");
+  return props.games.some((game) => removeTagCsv(game, removeTagChoice.value) !== null) ? "" : t("library.bulk.no_selected_game_has_that_tag");
 });
 const engineReason = computed(() => {
   const engine = engineInput.value;
-  if (!engine) return "Choose an engine";
-  return props.games.every((game) => isEngine(game.engine, engine)) ? "Every selected game already uses this engine" : "";
+  if (!engine) return t("library.bulk.choose_an_engine");
+  return props.games.every((game) => isEngine(game.engine, engine)) ? t("library.bulk.every_selected_game_already_uses") : "";
 });
 
 // An empty name takes the selected games out of their series.
@@ -234,14 +235,14 @@ const seriesReason = computed(() => {
   if (tooLong) return tooLong;
   const key = seriesKey(seriesInput.value);
   if (props.games.every((game) => seriesKey(game.series) === key)) {
-    return key ? "Every selected game is already in this series" : "No selected game is in a series";
+    return key ? t("library.bulk.every_selected_game_is_already_in_this") : t("library.bulk.no_selected_game_is_in_a_series");
   }
   return "";
 });
 
 const launchModes = [
-  { value: "auto", label: "Auto detect" },
-  { value: "native", label: "Linux native" },
+  { value: "auto", label: t("library.bulk.auto_detect") },
+  { value: "native", label: t("library.bulk.linux_native") },
   { value: "wine_proton", label: "Wine / Proton" },
 ];
 const launchModeDisabled = (mode: string) => !props.games.some((game) => launchModeApplicable(game, mode, props.runningIds));
@@ -251,10 +252,10 @@ const sandboxOnCount = computed(() => props.games.filter((game) => !game.sandbox
 const sandboxOffCount = computed(() => props.games.filter((game) => game.sandbox_enabled).length);
 const noInternetOnReason = computed(() => noInternetOnDisabledReason(props.games, props.platform));
 const noInternetOffCount = computed(() => props.games.filter((game) => game.block_network).length);
-const savesDisabledReason = computed(() => (props.savesBusy ? "A save backup is running" : ""));
+const savesDisabledReason = computed(() => (props.savesBusy ? t("library.bulk.save_backup_is_running") : ""));
 const infoReason = computed(() => {
-  if (!props.eligibleF95Refreshes) return "Selected games have no F95 thread";
-  if (props.checking) return "An update check is running";
+  if (!props.eligibleF95Refreshes) return t("library.bulk.selected_games_have_no_f95");
+  if (props.checking) return t("library.bulk.update_check_is_running");
   return "";
 });
 const findLinksReason = computed(() =>
@@ -265,19 +266,19 @@ const sitesOff = useSitesOff();
 </script>
 
 <template>
-  <div ref="root" :class="{ 'bulk-bar--compact': compact }" class="bulk-bar flex flex-wrap items-center gap-2 p-3 rounded-xl" role="region" aria-label="Bulk actions" @keydown="onMenuKeydown">
+  <div ref="root" :class="{ 'bulk-bar--compact': compact }" class="bulk-bar flex flex-wrap items-center gap-2 p-3 rounded-xl" role="region" :aria-label="t('library.bulk.bulk_actions')" @keydown="onMenuKeydown">
     <strong class="bulk-count text-sm" :aria-label="selectionSummaryText">
-      <span>{{ games.length }} selected</span>
-      <span v-if="hiddenCountValue > 0" class="bulk-hidden-note"> ({{ hiddenCountValue }} hidden by filters)</span>
+      <span>{{ t("library.bulk.selected", { number: formatFixed(games.length) }) }}</span>
+      <span v-if="hiddenCountValue > 0" class="bulk-hidden-note">{{ " " }}{{ t("library.bulk.hidden_by_filters", { hidden_count_value: hiddenCountValue }) }}</span>
     </strong>
     <button
       class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface"
       v-if="!compact"
       :disabled="!canSelectAll"
-      :title="canSelectAll ? undefined : 'No visible games to select'"
+      :title="canSelectAll ? undefined : t('library.bulk.no_visible_games_to_select')"
       @click="emit('select-all')"
-    >Select all</button>
-    <button class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface" @click="emit('done')">Done</button>
+    >{{ t("library.bulk.select_all") }}</button>
+    <button class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface" @click="emit('done')">{{ t("common.button.done") }}</button>
 
     <span v-if="!compact" class="bulk-divider" aria-hidden="true"></span>
 
@@ -291,123 +292,123 @@ const sitesOff = useSitesOff();
         @click="toggleMenu(menu.id)"
       ><span>{{ menu.label }}</span><IconChevronDown class="ui-action-icon" aria-hidden="true" /></button>
 
-      <div v-if="openMenu !== null && triggerId(openMenu) === menu.id" class="bulk-menu-panel" :style="panelStyle" role="menu" :aria-label="`${menuTitle} actions`">
+      <div v-if="openMenu !== null && triggerId(openMenu) === menu.id" class="bulk-menu-panel" :style="panelStyle" role="menu" :aria-label="t('library.bulk.actions_label', { menu_title: menuTitle })">
         <template v-if="openMenu === 'actions'">
-          <BulkMenuItem :reason="canSelectAll ? '' : 'No visible games to select'" @select="closeMenu(); emit('select-all')">Select all</BulkMenuItem>
+          <BulkMenuItem :reason="canSelectAll ? '' : t('library.bulk.no_visible_games_to_select')" @select="closeMenu(); emit('select-all')">{{ t("library.bulk.select_all") }}</BulkMenuItem>
           <hr />
           <BulkMenuItem v-for="group in menus" :key="group.id" :data-bulk-group="group.id" @select="toggleMenu(group.id)">
             {{ group.label }}<IconChevronRight class="ui-action-icon" aria-hidden="true" />
           </BulkMenuItem>
           <hr />
           <BulkMenuItem danger :reason="unavailable()" :aria-describedby="busy ? undefined : removeHintId" @select="run('remove')">
-            <span>Remove from library<span :id="removeHintId" class="bulk-remove-note block" aria-hidden="true">Files stay on disk</span></span>
+            <span>{{ t("library.bulk.remove_from_library") }}<span :id="removeHintId" class="bulk-remove-note block" aria-hidden="true">{{ t("library.bulk.files_stay_on_disk") }}</span></span>
           </BulkMenuItem>
         </template>
         <button v-else-if="compact && !subView" role="menuitem" class="bulk-back" @click="backToActions">
-          <IconChevronLeft class="ui-action-icon" aria-hidden="true" />All actions
+          <IconChevronLeft class="ui-action-icon" aria-hidden="true" />{{ t("library.bulk.all_actions") }}
         </button>
 
         <!-- Status -->
         <template v-if="openMenu === 'status'">
-          <BulkMenuItem v-for="item in statuses" :key="item.value" :reason="unavailable(statusSetNothing(item.value) && 'Every selected game already has this status')" @select="run('status', item.value)">Set status: {{ item.label }}</BulkMenuItem>
+          <BulkMenuItem v-for="item in statuses" :key="item.value" :reason="unavailable(statusSetNothing(item.value) && t('library.bulk.every_selected_game_already_has_this'))" @select="run('status', item.value)">{{ t("library.bulk.set_status", { item: item.label }) }}</BulkMenuItem>
           <hr />
-          <BulkMenuItem :reason="unavailable(allFavorite && 'All selected games are already favorites')" @select="run('favorite')">Favorite</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(noneFavorite && 'No selected games are favorites')" @select="run('unfavorite')">Unfavorite</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(allFavorite && t('library.bulk.all_selected_games_are_already'))" @select="run('favorite')">{{ t("library.bulk.favorite") }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(noneFavorite && t('library.bulk.no_selected_games_are_favorites'))" @select="run('unfavorite')">{{ t("library.bulk.unfavorite") }}</BulkMenuItem>
         </template>
 
         <!-- Collections -->
         <template v-else-if="openMenu === 'collections'">
-          <label class="bulk-field">Collection
-            <select v-model="collectionChoice" aria-label="Collection">
-              <option value="">Choose collection</option>
+          <label class="bulk-field">{{ t("library.bulk.collection") }}
+            <select v-model="collectionChoice" :aria-label="t('library.bulk.collection')">
+              <option value="">{{ t("library.bulk.choose_collection") }}</option>
               <option v-for="name in collections" :key="name">{{ name }}</option>
             </select>
           </label>
-          <BulkMenuItem :reason="unavailable(collectionAddReason)" @select="run('add', collectionChoice)">Add to collection</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(collectionRemoveReason)" @select="run('remove-collection', collectionChoice)">Remove from collection</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(collectionAddReason)" @select="run('add', collectionChoice)">{{ t("library.bulk.add_to_collection") }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(collectionRemoveReason)" @select="run('remove-collection', collectionChoice)">{{ t("library.bulk.remove_from_collection") }}</BulkMenuItem>
         </template>
 
         <!-- Updates -->
         <template v-else-if="openMenu === 'updates'">
-          <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update', !eligibleDownloads && 'No selected update is available to download right now')" @select="run('review-downloads')">Review downloads in Updates</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(checkReason)" @select="run('check')">Check for updates</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update')" :aria-describedby="!busy && eligibleUpdates ? markHintId : undefined" @select="run('updated')">
-            <span>Mark as updated<span :id="markHintId" class="bulk-note block" aria-hidden="true">Only changes the recorded version</span></span>
+          <BulkMenuItem :reason="unavailable(!eligibleUpdates && t('library.bulk.no_selected_game_has_an_available'), !eligibleDownloads && t('library.bulk.no_selected_update_is_available'))" @select="run('review-downloads')">{{ t("library.bulk.review_downloads_in_updates") }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(checkReason)" @select="run('check')">{{ t("library.bulk.check_for_updates") }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!eligibleUpdates && t('library.bulk.no_selected_game_has_an_available'))" :aria-describedby="!busy && eligibleUpdates ? markHintId : undefined" @select="run('updated')">
+            <span>{{ t("library.bulk.mark_as_updated") }}<span :id="markHintId" class="bulk-note block" aria-hidden="true">{{ t("library.bulk.only_changes_the_recorded_version") }}</span></span>
           </BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update')" @select="run('skip')">Skip version</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!canStopCount && 'No selected game has an active source with checks on')" @select="run('stop-checks')">Stop checking for updates ({{ canStopCount }})</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!canResumeCount && 'Update checks are on for all selected games')" @select="run('resume-checks')">Resume update checks ({{ canResumeCount }})</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!eligibleUpdates && t('library.bulk.no_selected_game_has_an_available'))" @select="run('skip')">{{ t("library.bulk.skip_version") }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!canStopCount && t('library.bulk.no_selected_game_has_an_active'))" @select="run('stop-checks')">{{ t("library.bulk.stop_checking_for_updates", { can_stop_count: formatFixed(canStopCount) }) }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!canResumeCount && t('library.bulk.update_checks'))" @select="run('resume-checks')">{{ t("library.bulk.resume_update_checks", { can_resume_count: formatFixed(canResumeCount) }) }}</BulkMenuItem>
         </template>
 
         <!-- Runtime (Linux and Windows) -->
         <template v-else-if="openMenu === 'runtime'">
           <template v-if="isLinux && subView === 'launch-mode'">
-            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
-            <BulkMenuItem v-for="mode in launchModes" :key="mode.value" :reason="unavailable(launchModeDisabled(mode.value) && 'Selected games are already in this mode or running')" @select="run('launch-mode', mode.value)">{{ mode.label }}</BulkMenuItem>
+            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />{{ t("common.button.back") }}</button>
+            <BulkMenuItem v-for="mode in launchModes" :key="mode.value" :reason="unavailable(launchModeDisabled(mode.value) && t('library.bulk.selected_games_are_already'))" @select="run('launch-mode', mode.value)">{{ mode.label }}</BulkMenuItem>
           </template>
           <template v-else>
-            <BulkMenuItem v-if="isLinux" :reason="unavailable()" @select="closeMenu(false); emit('wine')">Set Wine/Proton…</BulkMenuItem>
-            <BulkMenuItem v-if="isLinux" :reason="unavailable()" @select="enterSubView('launch-mode')"><span>Set launch mode…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(!sandboxOnCount && 'All selected games are already sandboxed')" @select="run('sandbox-on')">Sandbox on</BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(!sandboxOffCount && 'No selected game is sandboxed')" @select="run('sandbox-off')">Sandbox off</BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(noInternetOnReason)" @select="run('no-internet-on')">No internet on</BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(!noInternetOffCount && 'No selected game has No internet on')" @select="run('no-internet-off')">No internet off</BulkMenuItem>
+            <BulkMenuItem v-if="isLinux" :reason="unavailable()" @select="closeMenu(false); emit('wine')">{{ t("library.bulk.set_wine_proton") }}</BulkMenuItem>
+            <BulkMenuItem v-if="isLinux" :reason="unavailable()" @select="enterSubView('launch-mode')"><span>{{ t("library.bulk.set_launch_mode") }}</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(!sandboxOnCount && t('library.bulk.all_selected_games_are_already_sandboxed'))" @select="run('sandbox-on')">{{ t("library.bulk.sandbox") }}</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(!sandboxOffCount && t('library.bulk.no_selected_game_is_sandboxed'))" @select="run('sandbox-off')">{{ t("library.bulk.sandbox_off") }}</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(noInternetOnReason)" @select="run('no-internet-on')">{{ t("library.bulk.no_internet") }}</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(!noInternetOffCount && t('library.bulk.no_selected_game_has_no'))" @select="run('no-internet-off')">{{ t("library.bulk.no_internet_off") }}</BulkMenuItem>
           </template>
         </template>
 
         <!-- Metadata -->
         <template v-else-if="openMenu === 'metadata'">
           <template v-if="subView === 'add-tag'">
-            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
-            <label class="bulk-field">Tag
-              <input v-model="tagInput" list="bulk-tag-suggestions" type="text" aria-label="Tag to add" @keydown.enter.prevent="!unavailable(addTagReason) && run('add-tag', tagInput)" />
+            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />{{ t("common.button.back") }}</button>
+            <label class="bulk-field">{{ t("library.bulk.tag") }}
+              <input v-model="tagInput" list="bulk-tag-suggestions" type="text" :aria-label="t('library.bulk.tag_to_add')" @keydown.enter.prevent="!unavailable(addTagReason) && run('add-tag', tagInput)" />
             </label>
             <datalist id="bulk-tag-suggestions"><option v-for="tag in tagSuggestions" :key="tag" :value="tag" /></datalist>
-            <BulkMenuItem class="bulk-submit" :reason="unavailable(addTagReason)" @select="run('add-tag', tagInput)">Add tag</BulkMenuItem>
+            <BulkMenuItem class="bulk-submit" :reason="unavailable(addTagReason)" @select="run('add-tag', tagInput)">{{ t("library.bulk.add_tag") }}</BulkMenuItem>
           </template>
           <template v-else-if="subView === 'remove-tag'">
-            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
-            <label class="bulk-field">Tag
-              <select v-model="removeTagChoice" aria-label="Tag to remove">
+            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />{{ t("common.button.back") }}</button>
+            <label class="bulk-field">{{ t("library.bulk.tag") }}
+              <select v-model="removeTagChoice" :aria-label="t('library.bulk.tag_to_remove')">
                 <option v-for="tag in removableTags" :key="tag" :value="tag">{{ tag }}</option>
               </select>
             </label>
-            <BulkMenuItem class="bulk-submit" :reason="unavailable(removeTagReason)" @select="run('remove-tag', removeTagChoice)">Remove tag</BulkMenuItem>
+            <BulkMenuItem class="bulk-submit" :reason="unavailable(removeTagReason)" @select="run('remove-tag', removeTagChoice)">{{ t("library.bulk.remove_tag") }}</BulkMenuItem>
           </template>
           <template v-else-if="subView === 'engine'">
-            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
-            <label class="bulk-field">Engine
-              <select v-model="engineInput" aria-label="Engine">
-                <option value="">Choose an engine</option>
-                <option v-for="engine in ENGINE_OPTIONS" :key="engine" :value="engine">{{ engine }}</option>
+            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />{{ t("common.button.back") }}</button>
+            <label class="bulk-field">{{ t("library.bulk.engine") }}
+              <select v-model="engineInput" :aria-label="t('library.bulk.engine')">
+                <option value="">{{ t("library.bulk.choose_an_engine") }}</option>
+                <option v-for="engine in ENGINE_OPTIONS" :key="engine" :value="engine">{{ engineLabel(engine) }}</option>
               </select>
             </label>
-            <BulkMenuItem class="bulk-submit" :reason="unavailable(engineReason)" @select="run('engine', engineInput)">Set engine</BulkMenuItem>
+            <BulkMenuItem class="bulk-submit" :reason="unavailable(engineReason)" @select="run('engine', engineInput)">{{ t("library.bulk.set_engine") }}</BulkMenuItem>
           </template>
           <template v-else-if="subView === 'series'">
-            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
-            <label class="bulk-field">Series
-              <input v-model="seriesInput" list="bulk-series-suggestions" type="text" maxlength="80" aria-label="Series name; leave empty to remove" placeholder="Empty: no series" @keydown.enter.prevent="!unavailable(seriesReason) && run('series', seriesInput)" />
+            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />{{ t("common.button.back") }}</button>
+            <label class="bulk-field">{{ t("library.bulk.series") }}
+              <input v-model="seriesInput" list="bulk-series-suggestions" type="text" maxlength="80" :aria-label="t('library.bulk.series_name_leave_empty')" :placeholder="t('library.bulk.empty_no_series')" @keydown.enter.prevent="!unavailable(seriesReason) && run('series', seriesInput)" />
             </label>
             <datalist id="bulk-series-suggestions"><option v-for="name in seriesSuggestions ?? []" :key="name" :value="name" /></datalist>
-            <BulkMenuItem class="bulk-submit" :reason="unavailable(seriesReason)" @select="run('series', seriesInput)">{{ seriesInput.trim() ? "Set series" : "Remove from series" }}</BulkMenuItem>
+            <BulkMenuItem class="bulk-submit" :reason="unavailable(seriesReason)" @select="run('series', seriesInput)">{{ seriesInput.trim() ? t("library.bulk.set_series") : t("library.bulk.remove_from_series") }}</BulkMenuItem>
           </template>
           <template v-else>
-            <BulkMenuItem :reason="unavailable()" @select="enterSubView('add-tag')"><span>Add tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(!removableTags.length && 'No selected game has tags')" @select="enterSubView('remove-tag')"><span>Remove tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
-            <BulkMenuItem :reason="unavailable()" @select="enterSubView('engine')"><span>Set engine…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(findLinksReason)" @select="run('find-links')">Find or change sources</BulkMenuItem>
-            <BulkMenuItem :reason="unavailable()" @select="enterSubView('series')"><span>Set series…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable()" @select="enterSubView('add-tag')"><span>{{ t("library.bulk.menu_add_tag") }}</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(!removableTags.length && t('library.bulk.no_selected_game_has_tags'))" @select="enterSubView('remove-tag')"><span>{{ t("library.bulk.menu_remove_tag") }}</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable()" @select="enterSubView('engine')"><span>{{ t("library.bulk.menu_set_engine") }}</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(findLinksReason)" @select="run('find-links')">{{ t("library.bulk.find_or_change_sources") }}</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable()" @select="enterSubView('series')"><span>{{ t("library.bulk.menu_set_series") }}</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
           </template>
         </template>
 
         <!-- Maintenance -->
         <template v-else-if="openMenu === 'maintenance'">
-          <BulkMenuItem :reason="unavailable(savesDisabledReason)" :title="savesDisabledReason || busy ? undefined : 'Back up the saves of each selected game that has a saves folder'" @select="run('backup-saves')">Back up saves</BulkMenuItem>
-          <BulkMenuItem v-if="!sitesOff.includes('f95')" :reason="unavailable(infoReason)" :title="infoReason || busy ? undefined : 'Reads each selected game’s F95 thread, one paced request per game, and refreshes its cover, rating and F95 tags. Your own tag changes stay.'" @select="run('refresh-info')">Refresh F95 info</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Move the folder of each selected installed game'" @select="closeMenu(false); emit('action', 'move')">Move…</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(savesDisabledReason)" :title="savesDisabledReason || busy ? undefined : t('library.bulk.back_up_the_saves')" @select="run('backup-saves')">{{ t("library.bulk.back_up_saves") }}</BulkMenuItem>
+          <BulkMenuItem v-if="!sitesOff.includes('f95')" :reason="unavailable(infoReason)" :title="infoReason || busy ? undefined : t('library.bulk.reads_each_selected_games_f95')" @select="run('refresh-info')">{{ t("library.bulk.refresh_f95_info") }}</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!installedCount && t('library.bulk.no_selected_game_is_installed'))" :title="!installedCount || busy ? undefined : t('library.bulk.move_the_folder_of_each')" @select="closeMenu(false); emit('action', 'move')">{{ t("library.bulk.move") }}</BulkMenuItem>
           <hr />
-          <BulkMenuItem danger :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Delete the files of each selected installed game'" @select="closeMenu(false); emit('action', 'uninstall')">Uninstall…</BulkMenuItem>
+          <BulkMenuItem danger :reason="unavailable(!installedCount && t('library.bulk.no_selected_game_is_installed'))" :title="!installedCount || busy ? undefined : t('library.bulk.delete_the_files_of_each')" @select="closeMenu(false); emit('action', 'uninstall')">{{ t("library.bulk.uninstall") }}</BulkMenuItem>
         </template>
       </div>
     </div>
@@ -418,8 +419,8 @@ const sitesOff = useSitesOff();
         :disabled="busy"
         :aria-describedby="removeHintId"
         @click="emit('action', 'remove')"
-      >Remove from library</button>
-      <span :id="removeHintId" class="bulk-remove-note">Files stay on disk</span>
+      >{{ t("library.bulk.remove_from_library") }}</button>
+      <span :id="removeHintId" class="bulk-remove-note">{{ t("library.bulk.files_stay_on_disk") }}</span>
     </div>
   </div>
 </template>

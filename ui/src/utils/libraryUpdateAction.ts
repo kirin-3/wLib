@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure helpers for starting or following an update download from the Library
 // (card/row Update tag button and game context menu).
+import { t } from "../i18n/index.ts";
 import type { DownloadQueueJob } from "../services/api.ts";
 import { awaitsSeedAnswer, gameDownloadStatus, isUnfinished } from "./downloadQueue.ts";
 
@@ -29,10 +30,13 @@ export interface LibraryUpdateAction {
   blockedMessage: string;
 }
 
-const CLOSE_FOR_DOWNLOAD = "Close the game before you download an update";
-const CLOSE_FOR_INSTALL = "Close the game before installing its update";
+const CLOSE_FOR_DOWNLOAD = t("library.update_action.close_the_game_before");
+const CLOSE_FOR_INSTALL = t("library.update_action.close_the_game_before_installing");
 
-const withVersion = (verb: string, version: string): string => (version ? `${verb} ${version}` : verb);
+const installLabel = (version: string): string =>
+  version ? t("library.update_action.install_version", { version }) : t("library.update_action.install_update");
+const downloadLabel = (version: string): string =>
+  version ? t("library.update_action.download_version", { version }) : t("library.update_action.download_update");
 
 export function resolveLibraryUpdateAction(input: LibraryUpdateActionInput): LibraryUpdateAction {
   const version = (input.version ?? "").trim();
@@ -46,22 +50,22 @@ export function resolveLibraryUpdateAction(input: LibraryUpdateActionInput): Lib
         intent: input.running ? "blocked-running" : "install-ready",
         downloading: false,
         statusText,
-        tagAriaLabel: withVersion("Install update", version),
-        tagTitle: input.running ? CLOSE_FOR_INSTALL : "Ready to install. Click to install the downloaded update",
-        menuLabel: "Install downloaded update",
+        tagAriaLabel: installLabel(version),
+        tagTitle: input.running ? CLOSE_FOR_INSTALL : t("library.update_action.ready_to_install_click"),
+        menuLabel: t("library.update_action.install_downloaded_update"),
         menuDisabledReason: input.running ? CLOSE_FOR_INSTALL : "",
         blockedMessage: input.running ? `${CLOSE_FOR_INSTALL}.` : "",
       };
     }
     if (isUnfinished(job) || awaitsSeedAnswer(job)) {
-      const label = statusText || "Downloading";
+      const label = statusText || t("library.update_action.downloading");
       return {
         intent: "open-downloads",
         downloading: job.state === "running",
         statusText: label,
-        tagAriaLabel: `${label}. Open Downloads`,
-        tagTitle: `${label}. Open Downloads`,
-        menuLabel: `${label} — Open Downloads`,
+        tagAriaLabel: t("library.update_action.open_downloads", { label }),
+        tagTitle: t("library.update_action.open_downloads", { label }),
+        menuLabel: t("library.update_action.open_downloads_menu", { label }),
         menuDisabledReason: "",
         blockedMessage: "",
       };
@@ -69,27 +73,27 @@ export function resolveLibraryUpdateAction(input: LibraryUpdateActionInput): Lib
   }
 
   if (input.canDownload) {
-    const label = withVersion("Download update", version);
+    const label = downloadLabel(version);
     return {
       intent: input.running ? "blocked-running" : "download",
       downloading: false,
       statusText: "",
       tagAriaLabel: label,
       tagTitle: input.running ? CLOSE_FOR_DOWNLOAD : label,
-      menuLabel: "Download update",
+      menuLabel: t("library.update_action.download_update"),
       menuDisabledReason: input.running ? CLOSE_FOR_DOWNLOAD : "",
       blockedMessage: input.running ? `${CLOSE_FOR_DOWNLOAD}.` : "",
     };
   }
 
-  const label = withVersion("Install update", version);
+  const label = installLabel(version);
   return {
     intent: input.running ? "blocked-running" : "install-file",
     downloading: false,
     statusText: "",
     tagAriaLabel: label,
-    tagTitle: input.running ? CLOSE_FOR_INSTALL : "Install the new version from a downloaded archive",
-    menuLabel: "Install update",
+    tagTitle: input.running ? CLOSE_FOR_INSTALL : t("library.update_action.install_the_new_version"),
+    menuLabel: t("library.update_action.install_update"),
     menuDisabledReason: input.running ? CLOSE_FOR_INSTALL : "",
     blockedMessage: input.running ? `${CLOSE_FOR_INSTALL}.` : "",
   };
@@ -123,7 +127,7 @@ export function updateTagPresentation(input: UpdateTagPresentationInput): Update
   const showStatus = statusText.length > 0;
 
   if (input.selectionMode) {
-    const updatePart = showStatus ? statusText : withVersion("Update", version);
+    const updatePart = showStatus ? statusText : (version ? t("library.update_action.update_to", { version }) : t("library.update_action.update"));
     return {
       ariaLabel: updatePart,
       title: updatePart,
@@ -136,16 +140,16 @@ export function updateTagPresentation(input: UpdateTagPresentationInput): Update
   if (showStatus) {
     if (input.downloadReady) {
       return {
-        ariaLabel: withVersion("Install update", version),
-        title: input.running ? CLOSE_FOR_INSTALL : "Ready to install. Click to install the downloaded update",
+        ariaLabel: installLabel(version),
+        title: input.running ? CLOSE_FOR_INSTALL : t("library.update_action.update_tag_presentation.title"),
         showStatus: true,
         statusText,
         downloading: false,
       };
     }
     return {
-      ariaLabel: `${statusText}. Open Downloads`,
-      title: `${statusText}. Open Downloads`,
+      ariaLabel: t("library.update_action.open_downloads", { label: statusText }),
+      title: t("library.update_action.open_downloads", { label: statusText }),
       showStatus: true,
       statusText,
       downloading: input.downloadRunning,
@@ -153,7 +157,7 @@ export function updateTagPresentation(input: UpdateTagPresentationInput): Update
   }
 
   if (input.canDownload) {
-    const label = withVersion("Download update", version);
+    const label = downloadLabel(version);
     return {
       ariaLabel: label,
       title: input.running ? CLOSE_FOR_DOWNLOAD : label,
@@ -163,10 +167,10 @@ export function updateTagPresentation(input: UpdateTagPresentationInput): Update
     };
   }
 
-  const label = withVersion("Install update", version);
+  const label = installLabel(version);
   return {
     ariaLabel: label,
-    title: input.running ? CLOSE_FOR_INSTALL : "Install the new version from a downloaded archive",
+    title: input.running ? CLOSE_FOR_INSTALL : t("library.update_action.update_tag_presentation.install_the_new_version"),
     showStatus: false,
     statusText: "",
     downloading: false,

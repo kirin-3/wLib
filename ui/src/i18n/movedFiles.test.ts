@@ -15,14 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "3. Library": [
-    "components/BulkActionBar.vue", "components/BulkWineDialog.vue", "components/FilterPill.vue", "components/library/GameCard.vue",
-    "components/library/GameRow.vue", "components/library/GameSeriesFields.vue", "components/library/GameSeriesList.vue",
-    "components/library/LibraryViewMenu.vue", "components/library/MoveQueuePanel.vue", "components/library/RandomPickDialog.vue",
-    "utils/bulkActions.ts", "utils/filterLinks.ts", "utils/filterPillController.ts", "utils/libraryFilterGroups.ts", "utils/libraryFilters.ts",
-    "utils/libraryFirstRun.ts", "utils/libraryLaunchGuard.ts", "utils/librarySelectionSummary.ts", "utils/libraryStickyContext.ts",
-    "utils/libraryUpdateAction.ts", "utils/series.ts", "views/LibraryView.vue",
-  ],
   "4. Game window": [
     "utils/threadDetails.ts",
     "components/AddedFilesSection.vue", "components/GameCoverPicker.vue", "components/GameDownloadSources.vue", "components/GameFieldSources.vue",
@@ -134,6 +126,8 @@ const SAMPLES: [string, string, boolean][] = [
   ["a name that is put together", page("<p />", "const key = `Arrow${side}`;"), false],
   ["a word in the script", page("<p />", 'const label = done ? "Installed" : name;'), true],
   ["a word with a mark", page("<p />", 'show("Loading…");'), true],
+  ["the id of a tab", page("<p />", 'activeTab.value = "Overview"; showTab("Mods", null);'), false],
+  ["a reason for the log", page("<p />", 'usePageResume("x", () => { if (busy) return "a dialog is open"; return ""; });'), false],
   ["a list of words", page("<p />", 'const TABS = ["Overview", "Notes"];'), true],
   ["a component's own attribute", page('<Row empty-text="Nothing here" />'), true],
   ["a comparison", page("<p>{{ kind === 'month' ? a : b }}</p>"), false],

@@ -46,14 +46,16 @@ const hasWordAtValue = (parts: readonly string[]) => parts.length > 1 && /\0 \p{
 /** An error for developers, the log, or no text at all: an import or a type. The words that an
     error uses when the backend gives no reason (`result.error || "Could not save"`) are shown. */
 const forDevelopers = (node: ts.Node): boolean => {
-  let shown = false;
+  let shown = false, inStatement = false;
   for (let at: ts.Node | undefined = node, before: ts.Node | undefined; at; before = at, at = at.parent) {
-    if (ts.isBinaryExpression(at) && at.right === before && /^(\|\||\?\?)$/.test(at.operatorToken.getText())) shown = true;
     // The reasons why a page stays loaded go to the log (core/page_unload.py).
-    if (ts.isCallExpression(at) && /^(console\.\w+|usePageHold|usePageResume)$/.test(at.expression.getText())) return true;
+    if (ts.isCallExpression(at) && /^usePage(Hold|Resume)$/.test(at.expression.getText())) return true;
+    if (inStatement) continue;
+    if (ts.isBinaryExpression(at) && at.right === before && /^(\|\||\?\?)$/.test(at.operatorToken.getText())) shown = true;
+    if (ts.isCallExpression(at) && /^console\.\w+$/.test(at.expression.getText())) return true;
     if (ts.isNewExpression(at) && at.expression.getText() === "Error") return !shown;
     if (ts.isImportDeclaration(at) || ts.isExportDeclaration(at) || ts.isTypeNode(at)) return true;
-    if (ts.isStatement(at)) return false;
+    if (ts.isStatement(at)) inStatement = true;
   }
   return false;
 };
@@ -69,7 +71,9 @@ const COMPARING = new Set(["includes", "has", "startsWith", "endsWith", "indexOf
 /** The value is only compared, or it is a key or a saved value: `kind === "Playing"`, `case "Tab":`, `["Tab", "Enter"].includes(key)`. */
 const isCompared = (node: ts.Node): boolean => {
   const { parent } = node;
-  if (ts.isBinaryExpression(parent)) return /^[=!]==?$/.test(parent.operatorToken.getText());
+  // A tab has an English name as its id: `activeTab.value = "Overview"`, `selectTab("Overview")`.
+  if (ts.isBinaryExpression(parent)) return /^[=!]==?$/.test(parent.operatorToken.getText()) || (parent.right === node && /Tab(\.value)?$/.test(parent.left.getText()));
+  if (ts.isCallExpression(parent) && /\b(show|select)Tab$/.test(parent.expression.getText())) return true;
   if (ts.isCaseClause(parent)) return parent.expression === node;
   if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)) return parent.arguments.some((item) => item === node) && COMPARING.has(parent.expression.name.text);
   if (ts.isArrayLiteralExpression(parent)) return ts.isPropertyAccessExpression(parent.parent) && COMPARING.has(parent.parent.name.text);

@@ -2,8 +2,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { IconFolderShare } from "@tabler/icons-vue";
+import { formatFixed, t } from "../../i18n";
 import type { MoveStatus } from "../../services/api";
-import { currentMoveVerb, moveProgressText } from "../../utils/gameFiles";
+import { isCopying, moveProgressText } from "../../utils/gameFiles";
 
 const props = defineProps<{ status: MoveStatus | null }>();
 const emit = defineEmits<{ cancel: [all: boolean] }>();
@@ -13,28 +14,30 @@ const percent = computed(() => {
   const item = current.value;
   return item && item.bytes_total > 0 ? Math.min(100, Math.floor((item.bytes_done / item.bytes_total) * 100)) : 0;
 });
-const verb = computed(() => currentMoveVerb(props.status));
+const copying = computed(() => isCopying(props.status));
 const progressText = computed(() => moveProgressText(props.status));
 const waitingCount = computed(() => props.status?.waiting.length ?? 0);
 </script>
 
 <template>
-  <div v-if="status?.running" class="move-panel flex flex-wrap items-center gap-3 p-3 rounded-xl" role="region" aria-label="Game moves" aria-live="polite">
+  <div v-if="status?.running" class="move-panel flex flex-wrap items-center gap-3 p-3 rounded-xl" role="region" :aria-label="t('library.move_queue.game_moves')" aria-live="polite">
     <IconFolderShare class="ui-action-icon shrink-0" style="color: var(--brand)" aria-hidden="true" />
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
-        <strong style="color: var(--text-primary)">{{ verb }} {{ status.position || 1 }} of {{ status.total || 1 }}</strong>
+        <strong style="color: var(--text-primary)">{{ copying
+          ? t("library.move_queue.copying_of", { number: status.position || 1, total: status.total || 1 })
+          : t("library.move_queue.moving_of", { number: status.position || 1, total: status.total || 1 }) }}</strong>
         <span v-if="current" class="truncate" style="color: var(--text-secondary)">{{ current.title }}</span>
       </div>
-      <div class="move-track mt-1.5" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100" :aria-label="current ? `${verb} ${current.title}` : 'Moving games'">
+      <div class="move-track mt-1.5" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100" :aria-label="current ? (copying ? t('library.move_queue.copying_game', { title: current.title }) : t('library.move_queue.moving_game', { title: current.title })) : t('library.move_queue.moving_games')">
         <div class="move-fill" :style="{ width: `${percent}%` }"></div>
       </div>
       <div class="mt-1 text-xs" style="color: var(--text-muted)">
-        {{ progressText }}<span v-if="waitingCount"> · {{ waitingCount }} waiting</span>
+        {{ progressText }}<span v-if="waitingCount">{{ " " }}{{ t("library.move_queue.waiting", { waiting_count: formatFixed(waitingCount) }) }}</span>
       </div>
     </div>
-    <button class="ui-action-btn move-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="!current" @click="emit('cancel', false)">Cancel</button>
-    <button v-if="waitingCount" class="ui-action-btn move-btn move-danger px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="emit('cancel', true)">Cancel all</button>
+    <button class="ui-action-btn move-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="!current" @click="emit('cancel', false)">{{ t("common.button.cancel") }}</button>
+    <button v-if="waitingCount" class="ui-action-btn move-btn move-danger px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="emit('cancel', true)">{{ t("library.move_queue.cancel_all") }}</button>
   </div>
 </template>
 

@@ -212,6 +212,7 @@ import {
   type FilterOwnership,
   type SortDir,
   type SortField,
+  QUICK_FILTER_LABELS,
 } from "../utils/libraryViewState";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { filtersPaneMode, libraryFiltersPaneOpen } from "../utils/navLayout";
@@ -244,6 +245,7 @@ import { isPendingRemoval, scheduleRemoval } from "../utils/pendingRemovals";
 import { isPendingUninstallRemoval, scheduleUninstall, withPendingUninstall } from "../utils/pendingUninstalls";
 import UninstallDialog from "../components/UninstallDialog.vue";
 import MoveGameDialog from "../components/MoveGameDialog.vue";
+import TText from "../components/TText.vue";
 import WebMediaDialog from "../components/WebMediaDialog.vue";
 import { useWebMediaConversion } from "../composables/useWebMediaConversion";
 import { WEB_MEDIA_CONVERTING, WEB_MEDIA_UNSUPPORTED } from "../utils/webMedia";
@@ -304,6 +306,7 @@ import { launchNoticeMessage } from "../utils/webPlayer";
 import { updateCheckRunning } from "../composables/useUpdateCheckState";
 import { updateCheckErrorText } from "../utils/updateCheck";
 import { useUpdateDownloads } from "../composables/useUpdateDownloads";
+import { formatFixed, t, tCountPlain } from "../i18n";
 import { awaitsSeedAnswer, gameDownloadStatus } from "../utils/downloadQueue";
 import { downloadReviewIds, openDownloadReview } from "../utils/downloadReview";
 import { resolveLibraryUpdateAction } from "../utils/libraryUpdateAction";
@@ -467,9 +470,9 @@ const launchContextTool = async (tool: CompanionTool) => {
   loadingCompanionId.value = tool.id;
   try {
     const result = await api.launchCompanionTool(game.id, tool.id);
-    if (!result.success) notifyError(`Failed to launch ${tool.name}:\n\n${result.error || "Unknown error"}`);
+    if (!result.success) notifyError(t("library.launch.tool_failed", { name: tool.name }) + `\n\n${result.error || t("frame.unknown_error")}`);
     else closeContextMenu();
-  } catch (cause) { notifyError(`Failed to launch ${tool.name}: ${String(cause)}`); }
+  } catch (cause) { notifyError(t("library.failed_to_launch", { tool: tool.name, reason: String(cause) })); }
   finally { loadingCompanionId.value = null; }
 };
 const loadContextTools = async (gameId: number) => {
@@ -496,13 +499,13 @@ const contextNewCollectionError = ref("");
 let contextMenuTrigger: HTMLElement | null = null;
 
 const tableColumns: Array<{ id: string; sortKey?: SortField; label: string; class?: string }> = [
-  { id: "title", sortKey: "title", label: "Title", class: "col-title" },
-  { id: "version", sortKey: "version", label: "Version", class: "col-version" },
-  { id: "play_status", sortKey: "play_status", label: "Status", class: "col-status" },
-  { id: "state", label: "State", class: "col-state" },
-  { id: "engine", sortKey: "engine", label: "Engine", class: "col-engine" },
-  { id: "playtime_seconds", sortKey: "playtime_seconds", label: "Playtime", class: "col-playtime" },
-  { id: "last_played", sortKey: "last_played", label: "Last played", class: "col-last-played" },
+  { id: "title", sortKey: "title", label: t("library.column.title"), class: "col-title" },
+  { id: "version", sortKey: "version", label: t("library.column.version"), class: "col-version" },
+  { id: "play_status", sortKey: "play_status", label: t("library.column.status"), class: "col-status" },
+  { id: "state", label: t("library.column.state"), class: "col-state" },
+  { id: "engine", sortKey: "engine", label: t("library.column.engine"), class: "col-engine" },
+  { id: "playtime_seconds", sortKey: "playtime_seconds", label: t("library.column.playtime"), class: "col-playtime" },
+  { id: "last_played", sortKey: "last_played", label: t("library.column.last_played"), class: "col-last-played" },
 ];
 
 const updateCount = computed(
@@ -514,14 +517,14 @@ const collections: Array<{
   label: string;
   description?: string;
   icon: typeof IconClock;
-}> = [
-  { value: "All", label: "No quick filter", icon: IconLayoutGridFilled },
-  { value: "Favorites", label: "Favorites", icon: IconHeartFilled },
-  { value: "Updates available", label: "Updates available", description: "A different release is available.", icon: IconArrowUp },
-  { value: "Update checks off", label: "Update checks off", description: "Games you stopped checking for updates.", icon: IconRefreshOff },
-  { value: "New since finished", label: "New since finished", description: "Version differs from the one you finished.", icon: IconSparkles },
-  { value: "Unplayed update", label: "Unplayed update", description: "Installed version differs from the one you last played.", icon: IconCircleDot },
-  { value: "Recently played", label: "Recently played", icon: IconHistory },
+}> = [ // i18n-ignore: only the values
+  { value: "All", label: t("library.quick.no_quick_filter"), icon: IconLayoutGridFilled },
+  { value: "Favorites", label: QUICK_FILTER_LABELS["Favorites"], icon: IconHeartFilled },
+  { value: "Updates available", label: QUICK_FILTER_LABELS["Updates available"], description: t("library.quick.different_release_is_available"), icon: IconArrowUp },
+  { value: "Update checks off", label: QUICK_FILTER_LABELS["Update checks off"], description: t("library.quick.games_you_stopped_checking"), icon: IconRefreshOff },
+  { value: "New since finished", label: QUICK_FILTER_LABELS["New since finished"], description: t("library.quick.newer_than_finished"), icon: IconSparkles },
+  { value: "Unplayed update", label: QUICK_FILTER_LABELS["Unplayed update"], description: t("library.quick.installed_version_differs"), icon: IconCircleDot },
+  { value: "Recently played", label: QUICK_FILTER_LABELS["Recently played"], icon: IconHistory },
 ];
 
 // Search & Filter state
@@ -557,16 +560,16 @@ useControllerActions(libraryControllerScope, {
   prevTab: () => cycleControllerCollection(-1),
   nextTab: () => cycleControllerCollection(1),
   hints: () => !hasGames.value ? [
-    { button: "A", label: "Select" },
-    { button: "B", label: smartEdit.value ? "Cancel" : "Back" },
-    { button: "LB/RB", label: "Collections" },
+    { button: "A", label: t("frame.controller.select") },
+    { button: "B", label: smartEdit.value ? t("frame.controller.cancel") : t("frame.controller.back") },
+    { button: "LB/RB", label: t("frame.controller.collections") },
   ] : [
-    { button: "A", label: selectionMode.value ? "Toggle selection" : "Open" },
-    { button: "B", label: smartEdit.value ? "Cancel" : selectionMode.value ? "Clear selection" : "Back" },
+    { button: "A", label: selectionMode.value ? t("frame.controller.toggle_selection") : t("frame.controller.open") },
+    { button: "B", label: smartEdit.value ? t("frame.controller.cancel") : selectionMode.value ? t("frame.controller.clear_selection") : t("frame.controller.back") },
     { button: "X", label: focusedGameActionHint(focusedGame(), runningGameIds.value) },
-    { button: "Y", label: "Search" },
-    { button: "Menu", label: selectedIds.value.size ? "Bulk actions" : "Actions" },
-    { button: "LB/RB", label: "Collections" },
+    { button: "Y", label: t("frame.controller.search") },
+    { button: t("library.controls.menu"), label: selectedIds.value.size ? t("frame.controller.bulk_actions") : t("frame.controller.actions") },
+    { button: "LB/RB", label: t("frame.controller.collections") },
   ],
 });
 function cycleControllerCollection(step: number) {
@@ -855,7 +858,7 @@ const selectCollection = (collection: FilterCollection) => {
 // starts closed and its state is not saved (see utils/navLayout.ts).
 const windowCssWidth = useWindowCssWidth();
 // The toolbar wraps independently of the window and the filters pane.
-const searchPlaceholder = ref("Search games…");
+const searchPlaceholder = ref(t("library.search_games"));
 const filtersAsDrawer = computed(() => filtersPaneMode(windowCssWidth.value) === "drawer");
 const filtersDrawerOpen = ref(false);
 const showLibraryTools = computed(() => hasGames.value || !!smartEdit.value);
@@ -902,10 +905,10 @@ const SORT_MENU_FIELDS: SortField[] = [
   "recent_activity", "playtime_seconds", "rating", "weighted_rating", "own_rating", "series",
 ];
 const layoutOptions: Array<{ value: LayoutMode; label: string; icon: typeof IconClock }> = [
-  { value: "grid", label: "Grid", icon: IconLayoutGridFilled },
-  { value: "list", label: "List", icon: IconLayoutListFilled },
-  { value: "compact", label: "Compact", icon: IconColumns2Filled },
-  { value: "banner", label: "Banner", icon: IconPanoramaHorizontalFilled },
+  { value: "grid", label: t("library.header.grid"), icon: IconLayoutGridFilled },
+  { value: "list", label: t("library.header.list"), icon: IconLayoutListFilled },
+  { value: "compact", label: t("library.header.compact"), icon: IconColumns2Filled },
+  { value: "banner", label: t("library.header.banner"), icon: IconPanoramaHorizontalFilled },
 ];
 const sortSummary = computed(
   () => `${SORT_FIELD_LABELS[effectiveSort.value.sortBy]}, ${sortOrderPhrase(effectiveSort.value.sortBy, effectiveSort.value.sortDir)}`,
@@ -923,11 +926,11 @@ const viewSortOptions = computed(() =>
 );
 // Every way to add games besides the Add Game dialog. "Browse catalog" shows only while the catalog is on.
 const addMenuItems = computed<MenuButtonItem[]>(() => [
-  { id: "import", label: "Import folder", icon: IconFolderPlus },
-  { id: "archive", label: "Install from archive", icon: IconArchive },
-  { id: "external", label: "Import another library", icon: IconFileImport },
-  ...(catalogEnabled.value ? [{ id: "discover", label: "Browse catalog", icon: IconCompass }] : []),
-  ...(matchReviewCount.value ? [{ id: "suggestions", label: "Suggested matches", icon: IconLink }] : []),
+  { id: "import", label: t("library.header.import_folder"), icon: IconFolderPlus },
+  { id: "archive", label: t("library.header.install_from_archive"), icon: IconArchive },
+  { id: "external", label: t("library.header.import_another_library"), icon: IconFileImport },
+  ...(catalogEnabled.value ? [{ id: "discover", label: t("library.header.browse_catalog"), icon: IconCompass }] : []),
+  ...(matchReviewCount.value ? [{ id: "suggestions", label: t("library.header.suggested_matches"), icon: IconLink }] : []),
 ]);
 const chooseAddMenuItem = (id: string) => {
   if (id === "import") showImportModal.value = true;
@@ -1040,8 +1043,8 @@ const toggleOwnership = (value: FilterOwnership): void => {
   paneFilterOwnership.value = paneFilterOwnership.value === value ? "" : value;
 };
 const installStateOptions: Array<{ value: Exclude<FilterInstallState, "">; label: string }> = [
-  { value: "installed", label: "Installed" },
-  { value: "not_installed", label: "Not installed" },
+  { value: "installed", label: t("library.install.installed") },
+  { value: "not_installed", label: t("library.install.not_installed") },
 ];
 const toggleInstallState = (value: FilterInstallState): void => {
   paneFilterInstallState.value = paneFilterInstallState.value === value ? "" : value;
@@ -1077,8 +1080,8 @@ const uniqueSeries = computed(() =>
 // right click on its pill opens the menu.
 const seriesMenu = shallowRef<{ name: string; trigger: HTMLElement; x: number; y: number } | null>(null);
 const seriesMenuItems: ContextMenuItem[] = [
-  { id: "rename", label: "Rename series" },
-  { id: "remove", label: "Remove series" },
+  { id: "rename", label: t("library.series.rename_series") },
+  { id: "remove", label: t("library.series.remove_series") },
 ];
 const renamingSeries = ref("");
 const renameSeriesDraft = ref("");
@@ -1134,16 +1137,16 @@ const commitSeriesRename = async () => {
   if (
     joins &&
     !(await confirmAction({
-      title: "Join series",
-      message: `A series named "${joins}" exists. Put the games of "${oldName}" in "${joins}"?`,
-      confirmLabel: "Join",
+      title: t("library.series.commit_series_rename.title"),
+      message: t("library.series.commit_series_rename.message", { joins, old_name: oldName }),
+      confirmLabel: t("library.series.commit_series_rename.confirm_button"),
     }))
   ) {
     return;
   }
   const result = await api.renameSeries(oldName, newName);
   if (!result.success) {
-    seriesError.value = result.error || "Could not rename the series.";
+    seriesError.value = result.error || t("library.series.could_not_rename_the_series");
     return;
   }
   const stored = result.name || newName;
@@ -1160,14 +1163,14 @@ const commitSeriesRename = async () => {
 const removeSeries = async (name: string) => {
   const result = await api.renameSeries(name, "");
   if (!result.success) {
-    notifyError(result.error || "Could not remove the series.");
+    notifyError(result.error || t("library.series.could_not_remove_the_series"));
     return;
   }
   const before = result.before || [];
-  notifyUndo(`Removed the series "${name}" from ${before.length === 1 ? "1 game" : `${before.length} games`}`, async () => {
+  notifyUndo(tCountPlain("library.series.removed_the_series_from_games", before.length, { name }), async () => {
     const positions = Object.fromEntries(before.map((entry) => [entry.id, entry.series_order]));
     const undo = await api.setGamesSeries(before.map((entry) => entry.id), name, positions);
-    if (!undo.success) notifyError(undo.error || "Could not undo removing the series.");
+    if (!undo.success) notifyError(undo.error || t("library.series.could_not_undo_removing"));
   });
 };
 
@@ -1494,11 +1497,9 @@ const libraryGames = computed(() =>
 const smartPreview = computed(() => {
   const rules = activePaneGroups.value;
   const count = libraryGames.value.filter(game => gameMatchesFilterGroups(game, rules)).length;
-  const matches = count === 1 ? "1 game matches" : `${count} games match`;
-  const scope = activeCollection.value && !smartEdit.value
-    ? "Search text and the current collection aren’t saved."
-    : "Search text isn’t saved.";
-  return `${matches} these rules across your library. ${scope}`;
+  return activeCollection.value && !smartEdit.value
+    ? tCountPlain("library.smart.matches_collection_not_saved", count)
+    : tCountPlain("library.smart.matches", count);
 });
 
 const filteredGames = computed(() => {
@@ -1598,7 +1599,7 @@ const unratedExcludedCount = computed(() => {
 const unratedExcludedNote = computed(() => formatUnratedExcludedNote(unratedExcludedCount.value));
 
 const noResultsQuickFilter = computed<FilterCollection>(() =>
-  activePaneGroups.value.length === 1 ? activePaneGroups.value[0]!.filterCollection : "All",
+  activePaneGroups.value.length === 1 ? activePaneGroups.value[0]!.filterCollection : "All", // i18n-ignore: a saved value
 );
 const otherFilterCount = computed(
   () => activeFilterCount.value - (noResultsQuickFilter.value !== "All" ? 1 : 0),
@@ -1654,9 +1655,9 @@ const GETTING_STARTED_URL = "https://github.com/kirin-3/wLib/wiki/Getting-Starte
 const openGettingStarted = async () => {
   try {
     const result = await api.openInBrowser(GETTING_STARTED_URL);
-    if (!result.success) notifyError(`Could not open the user guide:\n\n${result.error || "Unknown error"}`);
+    if (!result.success) notifyError(t("library.guide_failed") + `\n\n${result.error || t("frame.unknown_error")}`);
   } catch (cause) {
-    notifyError(`Could not open the user guide: ${String(cause)}`);
+    notifyError(t("library.could_not_open_the_user", { reason: String(cause) }));
   }
 };
 // The first-run ways to add games, after the primary "Import a folder".
@@ -1696,8 +1697,10 @@ watch([displayState, () => filteredGames.value.length, () => games.value.length,
     return;
   }
   const timer = setTimeout(() => {
-    const results = count === total ? `${count} game${count === 1 ? "" : "s"}` : `${count} of ${total} games`;
-    resultAnnouncement.value = query.trim() ? `${results} for “${query.trim()}”` : results;
+    const text = query.trim();
+    resultAnnouncement.value = count === total
+      ? text ? tCountPlain("library.results.all_for", count, { text }) : tCountPlain("common.count.games", count)
+      : text ? t("library.results.some_for", { count_shown: count, total, text }) : t("library.results.some", { count_shown: count, total });
   }, 200);
   onCleanup(() => clearTimeout(timer));
 }, { immediate: true });
@@ -1876,8 +1879,8 @@ watch([libraryScroller, listScroller, windowContainer, libraryHeaderContext, bot
       // contentRect excludes both icon gutters. Allow 24em for the full prompt.
       const em = parseFloat(getComputedStyle(search.target).fontSize);
       searchPlaceholder.value = search.contentRect.width >= 24 * em
-        ? "Search titles, aliases, developer, tags or engine…"
-        : "Search games…";
+        ? t("library.search_titles_aliases_developer_tags")
+        : t("library.search_games");
     }
     if (bottomStack.value && entries.some(entry => entry.target === bottomStack.value)) {
       bottomInset.value = Math.ceil(toCssPx(bottomStack.value.getBoundingClientRect().height)) + 6;
@@ -1965,8 +1968,8 @@ const dismissSearchOrSelection = () => {
 };
 const libraryItemHint = computed(() =>
   selectionMode.value
-    ? "Enter toggles selection. Shift+Enter selects a range. Shift+F10 opens actions."
-    : "Enter opens details. Ctrl+Enter selects. Shift+F10 opens actions.",
+    ? t("library.hint.enter_toggles_selection_shift_enter")
+    : t("library.hint.enter_opens_details_ctrl_enter"),
 );
 
 const visibleGameIds = computed(() => new Set(filteredGames.value.map((game) => game.id)));
@@ -1999,14 +2002,14 @@ const webMediaJobs = useWebMediaConversion();
 const openUninstall = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set(), targetId?: number) => {
   uninstallVersion.value = targetId;
   const installed = targets.filter((game) => isInstalled(game));
-  if (!installed.length) { notifyError("No selected game is installed."); return; }
+  if (!installed.length) { notifyError(t("library.bulk.none_installed_error")); return; }
   uninstallTargets.value = installed;
   uninstallHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
   uninstallOpen.value = true;
 };
 const openMove = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set()) => {
   const installed = targets.filter((game) => isInstalled(game));
-  if (!installed.length) { notifyError("No selected game is installed."); return; }
+  if (!installed.length) { notifyError(t("library.bulk.none_installed_error")); return; }
   moveTargets.value = installed;
   moveHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
   moveOpen.value = true;
@@ -2020,7 +2023,7 @@ const confirmUninstall = (targets: GameRecord[], options: UninstallOptions) => {
   scheduleUninstall(targets, options);
 };
 const moveStarted = (queued: number) => {
-  if (queued) notify(queued === 1 ? "The move runs in the background." : `${queued} games move in the background, one at a time.`, "info");
+  if (queued) notify(tCountPlain("library.bulk.games_move_in_the_background", queued), "info");
   gameMoves.refresh();
 };
 const bulkPlatform = ref("");
@@ -2062,6 +2065,10 @@ onMounted(() => {
 type BulkUpdate = (id: number, fields: Record<string, unknown>) => Promise<{ success?: boolean | undefined; error?: string | undefined }>;
 const bulkUpdate: BulkUpdate = (id, fields) => api.updateGame(id, fields);
 // Shared by the newer field actions: one library refresh, one summary toast, one Undo.
+const bulkResultText = ({ changed, skipped, failed }: { changed: number; skipped: number; failed: number }): string =>
+  failed
+    ? t("library.bulk.changed_skipped_failed", { changed, skipped, failed })
+    : t("library.bulk.changed_skipped", { changed, skipped });
 const runBulkFields = async (
   targets: GameRecord[],
   apply: (game: GameRecord) => Promise<{ success?: boolean | undefined; error?: string | undefined }> | null,
@@ -2070,8 +2077,8 @@ const runBulkFields = async (
   bulkBusy.value = true;
   try {
     const result = await api.withLibraryBatch(() => runBulk(targets, async (game) => apply(game), snapshot));
-    if (result.changed) notifyUndo(`${result.changed} changed, ${result.skipped} skipped${result.failed ? `, ${result.failed} failed` : ""}.`, () => api.withLibraryBatch(result.undo));
-    else notifyError(`No games changed; ${result.skipped} skipped, ${result.failed} failed.`);
+    if (result.changed) notifyUndo(bulkResultText(result), () => api.withLibraryBatch(result.undo));
+    else notifyError(t("library.bulk.none_changed", { skipped: result.skipped, failed: result.failed }));
   } finally { bulkBusy.value = false; }
 };
 const applyBulkWine = (choice: WineChoice) => {
@@ -2095,8 +2102,10 @@ const bulkBackupSaves = async (targets: GameRecord[]) => {
   bulkSavesBusy.value = true;
   try {
     const counts = await runBulkSaveBackup(targets, (id) => api.backupGameSaves(id));
-    const summary = `${counts.backedUp} backed up, ${counts.skipped} skipped${counts.failed ? `, ${counts.failed} failed` : ""}.`;
-    if (counts.backedUp || !counts.failed) notify(summary, counts.failed ? "info" : "success", "Save backup");
+    const summary = counts.failed
+      ? t("library.bulk.backed_up_skipped_failed", { backed_up: counts.backedUp, skipped: counts.skipped, failed: counts.failed })
+      : t("library.bulk.backed_up_skipped", { backed_up: counts.backedUp, skipped: counts.skipped });
+    if (counts.backedUp || !counts.failed) notify(summary, counts.failed ? "info" : "success", t("library.bulk.save_backup"));
     else notifyError(summary);
   } finally { bulkSavesBusy.value = false; }
 };
@@ -2106,19 +2115,20 @@ const bulkSetSeries = async (games: GameRecord[], name: string) => {
   try {
     const result = await api.setGamesSeries(games.map((game) => game.id), name.trim());
     if (!result.success) {
-      notifyError(result.error || "Could not set the series.");
+      notifyError(result.error || t("library.bulk.could_not_set_the_series"));
       return;
     }
     const before = result.before || [];
-    const label = before.length === 1 ? "1 game" : `${before.length} games`;
-    const message = result.name ? `Put ${label} in the series "${result.name}"` : `Took ${label} out of their series`;
+    const message = result.name
+      ? tCountPlain("library.series.put_in", before.length, { name: result.name })
+      : tCountPlain("library.series.took_out", before.length);
     notifyUndo(message, async () => {
       const groups = new Map<string, number[]>();
       for (const entry of before) groups.set(entry.series, [...(groups.get(entry.series) || []), entry.id]);
       for (const [series, ids] of groups) {
         const undo = await api.setGamesSeries(ids, series);
         if (!undo.success) {
-          notifyError(undo.error || "Could not undo the series change.");
+          notifyError(undo.error || t("library.bulk.could_not_undo_the_series"));
           return;
         }
       }
@@ -2155,8 +2165,9 @@ const runBulkGameMatchApply = async (
       () => api.withLibraryBatch(result.undo),
     );
   } else {
-    const failedNote = result.failed ? `, ${result.failed} failed` : "";
-    notifyError(`No games updated; ${totalSkipped} skipped${failedNote}.`);
+    notifyError(result.failed
+      ? t("library.bulk.none_updated_failed", { skipped: totalSkipped, failed: result.failed })
+      : t("library.bulk.none_updated", { skipped: totalSkipped }));
   }
 };
 
@@ -2174,12 +2185,12 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
       if (!resp?.success) {
         if (resp?.error_code === "catalog_off") {
           findLinksCatalogState.value = "off";
-          notifyError("Find or change sources needs the game catalog.");
+          notifyError(t("library.bulk.find_or_change_sources_needs"));
         } else if (resp?.error_code === "not_ready") {
           findLinksCatalogState.value = "preparing";
-          notifyError("The catalog is still being prepared.");
+          notifyError(t("library.bulk.catalog_not_ready_error"));
         } else {
-          notifyError(resp?.error || "Could not match games.");
+          notifyError(resp?.error || t("library.bulk.could_not_match_games"));
         }
         return;
       }
@@ -2272,10 +2283,10 @@ const bulkAction = async (action: string, value = "") => {
         ? affectedGames.filter((game) => !!game.block_network).length
         : 0;
       const blockedNote = blocked
-        ? ` ${blocked} game${blocked === 1 ? " has" : "s have"} No internet on and will not start until No internet is turned off or the sandbox is turned on again.`
+        ? ` ${tCountPlain("library.bulk.no_internet_note", blocked)}`
         : "";
-      const message = `Turn off the sandbox for ${affected} game${affected === 1 ? "" : "s"}? They will launch with full access to your files.${blockedNote}`;
-      if (!(await confirmAction({ title: "Turn sandbox off", message, confirmLabel: "Sandbox off", danger: true }))) return;
+      const message = tCountPlain("library.bulk.sandbox_off_question", affected) + blockedNote;
+      if (!(await confirmAction({ title: t("library.bulk.bulk_action.title"), message, confirmLabel: t("library.bulk.bulk_action.confirm_button"), danger: true }))) return;
     }
     await runBulkFields(games, (game) => !!game.sandbox_enabled === enable ? null : bulkUpdate(game.id, { sandbox_enabled: enable }), (game) => sandboxSnapshot(game, bulkUpdate));
     return;
@@ -2285,9 +2296,9 @@ const bulkAction = async (action: string, value = "") => {
     if (!enable) {
       const affected = games.filter((game) => !!game.block_network).length;
       if (affected && !(await confirmAction({
-        title: "Turn No internet off",
-        message: `Turn off No internet for ${affected} game${affected === 1 ? "" : "s"}? ${affected === 1 ? "It" : "They"} will get network access from the next launch.`,
-        confirmLabel: "No internet off",
+        title: t("library.bulk.bulk_action.turn_no_internet_off"),
+        message: tCountPlain("library.bulk.bulk_action.message", affected),
+        confirmLabel: t("library.bulk.bulk_action.no_internet_off"),
         danger: true,
       }))) return;
     }
@@ -2326,9 +2337,9 @@ const bulkAction = async (action: string, value = "") => {
     bulkBusy.value = true;
     try {
       const result = await api.checkAllUpdates(ids, { refreshInfo: true });
-      if (!result.success) throw new Error(result.error || "Could not start the F95 info refresh");
+      if (!result.success) throw new Error(result.error || t("library.bulk.could_not_start_the_f95"));
       bulkChecking.value = true;
-      notify(`Refreshing F95 info for ${ids.length} games; ${games.length - ids.length} skipped.`, "info", "F95 info refresh", { label: "Open Updates", run: () => { void router.push("/updates"); } });
+      notify(t("library.bulk.refreshing_f95_info_for_games", { number: formatFixed(ids.length), number_2: formatFixed(games.length - ids.length) }), "info", t("library.bulk.f95_info_refresh"), { label: t("library.bulk.open_updates"), run: () => { void router.push("/updates"); } });
     } catch (error) { notifyError(String(error)); } finally { bulkBusy.value = false; }
     return;
   }
@@ -2338,9 +2349,9 @@ const bulkAction = async (action: string, value = "") => {
     bulkBusy.value = true;
     try {
       const result = await api.checkAllUpdates(ids);
-      if (!result.success) throw new Error(result.error || "Could not start update check");
+      if (!result.success) throw new Error(result.error || t("library.bulk.could_not_start_update_check"));
       bulkChecking.value = true;
-      notify(`Checking ${ids.length} games; ${games.length - ids.length} skipped.`, "info", "Update check", { label: "Open Updates", run: () => { void router.push("/updates"); } });
+      notify(t("library.bulk.checking_games_skipped", { number: formatFixed(ids.length), number_2: formatFixed(games.length - ids.length) }), "info", t("library.bulk.update_check"), { label: t("library.bulk.open_updates"), run: () => { void router.push("/updates"); } });
     } catch (error) { notifyError(String(error)); } finally { bulkBusy.value = false; }
     return;
   }
@@ -2368,8 +2379,8 @@ const bulkAction = async (action: string, value = "") => {
       const fields = action === "skip" ? { skipped_version: game.skipped_version || "" } : { is_favorite: !!game.is_favorite };
       return () => api.updateGame(game.id, fields);
     }));
-    if (result.changed) notifyUndo(`${result.changed} changed, ${result.skipped} skipped${result.failed ? `, ${result.failed} failed` : ""}.`, () => api.withLibraryBatch(result.undo));
-    else notifyError(`No games changed; ${result.skipped} skipped, ${result.failed} failed.`);
+    if (result.changed) notifyUndo(bulkResultText(result), () => api.withLibraryBatch(result.undo));
+    else notifyError(t("library.bulk.none_changed", { skipped: result.skipped, failed: result.failed }));
   } finally { bulkBusy.value = false; }
 };
 
@@ -2461,11 +2472,11 @@ const validateNewSmartCollectionName = (
   options: { allowReplaceSmart?: boolean; ignoreSmartName?: string } = {},
 ): string => {
   const name = rawName.trim();
-  if (!name || name.length > 40) return "Collection names must contain 1–40 characters";
+  if (!name || name.length > 40) return t("library.collection.collection_names_must_contain_1");
   const key = name.toLowerCase();
-  if (key === "all") return "'All' is reserved for the library-wide tab";
+  if (key === "all") return t("library.collection.all_is_reserved");
   if (userCollections.value.some((entry) => entry.toLowerCase() === key)) {
-    return `A collection named '${name}' already exists`;
+    return t("library.collection.collection_named_already_exists", { name });
   }
   if (!options.allowReplaceSmart) {
     const ignored = options.ignoreSmartName?.toLowerCase();
@@ -2474,7 +2485,7 @@ const validateNewSmartCollectionName = (
         (preset) => preset.name.toLowerCase() === key && preset.name.toLowerCase() !== ignored,
       )
     ) {
-      return `A collection named '${name}' already exists`;
+      return t("library.collection.collection_named_already_exists", { name });
     }
   }
   return "";
@@ -2514,7 +2525,7 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
   const nameError = validateNewSmartCollectionName(name, { allowReplaceSmart: true });
   if (nameError) return nameError;
   if (!(await ensurePresetsLoadedForSave())) {
-    return "Could not load your smart collections, so it was not saved. Try again.";
+    return t("library.collection.could_not_load_your_smart");
   }
   const existing = savedPresets.value.find(
     (preset) => preset.name.toLowerCase() === name.toLowerCase(),
@@ -2522,9 +2533,9 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
   if (
     existing &&
     !(await confirmAction({
-      title: "Replace smart collection",
-      message: `Replace the smart collection "${name}"?`,
-      confirmLabel: "Replace",
+      title: t("library.collection.save_current_filters_as_smart_collection.title"),
+      message: t("library.collection.save_current_filters_as_smart_collection.message", { name }),
+      confirmLabel: t("common.button.replace"),
       danger: true,
     }))
   ) {
@@ -2548,7 +2559,7 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
     : [...savedPresets.value, preset];
   const result = await api.saveLibraryFilterPresets(next);
   if (!result.success) {
-    return result.error || "Could not save the smart collection.";
+    return result.error || t("library.collection.could_not_save_the_smart");
   }
   savedPresets.value = next;
   applyUserFilterGroups([emptyFilterSet()], 0);
@@ -2556,7 +2567,7 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
   activeCollectionKind.value = "smart";
   applyTabSortForSmart(preset.name);
   void scrollSelectedCollectionTabIntoView();
-  notifyUndo(`Saved “${preset.name}”`, async () => {
+  notifyUndo(t("library.collection.saved", { name: preset.name }), async () => {
     const targetKey = preset.name.toLowerCase();
     const restored = replacedPreset
       ? savedPresets.value.map((entry) =>
@@ -2567,7 +2578,7 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
         );
     const undoResult = await api.saveLibraryFilterPresets(restored);
     if (!undoResult.success) {
-      notifyError(undoResult.error || "Could not undo saving the smart collection.");
+      notifyError(undoResult.error || t("library.collection.could_not_undo_saving"));
       return;
     }
     savedPresets.value = restored;
@@ -2643,7 +2654,7 @@ const cancelInlineCollectionCreate = () => {
 const createCollectionFromTab = async () => {
   const name = newCollectionName.value.trim();
   if (!name) {
-    collectionError.value = "Enter a collection name.";
+    collectionError.value = t("library.collection.enter_a_collection_name");
     return;
   }
   if (createCollectionKind.value === "smart") {
@@ -2658,7 +2669,7 @@ const createCollectionFromTab = async () => {
   }
   const result = await api.createCollection(name);
   if (!result.success) {
-    collectionError.value = result.error || "Could not create the collection.";
+    collectionError.value = result.error || t("library.collection.could_not_create_the_collection");
     return;
   }
   applyCollectionsFromPayload(result.collections);
@@ -2780,7 +2791,7 @@ const commitCollectionRename = async () => {
       return;
     }
     if (!(await ensurePresetsLoadedForSave())) {
-      collectionError.value = "Could not load your smart collections. Try again.";
+      collectionError.value = t("library.collection.could_not_load_your_smart_collections");
       return;
     }
     const oldKey = oldName.toLowerCase();
@@ -2789,7 +2800,7 @@ const commitCollectionRename = async () => {
     );
     const result = await api.saveLibraryFilterPresets(next);
     if (!result.success) {
-      collectionError.value = result.error || "Could not rename the smart collection.";
+      collectionError.value = result.error || t("library.collection.could_not_rename_the_smart");
       return;
     }
     savedPresets.value = next;
@@ -2809,7 +2820,7 @@ const commitCollectionRename = async () => {
   }
   const result = await api.renameCollection(oldName, newName);
   if (!result.success) {
-    collectionError.value = result.error || "Could not rename the collection.";
+    collectionError.value = result.error || t("library.collection.could_not_rename_the_collection");
     return;
   }
   applyCollectionsFromPayload(result.collections);
@@ -2827,23 +2838,23 @@ const deleteCollectionFromTab = async (name: string, kind: CollectionTabKind = "
   if (kind === "smart") {
     if (
       !(await confirmAction({
-        title: "Delete smart collection",
-        message: `Delete the smart collection "${name}"? Games stay in your library.`,
-        confirmLabel: "Delete",
+        title: t("library.collection.delete_collection_from_tab.title"),
+        message: t("library.collection.delete_collection_from_tab.message", { name }),
+        confirmLabel: t("common.button.delete"),
         danger: true,
       }))
     ) {
       return;
     }
     if (!(await ensurePresetsLoadedForSave())) {
-      notifyError("Could not load your smart collections. Try again.");
+      notifyError(t("library.collection.could_not_load_your_smart_collections"));
       return;
     }
     const key = name.toLowerCase();
     const next = savedPresets.value.filter((preset) => preset.name.toLowerCase() !== key);
     const result = await api.saveLibraryFilterPresets(next);
     if (!result.success) {
-      notifyError(result.error || "Could not delete the smart collection.");
+      notifyError(result.error || t("library.collection.could_not_delete_the_smart"));
       return;
     }
     // The user confirmed the delete, so its unsaved edits go too. Asking to
@@ -2859,13 +2870,13 @@ const deleteCollectionFromTab = async (name: string, kind: CollectionTabKind = "
     return;
   }
   const count = collectionCount(name);
-  const membershipNote = count
-    ? ` Its ${count} game${count === 1 ? "" : "s"} stay in your library.`
-    : " Games stay in your library.";
-  if (!(await confirmAction({ title: "Delete collection", message: `Delete the collection "${name}"?${membershipNote}`, confirmLabel: "Delete", danger: true }))) return;
+  const message = count
+    ? tCountPlain("library.collection.delete_with_games", count, { name })
+    : t("library.collection.delete_empty", { name });
+  if (!(await confirmAction({ title: t("library.collection.delete_collection_from_tab.delete_collection"), message, confirmLabel: t("common.button.delete"), danger: true }))) return;
   const result = await api.deleteCollection(name);
   if (!result.success) {
-    notifyError(result.error || "Could not delete the collection.");
+    notifyError(result.error || t("library.collection.could_not_delete_the_collection"));
     return;
   }
   if (
@@ -2881,7 +2892,7 @@ const saveSmartCollectionEdit = async (): Promise<boolean> => {
   if (!smartEdit.value || !smartEditCanSave.value) return false;
   smartEditError.value = "";
   if (!(await ensurePresetsLoadedForSave())) {
-    smartEditError.value = "Could not load your smart collections. Try again.";
+    smartEditError.value = t("library.collection.could_not_load_your_smart_collections");
     return false;
   }
   const targetKey = smartEdit.value.name.toLowerCase();
@@ -2892,14 +2903,14 @@ const saveSmartCollectionEdit = async (): Promise<boolean> => {
     : [...savedPresets.value, updated];
   const result = await api.saveLibraryFilterPresets(next);
   if (!result.success) {
-    smartEditError.value = result.error || "Could not save the smart collection.";
+    smartEditError.value = result.error || t("library.collection.could_not_save_the_smart");
     return false;
   }
   const savedSort = { ...smartEdit.value.sort };
   savedPresets.value = next;
   tabSort.value = savedSort;
   endSmartEdit();
-  notify(`Saved “${updated.name}”`, "success");
+  notify(t("library.collection.saved", { name: updated.name }), "success");
   return true;
 };
 
@@ -2928,14 +2939,14 @@ const saveSmartCollectionEditAsNew = async () => {
     return;
   }
   if (!(await ensurePresetsLoadedForSave())) {
-    smartEditError.value = "Could not load your smart collections. Try again.";
+    smartEditError.value = t("library.collection.could_not_load_your_smart_collections");
     return;
   }
   const created = buildPresetFromEditState(smartEdit.value, smartEditNewName.value);
   const next = [...savedPresets.value, created];
   const result = await api.saveLibraryFilterPresets(next);
   if (!result.success) {
-    smartEditError.value = result.error || "Could not save the smart collection.";
+    smartEditError.value = result.error || t("library.collection.could_not_save_the_smart");
     return;
   }
   const previousCollection = activeCollection.value;
@@ -2948,14 +2959,14 @@ const saveSmartCollectionEditAsNew = async () => {
   activeCollectionKind.value = "smart";
   tabSort.value = createdSort;
   void scrollSelectedCollectionTabIntoView();
-  notifyUndo(`Saved “${created.name}”`, async () => {
+  notifyUndo(t("library.collection.saved", { name: created.name }), async () => {
     const targetKey = created.name.toLowerCase();
     const restored = savedPresets.value.filter(
       (entry) => entry.name.toLowerCase() !== targetKey,
     );
     const undoResult = await api.saveLibraryFilterPresets(restored);
     if (!undoResult.success) {
-      notifyError(undoResult.error || "Could not undo saving the smart collection.");
+      notifyError(undoResult.error || t("library.collection.could_not_undo_saving"));
       return;
     }
     savedPresets.value = restored;
@@ -2975,15 +2986,15 @@ const confirmLeaveSmartEdit = async (): Promise<boolean> => {
   }
   const canSave = smartEditCanSave.value;
   const choice = await confirmThreeWay({
-    title: "Unsaved rule changes",
+    title: t("library.collection.confirm_leave_smart_edit.title"),
     message: canSave
-      ? `Save changes to "${smartEdit.value.name}" before leaving?`
-      : `"${smartEdit.value.name}" has unsaved changes, but needs at least one rule before it can be saved.`,
-    confirmLabel: "Save",
+      ? t("library.collection.confirm_leave_smart_edit.message", { smart_edit: smartEdit.value.name })
+      : t("library.collection.confirm_leave_smart_edit.has_unsaved_changes_but_needs", { smart_edit: smartEdit.value.name }),
+    confirmLabel: t("common.button.save"),
     confirmDisabled: !canSave,
-    secondaryLabel: "Discard",
+    secondaryLabel: t("library.collection.discard"),
     secondaryDanger: true,
-    cancelLabel: "Stay",
+    cancelLabel: t("library.collection.confirm_leave_smart_edit.cancel_button"),
   });
   if (choice === "cancel") return false;
   if (choice === "confirm") return await saveSmartCollectionEdit();
@@ -3187,7 +3198,7 @@ const toggleGameCollection = async (game: GameRecord, name: string) => {
   setLocalMembership(game.id, next);
   const result = await api.setGameCollections(game.id, next);
   if (!result.success) {
-    notifyError(result.error || "Could not update the collection.");
+    notifyError(result.error || t("library.collection.could_not_update_the_collection"));
     // Undo the optimistic change first so the open menu is right even if the
     // reload fails, then take whatever the database actually stored.
     setLocalMembership(game.id, current);
@@ -3199,7 +3210,7 @@ const toggleGameCollection = async (game: GameRecord, name: string) => {
 
 const createCollectionForGame = async (game: GameRecord, name: string) => {
   const result = await api.createCollection(name, game.id);
-  if (!result.success) return result.error || "Could not create the collection.";
+  if (!result.success) return result.error || t("library.collection.could_not_create_the_collection");
   applyCollectionsFromPayload(result.collections);
   await loadGames();
   const refreshed = games.value.find((entry) => entry.id === game.id);
@@ -3210,7 +3221,7 @@ const createCollectionForGame = async (game: GameRecord, name: string) => {
 const contextCreateForGame = async (game: GameRecord) => {
   const name = contextNewCollectionName.value.trim();
   if (!name) {
-    contextNewCollectionError.value = "Enter a collection name.";
+    contextNewCollectionError.value = t("library.collection.enter_a_collection_name");
     return;
   }
   const error = await createCollectionForGame(game, name);
@@ -3313,7 +3324,7 @@ const toggleLaunchTargetMenu = (game: GameRecord) => {
 const loadGames = async (ids: number[] | null = null) => {
   if (!gamesLoaded.value) loadError.value = null;
   if (!(await (ids ? gamesStore.refreshGames(ids) : gamesStore.refresh()))) {
-    if (!gamesLoaded.value) loadError.value = "Your library could not be loaded.";
+    if (!gamesLoaded.value) loadError.value = t("library.your_library_could");
     return;
   }
   loadError.value = null;
@@ -3424,7 +3435,7 @@ const applyOwnershipReview = async (gameIds: number[]) => {
   try {
     const res = await api.applyOwnershipReview(gameIds);
     if (!res.success) {
-      ownershipReviewError.value = res.error || "Could not update ownership.";
+      ownershipReviewError.value = res.error || t("library.ownership.could_not_update_ownership");
       return;
     }
     ownershipReviewCandidates.value = [];
@@ -3432,13 +3443,13 @@ const applyOwnershipReview = async (gameIds: number[]) => {
     const count = res.updated ?? 0;
     if (count > 0) {
       notify(
-        count === 1 ? "Marked 1 game as Owned." : `Marked ${count} games as Owned.`,
+        tCountPlain("library.ownership.marked_games_as_owned", count),
         "success",
-        "Ownership updated",
+        t("library.ownership.ownership_updated"),
       );
     }
   } catch (err) {
-    ownershipReviewError.value = err instanceof Error ? err.message : "Could not update ownership.";
+    ownershipReviewError.value = err instanceof Error ? err.message : t("library.ownership.could_not_update_ownership");
   } finally {
     ownershipReviewSubmitting.value = false;
   }
@@ -3451,13 +3462,13 @@ const dismissOwnershipReview = async () => {
   try {
     const res = await api.dismissOwnershipReview();
     if (!res.success) {
-      ownershipReviewError.value = res.error || "Could not dismiss ownership review.";
+      ownershipReviewError.value = res.error || t("library.ownership.could_not_dismiss_ownership_review");
       return;
     }
     ownershipReviewCandidates.value = [];
     ownershipReviewOpen.value = false;
   } catch (err) {
-    ownershipReviewError.value = err instanceof Error ? err.message : "Could not dismiss ownership review.";
+    ownershipReviewError.value = err instanceof Error ? err.message : t("library.ownership.could_not_dismiss_ownership_review");
   } finally {
     ownershipReviewSubmitting.value = false;
   }
@@ -3498,14 +3509,14 @@ const openMatchReview = async () => {
   try {
     const res = await api.getMatchReview(true);
     if (!res.success) {
-      notifyError(res.error || "Could not load suggested matches.");
+      notifyError(res.error || t("library.matches.could_not_load_suggested_matches"));
       return;
     }
     const byId = new Map(games.value.map((game) => [game.id, game]));
     matchReviewEntries.value = reviewEntries(res.rows ?? [], byId);
     matchReviewCount.value = matchReviewEntries.value.length;
     if (!matchReviewEntries.value.length) {
-      notify("No suggested matches right now.", "info");
+      notify(t("library.matches.no_suggested_matches_right_now"), "info");
       return;
     }
     matchReviewOpen.value = true;
@@ -3523,7 +3534,7 @@ const rejectMatchSuggestion = async (game: GameRecord, key: string) => {
   if (!row) return;
   const res = await api.rejectMatchSuggestion(game.id, key, row.revision);
   if (!res.success) {
-    notifyError(res.error || "Could not save the rejection.");
+    notifyError(res.error || t("library.matches.could_not_save_the_rejection"));
     return;
   }
   matchReviewEntries.value = withoutCandidate(matchReviewEntries.value, game.id, key, res.revision);
@@ -3534,13 +3545,13 @@ const rejectMatchSuggestion = async (game: GameRecord, key: string) => {
 const excludeFromMatchReview = async (game: GameRecord) => {
   const res = await api.setGameMatchExcluded(game.id, true);
   if (!res.success) {
-    notifyError(res.error || "Could not save the choice.");
+    notifyError(res.error || t("library.matches.could_not_save_the_choice"));
     return;
   }
   matchReviewEntries.value = withoutGame(matchReviewEntries.value, game.id);
   matchReviewCount.value = matchReviewEntries.value.length;
   if (!matchReviewEntries.value.length) matchReviewOpen.value = false;
-  notifyUndo(`${game.title} stays local only.`, async () => {
+  notifyUndo(t("library.matches.stays_local_only", { title: game.title }), async () => {
     await api.setGameMatchExcluded(game.id, false);
   });
 };
@@ -3550,7 +3561,7 @@ const runReviewChange = async <T,>(progress: string, action: () => Promise<T>) =
   try {
     return await action();
   } catch (err) {
-    notifyError(err instanceof Error ? err.message : "Could not update suggested matches.");
+    notifyError(err instanceof Error ? err.message : t("library.matches.could_not_update_suggested_matches"));
     return null;
   } finally {
     matchReviewProgress.value = "";
@@ -3568,10 +3579,10 @@ const applyMatchReview = async (selections: FindLinksReviewSelection[]) => {
       : [];
   }));
   if (!items.length) return;
-  const res = await runReviewChange("Linking selected games…", () => api.approveMatchReview(items));
+  const res = await runReviewChange(t("library.matches.linking_selected_games"), () => api.approveMatchReview(items));
   if (!res) return;
   if (!res.success) {
-    notifyError(res.error || "Could not link the games.");
+    notifyError(res.error || t("library.matches.could_not_link_the_games"));
     return;
   }
   const applied = res.applied ?? [];
@@ -3580,10 +3591,10 @@ const applyMatchReview = async (selections: FindLinksReviewSelection[]) => {
   if (applied.length && res.undo_token) {
     const token = res.undo_token;
     notifyUndo(message, async () => {
-      const undo = await runReviewChange("Undoing selected links…", () => api.undoMatchReview(token));
+      const undo = await runReviewChange(t("library.matches.undoing_selected_links"), () => api.undoMatchReview(token));
       if (!undo) return;
       if (!undo.success) {
-        notifyError(undo.error || "Could not undo.");
+        notifyError(undo.error || t("library.matches.could_not_undo"));
         return;
       }
       if (undo.kept?.length) notify(formatUndoOutcome(undo.restored?.length ?? 0, undo.kept), "info");
@@ -3600,7 +3611,7 @@ const randomPickOpen = ref(false);
 const randomPool = computed(() => randomPickPool(filteredGames.value));
 const openRandomPick = () => {
   if (!randomPool.value.length) {
-    notify("No installed games match the current view.", "info", "Random game");
+    notify(t("library.no_installed_games_match"), "info", t("library.random_game"));
     return;
   }
   randomPickOpen.value = true;
@@ -3610,7 +3621,7 @@ const playRandomPick = (game: GameRecord) => {
 };
 
 // Set just before a dialog opens on a tab other than Overview; cleared on close.
-const detailInitialTab = ref<"Overview" | "Launch" | "Launch commands">("Overview");
+const detailInitialTab = ref<"Overview" | "Launch" | "Launch commands">("Overview"); // i18n-ignore: the id of a tab
 watch(showDetailModal, (open) => { if (!open) detailInitialTab.value = "Overview"; });
 const openDetail = (game: GameRecord) => {
   closeContextMenu(false);
@@ -3637,7 +3648,7 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
   if (!canCheckGame(game)) {
     return {
       type: "error" as const,
-      message: `${game.title} has no update source.`,
+      message: t("library.update_check.run_single_game_update_check.message", { title: game.title }),
     };
   }
 
@@ -3647,31 +3658,33 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
     if (result && result.success) {
       await loadGames();
       if (result.checks_off) {
-        const latest = result.version ? ` Latest version: ${result.version}.` : "";
-        return { type: "success" as const, message: `${game.title}: Update checks are off for this game, so the update is not shown.${latest}` };
+        const message = result.version
+          ? t("library.update_check.off_latest", { title: game.title, version: result.version })
+          : t("library.update_check.off", { title: game.title });
+        return { type: "success" as const, message };
       }
       if (result.no_version) {
         return {
           type: "success" as const,
-          message: `${game.title}: ${result.note ?? "Checked; no version to compare."}`,
+          message: `${game.title}: ${result.note ?? t("library.update_check.checked_no_version_to_compare")}`,
         };
       }
       if (result.note) notify(result.note, "info");
-      if (result.newly_abandoned) notify(`${game.title} was abandoned by its developer`, "info");
+      if (result.newly_abandoned) notify(t("library.update_check.was_abandoned_by_its_developer", { title: game.title }), "info");
       if (result.newly_finished) {
-        notify(`${game.title} was completed by its developer`, "success");
+        notify(t("library.update_check.was_completed_by_its_developer", { title: game.title }), "success");
         return { type: "" as const, message: "" };
       }
       if (result.has_update) {
         return {
           type: "success" as const,
-          message: `${game.title}: new version ${result.version} available.`,
+          message: t("library.update_check.run_single_game_update_check.new_version_available", { title: game.title, version: result.version }),
         };
       }
 
       return {
         type: "success" as const,
-        message: `${game.title}: no new update found (${result.version}).`,
+        message: t("library.update_check.run_single_game_update_check.no_new_update_found", { title: game.title, version: result.version }),
       };
     }
 
@@ -3687,7 +3700,7 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
     console.error("Update check failed", e);
     return {
       type: "error" as const,
-      message: `${game.title}: ${String(e) || "Update check failed"}`,
+      message: `${game.title}: ${String(e) || t("library.update_check.update_check_failed")}`,
     };
   } finally {
     updatingId.value = null;
@@ -3754,10 +3767,10 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path, skipSwi
       launchGuard.clear(game.id);
       if (result.error_code === "save_backup_failed" || result.code === "save_backup_failed") {
         const launchAnyway = await confirmAction({
-          title: "Could not back up saves",
-          message: `${result.error || "Save backup failed."}\n\nLaunch anyway without backing up saves?`,
-          confirmLabel: "Launch anyway",
-          cancelLabel: "Cancel",
+          title: t("library.launch.launch_game_fast.title"),
+          message: `${result.error || t("library.launch.save_backup_failed")}\n\n${t("library.launch.without_backup")}`,
+          confirmLabel: t("library.launch.launch_game_fast.confirm_button"),
+          cancelLabel: t("common.button.cancel"),
           danger: true,
         });
         if (launchAnyway) {
@@ -3770,29 +3783,29 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path, skipSwi
         return;
       }
       if (result.code === 'umu_missing' || result.code === 'umu_runtime_missing') {
-        notify(result.error || 'Proton needs umu setup.', 'error', 'Could not launch game', { label: 'Open Proton settings', run: () => { void router.push('/settings#umu'); } });
+        notify(result.error || t("library.launch.proton_needs_umu_setup"), 'error', t("library.launch.could_not_launch_game"), { label: t("library.launch.open_proton_settings"), run: () => { void router.push('/settings#umu'); } });
         return;
       }
       const commandError = launchCommandLaunchError(result.code || result.error_code, result.error);
       if (commandError) {
         const action = commandError.open === "game"
-          ? { label: "Review commands", run: () => { detailInitialTab.value = "Launch commands"; openDetail(game); } }
+          ? { label: t("library.launch.review_commands"), run: () => { detailInitialTab.value = "Launch commands"; openDetail(game); } }
           : commandError.open === "settings"
-            ? { label: "Review commands", run: () => { void router.push("/settings#launch-commands"); } }
+            ? { label: t("library.launch.review_commands"), run: () => { void router.push("/settings#launch-commands"); } }
             : undefined;
-        notify(commandError.message, "error", "Could not launch game", action);
+        notify(commandError.message, "error", t("library.launch.could_not_launch_game"), action);
         return;
       }
       const localeError = localeEmulatorLaunchError(result.code || result.error_code, result.error);
       if (localeError) {
-        notify(localeError.message, "error", "Could not launch game", { label: localeError.action, run: () => { void router.push(localeError.route); } });
+        notify(localeError.message, "error", t("library.launch.could_not_launch_game"), { label: localeError.action, run: () => { void router.push(localeError.route); } });
         return;
       }
       const sandboxError = sandboxLaunchError(result.code || result.error_code, result.error);
-      if (sandboxError) notify(sandboxError.message, "error", "Could not launch game", sandboxError.openSettings ? { label: "Open Sandbox settings", run: () => { void router.push('/settings#sandbox'); } } : undefined);
-      else notifyError(`Failed to launch game:\n\n${result.error}`);
+      if (sandboxError) notify(sandboxError.message, "error", t("library.launch.could_not_launch_game"), sandboxError.openSettings ? { label: t("library.launch.open_sandbox_settings"), run: () => { void router.push('/settings#sandbox'); } } : undefined);
+      else notifyError(t("library.launch.failed_to_launch_game", { reason: result.error }));
     } else if (result?.success) {
-      if (result.notice) notify(launchNoticeMessage(result.notice), "info", "Game launched");
+      if (result.notice) notify(launchNoticeMessage(result.notice), "info", t("library.launch.game_launched"));
       // Reconcile with the registry: HTML is untracked and short commands may already have exited.
       await loadRunningGames();
       if (!runningGameIds.value.has(game.id)) launchGuard.clear(game.id);
@@ -3828,7 +3841,7 @@ const webMediaConvert = async () => {
   try {
     const result = await webMediaJobs.start(game.id, game.title, () => void launchGameFast(game, exePath));
     if (!result.success) {
-      notifyError(result.error || "Could not start the conversion.");
+      notifyError(result.error || t("library.launch.could_not_start_the_conversion"));
       webMediaOpen.value = false;
       return;
     }
@@ -3844,7 +3857,7 @@ const webMediaUseBrowser = async () => {
   if (!game) return;
   try {
     const result = await api.updateGame(game.id, { html_player: "browser" });
-    if (result.success === false) { notifyError(result.error || "Could not change where the game opens."); webMediaOpen.value = false; return; }
+    if (result.success === false) { notifyError(result.error || t("library.launch.could_not_change_where")); webMediaOpen.value = false; return; }
     await loadGames();
     await relaunchWebMediaGame();
   } catch (error) {
@@ -3858,7 +3871,7 @@ const webMediaPlayAnyway = async () => {
   if (!game) return;
   try {
     const result = await api.setWebMediaPlayAnyway(game.id);
-    if (result.success === false) { notifyError(result.error || "Could not start the game."); webMediaOpen.value = false; return; }
+    if (result.success === false) { notifyError(result.error || t("library.launch.could_not_start_the_game")); webMediaOpen.value = false; return; }
     await relaunchWebMediaGame();
   } catch (error) {
     notifyError(String(error));
@@ -3876,7 +3889,7 @@ const stopGame = async (gameId: number) => {
     const confirmed = await confirmAction(stopGameConfirmOptions(game?.title));
     if (!confirmed || !runningGameIds.value.has(gameId)) return;
     const result = await api.stopGame(gameId);
-    if (result.success === false) notifyError(result.error || "Could not stop game");
+    if (result.success === false) notifyError(result.error || t("library.launch.could_not_stop_game"));
     else launchGuard.clear(gameId);
   } catch (error) {
     notifyError(String(error));
@@ -4111,7 +4124,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
     }
 
     if (result && result.id) {
-      if (result.cover_error) notify(`The game was added without its local cover. ${result.cover_error}`, "error");
+      if (result.cover_error) notify(t("library.game_was_added_without", { cover_error: result.cover_error }), "error");
       showAddModal.value = false;
       router.replace({ path: "/", query: {} });
       await loadGames();
@@ -4152,7 +4165,7 @@ const announceAddedGame = (gameId: number, attached: boolean, fallbackTitle: str
     const current = games.value.find((entry) => entry.id === gameId);
     if (current) openDetail(current);
   };
-  notify(message, "success", "", game ? { label: "Open", run: open } : undefined);
+  notify(message, "success", "", game ? { label: t("library.open"), run: open } : undefined);
 };
 
 // "Open the game" on a duplicate: the add is dropped and the existing game opens.
@@ -4172,8 +4185,8 @@ const addPartFromAdd = async (existing: { gameId: number; title: string }, exePa
   showAddModal.value = false;
   void router.replace({ path: "/", query: {} });
   await loadGames();
-  notify(`${name} is now a part of ${existing.title}.`, "success", "", {
-    label: "Open",
+  notify(t("library.is_now_a_part", { name, title: existing.title }), "success", "", {
+    label: t("library.open"),
     run: () => openExistingFromAdd(existing.gameId),
   });
 };
@@ -4229,11 +4242,11 @@ const toggleUpdateChecks = async (game: GameRecord) => {
   const result = await runBulk([game], item => bulkUpdate(item.id, { update_checks_off: off }),
     item => checksSnapshot(item, bulkUpdate));
   if (!result.changed) {
-    notifyError("Could not change update checks.");
+    notifyError(t("library.update_check.could_not_change_update_checks"));
     return;
   }
   await loadGames([game.id]);
-  notifyUndo(`${game.title}: update checks ${off ? "stopped" : "resumed"}.`, result.undo, { key: `update-checks:${game.id}` });
+  notifyUndo(off ? t("library.update_check.update_checks_stopped", { title: game.title }) : t("library.update_check.update_checks_resumed", { title: game.title }), result.undo, { key: `update-checks:${game.id}` });
 };
 
 const checkUpdate = async (game: GameRecord) => {
@@ -4250,7 +4263,7 @@ const markAsUpdated = async (game: GameRecord) => {
     const result = await runBulk([game], (item) => api.markGameUpdated(item),
       (item) => versionSnapshot(item, (id, fields) => api.updateGame(id, fields)));
     if (result.failed || !result.changed) throw new Error("Could not mark game as updated");
-    notifyUndo(`${game.title}: installed version set to ${game.latest_version?.trim()}.`, result.undo);
+    notifyUndo(t("library.update_check.installed_version_set", { title: game.title, trim: game.latest_version?.trim() }), result.undo);
   } catch (error) {
     notifyError(String(error));
   } finally {
@@ -4267,8 +4280,8 @@ const toggleSkippedVersion = async (game: GameRecord) => {
     return () => api.updateGame(item.id, { skipped_version: previous });
   });
   if (result.failed) throw new Error("Could not change skipped version");
-  notifyUndo(skipped ? `${game.title}: stopped skipping ${game.skipped_version}.`
-    : `${game.title}: skipping version ${game.latest_version}.`, result.undo, { key: `skip-version:${game.id}` });
+  notifyUndo(skipped ? t("library.update_check.stopped_skipping", { title: game.title, skipped_version: game.skipped_version })
+    : t("library.update_check.skipping_version", { title: game.title, latest_version: game.latest_version }), result.undo, { key: `skip-version:${game.id}` });
 };
 
 const closeContextMenu = (restoreFocus = true) => {
@@ -4388,7 +4401,7 @@ const runContextAction = async (
                     ? { ownership: value as Exclude<FilterOwnership, ""> }
                     : { play_status: value },
               );
-    if (!result.success) notifyError(result.error || "Game action failed");
+    if (!result.success) notifyError(result.error || t("library.game_action_failed"));
   } catch (error) {
     notifyError(String(error));
   }
@@ -4752,12 +4765,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
     >
       <div v-if="filtersPaneBuilt" class="h-full flex flex-col overflow-y-auto" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
         <div v-if="filtersAsDrawer" class="filters-drawer-head">
-          <h2 id="library-filters-title" class="filters-drawer-title">Filters</h2>
+          <h2 id="library-filters-title" class="filters-drawer-title">{{ t("library.filter.filters") }}</h2>
           <button
             type="button"
             class="ui-icon-btn filters-drawer-close"
-            aria-label="Close filters"
-            title="Close filters"
+            :aria-label="t('library.filter.close_filters')"
+            :title="t('library.filter.close_filters')"
             @click="closeFiltersDrawer"
           >
             <IconX class="w-5 h-5" aria-hidden="true" />
@@ -4767,7 +4780,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           v-if="activePaneGroups.length >= 2"
           class="filters-group-bar"
           role="group"
-          aria-label="Filter groups"
+          :aria-label="t('library.filter.filter_groups')"
           data-controller-group
         >
           <div class="filters-group-tabs">
@@ -4777,7 +4790,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               type="button"
               class="filters-group-btn ui-action-btn"
               :class="{ 'filters-group-btn--selected': activeSelectedGroup === index }"
-              :aria-label="`Group ${index + 1} of ${activePaneGroups.length}`"
+              :aria-label="t('library.filter.group', { value: index + 1, number: formatFixed(activePaneGroups.length) })"
               :aria-pressed="activeSelectedGroup === index"
               :aria-current="activeSelectedGroup === index ? 'true' : undefined"
               :data-filter-group-btn="index + 1"
@@ -4790,8 +4803,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           <button
             type="button"
             class="filters-group-delete ui-icon-btn"
-            :aria-label="`Delete group ${activeSelectedGroup + 1}`"
-            :title="`Delete group ${activeSelectedGroup + 1}`"
+            :aria-label="t('library.filter.delete_group', { value: activeSelectedGroup + 1 })"
+            :title="t('library.filter.delete_group', { value: activeSelectedGroup + 1 })"
             @click="deleteActiveFilterGroup"
           >
             <IconTrash class="w-4 h-4" aria-hidden="true" />
@@ -4801,11 +4814,11 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           v-if="activeSmartCollection && !smartEdit"
           class="filters-smart-banner mx-4 mt-4"
           role="region"
-          :aria-label="`Locked rules for ${activeSmartCollection.name}`"
+          :aria-label="t('library.filter.locked_rules', { active_smart_collection: activeSmartCollection.name })"
         >
           <div class="filters-smart-banner-text">
             <IconLock class="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>Rules from <strong>{{ activeSmartCollection.name }}</strong> are locked. Use Edit rules above the games to change them.</span>
+            <span><TText name="library.filter.rules_from_are_locked_use" :values="{ active_smart_collection: activeSmartCollection.name }"><template #strong="{ text }"><strong>{{ text }}</strong></template></TText></span>
           </div>
         </div>
         <div class="px-4 pb-2 pt-4">
@@ -4818,7 +4831,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('collections')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span>Quick filters</span>
+              <span>{{ t("library.filter.quick_filters") }}</span>
             </button>
           </div>
           <div v-show="filterSections.collections" id="library-filter-collections" class="space-y-1 mt-3">
@@ -4829,7 +4842,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="selectCollection(collection.value)"
               :aria-pressed="paneFilterCollection === collection.value || quickFilterLocked(collection.value)"
               :aria-disabled="quickFilterLocked(collection.value) ? 'true' : undefined"
-              :title="quickFilterLocked(collection.value) ? 'Locked by this smart collection. Choose Edit rules to change it.' : undefined"
+              :title="quickFilterLocked(collection.value) ? t('library.filter.locked_by_this_smart_collection') : undefined"
               class="quick-filter-btn w-full min-h-9 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ui-hover-surface"
               :class="{ 'quick-filter-locked': quickFilterLocked(collection.value) }"
               :style="
@@ -4840,7 +4853,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             >
               <component :is="collection.icon" class="w-4 h-4 shrink-0" aria-hidden="true" />
               <span class="text-left">{{ collection.label }}</span>
-              <span v-if="quickFilterLocked(collection.value)" class="sr-only">, locked by smart collection</span>
+              <span v-if="quickFilterLocked(collection.value)" class="sr-only">{{ t("library.filter.locked_by_smart_collection") }}</span>
               <span
                 v-if="collection.value === 'Updates available' && updateCount > 0"
                 class="collection-count ml-auto"
@@ -4870,15 +4883,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('status')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-status-label">Play status</span>
+              <span id="library-filter-status-label">{{ t("library.filter.play_status") }}</span>
             </button>
-            <span class="filter-rule" title="Shows games with any of the picked play statuses">any of</span>
+            <span class="filter-rule" :title="t('library.filter.shows_games_with_any')">{{ t("library.filter.any_of") }}</span>
             <button
               v-if="paneFilterStatuses.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear play status filters"
-              title="Clear play status filters"
+              :aria-label="t('library.filter.clear_play_status_filters')"
+              :title="t('library.filter.clear_play_status_filters')"
               @click="paneFilterStatuses = []"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -4916,9 +4929,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('ownership')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-ownership-label">Ownership</span>
+              <span id="library-filter-ownership-label">{{ t("library.filter.ownership") }}</span>
             </button>
-            <span class="filter-rule" title="Click the picked value again to show all games">one of</span>
+            <span class="filter-rule" :title="t('library.filter.click_the_picked_value_again')">{{ t("library.filter.one_of") }}</span>
           </div>
           <div
             v-show="filterSections.ownership"
@@ -4948,9 +4961,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('install')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-install-label">Install state</span>
+              <span id="library-filter-install-label">{{ t("library.filter.install_state") }}</span>
             </button>
-            <span class="filter-rule" title="Click the picked value again to show all games">one of</span>
+            <span class="filter-rule" :title="t('library.filter.click_the_picked_value_again')">{{ t("library.filter.one_of") }}</span>
           </div>
           <div
             v-show="filterSections.install"
@@ -4980,13 +4993,13 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('rating')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-rating-label">Rating</span>
+              <span id="library-filter-rating-label">{{ t("library.filter.rating") }}</span>
             </button>
-            <span class="filter-rule" title="Shows games with an adjusted rating of at least this value. Click the picked value again to show all games">one of</span>
+            <span class="filter-rule" :title="t('library.filter.shows_games_with_an_adjusted')">{{ t("library.filter.one_of") }}</span>
           </div>
           <div v-show="filterSections.rating" id="library-filter-rating" class="mt-2">
             <p id="library-filter-rating-note" class="filter-section-note mb-2.5">
-              Adjusted for review count
+              {{ t("library.filter.adjusted_for_review_count") }}
             </p>
             <div
               role="group"
@@ -4998,7 +5011,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 v-for="option in ratingOptions"
                 :key="option.value"
                 :label="option.label"
-                :title="`Adjusted rating of ${option.value} or higher`"
+                :title="t('library.filter.adjusted_rating_of_or_higher', { option: option.value })"
                 :state="ratingPill(option.value).state"
                 :locked="ratingPill(option.value).locked"
                 @activate="toggleMinRating(option.value)"
@@ -5017,15 +5030,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('threadStates')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-thread-label">Thread state</span>
+              <span id="library-filter-thread-label">{{ t("library.filter.thread_state") }}</span>
             </button>
-            <span class="filter-rule" title="Shows games in any of the picked thread states">any of</span>
+            <span class="filter-rule" :title="t('library.filter.shows_games_in_any')">{{ t("library.filter.any_of") }}</span>
             <button
               v-if="paneFilterThreadStates.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear thread state filters"
-              title="Clear thread state filters"
+              :aria-label="t('library.filter.clear_thread_state_filters')"
+              :title="t('library.filter.clear_thread_state_filters')"
               @click="paneFilterThreadStates = []"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -5063,12 +5076,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('sources')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-sources-label">Sources</span>
+              <span id="library-filter-sources-label">{{ t("library.filter.sources") }}</span>
             </button>
             <div
               class="filter-match-switch"
               role="radiogroup"
-              aria-label="Source match mode"
+              :aria-label="t('library.filter.source_match_mode')"
               data-controller-group
               @keydown="onRadioGroupKeydown"
             >
@@ -5080,7 +5093,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 :aria-checked="paneFilterSourceMatch === 'all'"
                 :tabindex="paneFilterSourceMatch === 'all' ? 0 : -1"
                 @click="paneFilterSourceMatch = 'all'"
-              >All of</button>
+              >{{ t("library.filter.all_button") }}</button>
               <button
                 type="button"
                 role="radio"
@@ -5089,14 +5102,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 :aria-checked="paneFilterSourceMatch === 'any'"
                 :tabindex="paneFilterSourceMatch === 'any' ? 0 : -1"
                 @click="paneFilterSourceMatch = 'any'"
-              >Any of</button>
+              >{{ t("library.filter.any") }}</button>
             </div>
             <button
               v-if="paneFilterSources.length || paneFilterExcludedSources.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear source filters"
-              title="Clear source filters"
+              :aria-label="t('library.filter.clear_source_filters')"
+              :title="t('library.filter.clear_source_filters')"
               @click="clearSourceFilters"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -5132,15 +5145,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('sourceIssues')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-source-issues-label">Source issues</span>
+              <span id="library-filter-source-issues-label">{{ t("library.filter.source_issues") }}</span>
             </button>
-            <span class="filter-rule" title="Shows games with any of the picked source issues">any of</span>
+            <span class="filter-rule" :title="t('library.filter.shows_games_with_any_of_the_picked')">{{ t("library.filter.any_of") }}</span>
             <button
               v-if="paneFilterSourceIssues.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear source issue filters"
-              title="Clear source issue filters"
+              :aria-label="t('library.filter.clear_source_issue_filters')"
+              :title="t('library.filter.clear_source_issue_filters')"
               @click="paneFilterSourceIssues = []"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -5184,15 +5197,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('engines')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-engines-label">Engines</span>
+              <span id="library-filter-engines-label">{{ t("library.filter.engines") }}</span>
             </button>
-            <span class="filter-rule" title="Shows games made with any included engine and with none of the excluded ones">any of</span>
+            <span class="filter-rule" :title="t('library.filter.shows_games_made_with_any')">{{ t("library.filter.any_of") }}</span>
             <button
               v-if="paneFilterEngines.length || paneFilterExcludedEngines.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear engine filters"
-              title="Clear engine filters"
+              :aria-label="t('library.filter.clear_engine_filters')"
+              :title="t('library.filter.clear_engine_filters')"
               @click="clearEngineFilters"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -5220,7 +5233,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               class="text-xs italic"
               style="color: var(--text-muted)"
             >
-              No engines found
+              {{ t("library.filter.no_engines_found") }}
             </div>
           </div>
         </div>
@@ -5235,15 +5248,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('series')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-series-label">Series</span>
+              <span id="library-filter-series-label">{{ t("library.filter.series") }}</span>
             </button>
-            <span class="filter-rule" title="Shows games in any included series and in none of the excluded ones">any of</span>
+            <span class="filter-rule" :title="t('library.filter.shows_games_in_any_included')">{{ t("library.filter.any_of") }}</span>
             <button
               v-if="paneFilterSeries.length || paneFilterExcludedSeries.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear series filters"
-              title="Clear series filters"
+              :aria-label="t('library.filter.clear_series_filters')"
+              :title="t('library.filter.clear_series_filters')"
               @click="clearSeriesFilters"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -5259,20 +5272,20 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               data-series-rename-input
               type="text"
               maxlength="80"
-              aria-label="New series name"
+              :aria-label="t('library.filter.new_series_name')"
               class="library-search-input rounded-lg px-2 py-1 text-sm flex-1 min-w-0"
               :aria-invalid="seriesError ? 'true' : undefined"
               :aria-describedby="seriesError ? 'library-series-error' : undefined"
               @keydown.escape.prevent="cancelSeriesRename"
             />
-            <button type="submit" class="ui-icon-btn p-1 rounded-sm" title="Save name" aria-label="Save series name">
+            <button type="submit" class="ui-icon-btn p-1 rounded-sm" :title="t('library.filter.save_name')" :aria-label="t('library.filter.save_series_name')">
               <IconCheck class="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               class="ui-icon-btn p-1 rounded-sm"
-              title="Cancel rename"
-              aria-label="Cancel rename"
+              :title="t('library.filter.cancel_rename')"
+              :aria-label="t('library.filter.cancel_rename')"
               @click="cancelSeriesRename"
             >
               <IconX class="w-4 h-4" aria-hidden="true" />
@@ -5295,7 +5308,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               :count="option.count"
               :state="seriesPill(option.value).state"
               :locked="seriesPill(option.value).locked"
-              :title="option.value === NO_SERIES_FILTER ? 'Games in no series' : `${option.label} — Shift+F10 to rename or remove`"
+              :title="option.value === NO_SERIES_FILTER ? t('library.filter.games_in_no_series') : t('library.filter.shift_f10_to_rename', { option: option.label })"
               :aria-haspopup="option.value === NO_SERIES_FILTER ? undefined : 'menu'"
               excludable
               @activate="setSeriesFilter(toggleIncludedFilterValue, option.value)"
@@ -5317,12 +5330,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="toggleFilterSection('tags')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-tags-label">Tags</span>
+              <span id="library-filter-tags-label">{{ t("library.filter.tags") }}</span>
             </button>
             <div
               class="filter-match-switch"
               role="radiogroup"
-              aria-label="Tag match mode"
+              :aria-label="t('library.filter.tag_match_mode')"
               data-controller-group
               @keydown="onRadioGroupKeydown"
             >
@@ -5334,7 +5347,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 :aria-checked="paneFilterTagMatch === 'all'"
                 :tabindex="paneFilterTagMatch === 'all' ? 0 : -1"
                 @click="paneFilterTagMatch = 'all'"
-              >All of</button>
+              >{{ t("library.filter.all_button") }}</button>
               <button
                 type="button"
                 role="radio"
@@ -5343,14 +5356,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 :aria-checked="paneFilterTagMatch === 'any'"
                 :tabindex="paneFilterTagMatch === 'any' ? 0 : -1"
                 @click="paneFilterTagMatch = 'any'"
-              >Any of</button>
+              >{{ t("library.filter.any") }}</button>
             </div>
             <button
               v-if="paneFilterTags.length || paneFilterExcludedTags.length"
               type="button"
               class="filter-clear filter-clear--icon"
-              aria-label="Clear tag filters"
-              title="Clear tag filters"
+              :aria-label="t('library.filter.clear_tag_filters')"
+              :title="t('library.filter.clear_tag_filters')"
               @click="clearTagFilters"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
@@ -5362,8 +5375,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               v-model="tagSearchQuery"
               data-page-kept
               type="search"
-              aria-label="Search tags"
-              placeholder="Search tags…"
+              :aria-label="t('library.filter.search_tags')"
+              :placeholder="t('library.filter.search_tags_placeholder')"
               class="library-search-input w-full rounded-lg px-3 py-2 text-xs mb-3"
             />
             <div v-if="untaggedCount || noTagsPill.state !== 'neutral'" class="filter-pill-list mb-2">
@@ -5392,14 +5405,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               <div
                 v-if="orderedTags.pinned.length"
                 role="group"
-                aria-label="Active tags"
+                :aria-label="t('library.filter.active_tags')"
                 class="pinned-tags filter-pill-list p-2 mb-2 rounded-lg"
               >
                 <FilterPill
                   v-for="option in orderedTags.pinned"
                   :key="option.label"
                   :data-tag="option.label"
-                  :label="option.label"
+                  :label="tagFilterLabel(option.label)"
                   :count="option.count"
                   :color="colorForTag(option.label)"
                   :state="tagPill(option.label).state"
@@ -5417,7 +5430,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                   v-for="option in orderedTags.rest"
                   :key="option.label"
                   :data-tag="option.label"
-                  :label="option.label"
+                  :label="tagFilterLabel(option.label)"
                   :count="option.count"
                   :color="colorForTag(option.label)"
                   :state="tagPill(option.label).state"
@@ -5434,7 +5447,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                   class="text-xs italic"
                   style="color: var(--text-muted)"
                 >
-                  {{ uniqueTags.length ? "No matching tags" : "No tags found" }}
+                  {{ uniqueTags.length ? t("library.filter.no_matching_tags") : t("library.filter.no_tags_found") }}
                 </div>
               </div>
             </div>
@@ -5487,9 +5500,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             style="color: var(--text-primary)"
           >
             <IconDeviceGamepad2 class="ui-page-heading-icon" />
-            <span>Your library</span>
+            <span>{{ t("library.header.your_library") }}</span>
           </h2>
-          <p v-if="librarySummary" class="library-subtitle text-sm">
+          <p v-if="librarySummary" class="library-subtitle text-sm" :title="librarySummary">
             {{ librarySummary }}
           </p>
           <!-- Always secondary: the first-run panel owns the primary action of an empty
@@ -5498,16 +5511,16 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             split
             class="library-add-menu"
             :items="addMenuItems"
-            menu-label="More ways to add"
-            button-label="More ways to add"
-            main-label="Add game"
+            :menu-label="t('library.header.more_ways_to_add')"
+            :button-label="t('library.header.more_ways_to_add')"
+            :main-label="t('library.header.add_game')"
             align="end"
             @main="showAddModal = true"
             @select="chooseAddMenuItem"
           >
             <template #main>
               <IconLibraryPlus class="ui-action-icon" aria-hidden="true" />
-              <span class="library-add-label">Add game</span>
+              <span class="library-add-label">{{ t("library.collection.add_game") }}</span>
             </template>
           </MenuButton>
         </div>
@@ -5519,7 +5532,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           ref="collectionTabsElement"
           class="flex items-center gap-1.5 overflow-x-auto collections-tab-strip"
           role="tablist"
-          aria-label="Collections"
+          :aria-label="t('library.collection.collections')"
           @keydown="handleCollectionTabsKeyboard"
         >
           <button
@@ -5529,10 +5542,10 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             role="tab"
             :aria-selected="activeCollection === ''"
             class="collection-tab shrink-0"
-            title="Every game in your library"
+            :title="t('library.collection.every_game_in_your_library')"
             @click="selectCollectionTab('', 'manual')"
           >
-            All
+            {{ t("library.collection.all") }}
             <span v-if="hasGames" class="collection-count library-total" aria-hidden="true">{{ games.length }}</span>
           </button>
           <template v-for="name in userCollections" :key="`manual:${name}`">
@@ -5545,18 +5558,18 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 data-rename-input
                 v-model="renameCollectionDraft"
                 type="text"
-                aria-label="Collection name"
+                :aria-label="t('library.collection.collection_name')"
                 class="library-search-input rounded-lg px-2 py-1 text-sm w-36"
                 @keydown.escape.prevent="cancelCollectionRename"
               />
-              <button type="submit" class="ui-icon-btn p-1 rounded-sm" title="Save name" aria-label="Save collection name">
+              <button type="submit" class="ui-icon-btn p-1 rounded-sm" :title="t('library.collection.save_name')" :aria-label="t('library.collection.save_collection_name')">
                 <IconCheck class="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 class="ui-icon-btn p-1 rounded-sm"
-                title="Cancel rename"
-                aria-label="Cancel rename"
+                :title="t('library.collection.cancel_rename')"
+                :aria-label="t('library.collection.cancel_rename')"
                 @click="cancelCollectionRename"
               >
                 <IconX class="w-4 h-4" aria-hidden="true" />
@@ -5575,7 +5588,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 role="tab"
                 :aria-selected="activeCollectionKind === 'manual' && activeCollection === name"
                 class="collection-tab shrink-0"
-                :title="`${name} — Shift+F10 to rename or delete`"
+                :title="t('library.collection.shift_f10_to_rename', { name })"
                 aria-haspopup="menu"
                 @click="selectCollectionTab(name, 'manual')"
                 @contextmenu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
@@ -5590,8 +5603,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 type="button"
                 data-collection-tab-more=""
                 class="collection-tab-more shrink-0"
-                :aria-label="`Collection actions for ${name}`"
-                :title="`Collection actions for ${name}`"
+                :aria-label="t('library.collection.collection_actions', { name })"
+                :title="t('library.collection.collection_actions', { name })"
                 aria-haspopup="menu"
                 :aria-expanded="collectionTabMenu?.kind === 'manual' && collectionTabMenu.name === name"
                 @click.stop="toggleCollectionTabMenu(name, 'manual', $event)"
@@ -5615,18 +5628,18 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 data-rename-input
                 v-model="renameCollectionDraft"
                 type="text"
-                aria-label="Smart collection name"
+                :aria-label="t('library.collection.smart_collection_name')"
                 class="library-search-input rounded-lg px-2 py-1 text-sm w-36"
                 @keydown.escape.prevent="cancelCollectionRename"
               />
-              <button type="submit" class="ui-icon-btn p-1 rounded-sm" title="Save name" aria-label="Save smart collection name">
+              <button type="submit" class="ui-icon-btn p-1 rounded-sm" :title="t('library.collection.save_name')" :aria-label="t('library.collection.save_smart_collection_name')">
                 <IconCheck class="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 class="ui-icon-btn p-1 rounded-sm"
-                title="Cancel rename"
-                aria-label="Cancel rename"
+                :title="t('library.collection.cancel_rename')"
+                :aria-label="t('library.collection.cancel_rename')"
                 @click="cancelCollectionRename"
               >
                 <IconX class="w-4 h-4" aria-hidden="true" />
@@ -5645,7 +5658,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 role="tab"
                 :aria-selected="activeCollectionKind === 'smart' && activeCollection === smart.name"
                 class="collection-tab collection-tab-smart shrink-0"
-                :title="`${smart.name} (smart collection) — Shift+F10 to edit, rename or delete`"
+                :title="t('library.collection.smart_collection_shift_f10', { smart: smart.name })"
                 aria-haspopup="menu"
                 @click="selectCollectionTab(smart.name, 'smart')"
                 @contextmenu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
@@ -5661,8 +5674,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 type="button"
                 data-collection-tab-more=""
                 class="collection-tab-more shrink-0"
-                :aria-label="`Collection actions for ${smart.name}`"
-                :title="`Collection actions for ${smart.name}`"
+                :aria-label="t('library.collection.collection_actions_label', { smart: smart.name })"
+                :title="t('library.collection.collection_actions_hint', { smart: smart.name })"
                 aria-haspopup="menu"
                 :aria-expanded="collectionTabMenu?.kind === 'smart' && collectionTabMenu.name === smart.name"
                 @click.stop="toggleCollectionTabMenu(smart.name, 'smart', $event)"
@@ -5680,8 +5693,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               ref="newCollectionInput"
               v-model="newCollectionName"
               type="text"
-              :aria-label="createCollectionKind === 'smart' ? 'New smart collection name' : 'New collection name'"
-              :placeholder="createCollectionKind === 'smart' ? 'Smart collection name' : 'Collection name'"
+              :aria-label="createCollectionKind === 'smart' ? t('library.collection.new_smart_collection_name') : t('library.collection.new_collection_name')"
+              :placeholder="createCollectionKind === 'smart' ? t('library.collection.smart_collection_name') : t('library.collection.collection_name')"
               maxlength="40"
               class="library-search-input rounded-lg px-2 py-1 text-sm w-40"
               @keydown.escape.prevent="cancelInlineCollectionCreate"
@@ -5689,16 +5702,16 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             <button
               type="submit"
               class="ui-icon-btn p-1 rounded-sm"
-              :title="createCollectionKind === 'smart' ? 'Create smart collection' : 'Create collection'"
-              :aria-label="createCollectionKind === 'smart' ? 'Create smart collection' : 'Create collection'"
+              :title="createCollectionKind === 'smart' ? t('library.collection.create_smart_collection') : t('library.collection.create_collection')"
+              :aria-label="createCollectionKind === 'smart' ? t('library.collection.create_smart_collection') : t('library.collection.create_collection')"
             >
               <IconCheck class="w-4 h-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               class="ui-icon-btn p-1 rounded-sm"
-              title="Cancel"
-              aria-label="Cancel new collection"
+              :title="t('common.button.cancel')"
+              :aria-label="t('library.collection.cancel_new_collection')"
               @click="cancelInlineCollectionCreate"
             >
               <IconX class="w-4 h-4" aria-hidden="true" />
@@ -5709,8 +5722,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             ref="addCollectionButton"
             type="button"
             class="collection-tab collection-tab-add shrink-0"
-            title="New collection"
-            aria-label="New collection"
+            :title="t('library.collection.new_collection')"
+            :aria-label="t('library.collection.new_collection')"
             aria-haspopup="menu"
             :aria-expanded="!!createCollectionMenu"
             @click.stop="toggleCreateCollectionMenu($event)"
@@ -5742,7 +5755,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             v-model="searchQuery"
             data-page-kept
             type="text"
-            aria-label="Search games"
+            :aria-label="t('library.toolbar.search_games')"
             aria-describedby="library-search-hint"
             @keydown.down="focusFirstResult"
             :placeholder="searchPlaceholder"
@@ -5752,8 +5765,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           <button
             v-if="searchQuery"
             type="button"
-            aria-label="Clear search field"
-            title="Clear search field"
+            :aria-label="t('library.toolbar.clear_search_field')"
+            :title="t('library.toolbar.clear_search_field')"
             class="ui-icon-btn absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-sm"
             @click="clearSearch"
           >
@@ -5762,18 +5775,18 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         </div>
 
         <span id="library-search-hint" class="absolute left-0 top-full mt-0.5 text-xs">
-          Down Arrow focuses the first result
+          {{ t("library.toolbar.down_arrow_focuses_the_first") }}
         </span>
         <div class="library-toolbar-controls">
           <button
             @click="toggleFiltersPane"
             class="library-toolbar-btn ui-action-btn relative"
             :aria-expanded="filtersPaneShown"
-            :aria-label="activeFilterCount > 0 ? `Filters, ${activeFilterCount} active` : 'Filters'"
-            :title="filtersPaneShown ? 'Hide filters' : 'Show filters'"
+            :aria-label="activeFilterCount > 0 ? t('library.toolbar.filters_active', { active_filter_count: formatFixed(activeFilterCount) }) : t('library.toolbar.filters')"
+            :title="filtersPaneShown ? t('library.toolbar.hide_filters') : t('library.toolbar.show_filters')"
           >
             <IconFilterFilled class="ui-action-icon" aria-hidden="true" />
-            <span class="library-toolbar-label">Filters</span>
+            <span class="library-toolbar-label">{{ t("library.toolbar.filters") }}</span>
             <span
               v-if="activeFilterCount > 0"
               class="library-toolbar-badge absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-(--radius-full) px-1 text-xs font-bold flex items-center justify-center"
@@ -5788,24 +5801,24 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             class="library-toolbar-btn ui-action-btn"
             v-if="hasGames"
             :aria-pressed="selectionMode"
-            aria-label="Select"
-            title="Select games for bulk actions"
+            :aria-label="t('common.button.select')"
+            :title="t('library.toolbar.select_games_for_bulk_actions')"
             @click="selectionMode ? clearSelection() : (selecting = true)"
           >
             <IconListCheck class="ui-action-icon" aria-hidden="true" />
-            <span class="library-toolbar-label">Select</span>
+            <span class="library-toolbar-label">{{ t("common.button.select") }}</span>
           </button>
           <button
             type="button"
             class="library-toolbar-btn ui-action-btn"
             v-if="hasGames"
-            aria-label="Random game"
-            title="Pick a random game from the games shown"
+            :aria-label="t('library.toolbar.random_game')"
+            :title="t('library.toolbar.pick_a_random_game')"
             data-testid="random-game-button"
             @click="openRandomPick"
           >
             <IconDice5 class="ui-action-icon" aria-hidden="true" />
-            <span class="library-toolbar-label">Random</span>
+            <span class="library-toolbar-label">{{ t("library.toolbar.random") }}</span>
           </button>
 
           <!-- Layout, sort, order and card size. The list column headers change the same sort. -->
@@ -5829,7 +5842,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           <span
             v-if="filteredGames.length !== games.length"
             class="library-result-count text-xs whitespace-nowrap"
-            >{{ filteredGames.length }} of {{ games.length }}</span
+            >{{ t("library.toolbar.of", { number: formatFixed(filteredGames.length), number_2: formatFixed(games.length) }) }}</span
           >
         </div>
       </div>
@@ -5842,15 +5855,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-if="onboarding.introVisible.value"
         class="smart-edit-bar mb-3 shrink-0"
         role="region"
-        aria-label="What is new in setup"
+        :aria-label="t('library.banner.what_is_new_in_setup')"
         data-testid="setup-intro-banner"
         data-controller-group
       >
         <div class="smart-edit-bar-title">
           <IconSparkles class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
           <span class="text-sm">
-            Setup is now three short steps. Your settings did not change. Choose the catalog,
-            the sites and Local only in <strong>Settings → Sources</strong>.
+            <TText name="library.setup_note"><template #strong="{ text }"><strong>{{ text }}</strong></template></TText>
             <span v-if="onboarding.introError.value" role="alert" class="block">{{ onboarding.introError.value }}</span>
           </span>
         </div>
@@ -5862,7 +5874,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             data-testid="setup-intro-sources"
             @click="openSourcesFromIntro"
           >
-            Open Sources
+            {{ t("library.banner.open_sources") }}
           </button>
           <button
             type="button"
@@ -5870,7 +5882,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             data-testid="setup-intro-dismiss"
             @click="void onboarding.dismissIntro()"
           >
-            Dismiss
+            {{ t("library.banner.dismiss") }}
           </button>
         </div>
       </div>
@@ -5880,15 +5892,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-else-if="ownershipReviewCandidates.length > 0"
         class="smart-edit-bar mb-3 shrink-0"
         role="region"
-        aria-label="Review past games"
+        :aria-label="t('library.banner.review_past_games')"
         data-testid="ownership-review-banner"
         data-controller-group
       >
         <div class="smart-edit-bar-title">
           <IconSparkles class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
           <span class="text-sm">
-            {{ ownershipReviewBannerSummary(ownershipReviewCandidates.length) }}
-            Review and mark any you own as <strong>Owned</strong>.
+            <TText name="library.banner.review_and_mark_any" :values="{ ownership_review_banner_summary: ownershipReviewBannerSummary(ownershipReviewCandidates.length) }"><template #strong="{ text }"><strong>{{ text }}</strong></template></TText>
           </span>
         </div>
         <div class="smart-edit-bar-actions">
@@ -5899,7 +5910,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             data-testid="ownership-review-open"
             @click="openOwnershipReview"
           >
-            Review games
+            {{ t("library.banner.review_games") }}
           </button>
           <button
             type="button"
@@ -5908,7 +5919,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             data-testid="ownership-review-banner-dismiss"
             @click="dismissOwnershipReview"
           >
-            Dismiss
+            {{ t("library.banner.dismiss") }}
           </button>
         </div>
       </div>
@@ -5918,7 +5929,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-if="showMatchReviewBar"
         class="smart-edit-bar mb-3 shrink-0"
         role="region"
-        aria-label="Suggested catalog matches"
+        :aria-label="t('library.matches.suggested_catalog_matches')"
         data-testid="match-review-bar"
         data-controller-group
       >
@@ -5926,8 +5937,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           <IconLink class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
           <span v-if="matchReviewProgress" role="status" class="text-sm">{{ matchReviewProgress }}</span>
           <span v-else class="text-sm">
-            The game catalog found {{ reviewButtonLabel(matchReviewCount) }} for games without a source.
-            Nothing changes until you approve.
+            {{ t("library.matches.game_catalog_found_for_games", { review_button: reviewButtonLabel(matchReviewCount) }) }}
           </span>
         </div>
         <div v-if="!matchReviewProgress" class="smart-edit-bar-actions">
@@ -5939,7 +5949,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             :disabled="matchReviewBusy"
             @click="openMatchReview"
           >
-            {{ matchReviewBusy ? "Loading…" : "Review" }}
+            {{ matchReviewBusy ? t("library.matches.loading") : t("library.matches.review") }}
           </button>
           <button
             type="button"
@@ -5947,7 +5957,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             data-testid="match-review-later"
             @click="hideMatchReview"
           >
-            Later
+            {{ t("library.matches.later") }}
           </button>
         </div>
       </div>
@@ -5957,18 +5967,18 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-if="smartEdit"
         class="smart-edit-bar mb-3 shrink-0"
         role="region"
-        :aria-label="`Editing smart collection ${smartEdit.name}`"
+        :aria-label="t('library.rules.editing_smart_collection', { smart_edit: smartEdit.name })"
         data-controller-group
       >
         <div class="smart-edit-bar-title">
           <IconSparkles class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
-          <span class="text-sm">Editing <strong>{{ smartEdit.name }}</strong></span>
+          <span class="text-sm"><TText name="library.rules.editing" :values="{ smart_edit: smartEdit.name }"><template #strong="{ text }"><strong>{{ text }}</strong></template></TText></span>
           <span
             v-if="!smartEditCanSave"
             role="status"
             class="smart-edit-empty-note text-xs"
           >
-            A smart collection needs at least one rule.
+            {{ t("library.rules.smart_collection_needs_at_least") }}
           </span>
           <span
             v-if="smartEditError"
@@ -5990,9 +6000,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               ref="smartEditSaveAsNewInput"
               v-model="smartEditNewName"
               type="text"
-              aria-label="New smart collection name"
+              :aria-label="t('library.rules.new_smart_collection_name')"
               aria-describedby="new-smart-preview"
-              placeholder="New smart collection name"
+              :placeholder="t('library.rules.new_smart_collection_name')"
               maxlength="40"
               class="library-search-input w-44 rounded-lg px-2 py-1 text-xs"
               :aria-invalid="!!smartEditError"
@@ -6003,14 +6013,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               data-controller-primary
               :disabled="!smartEditCanSave"
             >
-              Save
+              {{ t("common.button.save") }}
             </button>
             <button
               type="button"
               class="smart-edit-btn"
               @click="closeSmartEditSaveAsNew"
             >
-              Cancel
+              {{ t("common.button.cancel") }}
             </button>
             <span id="new-smart-preview" class="basis-full text-xs" role="status">{{ smartPreview }}</span>
           </form>
@@ -6022,7 +6032,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               :disabled="!smartEditCanSave"
               @click="saveSmartCollectionEdit"
             >
-              Save
+              {{ t("common.button.save") }}
             </button>
             <button
               ref="smartEditSaveAsNewButton"
@@ -6031,14 +6041,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               :disabled="!smartEditCanSave"
               @click="openSmartEditSaveAsNew"
             >
-              Save as new
+              {{ t("library.rules.save_as_new") }}
             </button>
             <button
               type="button"
               class="smart-edit-btn"
               @click="cancelSmartCollectionEdit"
             >
-              Cancel
+              {{ t("common.button.cancel") }}
             </button>
           </template>
         </div>
@@ -6048,20 +6058,20 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-if="activeSmartCollection && !smartEdit"
         class="smart-rules-row flex flex-wrap items-center gap-2 pb-3 shrink-0"
         role="region"
-        :aria-label="`Rules for ${activeSmartCollection.name}`"
+        :aria-label="t('library.rules.rules', { active_smart_collection: activeSmartCollection.name })"
       >
         <span class="smart-rules-lead">
           <IconSparkles class="w-3.5 h-3.5 shrink-0 collection-smart-mark" aria-hidden="true" />
-          <span>Rules</span>
+          <span>{{ t("library.rules.lead") }}</span>
         </span>
         <template v-for="unit in smartRuleChipUnits" :key="`smart-unit:${unit.groupIndex}`">
-          <span v-if="unit.groupIndex > 0" class="filter-group-or">or</span>
+          <span v-if="unit.groupIndex > 0" class="filter-group-or">{{ t("library.rules.or") }}</span>
           <span
             v-for="chip in unit.chips"
             :key="`smart:${chip.key}`"
             class="filter-chip filter-chip--locked px-3 py-1 rounded-(--radius-full) text-xs"
             :class="{ 'filter-chip--excluded': chip.excluded }"
-            title="Rule from this smart collection. Choose Edit rules to change it."
+            :title="t('library.rules.rule_from_this_smart_collection')"
           >
             <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <IconLock v-else class="w-3 h-3 shrink-0" aria-hidden="true" />
@@ -6073,7 +6083,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           class="smart-rules-edit-btn ui-action-btn"
           @click="startSmartCollectionEdit(activeSmartCollection.name)"
         >
-          Edit rules
+          {{ t("library.rules.edit_rules") }}
         </button>
       </div>
 
@@ -6081,7 +6091,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-if="showLibraryTools && (hasActiveFilters || activePaneGroups.length > 1)"
         class="flex flex-wrap items-center gap-2 pb-3"
         role="group"
-        :aria-label="smartEdit ? 'Smart collection rules' : 'Active filters'"
+        :aria-label="smartEdit ? t('library.rules.smart_collection_rules') : t('library.rules.active_filters')"
       >
         <template v-if="activeChipUnits.length === 1">
           <button
@@ -6090,7 +6100,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             type="button"
             class="filter-chip ui-action-btn px-3 py-1 rounded-(--radius-full) text-xs"
             :class="{ 'filter-chip--excluded': chip.excluded }"
-            :aria-label="`Remove filter ${chip.label}`"
+            :aria-label="t('library.rules.remove_filter', { chip: chip.label })"
             @click="removeFilterChip(chip)"
           >
             <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -6100,7 +6110,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         </template>
         <template v-else>
           <template v-for="unit in activeChipUnits" :key="unit.groupIndex">
-            <span v-if="unit.groupIndex > 0" class="filter-group-or">or</span>
+            <span v-if="unit.groupIndex > 0" class="filter-group-or">{{ t("library.rules.or") }}</span>
             <div
               class="filter-group-unit"
               :class="{ 'filter-group-unit--selected': unit.selected }"
@@ -6117,14 +6127,14 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 @click.stop="selectActiveFilterGroup(unit.groupIndex)"
               >
                 <IconCheck v-if="unit.selected" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Group {{ unit.groupNumber }} (empty)</span>
+                <span>{{ t("library.rules.group_empty", { group_number: unit.groupNumber }) }}</span>
               </button>
               <template v-else>
                 <button
                   type="button"
                   class="filter-group-unit-tag ui-action-btn"
                   :class="{ 'filter-group-unit-tag--selected': unit.selected }"
-                  :aria-label="`Select group ${unit.groupNumber} of ${activeChipUnits.length}`"
+                  :aria-label="t('library.rules.select_group', { group_number: unit.groupNumber, number: formatFixed(activeChipUnits.length) })"
                   :aria-pressed="unit.selected"
                   @click.stop="selectActiveFilterGroup(unit.groupIndex)"
                 >
@@ -6137,7 +6147,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                   type="button"
                   class="filter-chip ui-action-btn px-3 py-1 rounded-(--radius-full) text-xs"
                   :class="{ 'filter-chip--excluded': chip.excluded }"
-                  :aria-label="`Remove filter ${chip.label} from group ${unit.groupNumber}`"
+                  :aria-label="t('library.rules.remove_filter_from_group', { chip: chip.label, group_number: unit.groupNumber })"
                   @click.stop="removeFilterChip(chip)"
                 >
                   <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -6152,17 +6162,17 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           v-if="hasActiveFilters && activePaneGroups.length < MAX_FILTER_GROUPS"
           type="button"
           class="filter-or-btn ui-action-btn px-2.5 py-1 text-xs font-medium"
-          title="Add an OR filter group"
+          :title="t('library.rules.add_an_or_filter_group')"
           @click="addOrFilterGroup"
-        >+ Or</button>
+        >{{ t("library.rules.or_button") }}</button>
         <template v-if="!smartEdit && activeCollectionKind !== 'smart' && hasActiveFilters">
           <button
             v-if="!savePresetOpen"
             ref="savePresetButton"
             class="filter-preset-btn ui-action-btn px-2.5 py-1 text-xs font-medium"
-            title="Save the current filters and sort as a smart collection"
+            :title="t('library.rules.save_the_current_filters')"
             @click="openSavePreset"
-          >Save as smart collection</button>
+          >{{ t("library.rules.save_as_smart_collection") }}</button>
           <form
             v-else
             class="flex flex-wrap items-center gap-1.5"
@@ -6173,8 +6183,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               ref="savePresetInput"
               v-model="newPresetName"
               type="text"
-              aria-label="Smart collection name"
-              placeholder="Smart collection name"
+              :aria-label="t('library.rules.smart_collection_name')"
+              :placeholder="t('library.rules.smart_collection_name')"
               maxlength="40"
               class="library-search-input w-44 rounded-lg px-2 py-1 text-xs"
               :aria-invalid="!!presetError"
@@ -6183,13 +6193,13 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             <button
               type="submit"
               class="smart-edit-btn smart-edit-btn--primary"
-              title="Save the current filters and sort as a smart collection"
-            >Save</button>
+              :title="t('library.rules.save_the_current_filters')"
+            >{{ t("common.button.save") }}</button>
             <span id="save-preset-preview" class="basis-full text-xs" role="status">{{ smartPreview }}</span>
             <span v-if="presetError" id="save-preset-error" role="alert" class="text-xs" style="color: var(--danger-text)">{{ presetError }}</span>
           </form>
         </template>
-        <button v-if="!smartEdit" class="filter-clear filter-clear--all ui-action-btn" @click="clearFilters">Clear all</button>
+        <button v-if="!smartEdit" class="filter-clear filter-clear--all ui-action-btn" @click="clearFilters">{{ t("library.rules.clear_all") }}</button>
       </div>
 
       <p
@@ -6203,27 +6213,27 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
       <p class="sr-only" role="status" aria-atomic="true">{{ resultAnnouncement }}</p>
       <!-- Keyboard help for the focused card or row (their aria-describedby). -->
       <div v-if="versionTip" class="library-version-tip" role="tooltip" :style="versionTip.style">
-        <span>Installed</span><bdi>{{ versionTip.game.version || "Unknown" }}</bdi>
-        <span>Update</span><bdi>{{ versionTip.game.latest_version }}</bdi>
+        <span>{{ t("library.load.installed") }}</span><bdi>{{ versionTip.game.version || t("library.load.unknown") }}</bdi>
+        <span>{{ t("library.load.update") }}</span><bdi>{{ versionTip.game.latest_version }}</bdi>
       </div>
       <p id="library-item-hint" class="sr-only">{{ libraryItemHint }}</p>
       <div v-if="displayState === 'error'" class="empty-state flex-1" role="alert">
         <IconAlertTriangle class="empty-state-icon" aria-hidden="true" />
         <h3 class="empty-state-title">{{ loadError }}</h3>
-        <p v-if="loadErrorCause" class="library-load-cause">Cause: {{ loadErrorCause }}</p>
-        <p class="empty-state-subtext">Retry, or restart wLib if this keeps happening.</p>
+        <p v-if="loadErrorCause" class="library-load-cause">{{ t("library.load.cause", { load_error_cause: loadErrorCause }) }}</p>
+        <p class="empty-state-subtext">{{ t("library.load.retry_or_restart_wlib") }}</p>
         <button
           class="library-no-results-btn ui-action-btn"
           @click="loadGames()"
         >
           <IconRefresh class="ui-action-icon" aria-hidden="true" />
-          Retry
+          {{ t("common.button.retry") }}
         </button>
       </div>
       <div v-else-if="displayState === 'loading'" class="library-skeletons grid gap-4 pb-12"
         :class="layoutMode === 'list' ? 'library-skeletons--list' : `library-cards--${layoutMode}`"
         :style="{ '--card-scale': cardScales[cardSize] }"
-        role="status" aria-label="Loading library" aria-busy="true">
+        role="status" :aria-label="t('library.load.loading_library')" aria-busy="true">
         <div v-for="n in 12" :key="n" class="library-skeleton rounded-xl"
           :class="`library-skeleton--${layoutMode}`" aria-hidden="true">
           <template v-if="layoutMode === 'grid'">
@@ -6242,7 +6252,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         aria-labelledby="library-first-run-title"
       >
         <IconDeviceGamepad2Filled class="empty-state-icon" aria-hidden="true" />
-        <h3 id="library-first-run-title" class="empty-state-title">Add your games</h3>
+        <h3 id="library-first-run-title" class="empty-state-title">{{ t("library.first_run.add_your_games") }}</h3>
         <p class="empty-state-subtext library-first-run-lead">{{ LIBRARY_FIRST_RUN_LEAD }}</p>
         <p class="empty-state-hint library-first-run-lead">{{ LIBRARY_FIRST_RUN_LOCAL_NOTE }}</p>
         <button
@@ -6253,12 +6263,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           @click="showImportModal = true"
         >
           <IconFolderPlus class="ui-action-icon" aria-hidden="true" />
-          Import a folder of games
+          {{ t("library.first_run.import_a_folder_of_games") }}
         </button>
         <p id="library-first-run-primary-hint" class="empty-state-hint">
-          Each subfolder that holds a game becomes one game.
+          {{ t("library.first_run.each_subfolder_that_holds") }}
         </p>
-        <ul class="library-first-run-list" aria-label="Other ways to add games">
+        <ul class="library-first-run-list" :aria-label="t('library.first_run.other_ways_to_add_games')">
           <li v-for="action in firstRunGroups.local" :key="action.id">
             <button type="button" class="library-first-run-option" @click="runFirstRunAction(action.id)">
               <component :is="FIRST_RUN_ICONS[action.id]" class="library-first-run-option-icon" aria-hidden="true" />
@@ -6286,9 +6296,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           </li>
         </ul>
         <button type="button" class="library-first-run-help" @click="openGettingStarted">
-          New to wLib? Read the Getting Started guide
+          {{ t("library.first_run.guide") }}
           <IconExternalLink class="library-first-run-help-icon" aria-hidden="true" />
-          <span class="sr-only">(opens in your browser)</span>
+          <span class="sr-only">{{ t("library.first_run.opens_in_your_browser") }}</span>
         </button>
       </section>
 
@@ -6306,7 +6316,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               data-controller-primary
               @click="selectCollectionTab('', 'manual')"
             >
-              Show all games
+              {{ t("library.empty.show_all_games") }}
             </button>
           </template>
           <button
@@ -6316,7 +6326,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             data-controller-primary
             @click="selectCollectionTab('', 'manual')"
           >
-            Show all games
+            {{ t("library.empty.show_all_games") }}
           </button>
           <template v-else>
             <button
@@ -6327,7 +6337,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="clearSearch"
             >
               <IconX class="ui-action-icon" aria-hidden="true" />
-              Clear search
+              {{ t("library.empty.clear_search") }}
             </button>
             <button
               v-if="activeFilterCount"
@@ -6337,7 +6347,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="clearFilterValues"
             >
               <IconFilterFilled class="ui-action-icon" aria-hidden="true" />
-              {{ noResults.kind === "quick-filter-empty" && !activeCollection ? "Show all games" : "Clear filters" }}
+              {{ noResults.kind === "quick-filter-empty" && !activeCollection ? t("library.empty.show_all_games") : t("library.empty.clear_filters") }}
             </button>
             <button
               v-if="activeCollection && noResults.kind === 'no-match'"
@@ -6345,7 +6355,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               class="library-no-results-btn ui-action-btn"
               @click="selectCollectionTab('', 'manual')"
             >
-              Look in all games
+              {{ t("library.empty.look_in_all_games") }}
             </button>
             <button
               v-if="discoverAvailable && noResultsSearch && noResults.kind === 'no-match'"
@@ -6354,16 +6364,16 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="lookInDiscover"
             >
               <IconCompass class="ui-action-icon" aria-hidden="true" />
-              Look in Discover
+              {{ t("library.empty.look_in_discover") }}
             </button>
           </template>
         </div>
       </div>
 
       <div v-else-if="layoutMode === 'list'" ref="listScroller" class="library-table-wrap mb-12">
-        <table class="library-table library-window" role="grid" aria-label="Games" aria-multiselectable="true" :aria-rowcount="filteredGames.length + 1">
+        <table class="library-table library-window" role="grid" :aria-label="t('library.empty.games')" aria-multiselectable="true" :aria-rowcount="filteredGames.length + 1">
           <caption class="sr-only">
-            Games in your library. Select a column header to sort.
+            {{ t("library.empty.games_in_your_library_select") }}
           </caption>
           <thead>
             <tr aria-rowindex="1">
@@ -6402,7 +6412,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 </button>
                 <span v-else class="inline-block py-2.5 whitespace-nowrap font-bold">{{ column.label }}</span>
               </th>
-              <th scope="col"><span class="sr-only">Actions</span></th>
+              <th scope="col"><span class="sr-only">{{ t("library.actions") }}</span></th>
             </tr>
           </thead>
           <tbody ref="windowContainer">
@@ -6443,7 +6453,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-else
         ref="windowContainer"
         role="grid"
-        aria-label="Games"
+        :aria-label="t('library.games')"
         aria-multiselectable="true"
         :aria-rowcount="filteredGames.length"
         class="library-cards library-window grid gap-4 pb-12"
@@ -6495,7 +6505,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           ref="contextMenuElement"
           data-controller-select
           role="dialog"
-          :aria-label="`Actions for ${contextMenu.game.title}`"
+          :aria-label="t('library.actions_label', { title: contextMenu.game.title })"
           class="game-context-menu"
           :style="{ left: `${toCssPx(contextMenu.x)}px`, top: `${toCssPx(contextMenu.y)}px` }"
           @click.stop
@@ -6510,15 +6520,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           </p>
           <template v-if="contextMenuView === 'actions'">
             <div role="separator" class="context-sep" />
-            <button v-if="tvModeActive" data-testid="context-random-game" @click="closeContextMenu(false); openRandomPick()">Random game</button>
+            <button v-if="tvModeActive" data-testid="context-random-game" @click="closeContextMenu(false); openRandomPick()">{{ t("library.random_game") }}</button>
             <button @click="toggleFromMenu(contextMenu.game.id)">
-              {{ selectedIds.has(contextMenu.game.id) ? "Deselect" : "Select" }}
+              {{ selectedIds.has(contextMenu.game.id) ? t("library.deselect") : t("common.button.select") }}
             </button>
             <button
               @click="runContextAction('play')"
               :style="isInstalled(contextMenu.game) && runningGameIds.has(contextMenu.game.id) ? 'color: var(--danger-text)' : undefined"
             >
-              {{ !isInstalled(contextMenu.game) ? "Set up" : runningGameIds.has(contextMenu.game.id) ? "Stop" : "Play" }}
+              {{ !isInstalled(contextMenu.game) ? t("library.set_up") : runningGameIds.has(contextMenu.game.id) ? t("common.button.stop") : t("common.button.play") }}
             </button>
             <div v-if="!(runningGameIds.has(contextMenu.game.id) && contextTools.length)" role="separator" class="context-sep" />
             <template v-if="runningGameIds.has(contextMenu.game.id) && contextTools.length">
@@ -6530,19 +6540,19 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="runContextAction('folder')"
               :disabled="!gameFolder(contextMenu.game.exe_path)"
             >
-              Open folder
+              {{ t("library.open_folder") }}
             </button>
             <button
               v-if="gamePage(contextMenu.game)"
               @click="runContextAction('thread')"
             >
-              Open {{ gamePage(contextMenu.game)?.label }}
+              {{ t("library.open_button", { label: gamePage(contextMenu.game)?.label }) }}
             </button>
             <button
               v-if="gamePage(contextMenu.game)"
               @click="runContextAction('copy-thread')"
             >
-              Copy {{ gamePage(contextMenu.game)?.label }} link
+              {{ t("library.copy_link", { label: gamePage(contextMenu.game)?.label }) }}
             </button>
             <div role="separator" class="context-sep" />
             <button
@@ -6558,27 +6568,27 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="runContextAction('check')"
               :disabled="!canCheckGame(contextMenu.game) || updatingId !== null"
             >
-              Check update
+              {{ t("library.check_update") }}
             </button>
             <button
               v-if="contextMenu.game.update_checks_off || canCheckGame(contextMenu.game)"
               @click="runContextAction('toggle-checks')"
-            >{{ contextMenu.game.update_checks_off ? "Resume update checks" : "Stop checking for updates" }}</button>
+            >{{ contextMenu.game.update_checks_off ? t("library.resume_update_checks") : t("library.stop_checking_for_updates") }}</button>
             <button
               v-if="!contextMenu.game.update_checks_off && (isUpdateSkipped(contextMenu.game) || hasAvailableUpdate(contextMenu.game))"
               @click="runContextAction('skip-version')"
-            >{{ isUpdateSkipped(contextMenu.game) ? `Stop skipping ${contextMenu.game.skipped_version}` : `Skip version ${contextMenu.game.latest_version}` }}</button>
+            >{{ isUpdateSkipped(contextMenu.game) ? t("library.stop_skipping", { skipped_version: contextMenu.game.skipped_version }) : t("library.skip_version", { latest_version: contextMenu.game.latest_version }) }}</button>
             <button
               v-if="hasAvailableUpdate(contextMenu.game)"
               @click="runContextAction('mark-updated')"
               :disabled="markingUpdatedIds.has(contextMenu.game.id)"
             >
-              Mark as updated to {{ contextMenu.game.latest_version }}
+              {{ t("library.mark_as_updated", { latest_version: contextMenu.game.latest_version }) }}
             </button>
             <div role="separator" class="context-sep" />
             <label
               class="context-status flex items-center justify-between gap-2"
-              ><span class="whitespace-nowrap">Set status</span>
+              ><span class="whitespace-nowrap">{{ t("library.set_status") }}</span>
               <select
                 :value="
                   normalizePlayStatus(
@@ -6605,7 +6615,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             </label>
             <label
               class="context-status flex items-center justify-between gap-2"
-              ><span class="whitespace-nowrap">Ownership</span>
+              ><span class="whitespace-nowrap">{{ t("library.ownership") }}</span>
               <select
                 :value="gameOwnership(contextMenu.game)"
                 @change="
@@ -6626,15 +6636,15 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               </select>
             </label>
             <button @click="contextMenuView = 'collections'">
-              Collections…
+              {{ t("library.collections") }}
             </button>
             <button @click="runContextAction('favorite')">
-              {{ contextMenu.game.is_favorite ? "Unfavorite" : "Favorite" }}
+              {{ contextMenu.game.is_favorite ? t("library.unfavorite") : t("library.favorite") }}
             </button>
             <div role="separator" class="context-sep" />
             <template v-if="isInstalled(contextMenu.game)">
-              <button type="button" @click="runContextAction('move')">Move…</button>
-              <button type="button" class="context-item-danger" @click="runContextAction('uninstall')">Uninstall…</button>
+              <button type="button" @click="runContextAction('move')">{{ t("library.move") }}</button>
+              <button type="button" class="context-item-danger" @click="runContextAction('uninstall')">{{ t("library.uninstall") }}</button>
             </template>
             <button
               type="button"
@@ -6642,8 +6652,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               aria-describedby="context-remove-hint"
               @click="runContextAction('remove')"
             >
-              <span class="context-item-label">Remove from library</span>
-              <span id="context-remove-hint" class="context-item-note" aria-hidden="true">Files stay on disk</span>
+              <span class="context-item-label">{{ t("library.remove_from_library") }}</span>
+              <span id="context-remove-hint" class="context-item-note" aria-hidden="true">{{ t("library.files_stay_on_disk") }}</span>
             </button>
           </template>
           <template v-else>
@@ -6652,7 +6662,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               @click="contextMenuView = 'actions'"
             >
               <IconArrowLeft class="w-3.5 h-3.5" />
-              Back
+              {{ t("common.button.back") }}
             </button>
             <div class="max-h-64 overflow-y-auto">
               <p
@@ -6660,7 +6670,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 class="px-2 py-1.5 text-xs"
                 style="color: var(--text-muted)"
               >
-                No collections yet.
+                {{ t("library.no_collections_yet") }}
               </p>
               <label
                 v-for="name in userCollections"
@@ -6690,8 +6700,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
               <input
                 v-model="contextNewCollectionName"
                 type="text"
-                aria-label="New collection name"
-                placeholder="New collection"
+                :aria-label="t('library.new_collection_name')"
+                :placeholder="t('library.new_collection')"
                 class="library-search-input min-w-0 flex-1 rounded-sm px-1.5 py-1 text-xs"
               />
               <button
@@ -6699,7 +6709,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
                 class="context-collection-add rounded-sm px-2 py-1 text-xs font-semibold border"
                 style="color: var(--text-secondary); border-color: var(--border)"
               >
-                Add
+                {{ t("common.button.add") }}
               </button>
             </form>
             <p
@@ -6718,7 +6728,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           v-if="createCollectionMenu"
           ref="createCollectionMenuElement"
           role="menu"
-          aria-label="Create collection"
+          :aria-label="t('library.create_collection')"
           class="game-context-menu"
           :style="{
             left: `${toCssPx(createCollectionMenu.x)}px`,
@@ -6729,18 +6739,18 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           @keydown="handleFloatingMenuKeyboard($event, createCollectionMenuElement, closeCreateCollectionMenu)"
         >
           <button role="menuitem" @click="startInlineCollectionCreate('manual')">
-            New collection
+            {{ t("library.new_collection") }}
           </button>
           <button
             v-if="!smartEdit && activeFilterCount > 0 && activeCollectionKind !== 'smart'"
             role="menuitem"
             @click="startInlineCollectionCreate('smart')"
           >
-            New smart collection from current filters
+            {{ t("library.new_smart_collection_from_current") }}
           </button>
           <div class="context-sep" role="separator"></div>
           <button role="menuitem" @click="openManageCollections">
-            Manage collections…
+            {{ t("library.manage_collections") }}
           </button>
         </div>
 
@@ -6751,8 +6761,8 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           role="menu"
           :aria-label="
             collectionTabMenu.kind === 'smart'
-              ? `Actions for smart collection ${collectionTabMenu.name}`
-              : `Actions for collection ${collectionTabMenu.name}`
+              ? t('library.actions_for_smart_collection', { collection_tab_menu: collectionTabMenu.name })
+              : t('library.actions_for_collection', { collection_tab_menu: collectionTabMenu.name })
           "
           class="game-context-menu"
           :style="{
@@ -6771,20 +6781,20 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
             role="menuitem"
             @click="startSmartCollectionEdit(collectionTabMenu.name)"
           >
-            Edit rules
+            {{ t("library.edit_rules") }}
           </button>
           <button
             role="menuitem"
             @click="startCollectionRename(collectionTabMenu.name, collectionTabMenu.kind)"
           >
-            Rename
+            {{ t("common.button.rename") }}
           </button>
           <button
             role="menuitem"
             class="context-item-danger-row"
             @click="deleteCollectionFromTab(collectionTabMenu.name, collectionTabMenu.kind)"
           >
-            Delete
+            {{ t("common.button.delete") }}
           </button>
         </div>
       </Teleport>
@@ -6850,9 +6860,9 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         v-model="matchReviewOpen"
         :entries="matchReviewEntries"
         review-mode
-        title="Suggested matches"
-        description="The game catalog found these games. Nothing is saved until you apply. Pick a match, leave a game at None of these to decide later, or reject a wrong match."
-        submit-label="Link selected"
+        :title="t('library.suggested_matches')"
+        :description="t('library.game_catalog_found_these_games')"
+        :submit-label="t('library.link_selected')"
         cancel-label="Later"
         @apply="applyMatchReview"
         @reject="rejectMatchSuggestion"
@@ -6899,7 +6909,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
     <ContextMenu
       v-if="seriesMenu"
       :key="seriesMenu.name"
-      :title="`Series ${seriesMenu.name}`"
+      :title="t('library.series', { series_menu: seriesMenu.name })"
       :items="seriesMenuItems"
       :x="seriesMenu.x"
       :y="seriesMenu.y"
@@ -7944,9 +7954,12 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
   line-height: 1.35;
 }
 
-/* Filter section heading: the toggle, the match rule and a Clear button. */
+/* Filter section heading: the toggle, the match rule and a Clear button. With long
+   words the rule and the button go to a line of their own. */
 .filter-section-head {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.375rem;
   min-height: 2.25rem;

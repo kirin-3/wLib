@@ -349,6 +349,9 @@ export const QUICK_FILTER_LABELS: Record<FilterCollection, string> = {
   "Recently played": t("common.quick_filter.recently_played"),
 };
 
+/** The shown name of a saved quick filter. */
+export const quickFilterLabel = (value: string): string => (Object.hasOwn(QUICK_FILTER_LABELS, value) ? QUICK_FILTER_LABELS[value as FilterCollection] : value);
+
 const normalizeStringArray = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
     return [];

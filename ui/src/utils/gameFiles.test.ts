@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GameFilePlanEntry, MoveStatus } from "../services/api";
-import { backupDefault, canCheckAgain, confirmLabel, confirmReason, currentMoveVerb, footerReason, hasInUseWarning, moveLabel, moveProgressText, movePollMs, moveStateFor, moveSummaryText, queuedGameNote, showBackupOption } from "./gameFiles.ts";
+import { backupDefault, canCheckAgain, confirmLabel, confirmReason, footerReason, hasInUseWarning, isCopying, moveLabel, moveProgressText, movePollMs, moveStateFor, moveSummaryText, queuedGameNote, showBackupOption } from "./gameFiles.ts";
 
 const entry = (over: Partial<GameFilePlanEntry> = {}): GameFilePlanEntry => ({
   game_id: 1, title: "Game", root: "/lib/Game", root_source: "exe_dir", removable: true, reason: "",
@@ -91,9 +91,9 @@ test("a copy of a folder import has its own words", () => {
   assert.deepEqual(moveStateFor(s, 3), { state: "moving", percent: 25, copy: true });
   assert.deepEqual(moveStateFor(s, 4), { state: "waiting", percent: 0, copy: true });
   assert.deepEqual(moveStateFor(s, 5), { state: "waiting", percent: 0, copy: false });
-  assert.equal(currentMoveVerb(s), "Copying");
-  assert.equal(currentMoveVerb(status({ current, copies: [4] })), "Moving");
-  assert.equal(currentMoveVerb(null), "Moving");
+  assert.equal(isCopying(s), true);
+  assert.equal(isCopying(status({ current, copies: [4] })), false);
+  assert.equal(isCopying(null), false);
   assert.equal(moveLabel("moving", 25, true), "Copying 25%");
   assert.equal(moveLabel("moving", 25, false), "Moving 25%");
   assert.equal(moveLabel("waiting", 0, true), "Waiting");
