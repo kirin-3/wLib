@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Languages: hidden rows, a change of language with and without unsaved input, the
-// Stats page in the test language (both themes, 150 %, 900 px), and trying a file
-// with mistakes. docs/localization.md
+// The text of the page in the test language, and the rows for languages. docs/localization.md
 // Run against the Vite mock app with
 // playwright-cli run-code --filename tests/localization_ui_check.js.
+// The address says what to check, because all views together take many minutes:
+//   (nothing)          the rows in Settings, a change of language, trying a file, and Stats
+//   ?check=library     the views and dialogs of these areas (AREAS below), with commas
+// Each view is checked in the dark theme, and in the light one at 150 % and in a window of 900 px: no text that
+// was not moved, no text that is cut off or lies on other text, no control outside.
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const url = page.url();
   const LANGUAGES = 'wlib-mock-languages', TEXTS = 'wlib-mock-language-texts', FILE = 'wlib-mock-translation-file', CHOICE = 'wlib-mock-translation-choice';
   const SETTINGS = 'wlib-mock-settings', SAVE_FAIL = 'wlib-mock-save-settings-fail';
-  const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed'];
+  const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion'];
+  const wanted = new URL(url).searchParams.get('check')?.split(',') ?? null;
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
   const errors = [];
@@ -47,6 +51,8 @@ async page => {
   const mark = () => page.evaluate(() => { window.checkMark = true; });
   const marked = () => page.evaluate(() => window.checkMark === true);
 
+  let part = 'setup';
+
   // The test language of `scripts/locales.py pseudo`, from the English texts of the page.
   const english = await page.evaluate(async () => {
     const code = await (await fetch('/src/i18n/index.ts')).text();
@@ -63,13 +69,164 @@ async page => {
   const languages = [{ code: 'en', name: 'English' }, { code: 'de', name: 'Deutsch' }, { code: 'en-XA', name: '[Test language]' }];
   const german = { 'settings.language.label': 'Sprache', 'stats.title': 'Statistik', 'stats.recap.lead': 'Gespielt: <time>{{time}}</time>', 'settings.language.next_start': '' };
 
-  let part = 'setup';
+  // --- the views in the test language ---------------------------------------------
+
+  // What the mock backend answers is English on purpose: `window.mockWords` collects it.
+  const collect = () => {
+    window.mockWords = new Set();
+    const add = value => {
+      if (typeof value === 'string') { if (value.length > 1) window.mockWords.add(value); }
+      else if (value && typeof value === 'object') Object.values(value).forEach(add);
+    };
+    void import('/src/services/mock/backend.ts').then(({ mockBackend }) => {
+      const respond = mockBackend.respond;
+      mockBackend.respond = async (...args) => { const answer = await respond.apply(mockBackend, args); add(answer); return answer; };
+    });
+  };
+  const names = await page.evaluate(async () => {
+    const code = await (await fetch('/src/i18n/pageText.ts?raw')).text();
+    return [...code.slice(code.indexOf('const NAMES'), code.indexOf('];')).matchAll(/"([^"]+)"/g)].map(([, name]) => name.replaceAll('\\', ''));
+  });
+  /** What is wrong with the text and the controls that show now, each with its place in the page. */
+  const problems = own => page.evaluate(([names, own]) => {
+    const found = [];
+    const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(el => el.checkVisibility());
+    const root = dialogs.at(-1) ?? document.querySelector('main');
+    const placeOf = el => { const path = []; for (let at = el; at && at !== root; at = at.parentElement) path.unshift(`${at.localName}${[...at.parentElement?.children ?? []].indexOf(at)}`); return path.join('>'); };
+    const add = (kind, el, text) => found.push({ kind, place: placeOf(el), text: text.replace(/\s+/g, ' ').slice(0, 120) });
+    const words = [...names, ...own, ...window.mockWords ?? []].sort((a, b) => b.length - a.length);
+    const dates = new RegExp(`\\b(${Array.from({ length: 12 }, (_, i) => ['long', 'short'].map(month => new Date(2027, i, 1).toLocaleDateString(undefined, { month }))).flat()
+      .concat(Array.from({ length: 7 }, (_, i) => ['long', 'short', 'narrow'].map(weekday => new Date(2027, 0, i + 1).toLocaleDateString(undefined, { weekday }))).flat(), 'AM', 'PM').join('|')})\\b`, 'g');
+    /** The English words that did not come from locales/ or the backend. */
+    const notMoved = text => {
+      let rest = text;
+      for (let before = ''; before !== rest;) { before = rest; rest = rest.replace(/\[[^[\]]*\]/g, ' '); }
+      if (!/[A-Za-z]{2}/.test(rest) || words.includes(rest.trim())) return '';
+      for (const word of words) if (rest.includes(word)) rest = rest.replaceAll(word, ' ');
+      return /[A-Za-z]{2}/.test(rest.replace(dates, '').replace(/\bv?\d[\w.]*/g, '')) ? text : '';
+    };
+    const isShown = el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    // On top at its middle: not under a sticky header, a menu or a dialog, and not scrolled away.
+    const onTop = (el, box) => { const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2); return !!hit && (el.contains(hit) || hit.contains(el)); };
+    const scrolls = el => { for (let at = el; at && at !== document.body; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowX) && at.scrollWidth > at.clientWidth + 1) return true; return false; };
+    let count = 0;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), shown = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent.trim(), parent = node.parentElement;
+      if (!text || !isShown(parent) || parent.closest('svg, style, textarea')) continue;
+      count += 1;
+      if (notMoved(text)) add('not from locales', parent, text);
+      if (parent.closest('.sr-only, .stats-grid, option')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1);
+      if (!boxes.length || !text.includes('[')) continue;
+      if (boxes.every(box => onTop(parent, box))) shown.push({ parent, text, boxes });
+      for (let box = parent; box && box !== root; box = box.parentElement) {
+        const style = getComputedStyle(box);
+        if (style.overflowX === 'visible') continue;
+        if (!/auto|scroll/.test(style.overflowX) && box.scrollWidth > box.clientWidth + 1 && style.textOverflow !== 'ellipsis' && !box.title) add('cut', parent, text);
+        break;
+      }
+      if (boxes.some(box => box.right > innerWidth + 1) && !scrolls(parent)) add('outside', parent, text);
+    }
+    for (const el of root.querySelectorAll('[title], [aria-label], [placeholder], [aria-description], [aria-valuetext], [alt]')) {
+      if (!isShown(el)) continue;
+      for (const name of ['title', 'aria-label', 'placeholder', 'aria-description', 'aria-valuetext', 'alt']) if (notMoved(el.getAttribute(name) ?? '')) add(`not from locales, ${name}`, el, el.getAttribute(name));
+    }
+    const meet = (a, b) => [Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)];
+    for (let i = 0; i < shown.length; i += 1) for (let j = i + 1; j < shown.length; j += 1) {
+      const [one, two] = [shown[i], shown[j]];
+      if (one.parent === two.parent) continue;
+      if (one.boxes.some(a => two.boxes.some(b => { const [x, y] = meet(a, b); return x > 2 && y > Math.min(a.height, b.height) * 0.35; }))) add('overlap', one.parent, `${one.text} / ${two.text}`);
+    }
+    const controls = [...root.querySelectorAll('button, select, input:not([type="hidden"]), a[href]')].filter(isShown).map(el => ({ el, box: el.getBoundingClientRect() })).filter(({ el, box }) => box.width > 4 && box.height > 4 && !el.closest('.sr-only'));
+    const nameOf = el => el.getAttribute('aria-label') || el.textContent.trim() || el.id;
+    for (const { el, box } of controls) if ((box.right > innerWidth + 1 || box.left < -1) && !scrolls(el)) add('control outside', el, nameOf(el));
+    const top = controls.filter(({ el, box }) => onTop(el, box));
+    for (let i = 0; i < top.length; i += 1) for (let j = i + 1; j < top.length; j += 1) {
+      const [x, y] = meet(top[i].box, top[j].box);
+      if (x > 3 && y > 3 && !top[i].el.contains(top[j].el) && !top[j].el.contains(top[i].el)) add('controls overlap', top[i].el, `${nameOf(top[i].el)} / ${nameOf(top[j].el)}`);
+    }
+    return { found, count };
+  }, [names, own]);
+
+  const statuses = ['Playing', 'Completed', 'On Hold', 'Not Started'];
+  const statsGames = Array.from({ length: 12 }, (_, i) => ({ id: i + 1, title: `Qame ${i + 1}`, exe_path: `/g/${i}.sh`, tags: 'sandbox, romance', play_status: statuses[i % 4], date_added: '2025-01-01T12:00:00Z' }));
+  /**
+   * The views and dialogs of each area. `path` is opened with the data of `store`;
+   * then each step is one state to check: its name, and what brings it on screen.
+   * `own` has words of the mock data that no answer of the backend has as they show.
+   */
+  const AREAS = {
+    stats: [{
+      path: '/stats', store: { 'wlib-mock-games': statsGames },
+      // These come from files that still have text of their own.
+      own: ['Finished', 'On hold', 'Not started', 'Show games with this tag'],
+      steps: ['all', 'year', 'month'].map(kind => [kind, async () => {
+        await page.locator(`[data-stats-kind="${kind}"]`).click();
+        await until('The numbers', () => id('stats-content').getAttribute('aria-busy'), 'false');
+      }]),
+    }],
+  };
+
+  let texts = 0;
+  const checkArea = async (area, layouts = [['dark', '100', 1280], ['light', '100', 900], ['light', '150', 1280]]) => {
+    for (const { path, store = {}, own = [], steps } of AREAS[area]) for (const [theme, scale, width] of layouts) {
+      const open = async language => {
+        for (const key of new Set([...keys, ...Object.keys(store)])) await set(key, null);
+        for (const [key, value] of Object.entries({ [SETTINGS]: { onboarding: 'done' }, [LANGUAGES]: languages, [TEXTS]: testTexts, 'wlib-ui-motion': 'off', 'wlib-theme': theme, 'wlib-interface-scale': scale, ...store })) await set(key, value);
+        await page.setViewportSize({ width, height: 900 });
+        await start(path, language ? `?lang=${language}` : '');
+      };
+      const where = `${area} ${path}, ${theme}, ${scale} %, ${width} px`;
+      part = where;
+      await open('en-XA');
+      check(await page.evaluate(theme => document.documentElement.classList.contains('light') === (theme === 'light'), theme), 'The theme');
+      check(await page.evaluate(() => Math.round(document.documentElement.currentCSSZoom * 100)) === Number(scale), 'The scale');
+      const wrong = [];
+      for (const [name, show] of steps) {
+        part = `${where}, ${name}`;
+        await show();
+        await page.waitForTimeout(250);
+        const { found, count } = await problems(own);
+        check(count > 0, 'No text at all');
+        texts += count;
+        wrong.push(...found.map(item => ({ ...item, step: name })));
+      }
+      if (!wrong.length) continue;
+      // A layout that is the same in English is no problem of the translation.
+      const same = new Set();
+      if (wrong.some(({ kind }) => !kind.startsWith('not'))) {
+        await open('');
+        for (const [name, show] of steps) {
+          part = `${where}, ${name}, in English`;
+          await show();
+          await page.waitForTimeout(250);
+          for (const { kind, place } of (await problems(own)).found) same.add(`${name} ${kind} ${place}`);
+        }
+      }
+      part = where;
+      const left = wrong.filter(({ step, kind, place }) => kind.startsWith('not') || !same.has(`${step} ${kind} ${place}`)).map(({ step, kind, text }) => `${step}: ${kind}: ${text}`);
+      check(!left.length, `${left.length} problems\n${[...new Set(left)].slice(0, 40).join('\n')}`);
+    }
+  };
+
   try {
     page.setDefaultTimeout(8000);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     for (const key of keys) await set(key, null);
     await set(SETTINGS, { onboarding: 'done' });
+    if (wanted) {
+      await page.addInitScript(collect);
+      for (const area of wanted) {
+        check(Object.hasOwn(AREAS, area), `There is no area "${area}"`);
+        await checkArea(area);
+      }
+      check(!errors.length, `Errors in the page: ${errors.join('\n')}`);
+      return `ok, ${texts} texts of ${wanted.join(', ')}`;
+    }
 
     part = 'hidden languages';
     await start('/settings');
@@ -159,69 +316,11 @@ async page => {
     const month = await page.evaluate(() => new Date().toLocaleDateString('de', { month: 'long', year: 'numeric' }));
     await until('The month', () => id('stats-period-text').textContent().then(text => text.trim()), month);
 
-    part = 'the test language';
-    await set(TEXTS, testTexts);
-    const statuses = ['Playing', 'Completed', 'On Hold', 'Not Started'];
-    await set('wlib-mock-games', Array.from({ length: 12 }, (_, i) => ({ id: i + 1, title: `Qame ${i + 1}`, exe_path: `/g/${i}.sh`, tags: 'sandbox, romance', play_status: statuses[i % 4], date_added: '2025-01-01T12:00:00Z' })));
-    /** Text of the page that is cut off, lies on other text, or was not moved. */
-    const problems = () => page.evaluate(() => {
-      const found = [];
-      const root = document.querySelector('main [data-testid="stats-content"]')?.closest('main > *') ?? document.querySelector('main');
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      const shown = [];
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const text = node.textContent.trim();
-        const parent = node.parentElement;
-        if (!text || !parent.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || parent.closest('.sr-only, .stats-grid, svg')) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1);
-        if (!boxes.length) continue;
-        shown.push({ node, text, boxes });
-        for (let box = parent; box && box !== root; box = box.parentElement) {
-          const style = getComputedStyle(box);
-          if (style.overflowX === 'visible' || /auto|scroll/.test(style.overflowX)) continue;
-          if (box.scrollWidth > box.clientWidth + 1 && !box.title && !/Qame|Game|Removed/.test(text)) found.push(`cut: ${text}`);
-          break;
-        }
-        const width = document.documentElement.clientWidth;
-        if (boxes.some(box => box.right > innerWidth + 1) && !parent.closest('[class*="scroll"]')) found.push(`outside of ${width}: ${text}`);
-      }
-      for (let i = 0; i < shown.length; i += 1) for (let j = i + 1; j < shown.length; j += 1) {
-        if (shown[i].node.parentElement === shown[j].node.parentElement) continue;
-        for (const a of shown[i].boxes) for (const b of shown[j].boxes) {
-          const x = Math.min(a.right, b.right) - Math.max(a.left, b.left), y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-          if (x > 2 && y > Math.min(a.height, b.height) * 0.35) found.push(`overlap: ${shown[i].text} / ${shown[j].text}`);
-        }
-      }
-      return { found: [...new Set(found)], texts: shown.map(({ text }) => text) };
-    });
-    const months = await page.evaluate(() => Array.from({ length: 12 }, (_, i) => ['long', 'short'].map(month => new Date(2027, i, 1).toLocaleDateString(undefined, { month }))).flat().concat(Array.from({ length: 7 }, (_, i) => ['long', 'short', 'narrow'].map(weekday => new Date(2027, 0, i + 1).toLocaleDateString(undefined, { weekday }))).flat()));
-    // Titles, tags and play statuses keep their own words.
-    const names = new RegExp(`Qame \\d+|The Long Summer at .*|Neon Harbor|Old Prototype|sandbox|romance|[23]dcg|management|Finished|Playing|On hold|Not started|\\b(${months.join('|')})\\b`, 'g');
-    let texts = 0;
-    for (const theme of ['dark', 'light']) for (const [scale, width] of [['100', 1280], ['150', 1280], ['100', 900]]) {
-      part = `the test language: ${theme}, ${scale} %, ${width} px`;
-      await page.setViewportSize({ width, height: 900 });
-      await set('wlib-theme', theme);
-      await set('wlib-interface-scale', scale);
-      await start('/stats', '?lang=en-XA');
-      check(await page.evaluate(theme => document.documentElement.classList.contains('light') === (theme === 'light'), theme), 'The theme');
-      check(await page.evaluate(() => Math.round(document.documentElement.currentCSSZoom * 100)) === Number(scale), 'The scale');
-      for (const kind of ['all', 'year', 'month']) {
-        await page.locator(`[data-stats-kind="${kind}"]`).click();
-        await until('The numbers', () => id('stats-content').getAttribute('aria-busy'), 'false');
-        await page.waitForTimeout(150);
-        const { found, texts: shown } = await problems();
-        check(!found.length, `${kind}: ${found.slice(0, 6).join('\n')}`);
-        const plain = shown.filter(text => /[A-Za-z]{2}/.test(text.replace(names, '')));
-        check(!plain.length, `${kind}: not from locales: ${plain.slice(0, 8).join(' | ')}`);
-        texts += shown.length;
-      }
-    }
-    check(texts > 500, `Only ${texts} texts were checked`);
+    await page.addInitScript(collect);
+    await checkArea('stats');
+    check(texts > 250, `Only ${texts} texts were checked`);
     await page.setViewportSize({ width: 1280, height: 900 });
-    for (const key of ['wlib-theme', 'wlib-interface-scale']) await set(key, null);
+    for (const key of ['wlib-theme', 'wlib-interface-scale', 'wlib-mock-games']) await set(key, null);
 
     part = 'trying a file';
     await set(TEXTS, null);

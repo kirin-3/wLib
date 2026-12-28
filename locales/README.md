@@ -28,6 +28,28 @@ A quotation mark inside a text needs a backslash before it:
 "stats.never_played.title": "Henüz \"oyun\" yok",
 ```
 
+## Where a text is used
+
+The first part of a name is the area of the app:
+
+| Name | Where |
+| --- | --- |
+| `common` | Buttons, units, play statuses, quick filters and field names that several places use |
+| `frame` | The sidebar, notices, closing wLib, controller hints and other parts around the pages |
+| `library` | The Library with its filters, cards and dialogs |
+| `game` | The window of one game |
+| `tools` | Mods, saves, recipes, and the tools for RPG Maker, Unity and videos |
+| `discover`, `updates`, `downloads`, `stats` | The pages with these names |
+| `add` | Adding games: the dialog, a folder of games, other apps, DLsite |
+| `install` | Installing a game from an archive |
+| `storage`, `sync`, `backup`, `extension`, `diagnostics` | The pages with these names; `backup` is Import / Export |
+| `news` | What's new, and updates of wLib itself |
+| `setup` | The steps of the first start |
+| `settings` | Settings; the next part is the section |
+| `tray` | The menu of the tray icon |
+
+**Search words:** a text whose name ends with `.keywords` is not a sentence and never shows. It has the words that find a row in the search of Settings. Write the words that people in your language would search for, with spaces between them. You don't need to keep the English ones: they always work too.
+
 ## Keep these parts
 
 **Values** in two braces are filled in by wLib. Keep them as they are, and put them where your language needs them:

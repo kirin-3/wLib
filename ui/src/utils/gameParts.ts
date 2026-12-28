@@ -20,7 +20,7 @@ export const partRef = (name: string | null | undefined): { word: string; number
 
 const partKey = (name: string | null | undefined): string => {
   const ref = partRef(name);
-  return ref ? `${ref.word} ${ref.number}` : `text ${(name ?? "").trim().toLowerCase()}`;
+  return ref ? `${ref.word} ${ref.number}` : `text ${(name ?? "").trim().toLowerCase()}`; // i18n-ignore: a key
 };
 
 export const samePart = (a: string | null | undefined, b: string | null | undefined): boolean =>

@@ -8,13 +8,13 @@ How text gets into `locales/`, and how Python and the page read it. The guide fo
 WLIB_LANGUAGES=1 WLIB_DATA_DIR=~/wlib-dev DEV_MODE=1 uv run python main.py
 ```
 
-These parts are moved: the Stats page with its dialogs, the tray menu, and the two rows for languages in Settings.
+The text of the page moves into these files part by part. `WAITING` in `ui/src/i18n/movedFiles.test.ts` lists the files that still have text in their code; every other file of the page, also a new one, must have none. In Python only the tray menu is moved.
 
 ## The files
 
 `locales/<code>.json` is a flat JSON object, one text per line, in the [i18next v4](https://www.i18next.com/misc/json-format) format, which Weblate and other tools read. `en.json` is the source. The other files have the same names in the same order.
 
-- **Names** say where a text is used: `stats.recap.lead`. Lowercase, digits and `_`, with dots between the parts. The endings `_zero`, `_one`, `_two`, `_few`, `_many` and `_other` are only for plural forms. Text that more than one part uses is under `common.`.
+- **Names** say where a text is used: `stats.recap.lead`. Lowercase, digits and `_`, with dots between the parts. The endings `_zero`, `_one`, `_two`, `_few`, `_many` and `_other` are only for plural forms. The first part is the area of the app, and [locales/README.md](../locales/README.md#where-a-text-is-used) has the list. `en.json` has one block for each area.
 - **Values** are `{{name}}`. **Emphasis and links** are `<name>…</name>`, once each and not nested.
 - **A text with a number** has one line for each plural form that the language has for whole numbers: `stats.sessions_one` and `stats.sessions_other` in English.
 - `""` means not translated. `language.code` and `language.name` describe the file itself.
@@ -27,16 +27,48 @@ These parts are moved: the Stats page with its dialogs, the tray menu, and the t
 | --- | --- | --- |
 | Text | `t("tray.release", version="2.2.0")` | `t("stats.no_play.title", { period })` |
 | Text with a number | `t_count("tray.status.downloads", 3)` | `tCount("stats.sessions", 3)` |
+| The same, without a mark between thousands in English | | `tCountPlain("stats.sessions", 3)` |
 | Text with emphasis or a link | | `<TText name="stats.recap.lead" :values="{ time }">` with a slot for each mark |
-| Number | `format_number(12.5, 1)` | `formatNumber(12.5)` |
-| Date | | `formatDate(day, { month: "long" })`, or `formatLocale()` for `Intl` |
+| Number | `format_number(12.5, 1)` | `formatNumber(12.5)`, `formatFixed(12.5, 1)` |
+| Date and time | | `formatDate(day, { month: "long" })`, `formatTime(day)`, `formatDateTime(day)`, or `formatLocale()` for `Intl` |
+| List | | `formatList(["A", "B", "C"])` |
+| Search words in Settings | | `searchWords("settings.x.keywords", "settings.x.label")` |
 
 - A missing translation shows in English; for a number, in the English form of that number.
 - A name that `en.json` does not have fails `npm run typecheck`, and in Python the tests. In a release the name shows, and the log has one line.
 - Values go in once and as plain text. Never put a translation into `v-html`.
-- English numbers and dates look as they did before languages existed. In the page that is the format of the computer (`undefined`), so write `formatNumber(n)`, not `n.toLocaleString("en")`. Another language uses the computer's region when that is one of its own: German on an Austrian computer has "Jänner".
-- Never build a sentence from pieces. "12 h" + "of play" has another order in other languages: make it one text with `{{time}}`.
-- **Not translated:** log files, diagnostics, bug reports, and names of games, tags and sites.
+- **Not translated:** log files, the copied diagnostics, bug reports, release notes, names of games, tags and sites, and text that the user wrote.
+- Text from Python is English and goes in as a value (`{{reason}}`). The few places of the page that read Python's English have the comment `python-text:`.
+
+### Sentences
+
+Never build a sentence from pieces: "12 h" + "of play" has another order in other languages. Make it one text with `{{time}}`.
+
+- A choice inside a sentence is two texts: `on ? t("a.on") : t("a.off")`, not a text with a translated word in it. Never change the first letter of a text to fit it into another one.
+- A sentence with two numbers takes its form from one of them and gets the other as a finished text: `tCount("x.moved", games, { size: tCount("x.files", files) })`.
+- Share a text only when it means the same thing in the same role. "Open" on a button and "Open" as a state are two texts, because many languages need two words. `common` has buttons, units, play statuses, quick filters and names of fields.
+
+### Numbers
+
+English numbers and dates look as they did before languages existed. Another language uses the computer's region when that is one of its own: German on an Austrian computer has "Jänner". Each helper gives in English exactly what the plain call gives:
+
+| Instead of | Write |
+| --- | --- |
+| `n.toLocaleString()` | `formatNumber(n)` |
+| `n.toLocaleString("en-US")` | `formatNumber(n, undefined, "en-US")`: the third value is the locale for English |
+| `n.toFixed(1)` | `formatFixed(n, 1)`, but not for CSS and SVG |
+| `${n}` for a number that can be large | `formatFixed(n)` |
+| `date.toLocaleTimeString()`, `date.toLocaleString()` | `formatTime(date)`, `formatDateTime(date)` |
+
+`formatList(items)` gives "A, B and C"; `formatList(items, "conjunction", "en")` has a comma before the last "and" in English.
+
+### Values that wLib saves
+
+What is saved, sent, compared or put into an address stays the English value, and a table gives the label of each one, such as `PLAY_STATUSES` and `PLAY_STATUS_LABELS`. Do not find an element by its text or `aria-label`: use a `data-` attribute.
+
+### Search in Settings
+
+A row has its search words in `data-keywords`: `searchWords("settings.<row>.keywords", "settings.<row>.label")`. In another language it adds the English words and the English label, so that both languages find the row. The search compares with `foldForSearch()`, without case and accents.
 
 ## Add or change a text
 
@@ -58,10 +90,20 @@ python3 scripts/locales.py outdated tr --since v2.2.0
 ## Move the text of a file
 
 1. Move every text that the user can read into `en.json`, letter for letter. Attributes such as `title`, `aria-label` and `placeholder` count too.
-2. Read it as above. A constant may call `t()` when its module loads, because the language is known before the app loads and never changes in an open page.
-3. Use `formatNumber()` and `formatDate()` for numbers and dates in it.
-4. Add the file to `MOVED` in `ui/src/i18n/movedFiles.test.ts`, or in `tests/test_moved_text.py` for Python. From then on the tests refuse new text in its code. A name that no language translates goes on the short list there; a text that no user sees gets `// i18n-ignore: why` on its line.
+2. Read it as above. A constant may call `t()` when its module loads, because the language is known before the app loads and never changes in an open page. Only the modules that `main.ts` imports itself run earlier and must not; a test checks them.
+3. Use the helpers above for numbers, dates and lists in it.
+4. For the page, take the file out of `WAITING` in `ui/src/i18n/movedFiles.test.ts`; for Python, add it to `MOVED` in `tests/test_moved_text.py`. From then on the tests refuse new text in its code.
 5. The existing tests must pass without a change to their English text.
+6. Run `node --experimental-strip-types scripts/moved_text_diff.mjs`. It lists the old texts that `en.json` does not have. Only sentences that were built from pieces may be left.
+7. Look at it in the test language with `tests/localization_ui_check.js`; its head says how. A new view or dialog gets a step there.
+
+What the test for the page finds: every text in a template, and a string in the script with two words in a row, with a word beside a value (`${count} games`), with one word that starts with a capital letter ("Installed"), or in a field such as `label`. It leaves out what is compared, keys, types, styles, the log and errors for developers. For the rest there are
+
+- `NAMES` in `ui/src/i18n/pageText.ts`: names that no language translates,
+- `// i18n-ignore: why` on the line, or on the first line of a constant with a list of saved values,
+- `OWN_TEXT` in the test: files with English on purpose, with the reason.
+
+One word in lower case ("days") cannot be told from a key by reading code. The test language shows it.
 
 ## Add a language
 
@@ -98,4 +140,4 @@ python3 scripts/locales.py pseudo /tmp/wlib-test-language
 
 Then choose `/tmp/wlib-test-language/en-XA.json` in Settings.
 
-In the browser preview (`npm run dev`), the key `wlib-mock-languages` in `localStorage` holds the languages, for example `[{"code":"de","name":"Deutsch"}]`, and `wlib-mock-language-texts` the texts of the page. `tests/localization_ui_check.js` uses them.
+In the browser preview (`npm run dev`), the key `wlib-mock-languages` in `localStorage` holds the languages, for example `[{"code":"de","name":"Deutsch"}]`, and `wlib-mock-language-texts` the texts of the page. `tests/localization_ui_check.js` uses them: it opens the views in the test language and finds text that was not moved, is cut off or lies on other text.
