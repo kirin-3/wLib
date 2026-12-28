@@ -749,8 +749,9 @@ def test_stop_reaches_a_player_in_a_flatpak_instance(tmp_path, monkeypatch, hang
             proc, None, web_player=True, player_profile=storage
         )
         assert launcher.stop(1) == {"success": True}
-        # By force, the wrapper gets the signal a moment after the player.
-        assert proc.wait(timeout=20) in ((0, -9) if hangs else (0,))
+        # The wrapper gets its own signal a moment after the player has ended, so
+        # that signal can end it first. The save below shows the player had time.
+        assert proc.wait(timeout=20) in (0, -9 if hangs else -15)
         assert os.path.exists(storage) is not hangs
         while _web_player_pids(proc.pid, storage):
             assert time.monotonic() < deadline
