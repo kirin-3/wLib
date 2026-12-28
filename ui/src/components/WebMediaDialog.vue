@@ -4,6 +4,7 @@ import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconMovie } from "@tabler/icons-vue";
 import type { GameRecord, WebMediaInfo } from "../services/api";
 import { useWebMediaConversion } from "../composables/useWebMediaConversion";
+import { t, tCountPlain } from "../i18n";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import {
   canConvert,
@@ -52,8 +53,8 @@ const hint = computed(() => ffmpegInstallHint(ffmpeg.value));
 const status = computed(() => (props.game ? webMediaStatus.value[props.game.id] : undefined));
 const running = computed(() => Boolean(status.value?.running));
 const title = computed(() => {
-  if (step.value === "progress") return running.value ? "Converting videos" : "Video conversion";
-  return "Videos cannot play in the built-in player";
+  if (step.value === "progress") return running.value ? t("tools.videos.converting_videos") : t("tools.videos.video_conversion");
+  return t("tools.videos.videos_cannot_play");
 });
 
 /** The parent starts the job, then sets `step` to progress through `showProgress`. */
@@ -93,19 +94,19 @@ const stop = async () => {
           </div>
 
           <template v-if="step === 'choices'">
-            <p class="text-sm" style="color: var(--text-secondary)">{{ unsupportedText(media?.count ?? 0) }} The game may show no video.</p>
-            <div class="media-options" role="group" aria-label="What to do">
+            <p class="text-sm" style="color: var(--text-secondary)">{{ t("tools.videos.game_may_show_no_video", { unsupported: unsupportedText(media?.count ?? 0) }) }}</p>
+            <div class="media-options" role="group" :aria-label="t('tools.videos.what_to_do')">
               <button v-if="convertible" type="button" class="media-option" :disabled="busy" @click="step = 'confirm'">
-                <strong>Convert videos</strong>
-                <span>Replaces the game's video files with AV1 or VP9 and Opus copies that the built-in player can play.</span>
+                <strong>{{ t("tools.videos.convert_videos") }}</strong>
+                <span>{{ t("tools.videos.replaces_the_games_video_files") }}</span>
               </button>
               <button type="button" class="media-option" :disabled="busy" @click="choose('use-browser')">
-                <strong>Use system browser</strong>
-                <span>Opens this game in your browser from now on. Saves made in the built-in player do not carry over.</span>
+                <strong>{{ t("tools.videos.use_system_browser") }}</strong>
+                <span>{{ t("tools.videos.opens_this_game") }}</span>
               </button>
               <button type="button" class="media-option" :disabled="busy" @click="choose('play-anyway')">
-                <strong>Play anyway</strong>
-                <span>Starts the built-in player. wLib does not ask again until the game's videos change.</span>
+                <strong>{{ t("tools.videos.play_anyway") }}</strong>
+                <span>{{ t("tools.videos.starts_the_built_in_player") }}</span>
               </button>
             </div>
             <div v-if="!convertible" class="media-note rounded-lg p-3 text-sm" role="note">
@@ -116,33 +117,33 @@ const stop = async () => {
           </template>
 
           <template v-else-if="step === 'confirm'">
-            <p class="text-sm" style="color: var(--text-secondary)">wLib converts {{ media?.count ?? 0 }} {{ media?.count === 1 ? "video" : "videos" }} in the background. This can take a long time.</p>
-            <p class="media-warning rounded-lg p-3 text-sm font-semibold" role="alert">The original video files are replaced. This cannot be undone. A game update brings the original files back.</p>
+            <p class="text-sm" style="color: var(--text-secondary)">{{ tCountPlain("tools.videos.wlib_converts", media?.count ?? 0) }}</p>
+            <p class="media-warning rounded-lg p-3 text-sm font-semibold" role="alert">{{ t("tools.videos.original_video_files_are_replaced") }}</p>
           </template>
 
           <template v-else>
-            <p class="text-sm" style="color: var(--text-secondary)">{{ progressText(status) }}<span v-if="status?.failed">, {{ status.failed }} failed</span></p>
+            <p class="text-sm" style="color: var(--text-secondary)">{{ status?.failed ? t("tools.videos.progress_failed", { progress: progressText(status), failed: status.failed }) : progressText(status) }}</p>
             <div class="media-bar h-2 rounded-(--radius-full) overflow-hidden" role="progressbar" :aria-valuenow="progressPercent(status)" aria-valuemin="0" aria-valuemax="100">
               <div class="media-bar-fill h-full" :style="{ width: `${progressPercent(status)}%` }"></div>
             </div>
             <p v-if="running && status?.current" class="font-mono text-xs break-all" style="color: var(--text-muted)">{{ status.current }}</p>
-            <p v-if="running" class="text-xs" style="color: var(--text-muted)">You can close this dialog. The conversion continues, and wLib tells you when it ends.</p>
-            <p v-if="status?.cancelled && running" class="text-xs" style="color: var(--text-muted)">Stopping after the current video...</p>
+            <p v-if="running" class="text-xs" style="color: var(--text-muted)">{{ t("tools.videos.you_can_close_this_dialog") }}</p>
+            <p v-if="status?.cancelled && running" class="text-xs" style="color: var(--text-muted)">{{ t("tools.videos.stopping_after_the_current_video") }}</p>
             <p v-if="status?.error" class="media-reason text-sm" role="alert">{{ status.error }}</p>
           </template>
         </div>
 
         <div class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <template v-if="step === 'choices'">
-            <button class="ui-cancel-btn media-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
+            <button class="ui-cancel-btn media-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">{{ t("common.button.cancel") }}</button>
           </template>
           <template v-else-if="step === 'confirm'">
-            <button class="ui-cancel-btn media-cancel px-5 py-2.5 rounded-lg text-sm" @click="step = 'choices'">Back</button>
-            <button class="ui-danger-btn ui-btn-solid px-5 py-2.5 rounded-lg text-sm font-bold" :disabled="busy" @click="confirmConvert">Replace and convert</button>
+            <button class="ui-cancel-btn media-cancel px-5 py-2.5 rounded-lg text-sm" @click="step = 'choices'">{{ t("common.button.back") }}</button>
+            <button class="ui-danger-btn ui-btn-solid px-5 py-2.5 rounded-lg text-sm font-bold" :disabled="busy" @click="confirmConvert">{{ t("tools.videos.replace_and_convert") }}</button>
           </template>
           <template v-else>
-            <button v-if="running" class="media-secondary px-5 py-2.5 rounded-lg text-sm font-medium" :disabled="status?.cancelled" @click="stop">Cancel conversion</button>
-            <button class="media-primary ui-btn-solid px-5 py-2.5 rounded-lg text-sm font-bold" @click="close">Close</button>
+            <button v-if="running" class="media-secondary px-5 py-2.5 rounded-lg text-sm font-medium" :disabled="status?.cancelled" @click="stop">{{ t("tools.videos.cancel_conversion") }}</button>
+            <button class="media-primary ui-btn-solid px-5 py-2.5 rounded-lg text-sm font-bold" @click="close">{{ t("common.button.close") }}</button>
           </template>
         </div>
       </section>

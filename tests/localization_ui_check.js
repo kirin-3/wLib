@@ -140,6 +140,16 @@ async page => {
       if (!isShown(el)) continue;
       for (const name of ['title', 'aria-label', 'placeholder', 'aria-description', 'aria-valuetext', 'alt']) if (notMoved(el.getAttribute(name) ?? '')) add(`not from locales, ${name}`, el, el.getAttribute(name));
     }
+    // The part of a box that its scroll areas show.
+    const seen = (el, box) => {
+      let { left, top, right, bottom, width, height } = box;
+      for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) {
+        if (getComputedStyle(at).overflowY === 'visible') continue;
+        const area = at.getBoundingClientRect();
+        [left, top, right, bottom] = [Math.max(left, area.left), Math.max(top, area.top), Math.min(right, area.right), Math.min(bottom, area.bottom)];
+      }
+      return { left, top, right, bottom, width, height };
+    };
     const meet = (a, b) => [Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)];
     for (let i = 0; i < shown.length; i += 1) for (let j = i + 1; j < shown.length; j += 1) {
       const [one, two] = [shown[i], shown[j]];
@@ -149,7 +159,7 @@ async page => {
     const controls = [...root.querySelectorAll('button, select, input:not([type="hidden"]), a[href]')].filter(isShown).map(el => ({ el, box: el.getBoundingClientRect() })).filter(({ el, box }) => box.width > 4 && box.height > 4 && !el.closest('.sr-only'));
     const nameOf = el => el.getAttribute('aria-label') || el.textContent.trim() || el.id;
     for (const { el, box } of controls) if ((box.right > innerWidth + 1 || box.left < -1) && !scrolls(el)) add('control outside', el, nameOf(el));
-    const top = controls.filter(({ el, box }) => onTop(el, box));
+    const top = controls.filter(({ el, box }) => onTop(el, box)).map(({ el, box }) => ({ el, box: seen(el, box) }));
     for (let i = 0; i < top.length; i += 1) for (let j = i + 1; j < top.length; j += 1) {
       const [x, y] = meet(top[i].box, top[j].box);
       if (x > 3 && y > 3 && !top[i].el.contains(top[j].el) && !top[j].el.contains(top[i].el)) add('controls overlap', top[i].el, `${nameOf(top[i].el)} / ${nameOf(top[j].el)}`);
@@ -274,6 +284,38 @@ async page => {
         }],
       ],
     }],
+    tools: [
+      ...[["Ren'Py", 'renpy'], ['RPGM', 'rpgm'], ['RGSS', 'rgss'], ['Unity', 'unity']].map(([engine, kind]) => ({
+        path: '/', store: { 'wlib-mock-games': [{ ...libraryGames[1], title: 'Qame', engine }], 'wlib-mock-platform': 'windows', 'wlib-mock-decensor': 'recommended' },
+        own: ['Qame', 'QA', 'Alt+U', '/g/1/', 'HP', 'MP', 'XP', 'VX', 'VX Ace', 'party', 'actors', '<name>.wlib-backup'],
+        steps: [
+          [`tools, ${kind}`, async () => {
+            await page.locator('[data-game-id]').first().click();
+            await page.locator('#game-detail-tab-Tools').click();
+            await page.locator('#game-detail-panel-Tools .tools-card').first().waitFor();
+            await page.waitForTimeout(600);
+          }],
+          ...(kind === 'rpgm' ? ['party', 'actors', 'switches', 'variables', 'raw'].map((tab, i) => [`save editor, ${tab}`, async () => {
+            if (!i) await press('common.button.open');
+            await page.locator(`#rpgm-editor-tab-${tab}`).click();
+          }]) : []),
+        ],
+      })),
+      {
+        path: '/', store: { 'wlib-mock-games': [{ ...libraryGames[1], title: 'Qame', engine: 'RPGM' }], 'wlib-mock-mods': 'demo', 'wlib-mock-recipes': 'demo' }, own: ['Qame', 'QA', 'Alt+U', '/g/1/', 'HP', 'MP', 'XP', 'VX', 'VX Ace', 'party', 'actors', '<name>.wlib-backup'],
+        steps: [
+          ['mods', async () => {
+            await page.locator('[data-game-id]').first().click();
+            await page.locator('#game-detail-tab-Mods').click();
+            await page.getByTestId('recipes-section').waitFor();
+          }],
+          ['make a recipe', async () => {
+            await page.getByTestId('recipe-make').click();
+            await page.getByTestId('recipe-make-require').waitFor();
+          }],
+        ],
+      },
+    ],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {

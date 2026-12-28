@@ -2,6 +2,7 @@
 // Text and button states for the Unity Decensor card. The backend sends codes
 // ("reasons", log states); the wording lives here so it can change without a
 // backend change.
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { DecensorInstalled, DecensorPack, DecensorReason, DecensorScan, UnityDecensorState } from "../services/api.ts";
 
 export const DECENSOR_ACTIONS = ["decensor_scan", "decensor_install", "decensor_next", "decensor_remove"] as const;
@@ -15,14 +16,14 @@ export interface ReasonLine { text: string; name: string }
 
 export const reasonLine = (reason: DecensorReason): ReasonLine => {
   switch (reason.code) {
-    case "il2cpp": return { text: "IL2CPP: the game code is compiled to native code", name: "" };
-    case "bepinex6_mono": return { text: "BepInEx 6 Mono is installed", name: "" };
-    case "live2d": return { text: "Uses Live2D Cubism", name: "" };
-    case "romaji": return { text: "Names use romaji or Japanese that UniversalUnityDemosaics does not search for", name: "" };
-    case "uud_log": return { text: "Its log shows what it changed", name: "" };
-    case "wider_search": return { text: "Searches more kinds of names, shader values and layers", name: "" };
-    case "name": return { text: "Found", name: reason.detail };
-    case "code_name": return { text: "Found in the game code:", name: reason.detail };
+    case "il2cpp": return { text: t("tools.decensor.reason_il2cpp"), name: "" };
+    case "bepinex6_mono": return { text: t("tools.decensor.reason_mono"), name: "" };
+    case "live2d": return { text: t("tools.decensor.reason_live2d"), name: "" };
+    case "romaji": return { text: t("tools.decensor.reason_romaji"), name: "" };
+    case "uud_log": return { text: t("tools.decensor.reason_log"), name: "" };
+    case "wider_search": return { text: t("tools.decensor.reason_wider"), name: "" };
+    case "name": return { text: t("tools.decensor.reason_found"), name: reason.detail };
+    case "code_name": return { text: t("tools.decensor.reason_found_in_code"), name: reason.detail };
     default: return { text: reason.detail, name: "" };
   }
 };
@@ -40,23 +41,21 @@ export const scanNotes = (scan: DecensorScan | null | undefined, lowChance: bool
   if (!scan || scan.cancelled) return [];
   const notes: string[] = [];
   if (scan.unreadable_bundles > 0) {
-    const count = scan.unreadable_bundles;
-    notes.push(`${count} ${count === 1 ? "bundle" : "bundles"} could not be read (encrypted or unknown format). The prediction is based only on readable files and code.`);
+    notes.push(tCountPlain("tools.decensor.unreadable", scan.unreadable_bundles));
   } else if (lowChance) {
-    notes.push("No mosaic names were found. The mosaic is probably drawn into the images, so a plugin is not likely to help.");
+    notes.push(t("tools.decensor.no_names_found"));
   }
-  if (scan.live2d) notes.push("The game uses Live2D Cubism.");
+  if (scan.live2d) notes.push(t("tools.decensor.uses_live2d"));
   return notes;
 };
 
 export const scanSummary = (scan: DecensorScan | null | undefined): string => {
   if (!scan) return "";
-  const names = scan.asset_names.length + scan.code_names.length;
-  if (names === 0) return "The scan found no mosaic names.";
-  const parts: string[] = [];
-  if (scan.asset_names.length) parts.push(`${scan.asset_names.length} in asset files`);
-  if (scan.code_names.length) parts.push(`${scan.code_names.length} in the game code`);
-  return `The scan found mosaic names: ${parts.join(", ")}.`;
+  const files = scan.asset_names.length, code = scan.code_names.length;
+  if (files + code === 0) return t("tools.decensor.scan_found_none");
+  if (!code) return t("tools.decensor.found_in_files", { files });
+  if (!files) return t("tools.decensor.found_in_code", { code });
+  return t("tools.decensor.found_in_both", { files, code });
 };
 
 export interface PackRowState {
@@ -70,15 +69,16 @@ export const packRowState = (pack: DecensorPack, installed: DecensorInstalled | 
   const isInstalled = installed?.pack === pack.id;
   return {
     canInstall: pack.available && !busy,
-    installLabel: isInstalled ? "Reinstall" : installed ? "Switch to this pack" : "Install",
+    installLabel: isInstalled ? t("tools.decensor.reinstall") : installed ? t("tools.decensor.switch_to_this") : t("tools.decensor.install"),
     installed: isInstalled,
-    unavailable: pack.available ? "" : pack.reason || "Not available",
+    unavailable: pack.available ? "" : pack.reason || t("tools.decensor.not_available"),
   };
 };
 
 export const optionLabel = (installed: DecensorInstalled): string => {
   const plugins = installed.option_plugins.join(" + ");
-  return `Option ${installed.option + 1} of ${installed.options}${plugins ? `: ${plugins}` : ""}`;
+  const values = { number: installed.option + 1, total: installed.options, plugins };
+  return plugins ? t("tools.decensor.option_with", values) : t("tools.decensor.option", values);
 };
 
 export interface LogText { lines: string[]; tone: "muted" | "success" | "warning" }
@@ -86,23 +86,23 @@ export interface LogText { lines: string[]; tone: "muted" | "success" | "warning
 export const logText = (installed: DecensorInstalled): LogText => {
   const log = installed.log;
   if (log.state === "not_played") {
-    return { lines: ["Start the game, close it, and come back here to see what the plugin did."], tone: "muted" };
+    return { lines: [t("tools.decensor.start_the_game")], tone: "muted" };
   }
   const lines: string[] = [];
   let tone: LogText["tone"] = "success";
   if (log.state === "not_loaded") {
-    lines.push("The plugin did not load. Reinstall BepInEx, then start the game again.");
+    lines.push(t("tools.decensor.did_not_load"));
     tone = "warning";
   } else if (log.changed === null) {
-    lines.push(`The plugin loaded. ${installed.name} does not log what it changes, so check the game.`);
+    lines.push(t("tools.decensor.no_log", { name: installed.name }));
   } else if (log.changed === 0) {
-    lines.push("The plugin loaded but changed no objects.");
+    lines.push(t("tools.decensor.changed_nothing"));
     tone = "warning";
   } else {
-    lines.push(`The plugin loaded and changed ${log.changed} ${log.changed === 1 ? "object" : "objects"}.`);
+    lines.push(tCountPlain("tools.decensor.changed", log.changed));
   }
   if (log.errors.length) {
-    lines.push(`The plugin logged ${log.errors.length === 1 ? "an error" : "errors"}: ${log.errors.join(" · ")}`);
+    lines.push(tCountPlain("tools.decensor.errors", log.errors.length, { errors: log.errors.join(" · ") }));
     tone = "warning";
   }
   return { lines, tone };
@@ -126,18 +126,20 @@ export const decensorButtons = (state: UnityDecensorState | null, busy: boolean,
 // percent; the scan reports files.
 export const decensorProgress = (action: string, done: number, total: number, current: string): string => {
   if (action === "decensor_scan") {
-    if (total <= 0) return "Scanning game files…";
-    return `Scanning ${done} of ${total} files${current ? ` - ${current}` : ""}`;
+    if (total <= 0) return t("tools.decensor.scanning");
+    return current ? t("tools.decensor.scanning_file", { done, total, file: current })
+      : t("tools.decensor.scanning_files", { done, total });
   }
+  // python-text: core/api_mixins/game_tools.py starts the text of a download with "Downloading".
   if (current.startsWith("Downloading")) {
     const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
-    return total > 0 ? `${current} ${percent}%` : current;
+    return total > 0 ? t("tools.progress.step_percent", { step: current, percent }) : current;
   }
   switch (action) {
-    case "decensor_install": return "Installing the decensor pack…";
-    case "decensor_next": return "Switching option…";
-    case "decensor_remove": return "Removing the decensor pack…";
-    default: return "Working…";
+    case "decensor_install": return t("tools.decensor.installing");
+    case "decensor_next": return t("tools.decensor.switching");
+    case "decensor_remove": return t("tools.decensor.removing");
+    default: return t("tools.decensor.working");
   }
 };
 

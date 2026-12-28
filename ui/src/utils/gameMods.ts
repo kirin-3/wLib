@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logic for the Mods tab in Game Detail (components/GameModsTab.vue).
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { GameMod, GameModAction, GameModPreview, GameModRestoreWarning, GameModStatus } from "../services/api";
 import { formatBytes } from "./gameFiles.ts";
 import { normalizeVersion, sameVersion } from "./versionOrder.ts";
@@ -11,8 +12,7 @@ export interface ModNote {
   text: string;
 }
 
-const files = (count: number): string => (count === 1 ? "1 file" : `${count} files`);
-const mods = (count: number): string => (count === 1 ? "1 mod" : `${count} mods`);
+const files = (count: number): string => tCountPlain("common.count.files", count);
 
 /** True when both versions are set and differ by version-order equality. */
 export function isMadeForMismatch(madeFor: string, folderVersion: string): boolean {
@@ -24,35 +24,37 @@ export function isMadeForMismatch(madeFor: string, folderVersion: string): boole
 export function modNotes(mod: Pick<GameMod, "made_for" | "note" | "added_by_hand">, gameVersion: string): ModNote[] {
   const notes: ModNote[] = [];
   if (mod.added_by_hand) {
-    const from = mod.note?.from_version.trim() || mod.made_for.trim();
-    notes.push({ kind: "added", text: `Files added by hand to ${from || "an earlier version"}` });
+    const version = mod.note?.from_version.trim() || mod.made_for.trim();
+    notes.push({
+      kind: "added",
+      text: version ? t("tools.mods.added_by_hand", { version }) : t("tools.mods.added_by_hand_earlier"),
+    });
   }
   if (mod.note) {
-    const to = mod.note.to_version || gameVersion;
+    const version = mod.note.to_version || gameVersion;
     notes.push({
       kind: "update",
       // A mod made from added files was never on.
-      text: `${mod.added_by_hand ? "Off" : "Turned off"} after ${to ? `the update to ${to}` : "the game update"}`,
+      text: mod.added_by_hand
+        ? version ? t("tools.mods.off_after_version", { version }) : t("tools.mods.off_after_update")
+        : version ? t("tools.mods.turned_off_after_version", { version }) : t("tools.mods.turned_off_after_update"),
     });
     const changed = mod.note.changed.length;
     if (changed) {
-      notes.push({
-        kind: "changed",
-        text: `Replaces ${files(changed)} that the update changed`,
-      });
+      notes.push({ kind: "changed", text: tCountPlain("tools.mods.replaces_changed", changed) });
     }
   }
   const madeFor = mod.made_for.trim();
   const version = gameVersion.trim();
   if (isMadeForMismatch(madeFor, version)) {
-    notes.push({ kind: "version", text: `Made for ${madeFor}, game is ${version}` });
+    notes.push({ kind: "version", text: t("tools.mods.made_for_another", { made_for: madeFor, version }) });
   }
   return notes;
 }
 
 /** "Shares 4 files with B" for each other mod that gives some of the same files. */
 export function shareSummaries(mod: Pick<GameMod, "shares">): string[] {
-  return mod.shares.map((share) => `Shares ${files(share.count)} with ${share.name}`);
+  return mod.shares.map((share) => tCountPlain("tools.mods.shares", share.count, { name: share.name }));
 }
 
 /** Mods of the restore set that replace changed files or target another version, in list order. */
@@ -78,23 +80,18 @@ export function restoreWarnings(
   return result;
 }
 
-const restoreWarningReason = (warning: Pick<GameModRestoreWarning, "changed_files" | "made_for">): string => {
-  const parts: string[] = [];
-  if (warning.changed_files) parts.push("replaces files the update changed");
-  if (warning.made_for) parts.push(`made for ${warning.made_for}`);
-  return parts.join(", ");
+const restoreWarningLine = ({ name, changed_files, made_for }: Pick<GameModRestoreWarning, "name" | "changed_files" | "made_for">): string => {
+  if (changed_files && made_for) return t("tools.mods.restore_changed_and_version", { name, version: made_for });
+  return changed_files ? t("tools.mods.restore_changed", { name }) : t("tools.mods.restore_version", { name, version: made_for });
 };
 
 /** The question before "Turn the same mods on" when mods replace changed files or target another version. */
 export function restoreConfirmMessage(
   warnings: Pick<GameModRestoreWarning, "name" | "changed_files" | "made_for">[],
 ): string {
-  const lines = warnings.map((warning) => `• ${warning.name}: ${restoreWarningReason(warning)}`);
-  const intro =
-    warnings.length === 1
-      ? "This mod may not work with the updated game:"
-      : "These mods may not work with the updated game:";
-  return `${intro}\n${lines.join("\n")}\n\nTurn the mods on anyway?`;
+  const lines = warnings.map((warning) => `• ${restoreWarningLine(warning)}`);
+  const intro = tCountPlain("tools.mods.restore_intro", warnings.length);
+  return `${intro}\n${lines.join("\n")}\n\n${t("tools.mods.restore_question")}`;
 }
 
 /** The mods that "Turn the same mods on" turns on, in list order. */
@@ -105,18 +102,18 @@ export function restoreMods(list: GameMod[], restoreSet: string[]): GameMod[] {
 
 /** The Mods tab's notice after an update, for the mods of the restore set. */
 export function restoreNotice(list: Pick<GameMod, "name" | "added_by_hand">[]): string {
-  const names = (part: typeof list) => part.map((mod) => mod.name).join(", ");
+  const names = (part: typeof list) => part.map((mod) => mod.name).join(t("common.list_separator"));
   const off = list.filter((mod) => !mod.added_by_hand);
   const added = list.filter((mod) => mod.added_by_hand);
   return [
-    ...(off.length ? [`The game update turned off ${mods(off.length)}: ${names(off)}.`] : []),
-    ...(added.length ? [`Files you added by hand were kept as ${added.length === 1 ? "a mod that is" : `${added.length} mods that are`} off: ${names(added)}.`] : []),
+    ...(off.length ? [tCountPlain("tools.mods.update_turned_off", off.length, { names: names(off) })] : []),
+    ...(added.length ? [tCountPlain("tools.mods.added_files_kept", added.length, { names: names(added) })] : []),
   ].join(" ");
 }
 
 /** The tab text: "Mods", "Mods (3)". */
 export function modsTabLabel(count: number): string {
-  return count ? `Mods (${count})` : "Mods";
+  return count ? t("tools.mods.tab_count", { number: count }) : t("tools.mods.tab");
 }
 
 /** The order after moving one mod up (-1) or down (+1); null when it cannot move. */
@@ -141,51 +138,54 @@ export function dropInOrder(order: string[], from: number, to: number): string[]
 }
 
 const ACTION_TEXT: Record<Exclude<GameModAction, "">, string> = {
-  check: "Checking file…",
-  inspect: "Reading the mod…",
-  add: "Adding the mod…",
-  enable: "Turning the mod on…",
-  disable: "Turning the mod off…",
-  order: "Changing the order…",
-  remove: "Removing the mod…",
-  restore: "Turning the mods on…",
-  recipe_check: "Checking the recipe…",
-  recipe_stage: "Reading the recipe files…",
-  recipe_apply: "Applying the recipe…",
+  check: t("tools.mods.checking_file"),
+  inspect: t("tools.mods.reading_mod"),
+  add: t("tools.mods.adding_mod"),
+  enable: t("tools.mods.turning_mod_on"),
+  disable: t("tools.mods.turning_mod_off"),
+  order: t("tools.mods.changing_order"),
+  remove: t("tools.mods.removing_mod"),
+  restore: t("tools.mods.turning_mods_on"),
+  recipe_check: t("tools.recipes.checking_recipe"),
+  recipe_stage: t("tools.recipes.reading_files"),
+  recipe_apply: t("tools.recipes.applying"),
 };
 
 /** The progress line of a running mod job, or "". */
 export function modProgressText(status: Pick<GameModStatus, "running" | "action" | "done" | "total">): string {
   if (!status.running || !status.action) return "";
-  const base = ACTION_TEXT[status.action];
-  if ((status.action === "inspect" || status.action === "check" || status.action === "recipe_stage") && status.total > 0) {
+  if (status.total > 0) {
     const percent = Math.min(99, Math.floor((status.done / status.total) * 100));
-    return `${base.replace(/…$/, "")} ${percent}%…`;
+    if (status.action === "check") return t("tools.mods.checking_file_percent", { percent });
+    if (status.action === "inspect") return t("tools.mods.reading_mod_percent", { percent });
+    if (status.action === "recipe_stage") return t("tools.recipes.reading_files_percent", { percent });
   }
-  return base;
+  return ACTION_TEXT[status.action];
 }
 
 /** "12 new files, 3 replaced game files". */
 export function previewCounts(preview: Pick<GameModPreview, "new" | "replaced" | "shared" | "shared_with">): string[] {
   const lines = [
-    preview.new === 1 ? "1 new file" : `${preview.new} new files`,
-    preview.replaced === 1 ? "1 replaced game file" : `${preview.replaced} replaced game files`,
+    tCountPlain("tools.mods.new_files", preview.new),
+    tCountPlain("tools.mods.replaced_files", preview.replaced),
   ];
   if (preview.shared) {
-    const names = preview.shared_with.join(", ");
-    lines.push(`${files(preview.shared)} that enabled mods also give${names ? ` (${names})` : ""}`);
+    const names = preview.shared_with.join(t("common.list_separator"));
+    lines.push(names
+      ? tCountPlain("tools.mods.shared_files_with", preview.shared, { names })
+      : tCountPlain("tools.mods.shared_files", preview.shared));
   }
   return lines;
 }
 
 /** The game folder a mod's files go to, for display. */
 export function targetLabel(target: string): string {
-  return target ? `${target}/` : "The game folder";
+  return target ? `${target}/` : t("tools.mods.game_folder");
 }
 
 /** Where a mod's files go, for its row: "Into the game folder", "Into www/". */
 export function targetText(target: string): string {
-  return target ? `Into ${target}/` : "Into the game folder";
+  return target ? t("tools.mods.into_folder", { folder: target }) : t("tools.mods.into_game_folder");
 }
 
 /** "5 files · 18.4 MB". */
@@ -195,7 +195,7 @@ export function modSizeText(mod: Pick<GameMod, "file_count" | "size">): string {
 
 /** The result line after an update turned mods off: "2 mods were turned off". */
 export function turnedOffText(count: number): string {
-  return count === 1 ? "1 mod was turned off" : `${mods(count)} were turned off`;
+  return tCountPlain("tools.mods.were_turned_off", count);
 }
 
 /** The install dialog's lines after an update moved or copied the game's mods. */
@@ -211,13 +211,13 @@ export function updateModLines(result: {
   if (!moved && !restoreError) return [];
   const off = result.mods_turned_off ?? 0;
   const lines: string[] = [];
-  if (off) lines.push(`${turnedOffText(off)}. Turn them on again in the Mods tab.`);
+  if (off) lines.push(tCountPlain("tools.mods.were_turned_off_hint", off));
   if (restoreError) {
     lines.push(restoreError);
   } else if (result.kept_version_target) {
-    if (moved) lines.push("The previous version kept its mods.");
+    if (moved) lines.push(t("tools.mods.previous_kept_mods"));
   } else if (!result.removed_old && moved) {
-    lines.push("The mods moved to the new version. The old version that was kept has no mods.");
+    lines.push(t("tools.mods.moved_to_new"));
   }
   return lines;
 }

@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconCheck, IconExternalLink, IconFileZip, IconFolder, IconListCheck, IconX } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import { api, type GameModJobResult, type InstallRecipe, type RecipeCheckPiece } from "../services/api";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { allPiecesChosen, chosenFiles, fileName, isCheckPiece, pieceFileText, requirementText } from "../utils/recipes";
@@ -83,7 +84,7 @@ onMounted(async () => {
         <div class="px-6 pt-6 pb-5 overflow-y-auto min-h-0 space-y-4">
           <h3 id="recipe-apply-title" class="ui-dialog-title flex items-center gap-2" style="color: var(--text-primary)">
             <IconListCheck class="w-5 h-5" aria-hidden="true" />
-            {{ mode === "recheck" ? "Check recipe again" : "Apply recipe" }}
+            {{ mode === "recheck" ? t("tools.recipes.check_recipe_again") : t("tools.recipes.apply_recipe") }}
           </h3>
           <p class="text-sm" style="color: var(--text-secondary)">{{ recipe.name }}</p>
           <p v-if="recipe.notes" class="text-xs whitespace-pre-line" style="color: var(--text-muted)">{{ recipe.notes }}</p>
@@ -95,12 +96,12 @@ onMounted(async () => {
             </p>
             <label v-if="mode === 'apply'" class="flex items-center gap-2 text-xs cursor-pointer">
               <input v-model="accepted" type="checkbox" data-testid="recipe-accept-warnings" />
-              Apply it anyway
+              {{ t("tools.recipes.apply_it_anyway") }}
             </label>
           </div>
 
           <div v-if="requires.length" class="space-y-1">
-            <p class="text-xs font-medium" style="color: var(--text-secondary)">Game files the recipe needs</p>
+            <p class="text-xs font-medium" style="color: var(--text-secondary)">{{ t("tools.recipes.game_files_the_recipe_needs") }}</p>
             <ul class="space-y-0.5 text-xs font-mono break-all" data-testid="recipe-requires">
               <li
                 v-for="item in requires"
@@ -115,10 +116,10 @@ onMounted(async () => {
             </ul>
           </div>
           <p v-if="blocked" class="save-status-error" role="alert" data-testid="recipe-blocked">
-            The game folder does not have the files this recipe needs, so it cannot be applied.
+            {{ t("tools.recipes.game_folder_does") }}
           </p>
 
-          <ol v-if="mode === 'apply'" class="space-y-2" aria-label="Recipe pieces">
+          <ol v-if="mode === 'apply'" class="space-y-2" :aria-label="t('tools.recipes.recipe_pieces')">
             <li
               v-for="(piece, index) in pieces"
               :key="piece.index"
@@ -137,24 +138,24 @@ onMounted(async () => {
                   @click="openPage(piece.page)"
                 >
                   <IconExternalLink class="ui-action-icon" />
-                  Open page
+                  {{ t("tools.recipes.open_page") }}
                 </button>
               </div>
               <p v-if="files[index]" class="text-xs flex items-center gap-1.5 recipe-ok" :data-testid="`recipe-piece-file-${index}`">
                 <IconCheck class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span class="break-all">{{ picked[index] ? "Chosen" : "Found" }}: {{ fileName(files[index] ?? "") }}</span>
+                <span class="break-all">{{ picked[index] ? t("tools.recipes.chosen") : t("tools.recipes.found") }}: {{ fileName(files[index] ?? "") }}</span>
               </p>
               <p v-else class="text-xs" style="color: var(--text-secondary)" :data-testid="`recipe-piece-missing-${index}`">
-                Not found in the downloads folders. Download it, then choose it.
+                {{ t("tools.recipes.not_found_in_the_downloads") }}
               </p>
               <div class="flex flex-wrap gap-2">
                 <button type="button" class="ui-card-btn !text-xs" :disabled="busy" :data-testid="`recipe-piece-pick-${index}`" @click="pick(index, 'file')">
                   <IconFileZip class="ui-action-icon" />
-                  Choose file
+                  {{ t("tools.recipes.choose_file") }}
                 </button>
                 <button type="button" class="ui-card-btn !text-xs" :disabled="busy" @click="pick(index, 'folder')">
                   <IconFolder class="ui-action-icon" />
-                  Choose folder
+                  {{ t("tools.recipes.choose_folder") }}
                 </button>
               </div>
             </li>
@@ -162,10 +163,10 @@ onMounted(async () => {
 
           <p v-if="pickError" class="save-status-error" role="alert">{{ pickError }}</p>
           <p v-if="error" class="save-status-error" role="alert" data-testid="recipe-apply-error">{{ error }}</p>
-          <p v-if="busy" class="text-xs" role="status" style="color: var(--text-secondary)">Reading the recipe files…</p>
+          <p v-if="busy" class="text-xs" role="status" style="color: var(--text-secondary)">{{ t("tools.recipes.reading_the_recipe_files") }}</p>
         </div>
         <div class="px-6 py-4 flex flex-wrap justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <button type="button" class="ui-card-btn" :disabled="busy" @click="cancel">Cancel</button>
+          <button type="button" class="ui-card-btn" :disabled="busy" @click="cancel">{{ t("common.button.cancel") }}</button>
           <button
             v-if="mode === 'apply'"
             type="button"
@@ -175,7 +176,7 @@ onMounted(async () => {
             data-testid="recipe-continue"
             @click="emit('preview', files, accepted)"
           >
-            Continue
+            {{ t("common.button.continue") }}
           </button>
           <button
             v-else
@@ -186,7 +187,7 @@ onMounted(async () => {
             data-testid="recipe-restore"
             @click="emit('restore')"
           >
-            Turn the mods on again
+            {{ t("tools.recipes.turn_the_mods_on_again") }}
           </button>
         </div>
       </section>

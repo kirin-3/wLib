@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { IconLoader2, IconPlus } from "@tabler/icons-vue";
+import { lowerInEnglish, t, tCountPlain } from "../i18n";
 import {
   api,
   type RpgmPluginAddAgainItem,
@@ -25,6 +26,7 @@ import {
 } from "../utils/rpgmPlugins";
 import { notify, notifyError } from "../utils/toast";
 import RpgmPluginAddDialog from "./RpgmPluginAddDialog.vue";
+import TText from "./TText.vue";
 
 const props = defineProps<{
   gameId: number;
@@ -59,7 +61,7 @@ const load = async (gameId: number, keepVisible = false): Promise<void> => {
     if (request !== requestId || props.gameId !== gameId) return;
     if (result.success === false) {
       state.value = null;
-      loadError.value = result.error || "Could not read the plugin list";
+      loadError.value = result.error || t("tools.plugins.could_not_read_the_plugin");
       return;
     }
     state.value = result;
@@ -109,7 +111,7 @@ const shelf = computed<RpgmPluginsShelf>(
 );
 const engineLabel = computed(() => {
   const engine = state.value?.engine;
-  return engine === "mz" ? "RPG Maker MZ" : engine === "mv" ? "RPG Maker MV" : "Engine not known";
+  return engine === "mz" ? t("tools.plugins.rpgmaker_mz") : engine === "mv" ? t("tools.plugins.rpgmaker_mv") : t("tools.plugins.engine_not_known");
 });
 
 const focusInCard = async (preferredIndex?: number): Promise<void> => {
@@ -144,7 +146,7 @@ const write = async <T extends RpgmPluginsState>(
     const result = await call();
     if (props.gameId !== gameId) return null;
     if (result.success === false) {
-      notifyError(result.error || "The plugin list was not changed");
+      notifyError(result.error || t("tools.plugins.plugin_list_was_not_changed"));
       if (result.code === "stale") await load(gameId, true);
       return null;
     }
@@ -187,7 +189,7 @@ const restoreList = async (): Promise<void> => {
   if (props.gameId !== gameId || blocked.value) return;
   await write(gameId, null, () => api.restoreRpgmPlugins(gameId, current.revision ?? "", confirm !== null));
   if (props.gameId === gameId && state.value !== current && state.value?.backup?.state === "same") {
-    notify("The plugin list was restored from the backup.", "success");
+    notify(t("tools.plugins.plugin_list_was_restored"), "success");
   }
 };
 
@@ -202,7 +204,7 @@ const removeEntry = async (entry: RpgmPluginEntry, rowPos: number): Promise<void
     api.removeRpgmPlugin(gameId, entry.index, current.revision ?? ""),
   );
   if (result && props.gameId === gameId) {
-    notify(`Removed ${entry.name}.`, "success");
+    notify(t("tools.plugins.removed", { entry: entry.name }), "success");
     await focusInCard(rowPos);
   }
 };
@@ -252,7 +254,9 @@ const onShelfChanged = (nextShelf: RpgmPluginsShelf): void => {
 };
 
 const switchLabel = (entry: RpgmPluginEntry): string =>
-  `${entry.name} (entry ${entry.index + 1}), ${entry.enabled ? "on" : "off"}`;
+  entry.enabled
+    ? t("tools.plugins.entry_on", { name: entry.name, number: entry.index + 1 })
+    : t("tools.plugins.entry_off", { name: entry.name, number: entry.index + 1 });
 </script>
 
 <template>
@@ -264,9 +268,9 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
   >
     <div class="flex items-center justify-between gap-3 flex-wrap">
       <div class="flex items-center gap-3 flex-wrap">
-        <span id="tools-plugins-title" class="text-sm font-medium" style="color: var(--text-primary)">Plugins</span>
+        <span id="tools-plugins-title" class="text-sm font-medium" style="color: var(--text-primary)">{{ t("tools.plugins.plugins") }}</span>
         <span v-if="state?.readable && entries.length" class="text-xs" style="color: var(--text-secondary)">
-          {{ counts.on }} on · {{ counts.off }} off · {{ engineLabel }}
+          {{ t("tools.plugins.on_off", { on: counts.on, off: counts.off, engine_label: engineLabel }) }}
         </span>
       </div>
       <button
@@ -278,35 +282,35 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
         @click="openAddDialog"
       >
         <IconPlus class="ui-action-icon" aria-hidden="true" />
-        Add plugin
+        {{ t("tools.plugins.add_plugin") }}
       </button>
     </div>
 
     <p v-if="loading && !state" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Reading the plugin list…
+      {{ t("tools.plugins.reading_the_plugin_list") }}
     </p>
     <div v-else-if="loadError" class="space-y-2">
       <p role="alert" class="text-xs" style="color: var(--danger-text)">{{ loadError }}</p>
-      <button type="button" class="ui-card-btn" @click="load(gameId)">Try again</button>
+      <button type="button" class="ui-card-btn" @click="load(gameId)">{{ t("common.button.try_again") }}</button>
     </div>
 
     <template v-else-if="state">
       <p v-if="!state.readable" role="status" class="text-xs" style="color: var(--warning-text)">
-        <strong>Read only:</strong> {{ state.reason || "The plugin list cannot be read." }}
-        wLib changes only a plugin list that it can read without running code.
+        <strong>{{ t("tools.plugins.read_only") }}</strong> {{ state.reason || t("tools.plugins.list_not_readable") }}
+        {{ t("tools.plugins.changes_only_readable") }}
       </p>
 
       <p v-if="!shelf.available" role="status" class="text-xs" style="color: var(--warning-text)">
-        <strong>Plugin shelf unavailable:</strong> {{ shelf.reason || "The plugin shelf file cannot be read." }}
-        Listing, switching and restoring plugins still work.
+        <strong>{{ t("tools.plugins.plugin_shelf_unavailable") }}</strong> {{ shelf.reason || t("tools.plugins.shelf_file_not_readable") }}
+        {{ t("tools.plugins.rest_still_works") }}
       </p>
 
       <div
         v-if="addAgain.length"
         class="plugins-offer flex items-center justify-between gap-3 flex-wrap"
         role="region"
-        aria-label="Add plugins again"
+        :aria-label="t('tools.plugins.add_plugins_again')"
         data-testid="plugins-add-again"
       >
         <p class="text-xs flex-1 min-w-0 break-words" style="color: var(--text-primary)">
@@ -319,7 +323,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
             :disabled="blocked"
             @click="runAddAgain"
           >
-            Add again
+            {{ t("tools.plugins.add_again") }}
           </button>
           <button
             type="button"
@@ -327,7 +331,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
             :disabled="blocked"
             @click="runDismiss"
           >
-            Dismiss
+            {{ t("tools.plugins.dismiss") }}
           </button>
         </div>
       </div>
@@ -341,28 +345,28 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
           :aria-disabled="!restore.enabled"
           @click="restoreList"
         >
-          Restore plugin list
+          {{ t("tools.plugins.restore_plugin_list") }}
         </button>
         <p v-if="restore?.visible" class="text-xs" style="color: var(--text-muted)">
-          {{ restore.confirm ? "The list also has other changes, such as added plugins or a game update." : "Puts back the list from before the first change." }}
+          {{ restore.confirm ? t("tools.plugins.list_also_has_other_changes") : t("tools.plugins.puts_back_the_list") }}
         </p>
         <p v-if="restore?.reason" class="text-xs" style="color: var(--warning-text)">{{ restore.reason }}</p>
       </div>
 
       <template v-if="state.readable">
-        <p v-if="!entries.length" class="text-xs" style="color: var(--text-muted)">This game has no plugins.</p>
+        <p v-if="!entries.length" class="text-xs" style="color: var(--text-muted)">{{ t("tools.plugins.this_game_has_no_plugins") }}</p>
         <template v-else>
           <input
             v-model="search"
             type="search"
             class="settings-input w-full"
-            placeholder="Search plugins"
-            aria-label="Search plugins by name or description"
+            :placeholder="t('tools.plugins.search_plugins')"
+            :aria-label="t('tools.plugins.search_plugins_by_name')"
           />
           <p v-if="!shown.length" role="status" class="text-xs" style="color: var(--text-muted)">
-            No plugin matches “{{ search.trim() }}”.
+            {{ t("tools.plugins.no_plugin_matches", { trim: search.trim() }) }}
           </p>
-          <ul v-else class="plugins-list" aria-label="Plugins in load order">
+          <ul v-else class="plugins-list" :aria-label="t('tools.plugins.plugins_in_load_order')">
             <li
               v-for="(entry, rowPos) in shown"
               :key="entry.index"
@@ -394,7 +398,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
                     class="text-xs px-1.5 py-0.5 rounded-sm shrink-0"
                     style="background: var(--bg-overlay); color: var(--text-secondary)"
                   >
-                    Added
+                    {{ t("tools.plugins.added") }}
                   </span>
                   <IconLoader2 v-if="writingIndex === entry.index" class="ui-action-icon animate-spin shrink-0" aria-hidden="true" />
                 </p>
@@ -402,10 +406,10 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
                   {{ entry.description }}
                 </p>
                 <p v-if="!entry.enabled && !entry.can_enable" class="text-xs" style="color: var(--text-muted)">
-                  Cannot be switched on: {{ pluginSwitchState(entry, false).reason.toLowerCase() }}.
+                  {{ t("tools.plugins.cannot_be_switched", { reason: lowerInEnglish(pluginSwitchState(entry, false).reason) }) }}
                 </p>
                 <p v-if="entry.needed_by.length" class="text-xs" style="color: var(--text-secondary)">
-                  Needed by {{ entry.needed_by.length }} loaded {{ entry.needed_by.length === 1 ? "plugin" : "plugins" }}
+                  {{ tCountPlain("tools.plugins.needed_by_loaded_plugins", entry.needed_by.length) }}
                 </p>
                 <ul v-if="entry.issues.length" class="space-y-0.5 mt-0.5">
                   <li
@@ -422,11 +426,11 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
                 v-if="entry.added"
                 type="button"
                 class="ui-card-btn shrink-0"
-                :aria-label="`Remove ${entry.name}`"
+                :aria-label="t('tools.plugins.remove', { entry: entry.name })"
                 :disabled="blocked"
                 @click="removeEntry(entry, rowPos)"
               >
-                Remove
+                {{ t("common.button.remove") }}
               </button>
             </li>
           </ul>
@@ -434,9 +438,7 @@ const switchLabel = (entry: RpgmPluginEntry): string =>
       </template>
 
       <p class="text-xs" style="color: var(--text-muted)">
-        A backup, <code>js/plugins.js.wlib-backup</code>, is made before the first change. Checks cover missing files and
-        declared dependencies (MZ only); a plugin can still need another without saying so. A game update replaces the
-        list; wLib remembers plugins you added here and offers to add them again.
+        <TText name="tools.plugins.backup_js_plugins_js_wlib"><template #code="{ text }"><code>{{ text }}</code></template></TText>
       </p>
     </template>
 

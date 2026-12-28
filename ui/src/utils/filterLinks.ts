@@ -12,6 +12,7 @@ import type {
   GameRecord,
 } from "../services/api";
 import { clearDiscoverFilters, developerKey, discoverTagKey, type DiscoverViewState } from "./discoverView.ts";
+import { engineLabel } from "./engines.ts";
 import { emptyFilterSet, type LibraryFilterSet } from "./libraryFilters.ts";
 import { engineFilterKey, gameTags, tagFilterKey } from "./libraryGames.ts";
 import { DEVELOPER_TAG_PREFIX } from "./threadDetails.ts";
@@ -58,17 +59,17 @@ export const focusIsFree = (cards: Element | null | undefined): boolean => {
 export const filterMessage = ({ kind, value }: FilterTarget): string =>
   kind === "tag" ? t("library.filter_link.showing_games_with_the_tag", { value })
     : kind === "developer" ? t("library.filter_link.showing_games", { value })
-      : t("library.filter_link.showing_games_made", { value });
+      : t("library.filter_link.showing_games_made", { value: engineLabel(value) });
 
 /** What a link does, for its tooltip and after its name for screen readers. */
 export const filterLinkHint = (kind: FilterTarget["kind"]): string =>
   kind === "tag" ? t("library.filter_link.show_games_with_this_tag")
     : kind === "developer" ? t("library.filter_link.show_games_by_this_developer")
       : t("library.filter_link.show_games_made");
-export const filterLinkName = ({ kind, value }: FilterTarget): string => {
-  const hint = filterLinkHint(kind);
-  return `${value}, ${hint.charAt(0).toLowerCase()}${hint.slice(1)}`;
-};
+export const filterLinkName = ({ kind, value }: FilterTarget): string =>
+  kind === "tag" ? t("library.filter_link.tag_name", { tag: value })
+    : kind === "developer" ? t("library.filter_link.developer_name", { name: value })
+      : t("library.filter_link.engine_name", { engine: engineLabel(value) });
 
 // --- Menu -------------------------------------------------------------------------------
 

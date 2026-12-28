@@ -15,14 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "5. Game tools: mods, saves, recipes, RPG Maker, Unity": [
-    "components/GameCompanionTools.vue", "components/GameModRow.vue", "components/GameModsTab.vue", "components/GameRecipes.vue",
-    "components/GameSavesSection.vue", "components/GameToolsTab.vue", "components/ModPreviewDialog.vue", "components/NwjsVersionsDialog.vue",
-    "components/RecipeApplyDialog.vue", "components/RecipeMakeDialog.vue", "components/RgssRawNode.vue", "components/RpgmPluginAddDialog.vue",
-    "components/RpgmPluginsCard.vue", "components/RpgmRawNode.vue", "components/WebMediaDialog.vue", "components/modals/RpgmSaveEditor.vue",
-    "composables/useWebMediaConversion.ts", "utils/gameMods.ts", "utils/gameSaves.ts", "utils/gameTools.ts", "utils/recipes.ts",
-    "utils/rpgmPlugins.ts", "utils/rpgmSaveEditor.ts", "utils/unityDecensor.ts", "utils/unityTools.ts", "utils/webMedia.ts",
-  ],
   "6. Settings": [
     "components/CatalogSettings.vue", "components/CompanionToolsSettings.vue", "components/FileHostAccounts.vue",
     "components/LaunchCommandVariables.vue", "components/LocaleEmulatorSettings.vue", "components/SandboxSettings.vue",

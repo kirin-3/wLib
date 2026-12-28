@@ -15,6 +15,7 @@ import {
   type GameModStatus,
 } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
+import { t } from "../i18n";
 import { confirmAction } from "../utils/confirm";
 import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods, restoreNotice, restoreWarnings } from "../utils/gameMods";
 import { focusAfterRemoval } from "../utils/removalFocus";
@@ -120,7 +121,7 @@ const load = async (gameId: number, keepVisible = false) => {
     const result = await api.getGameMods(gameId, targetId.value);
     if (request !== requestId || props.gameId !== gameId) return;
     if (result.success === false) {
-      loadError.value = result.error || "Could not load the mods.";
+      loadError.value = result.error || t("tools.mods.could_not_load_the_mods");
       mods.value = [];
       emit("summary", 0, false);
       return;
@@ -153,7 +154,7 @@ const markSeen = async (gameId: number) => {
 const finishJob = async (gameId: number, finished: GameModStatus) => {
   const done = context;
   context = null;
-  const result: GameModJobResult = finished.result ?? { success: false, error: "The mod job ended without a result." };
+  const result: GameModJobResult = finished.result ?? { success: false, error: t("tools.mods.mod_job_ended_without") };
   if (result.mods) mods.value = result.mods;
   if (done?.kind === "inspect") {
     if (result.success === false) {
@@ -161,7 +162,7 @@ const finishJob = async (gameId: number, finished: GameModStatus) => {
       if (code === "archive_password_required" || code === "archive_password_wrong") {
         passwordFor.value = { path: done.path, seed: done.seed, wrong: code === "archive_password_wrong" };
       } else {
-        listError.value = result.error || "Could not read the mod.";
+        listError.value = result.error || t("tools.mods.could_not_read_the_mod");
       }
     } else {
       passwordFor.value = null;
@@ -172,18 +173,18 @@ const finishJob = async (gameId: number, finished: GameModStatus) => {
     }
   } else if (done?.kind === "add") {
     if (result.success === false && !result.added) {
-      addError.value = result.error || "Could not add the mod.";
+      addError.value = result.error || t("tools.mods.could_not_add_the_mod");
     } else {
       const seed = inspectSeed.value;
       inspectResult.value = null;
       inspectSeed.value = null;
-      if (result.added) listError.value = `The mod was added but not turned on. ${result.error ?? ""}`.trim();
+      if (result.added) listError.value = `${t("tools.mods.added_not_on")} ${result.error ?? ""}`.trim();
       if (seed) emit("seed-used");
     }
   } else if (done?.kind === "row") {
-    if (result.success === false) rowErrors.value = { ...rowErrors.value, [done.modId]: result.error || "The mod change failed." };
+    if (result.success === false) rowErrors.value = { ...rowErrors.value, [done.modId]: result.error || t("tools.mods.mod_change_failed") };
   } else if (done?.kind === "list" && result.success === false) {
-    listError.value = result.error || "The mod change failed.";
+    listError.value = result.error || t("tools.mods.mod_change_failed");
   } else if (done?.kind === "recipe") {
     done.onDone(result);
   }
@@ -226,7 +227,7 @@ const startJob = async (job: JobContext, call: () => Promise<ApiBasicResponse>):
     const started = await call();
     if (props.gameId !== gameId) return false;
     if (started.success === false) {
-      const message = started.error || "The mod change failed.";
+      const message = started.error || t("tools.mods.mod_change_failed");
       if (job.kind === "row") rowErrors.value = { ...rowErrors.value, [job.modId]: message };
       else if (job.kind === "recipe") job.onFail(message);
       else if (job.kind === "add") addError.value = message;
@@ -247,7 +248,7 @@ const startJob = async (job: JobContext, call: () => Promise<ApiBasicResponse>):
 const runRecipeJob: RecipeJobRunner = async (call, onDone) => {
   let failed = "";
   const started = await startJob({ kind: "recipe", onDone, onFail: (message) => (failed = message) }, call);
-  return started ? "" : failed || "Wait for the running mod change to finish.";
+  return started ? "" : failed || t("tools.mods.wait_for_the_running_mod");
 };
 
 watch(() => [props.gameId, props.open], () => { targetId.value = undefined; });
@@ -385,9 +386,9 @@ const dropAt = (to: number) => {
 
 const remove = async (mod: GameMod) => {
   const confirmed = await confirmAction({
-    title: "Remove mod?",
-    message: `${mod.name} is turned off and its files are deleted from the game folder. The game's own files are put back.`,
-    confirmLabel: "Remove",
+    title: t("tools.mods.remove.title"),
+    message: t("tools.mods.remove.message", { mod: mod.name }),
+    confirmLabel: t("common.button.remove"),
     danger: true,
   });
   const removedFrom = mods.value.findIndex((item) => item.id === mod.id);
@@ -402,9 +403,9 @@ const restore = async () => {
   const warnings = restoreWarnings(mods.value, restoreSet.value, folderVersion.value);
   if (warnings.length) {
     const confirmed = await confirmAction({
-      title: "Turn the same mods on?",
+      title: t("tools.mods.restore.title"),
       message: restoreConfirmMessage(warnings),
-      confirmLabel: "Turn on",
+      confirmLabel: t("tools.mods.restore.confirm_button"),
       danger: true,
     });
     if (!confirmed) return;
@@ -423,10 +424,10 @@ const cancelJob = () => {
 <template>
   <div ref="root" class="mods-tab space-y-4" :aria-busy="running || loading">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="detail-group-heading !mb-0">Mods</h3>
+      <h3 class="detail-group-heading !mb-0">{{ t("tools.mods.mods") }}</h3>
       <label v-if="versions.length" class="flex items-center gap-2 text-sm">
-        {{ versions.some(isPartLaunchTarget) ? "Part" : "Version" }}
-        <select v-model="targetId" class="settings-input" :aria-label="versions.some(isPartLaunchTarget) ? 'Part with the mods' : 'Mod version'" @keydown.down.stop @keydown.up.stop :disabled="running || !!inspectResult">
+        {{ versions.some(isPartLaunchTarget) ? t("tools.mods.part") : t("tools.mods.version") }}
+        <select v-model="targetId" class="settings-input" :aria-label="versions.some(isPartLaunchTarget) ? t('tools.mods.part_with_the_mods') : t('tools.mods.mod_version')" @keydown.down.stop @keydown.up.stop :disabled="running || !!inspectResult">
           <option :value="undefined">{{ defaultTargetLabel({default_target_label: defaultLabel ?? "", version: gameVersion, launch_targets: versions}) }}</option>
           <option v-for="version in versions" :key="version.id" :value="version.id">{{ launchTargetDisplayLabel(version) }}</option>
         </select>
@@ -441,11 +442,11 @@ const cancelJob = () => {
           @click="addFromFile"
         >
           <IconFileZip class="ui-action-icon" />
-          Add mod from file
+          {{ t("tools.mods.add_mod_from_file") }}
         </button>
         <button type="button" class="ui-card-btn !text-xs" :disabled="running" @click="addFromFolder">
           <IconFolderPlus class="ui-action-icon" />
-          Add mod from folder
+          {{ t("tools.mods.add_mod_from_folder") }}
         </button>
         <button
           v-if="threadSupported"
@@ -455,25 +456,25 @@ const cancelJob = () => {
           @click="emit('get-from-thread')"
         >
           <IconWorldDownload class="ui-action-icon" />
-          Get mod from thread
+          {{ t("tools.mods.get_mod_from_thread") }}
         </button>
       </div>
     </div>
     <p class="text-xs" style="color: var(--text-muted)">
-      When two mods give the same file, the lower mod in the list wins. Turning a mod off puts the game's own files back.
+      {{ t("tools.mods.when_two_mods_give") }}
     </p>
 
-    <p v-if="isRunning" class="text-xs" style="color: var(--text-secondary)" role="status">Close the game to change its mods.</p>
+    <p v-if="isRunning" class="text-xs" style="color: var(--text-secondary)" role="status">{{ t("tools.mods.close_the_game_to_change") }}</p>
 
     <div v-if="running && progressText" class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" aria-hidden="true" />
       <span>{{ progressText }}</span>
-      <button v-if="status?.action === 'inspect'" type="button" class="ui-card-btn ui-card-btn--link !text-xs" @click="cancelJob">Cancel</button>
+      <button v-if="status?.action === 'inspect'" type="button" class="ui-card-btn ui-card-btn--link !text-xs" @click="cancelJob">{{ t("common.button.cancel") }}</button>
     </div>
 
     <div v-if="passwordFor" class="mods-password rounded-lg p-3 space-y-2">
       <label for="mod-archive-password" class="text-sm block" style="color: var(--text-primary)">
-        {{ passwordFor.wrong ? "The archive password is wrong. Enter it again." : "This archive needs a password. Enter it to read the mod." }}
+        {{ passwordFor.wrong ? t("tools.mods.archive_password_is_wrong_enter") : t("tools.mods.this_archive_needs_a_password") }}
       </label>
       <div class="flex gap-2">
         <input
@@ -484,8 +485,8 @@ const cancelJob = () => {
           autocomplete="off"
           @keydown.enter.prevent="retryWithPassword"
         />
-        <button type="button" class="ui-card-btn ui-card-btn--primary !text-xs" :disabled="!password || running" @click="retryWithPassword">Try again</button>
-        <button type="button" class="ui-card-btn !text-xs" @click="passwordFor = null; password = ''">Cancel</button>
+        <button type="button" class="ui-card-btn ui-card-btn--primary !text-xs" :disabled="!password || running" @click="retryWithPassword">{{ t("common.button.try_again") }}</button>
+        <button type="button" class="ui-card-btn !text-xs" @click="passwordFor = null; password = ''">{{ t("common.button.cancel") }}</button>
       </div>
     </div>
 
@@ -498,17 +499,17 @@ const cancelJob = () => {
       </p>
       <button type="button" class="ui-card-btn ui-card-btn--primary !text-xs" :disabled="locked" @click="restore">
         <IconPlayerPlay class="ui-action-icon" />
-        Turn the same mods on
+        {{ t("tools.mods.turn_the_same_mods") }}
       </button>
     </div>
 
     <p v-if="loading" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Loading mods…
+      {{ t("tools.mods.loading_mods") }}
     </p>
     <p v-else-if="loadError" class="save-status-error" role="alert">{{ loadError }}</p>
-    <p v-else-if="!mods.length" class="text-sm" style="color: var(--text-muted)" data-mods-empty>This game has no mods.</p>
-    <ol v-else class="space-y-2" aria-label="Mods, in order">
+    <p v-else-if="!mods.length" class="text-sm" style="color: var(--text-muted)" data-mods-empty>{{ t("tools.mods.this_game_has_no_mods") }}</p>
+    <ol v-else class="space-y-2" :aria-label="t('tools.mods.mods_in_order')">
       <GameModRow
         v-for="(mod, index) in mods"
         :key="mod.id"

@@ -6,6 +6,7 @@ import { computed, ref, watch } from "vue";
 import { IconAlertCircle, IconArrowDown, IconArrowUp, IconChevronDown, IconGripVertical, IconTrash } from "@tabler/icons-vue";
 import { api, type GameMod } from "../services/api";
 import { useFieldAutosave } from "../composables/useFieldAutosave";
+import { formatFixed, t } from "../i18n";
 import { modNotes, modSizeText, shareSummaries, targetText } from "../utils/gameMods";
 import FieldSaveFeedback from "./FieldSaveFeedback.vue";
 import VersionText from "./VersionText.vue";
@@ -38,14 +39,14 @@ const madeFor = ref(props.mod.made_for);
 
 const saveField = async (fields: { name?: string; made_for?: string }) => {
   const result = await api.updateGameMod(props.gameId, props.mod.id, fields, props.targetId);
-  if (result.success === false) throw new Error(result.error || "Could not save the mod.");
+  if (result.success === false) throw new Error(result.error || t("tools.mods.could_not_save_the_mod"));
   emit("edited", { name: result.name ?? name.value, made_for: result.made_for ?? madeFor.value });
   return result;
 };
 
 const nameSave = useFieldAutosave({
   value: name,
-  validate: (value) => (value.trim() ? undefined : "Enter a name."),
+  validate: (value) => (value.trim() ? undefined : t("tools.mods.enter_a_name")),
   save: async (value) => (await saveField({ name: value })).name ?? value.trim(),
 });
 const madeForSave = useFieldAutosave({
@@ -95,14 +96,14 @@ const onDrop = (event: DragEvent) => {
         class="mod-grip"
         :draggable="!locked"
         :aria-hidden="true"
-        title="Drag to change the order"
+        :title="t('tools.mods.drag_to_change_the_order')"
         @dragstart="(event: DragEvent) => { event.dataTransfer?.setData('text/plain', mod.id); emit('dragstart', index); }"
       >
         <IconGripVertical class="w-4 h-4" />
       </span>
       <div class="min-w-0 flex-1 space-y-2">
         <div class="flex items-center gap-3">
-          <label :for="nameId" class="sr-only">Mod name</label>
+          <label :for="nameId" class="sr-only">{{ t("tools.mods.mod_name") }}</label>
           <input
             :id="nameId"
             v-model="name"
@@ -119,7 +120,7 @@ const onDrop = (event: DragEvent) => {
               class="sr-only peer"
               :checked="mod.enabled"
               :disabled="locked"
-              :aria-label="`${mod.enabled ? 'Turn off' : 'Turn on'} ${mod.name}`"
+              :aria-label="mod.enabled ? t('tools.mods.turn_off', { name: mod.name }) : t('tools.mods.turn_on', { name: mod.name })"
               :data-controller-primary="index === 0 && !locked ? '' : undefined"
               @change="emit('toggle', ($event.target as HTMLInputElement).checked)"
             />
@@ -127,13 +128,13 @@ const onDrop = (event: DragEvent) => {
           </label>
           <!-- Order and Remove sit in the same row as the name, so each button keeps a
                full-size target without making the row taller. -->
-          <div class="mod-row-actions" role="group" :aria-label="`Order and remove ${mod.name}`">
+          <div class="mod-row-actions" role="group" :aria-label="t('tools.mods.order_and_remove', { mod: mod.name })">
             <button
               type="button"
               class="mod-icon-btn"
               :disabled="locked || index === 0"
-              :aria-label="`Move ${mod.name} up`"
-              title="Move up"
+              :aria-label="t('tools.mods.move_up', { mod: mod.name })"
+              :title="t('common.button.move_up')"
               @click="emit('move', -1)"
             >
               <IconArrowUp class="w-4 h-4" />
@@ -142,8 +143,8 @@ const onDrop = (event: DragEvent) => {
               type="button"
               class="mod-icon-btn"
               :disabled="locked || index === count - 1"
-              :aria-label="`Move ${mod.name} down`"
-              title="Move down"
+              :aria-label="t('tools.mods.move_down', { mod: mod.name })"
+              :title="t('common.button.move_down')"
               @click="emit('move', 1)"
             >
               <IconArrowDown class="w-4 h-4" />
@@ -153,8 +154,8 @@ const onDrop = (event: DragEvent) => {
               class="mod-icon-btn mod-icon-btn--danger"
               data-remove="mods"
               :disabled="locked"
-              :aria-label="`Remove ${mod.name}`"
-              title="Remove"
+              :aria-label="t('tools.mods.remove', { mod: mod.name })"
+              :title="t('common.button.remove')"
               @click="emit('remove')"
             >
               <IconTrash class="w-4 h-4" />
@@ -164,12 +165,12 @@ const onDrop = (event: DragEvent) => {
         <FieldSaveFeedback v-if="nameSave.state.value !== 'idle'" :state="nameSave.state.value" :error="nameSave.error.value" :retry="nameSave.retry.value" />
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style="color: var(--text-muted)">
           <span class="inline-flex items-center gap-2">
-            <label :for="madeForId">Made for</label>
+            <label :for="madeForId">{{ t("tools.mods.made") }}</label>
             <input
               :id="madeForId"
               v-model="madeFor"
               class="settings-input mod-target font-mono !w-24 !py-1 !text-xs"
-              placeholder="Version"
+              :placeholder="t('tools.mods.version')"
               maxlength="60"
               @blur="madeForSave.commit"
               @keydown.enter.prevent="madeForSave.commit"
@@ -177,7 +178,7 @@ const onDrop = (event: DragEvent) => {
           </span>
           <span>{{ modSizeText(mod) }}</span>
           <span>{{ targetText(mod.target) }}</span>
-          <span v-if="mod.recipe" data-testid="mod-recipe-name">From recipe: {{ mod.recipe.name }}</span>
+          <span v-if="mod.recipe" data-testid="mod-recipe-name">{{ t("tools.mods.from_recipe", { recipe: mod.recipe.name }) }}</span>
         </div>
         <FieldSaveFeedback v-if="madeForSave.state.value !== 'idle'" :state="madeForSave.state.value" :error="madeForSave.error.value" :retry="madeForSave.retry.value" />
         <!-- Notes and shared files in one tight block: the 36px summaries already space the lines. -->
@@ -202,7 +203,7 @@ const onDrop = (event: DragEvent) => {
             <summary class="mod-summary"><IconChevronDown class="mod-summary-chevron" aria-hidden="true" />{{ shares[shareIndex] }}</summary>
             <ul class="mt-1 ml-4 font-mono text-xs break-all" style="color: var(--text-muted)">
               <li v-for="path in share.paths" :key="path">{{ path }}</li>
-              <li v-if="share.count > share.paths.length">…and {{ share.count - share.paths.length }} more</li>
+              <li v-if="share.count > share.paths.length">{{ t("tools.mods.and_more", { number: formatFixed(share.count - share.paths.length) }) }}</li>
             </ul>
           </details>
         </div>
@@ -210,7 +211,7 @@ const onDrop = (event: DragEvent) => {
           <IconAlertCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
           <span>{{ error }}</span>
         </p>
-        <p v-else-if="pending" class="text-xs" style="color: var(--text-secondary)" role="status">Working…</p>
+        <p v-else-if="pending" class="text-xs" style="color: var(--text-secondary)" role="status">{{ t("tools.mods.working") }}</p>
       </div>
     </div>
   </li>

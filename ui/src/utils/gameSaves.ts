@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { GameSaveBackup, SaveBackupKeep } from "../services/api";
 import { dayTimeText } from "./dateText.ts";
 
@@ -14,17 +15,21 @@ export const AUTO_KEEP_DEFAULT = 5;
 
 /** What the backup list says about the limits: "All backups are kept." and so on. */
 export const keepText = (keep: SaveBackupKeep, autoKeep: SaveBackupKeep, automatic: boolean): string => {
-  const own = keep === "all" ? "All backups are kept." : `Keeping the newest ${keep} backups.`;
-  if (!automatic) return own;
-  const auto = autoKeep === "all" ? "all automatic backups" : `the newest ${autoKeep} automatic backup${autoKeep === 1 ? "" : "s"}`;
-  const others = keep === "all" ? "all other backups" : `the newest ${keep} other${keep === 1 ? " backup" : " backups"}`;
-  return `Keeping ${auto} and ${others}.`;
+  if (!automatic) {
+    return keep === "all" ? t("tools.saves.all_kept") : t("tools.saves.newest_kept", { number: keep });
+  }
+  return t("tools.saves.both_kept", {
+    automatic: autoKeep === "all" ? t("tools.saves.all_automatic")
+      : tCountPlain("tools.saves.newest_automatic", autoKeep),
+    others: keep === "all" ? t("tools.saves.all_others")
+      : tCountPlain("tools.saves.newest_others", keep),
+  });
 };
 
 /** Why "Back up saves after playing" does nothing for this game, or "". */
 export const autoBackupNote = (autoBackup: boolean, effective: string): string =>
   autoBackup && !effective
-    ? "Automatic backups are on, but they do not run for this game until you choose a saves folder."
+    ? t("tools.saves.auto_needs_folder")
     : "";
 
 export interface SaveActionInput {
@@ -50,17 +55,17 @@ export const getSaveActionState = (input: SaveActionInput): SaveActionState => {
   const { effective, effectiveExists, eligibleDetected, detected, busy } = input;
   const none = { canOpen: false, canBackup: false, canImport: false, canRestore: false };
   if (busy) {
-    return { ...none, message: "A save operation is running. Please wait." };
+    return { ...none, message: t("tools.saves.busy") };
   }
   if (!effective) {
     return {
       ...none,
       message:
         eligibleDetected > 1
-          ? "Several folders were found. Choose one to back up or import saves."
+          ? t("tools.saves.several_folders")
           : detected > 0
-            ? 'Choose "Use this" on a folder above, or choose the folder where this game keeps its saves.'
-            : "No saves folder was found. Choose the folder where this game keeps its saves.",
+            ? t("tools.saves.use_or_choose")
+            : t("tools.saves.no_folder"),
     };
   }
   if (!effectiveExists) {
@@ -69,7 +74,7 @@ export const getSaveActionState = (input: SaveActionInput): SaveActionState => {
       ...none,
       canImport: true,
       canRestore: true,
-      message: "This folder does not exist yet. Import or restore will create it.",
+      message: t("tools.saves.folder_missing"),
     };
   }
   return { canOpen: true, canBackup: true, canImport: true, canRestore: true, message: "" };
@@ -90,13 +95,13 @@ export const formatBackupLabel = (name: string, locale?: string): string => {
 const plainVersion = (version: string | undefined): string => (version ?? "").trim().replace(/^v(?=\d)/i, "");
 
 const BACKUP_REASONS: Record<string, string> = {
-  manual: "Made by you",
-  restore: "Before a restore",
-  import: "Before an import",
-  version_switch: "Before a version switch",
-  uninstall: "Before an uninstall",
-  save_edit: "Before a save edit",
-  session: "After playing",
+  manual: t("tools.saves.reason.manual"),
+  restore: t("tools.saves.reason.restore"),
+  import: t("tools.saves.reason.import"),
+  version_switch: t("tools.saves.reason.version_switch"),
+  uninstall: t("tools.saves.reason.uninstall"),
+  save_edit: t("tools.saves.reason.save_edit"),
+  session: t("tools.saves.reason.session"),
 };
 
 /**
@@ -107,9 +112,9 @@ const BACKUP_REASONS: Record<string, string> = {
 export const backupReasonText = (backup: Omit<GameSaveBackup, "name">): string => {
   const version = plainVersion(backup.version);
   const next = plainVersion(backup.next_version);
-  if (backup.kind === "version_switch" && version && next) return `Before the switch from version ${version} to ${next}`;
+  if (backup.kind === "version_switch" && version && next) return t("tools.saves.reason.switch_versions", { version, next });
   return [
     (backup.kind && Object.hasOwn(BACKUP_REASONS, backup.kind) && BACKUP_REASONS[backup.kind]) || "",
-    version ? `version ${version}` : "",
+    version ? t("tools.saves.version", { version }) : "",
   ].filter(Boolean).join(" · ");
 };

@@ -12,7 +12,7 @@ export const NAMES = [
   // Engines
   "Ren'Py", "RPG Maker", "RPGM", "Unity", "Unreal Engine", "Godot", "Flash", "Java", "HTML", "WebGL", "Wolf RPG", "Tads", "RAGS", "QSP", "ADRIFT", "Twine", "EasyRPG", "NW.js",
   // Systems and tools
-  "Windows", "Linux", "Android", "Wayland", "Xbox", "PlayStation", "UMU-Proton", "Proton", "Wine", "Winecfg", "Winetricks", "GameMode", "MangoHud", "Gamescope", "BepInEx", "WebEngine", "Qt",
+  "Windows", "Linux", "Android", "Wayland", "Xbox", "PlayStation", "Chromium", "UMU-Proton", "Proton", "Wine", "Winecfg", "Winetricks", "GameMode", "MangoHud", "Gamescope", "BepInEx", "WebEngine", "Qt",
   "F95Checker", "XLibrary", "Atlas", "Game-List", "Playnite",
   // File hosts
   "Pixeldrain", "Gofile", "Buzzheavier", "Dropbox", "Google Drive",
