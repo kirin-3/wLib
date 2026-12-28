@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import inspect
+import json
 import os
 import subprocess
 import sys
@@ -50,11 +51,43 @@ def test_pywebview_still_starts_bridge_calls_through_util_thread() -> None:
     )
     source = inspect.getsource(webview_util.js_bridge_call)
     assert "Thread(target=_call)" in source
+    assert "json.dumps(result)" in source
     assert "window.evaluate_js(" in source
     assert (
         'window.pywebview._returnValuesCallbacks["{func_name}"]["{value_id}"]('
         in source
     )
+
+
+def test_answers_show_messages_in_the_language_in_use(in_language, monkeypatch) -> None:
+    """The real `js_bridge_call`, whose line `json.dumps(result)` is replaced."""
+    import webview.util as webview_util
+
+    from core.messages import msg
+
+    monkeypatch.setattr(webview_util, "json", json)
+    assert webview_threads.install_shown_answers(webview_util) is True
+    assert webview_threads.install_shown_answers(webview_util) is True
+    assert webview_util.json.loads("[1]") == [1]
+    _ = in_language("tr", {"tray.quit": "wLib'den çık"})
+    done = threading.Event()
+    window = Mock()
+    window._functions = {"quit": lambda: {"error": msg("tray.quit"), "code": 5}}
+    window.evaluate_js.side_effect = lambda _script: done.set()
+    webview_util.js_bridge_call(window, "quit", [], "1")
+    assert done.wait(10)
+    script = window.evaluate_js.call_args.args[0]
+    payload = script.split("value: '", 1)[1].rsplit("'", 1)[0]
+    answer = json.loads(payload.replace("\\'", "'").replace("\\\\", "\\"))
+    assert answer == {"error": "wLib'den çık", "code": 5}
+
+
+@pytest.mark.parametrize("module", [None, ModuleType("no_json")])
+def test_without_the_patch_point_answers_stay_english(
+    module: ModuleType | None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert webview_threads.install_shown_answers(module) is False
+    assert "messages show in English" in capsys.readouterr().out
 
 
 def test_only_bridge_replies_skip_the_evaluation_wrapper() -> None:

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
 import os
 import shutil
 import sys
@@ -97,11 +98,12 @@ def _fresh_main_window():
 @pytest.fixture(autouse=True)
 def _english(monkeypatch):
     """Each test starts in English with languages hidden, and an unknown name of
-    a text is an error (core/i18n.py)."""
-    from core import i18n
+    a text is an error (core/messages.py)."""
+    from core import i18n, messages
 
     monkeypatch.delenv(i18n.SHOW_VARIABLE, raising=False)
-    monkeypatch.setattr(i18n, "strict", True)
+    monkeypatch.setattr(messages, "strict", True)
+    messages._named.clear()
     i18n.reset_for_tests()
     yield
     i18n.reset_for_tests()
@@ -111,7 +113,7 @@ def _english(monkeypatch):
 def test_languages(tmp_path_factory, monkeypatch):
     """Languages are shown, and wLib has English and the ones of
     tests/fixtures/locales/. The computer is English. Gives the folder."""
-    from core import host_platform, i18n
+    from core import host_platform, i18n, messages
 
     folder = tmp_path_factory.mktemp("locales")
     root = Path(ROOT_DIR)
@@ -121,9 +123,52 @@ def test_languages(tmp_path_factory, monkeypatch):
     ):
         shutil.copy(source, folder)
     monkeypatch.setenv(i18n.SHOW_VARIABLE, "1")
-    monkeypatch.setattr(i18n, "locales_dir", lambda: str(folder))
+    monkeypatch.setattr(messages, "locales_dir", lambda: str(folder))
     monkeypatch.setattr(host_platform, "preferred_languages", lambda: ["en-US"])
     return folder
+
+
+@pytest.fixture
+def in_language(test_languages):
+    """Start wLib in a language with these texts: `in_language("tr", {...})`.
+    Without texts it has all of them, each one between ⟦ and ⟧ and else in
+    English, so what stays outside the brackets has no translation."""
+    from core import i18n, translation_files
+
+    def start(code="tr", texts=None):
+        if texts is None:
+            english = json.loads((test_languages / "en.json").read_text("utf-8"))
+            rule = translation_files.language_rule(code)
+            assert rule is not None
+            texts = {
+                name: f"⟦{english.get(name) or english[name_of_other(name)]}⟧"
+                for name in translation_files.Source(english).names(rule)
+            }
+        texts = {**texts, "language.code": code, "language.name": code}
+        path = test_languages / f"{code}.json"
+        path.write_text(json.dumps(texts, indent=1), encoding="utf-8")
+        i18n.start(code, "")
+        assert i18n.language() == code
+        return i18n.shown
+
+    def name_of_other(name):
+        return f"{translation_files.split_form(name)[0]}_other"
+
+    return start
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _text_audit():
+    """`WLIB_TEXT_AUDIT=file pytest`: write down the texts that no language can
+    translate where Python hands them out (tests/text_audit.py)."""
+    path = os.environ.get("WLIB_TEXT_AUDIT")
+    if not path:
+        yield
+        return
+    import text_audit
+
+    with text_audit.recording(path):
+        yield
 
 
 _qt_app: list[object] = []

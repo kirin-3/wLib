@@ -8,7 +8,7 @@ How text gets into `locales/`, and how Python and the page read it. The guide fo
 WLIB_LANGUAGES=1 WLIB_DATA_DIR=~/wlib-dev DEV_MODE=1 uv run python main.py
 ```
 
-All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses text in the code of every file of the page, also of a new one. In Python only the tray menu is moved; the other messages of the backend are English in every language.
+All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses text in the code of every file of the page, also of a new one. `tests/test_moved_text.py` does the same for Python. Files whose text is not moved yet are in its list `WAITING`, and their messages are English in every language.
 
 ## The files
 
@@ -19,11 +19,11 @@ All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses
 - **A text with a number** has one line for each plural form that the language has for whole numbers: `stats.sessions_one` and `stats.sessions_other` in English.
 - `""` means not translated. `language.code` and `language.name` describe the file itself.
 
-`core/translation_files.py` has all rules: reading a file with the line of each mistake, the check, and `RULES`, the plural forms and number marks of each language. The page takes both from `Intl`. `tests/fixtures/plural_cases.json` holds the page's answers, and tests compare both sides with it.
+`core/messages.py` reads the English texts, and `core/translation_files.py` has all rules: reading a file with the line of each mistake, the check, and `RULES`, the plural forms and number marks of each language. The page takes both from `Intl`. `tests/fixtures/plural_cases.json` holds the page's answers, and tests compare both sides with it.
 
 ## Read a text
 
-| | Python (`core/i18n.py`) | Page (`ui/src/i18n/`) |
+| | Python (`core/i18n.py`), for text that shows at once | Page (`ui/src/i18n/`) |
 | --- | --- | --- |
 | Text | `t("tray.release", version="2.2.0")` | `t("stats.no_play.title", { period })` |
 | Text with a number | `t_count("tray.status.downloads", 3)` | `tCount("stats.sessions", 3)` |
@@ -38,12 +38,54 @@ All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses
 - A name that `en.json` does not have fails `npm run typecheck`, and in Python the tests. In a release the name shows, and the log has one line.
 - Values go in once and as plain text. Never put a translation into `v-html`.
 - **Not translated:** log files, the copied diagnostics, bug reports, release notes, names of games, tags and sites, and text that the user wrote.
-- Text from Python is English and goes in as a value (`{{reason}}`). The few places of the page that read Python's English have the comment `python-text:`.
+- Text from Python comes in the language in use and goes in as a value (`{{reason}}`). The page never compares it: Python sends a code beside it, such as `error_code`. Places that still read Python's English have the comment `python-text:`.
+
+### Messages of Python
+
+Almost all text of Python goes somewhere else first: into an exception, the log, the database, or an answer that the browser extension can get too. Those need English, and the page needs the language in use. So Python makes a **message** (`core/messages.py`): a normal `str` with the finished English text, which also knows its name and its values.
+
+```python
+raise GameSavesError(msg("tools.message.game_runs"))
+return {"success": False, "error": msg("common.message.could_not_open", path=path, reason=exc)}
+return {"message": msg_count("library.message.games_removed", len(games))}
+```
+
+`shown()` in `core/i18n.py` writes it in the language in use, only where it leaves Python:
+
+| Exit | Where |
+| --- | --- |
+| Answers to the page | `ShownJson` in `core/webview_threads.py`, for every bridge method |
+| Events to the page | `event_script()` in `core/ui_events.py` |
+| Notifications | `desktop_notify.send_notification()` |
+| wLib's own windows and file pickers | the place itself, with `t()`, or `shown()` for a message that it got |
+
+Everything between passes the message on. `t()` in Python is only for text that shows at once: the tray and wLib's own windows.
+
+- For all other code a message is English: `==`, `startswith()`, a key, `json.dumps()`, SQLite and `print()`.
+- It keeps its name in an exception, `str(exc)`, a dict, a copy and `pickle`. It loses it in `strip()`, a slice, `+`, `", ".join()` and an f-string with other text. It then shows in English.
+- A constant may call `msg()` when its module loads. It must not call `t()`, `shown()` or `file_type()`, because the language can change later.
+
+| Value | Write |
+| --- | --- |
+| Text of the user, a site, the system or a tool | as it is. It is not translated |
+| A caught exception | `reason=exc`. A message inside it is translated with the sentence |
+| A number | `number(12.5, 1)`, with `grouped=True` for a mark between thousands in English. A plain `int` never gets marks: ports, versions, error numbers |
+| A size | `size_text(amount, "mb")`, or the size function of the area, which has its own steps |
+| A list | `msg_list(names)` for "A, B, C", `msg_list(names, last="and")` for "A, B and C" |
+| Several messages in a row | `msg_join(warnings)`, as one message |
+| "Name: reason" | `msg("common.named_reason", name=name, reason=exc)` |
+
+**A saved message** keeps its name in a record beside its English text: `to_record()` or `record_text()` when it is written, `read_message(english, record)` when it is read. The English text stays the main one, because an older wLib reads and writes it. When it is not the text of the record any more, or the record is missing or broken, the English text shows. Failed downloads do this (column `error_message`), and the results of a data folder move and of a portable update.
+
+**Another process** of wLib sends its messages the same way, as English and a record. One that opens a window of its own gets the language from `language_arguments()`.
+
+**A value that the page sends back** and that wLib then saves must not be a message: the translated text would be saved. Send the saved value and a label for it.
 
 ### Sentences
 
 Never build a sentence from pieces: "12 h" + "of play" has another order in other languages. Make it one text with `{{time}}`.
 
+- That holds for messages too: a "game"/"games" or "runs"/"run" in an f-string is `msg_count()`, and a chosen noun is one text for each noun.
 - A choice inside a sentence is two texts: `on ? t("a.on") : t("a.off")`, not a text with a translated word in it. Never change the first letter of a text to fit it into another one.
 - A sentence with two numbers takes its form from one of them and gets the other as a finished text: `tCount("x.moved", games, { size: tCount("x.files", files) })`.
 - Share a text only when it means the same thing in the same role. "Open" on a button and "Open" as a state are two texts, because many languages need two words. `common` has buttons, units, play statuses, quick filters and names of fields.
@@ -73,7 +115,7 @@ A row has its search words in `data-keywords`: `searchWords("settings.<row>.keyw
 ## Add or change a text
 
 1. Write it into `en.json`, beside the texts of the same place.
-2. Read it with `t()`, `tCount()`, `t_count()` or `TText`.
+2. Read it with `t()`, `tCount()` or `TText` in the page, and with `msg()` or `msg_count()` in Python.
 3. Bring the other languages up to date and check them:
 
 ```bash
@@ -89,12 +131,12 @@ python3 scripts/locales.py outdated tr --since v2.2.0
 
 ## Text in code
 
-The page has no text of its own, so these rules hold for every change there, and for each Python file that gets its text moved.
+The page and Python have no text of their own, so these rules hold for every change.
 
 1. Put every text that the user can read into `en.json`; an old one moves letter for letter. Attributes such as `title`, `aria-label` and `placeholder` count too.
 2. Read it as above. A constant may call `t()` when its module loads, because the language is known before the app loads and never changes in an open page. Only the modules that `main.ts` imports itself run earlier and must not; a test checks them.
 3. Use the helpers above for numbers, dates and lists in it.
-4. For a Python file, add it to `MOVED` in `tests/test_moved_text.py`. From then on the test refuses new text in its code, as `movedFiles.test.ts` does for the whole page.
+4. The first part of a name is the area. In Python the next part is `message`: `downloads.message.disk_full`. `notice` has the notifications, `window` wLib's own windows. `internal.<module>` has what only a broken file or a mistake in wLib can cause, such as "must be text". In doubt use the normal area.
 5. When you move text, the existing tests must pass without a change to their English text.
 6. Look at it in the test language with `tests/localization_ui_check.js`; its head says how. A new view or dialog gets a step there.
 
@@ -105,6 +147,26 @@ What the test for the page finds: every text in a template, and a string in the 
 - `OWN_TEXT` in the test: files with English on purpose, with the reason.
 
 One word in lower case ("days") cannot be told from a key by reading code. The test language shows it.
+
+What the test for Python finds: the same strings in the code, also in an exception, because many answers pass on `str(exc)`. It leaves out the log, `print()`, SQL, the command line, what is compared, keys, and exceptions for developers (`AssertionError`, `NotImplementedError`). It also refuses a **glued message**: an f-string, `+` or `.join()` directly in a field that the page shows (`error`, `message`, `reason`, `label`, `title` and others, or a name that ends with one of them), in a `raise`, or in a notification. For the rest it has the same `NAMES`, `OWN_TEXT` and `# i18n-ignore: why`, on the first or the last line of the text.
+
+### The audit
+
+Reading code cannot see a message that loses its name on the way. With `WLIB_TEXT_AUDIT` the tests write down every answer, event and notification that has plain text in one of these fields:
+
+```bash
+WLIB_TEXT_AUDIT=/tmp/wlib-audit.txt uv run pytest -q
+```
+
+Each line has the bridge method or event, the field and the text. All that is there must be text of the system, a tool, a site, the user or the test itself. Read it after a change with new bridge methods.
+
+In a test, the fixture `in_language` of `tests/conftest.py` puts every text into ⟦brackets⟧ and gives `shown()`:
+
+```python
+def test_the_reason_is_translated(in_language):
+    shown = in_language()
+    assert shown(api.start_game(7))["error"].startswith("⟦")
+```
 
 ## Add a language
 
@@ -117,6 +179,16 @@ wLib offers each file in `locales/` under its own name, without a change in the 
 ## The language in use
 
 Python decides it, once for both sides, because the tray and the notifications have text without a page.
+
+Other processes and early windows have no settings to read:
+
+| Process or window | Its language |
+| --- | --- |
+| Steam launch (`--launch`) | The two settings, from the database |
+| Game player, DLsite sign-in | `--language <code>` from wLib, and wLib's own file of it |
+| Torrent engine | None. It sends records |
+| Move of the data folder | The key `language` in `data-move.json` |
+| The data folder is missing, wLib cannot start | The languages of the computer |
 
 - Setting `language`: a code, or `""` for "Same as computer". Then the first language of the computer that wLib has wins (`host_platform.preferred_languages()`); `de-AT` takes `de`, but Traditional and Simplified Chinese never stand in for each other.
 - Setting `translation_file`: the file of "Try a translation file". Both settings stay on the device and are never in a backup or the sync file.
@@ -133,7 +205,7 @@ Python decides it, once for both sides, because the tray and the notifications h
 - When the file cannot be read, wLib keeps what it has and says why. At a start it then uses its own language.
 - wLib never writes to the file and sends it to nobody. The largest size is 4 MB.
 
-To test a part of the app, use the test language. Each text is in brackets, has accents and is about 40 % longer. Text without brackets comes from the code or from Python, and a missing bracket shows text that is cut off:
+To test a part of the app, use the test language. Each text is in brackets, has accents and is about 40 % longer. Text without brackets is not from `en.json`, and a missing bracket shows text that is cut off:
 
 ```bash
 python3 scripts/locales.py pseudo /tmp/wlib-test-language

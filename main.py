@@ -142,7 +142,11 @@ from core.instance_lock import acquire_instance_lock, wait_for_previous_instance
 from core.login_entry import HIDDEN_ARG  # noqa: E402
 from core.page_server import install_page_server_adapter  # noqa: E402
 from core import render_mode  # noqa: E402
-from core.webview_threads import guard_bridge_replies, install_daemon_bridge_threads  # noqa: E402
+from core.webview_threads import (  # noqa: E402
+    guard_bridge_replies,
+    install_daemon_bridge_threads,
+    install_shown_answers,
+)
 from core.webview_permissions import (  # noqa: E402
     install_qt_feature_permission_handler,
     stop_automatic_media_access,
@@ -1324,6 +1328,7 @@ def start_webview(
     # the window closed, must not keep wLib alive.
     _ = install_page_server_adapter(sys.modules.get("webview.http"))
     _ = install_daemon_bridge_threads(sys.modules.get("webview.util"))
+    _ = install_shown_answers(sys.modules.get("webview.util"))
 
     if not dev_mode and not wait_for_port_free(PYWEBVIEW_HTTP_PORT):
         # The fixed port keeps the page origin, and so its saved UI state, the

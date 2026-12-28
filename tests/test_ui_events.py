@@ -810,3 +810,12 @@ def test_without_a_page_nothing_loads(
     process_until(qt_app, lambda: False, timeout=0.05)
     # Events do not wait for a page that never comes.
     assert state.loaded()
+
+
+def test_an_event_has_its_messages_in_the_language_in_use(in_language) -> None:
+    from core.messages import msg
+
+    detail = {"error": msg("tray.quit"), "id": 3}
+    assert '"Quit wLib"' in ui_events.event_script("wlib-launch-error", detail)
+    _ = in_language("tr", {"tray.quit": "Kapat"})
+    assert '{"error": "Kapat", "id": 3}' in ui_events.event_script("x", detail)
