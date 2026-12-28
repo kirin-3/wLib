@@ -117,3 +117,18 @@ def test_windows_notifications_go_through_the_tray_icon(monkeypatch):
 
     desktop_notify.set_tray_sender(broken)
     desktop_notify.send_notification("Title", "Alpha")
+
+
+def test_a_notification_shows_in_the_language_in_use(in_language, monkeypatch):
+    sent = []
+    monkeypatch.setattr(desktop_notify, "is_windows", lambda: True)
+    desktop_notify.set_tray_sender(
+        lambda title, body, _route: sent.append((title, body))
+    )
+    summary = desktop_notify.build_update_summary(["A", "B", "C"], ["D"], [])
+    assert summary == ("3 game updates, 1 wishlist game completed", "A, B and 2 more")
+    in_language()
+    desktop_notify.send_notification(*summary)
+    title, body = sent[0]
+    assert title.startswith("⟦3 game updates⟧") and "⟦1 wishlist" in title
+    assert body.startswith("⟦") and body.endswith("⟧")

@@ -206,3 +206,45 @@ st._move(base, record)
     record = df.read_record(str(base))
     assert record is not None and record.result == "cancelled"
     assert not target.exists() and library_games(base) == GAMES
+
+
+def test_the_windows_in_the_test_language(tmp_path: Path) -> None:
+    """Longer text, as many languages have it: nothing is cut off."""
+    script = [sys.executable, "scripts/locales.py", "pseudo", str(tmp_path)]
+    subprocess.run(script, cwd=ROOT, check=True, capture_output=True, timeout=60)
+    run(
+        """
+from PyQt6.QtWidgets import QLabel, QPushButton
+from core import i18n
+from core.messages import msg
+os.environ["WLIB_LANGUAGES"] = "1"
+i18n.start("", sys.argv[1])
+assert i18n.language() == "en-XA"
+def whole(window):
+    for part in window.findChildren(QLabel) + window.findChildren(QPushButton):
+        if not part.isVisible() or not part.text(): continue
+        need = part.heightForWidth(part.width()) if part.hasHeightForWidth() else part.sizeHint().height()
+        assert part.height() >= need, (part.text(), part.height(), need)
+        if isinstance(part, QPushButton) or not part.wordWrap():
+            assert part.width() >= part.sizeHint().width(), part.text()
+        if not part.text().startswith(os.sep): assert "[" in part.text(), part.text()
+def look(window):
+    shot(window, "language-folder"); whole(window); window.reject()
+when_open(look)
+ui.ask_folder(msg("window.data_folder.wlibs_data_folder_missing"),
+    msg("window.data_folder.library_in_folder_and_not_available"),
+    os.path.join(os.sep, "run", "media", "someone", "Games", "wLib"))
+def look(window):
+    whole(window); shot(window, "language-ask"); window.reject()
+when_open(look)
+ui.ask(msg("window.data_folder.use_library_title"),
+    msg("window.data_folder.library_is_there", folder="/somewhere/else/wLib"),
+    msg("window.data_folder.use_library"), msg("common.button.cancel"))
+window = ui.ProgressWindow("/somewhere/else/wLib", lambda: True)
+window.show()
+for step in ui._STEP_TEXT:
+    window.show_step(step, 5 * 1024**3, 10 * 1024**3); app.processEvents(); whole(window)
+shot(window, "language-progress")
+""",
+        tmp_path / "en-XA.json",
+    )

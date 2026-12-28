@@ -22,6 +22,7 @@ from core.game_saves import (
     write_backup_note,
 )
 from core.api_mixins.base import ApiBase
+from core.messages import size_text
 
 # A save-editor backup can come from the game's own RPG Maker `save` folder
 # while the effective saves folder is elsewhere (an override). A hidden note
@@ -251,11 +252,11 @@ class SavesMixin(ApiBase):
     @staticmethod
     def _format_bytes(size: int) -> str:
         value = float(size)
-        for unit in ("B", "KB", "MB", "GB"):
-            if value < 1024 or unit == "GB":
-                return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        for unit in ("b", "kb", "mb"):
+            if value < 1024:
+                return size_text(int(value) if unit == "b" else value, unit)
             value /= 1024
-        return f"{size} B"
+        return size_text(value, "gb")
 
     def _saves_summary(self, game_id: int) -> list[dict[str, object]]:
         """Backups, newest first; `kind` and the versions only when recorded."""

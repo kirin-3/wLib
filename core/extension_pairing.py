@@ -22,6 +22,7 @@ from typing import Literal, TypedDict, cast
 
 from core.app_log import RepeatLimiter
 from core.host_platform import get_data_dir
+from core.messages import msg
 
 PAIRING_FILE = "extension-pairing.json"
 # Unanswered requests kept at once; more are refused until one is answered
@@ -66,7 +67,7 @@ def browser_name(origin: str) -> str:
         return "Firefox"
     if origin.startswith("chrome-extension://"):
         return "Chromium"
-    return "Unknown"
+    return msg("common.ownership.unknown")
 
 
 # Called (outside any lock) with the id of each pairing that stopped being
@@ -140,7 +141,9 @@ class PairingStore:
             paired[digest] = {
                 "hash": digest,
                 "id": pairing_code(digest),
-                "browser": str(fields.get("browser") or "Unknown")[:32],
+                "browser": str(
+                    fields.get("browser") or msg("common.ownership.unknown")
+                )[:32],
                 "origin": str(fields.get("origin") or "")[:128],
                 "at": str(fields.get("at") or "")[:40],
             }
@@ -191,7 +194,7 @@ class PairingStore:
                     _log,
                     logging.WARNING,
                     "pending-full",
-                    "Refused a new browser extension pairing request: %d requests already wait "
+                    "Refused a new browser extension pairing request: %d requests already wait "  # i18n-ignore: the log
                     + "for an answer in wLib (they expire after %d minutes)",
                     len(self._pending),
                     PENDING_TTL_SECONDS // 60,

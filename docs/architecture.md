@@ -86,6 +86,8 @@ Blue: the wLib process. Purple: a separate process. Gray: outside wLib.
 
 A move of the data folder also runs on its own, between two starts of wLib (`core/data_folder_start.py`).
 
+How each one gets its language is in [Localization](localization.md#the-language-in-use).
+
 ## Backend Module Map
 
 Files are in `core/` unless a path is shown. The bridge method of a feature is in the module of the same name in `core/api_mixins/`; the table names a mixin only when that is not obvious.
@@ -105,7 +107,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Notifications | `desktop_notify.py`, `download_notifications.py` |
 | Updates of wLib itself | `app_update.py` (pure steps), `api_mixins/app_update.py` |
 | Diagnostics and logs | `app_log.py`, `diagnostics.py` |
-| Language ([Localization](localization.md)) | `i18n.py` (the language in use and its texts), `translation_files.py` (the files in `locales/`, their check and the plural forms), `api_mixins/language.py` |
+| Language ([Localization](localization.md)) | `messages.py` (messages: English text that knows its name, and the records of saved ones), `i18n.py` (the language in use, `shown()` for all that leaves Python), `translation_files.py` (the files in `locales/`, their check and the plural forms), `api_mixins/language.py` |
 
 ### Library
 

@@ -25,6 +25,7 @@ from collections.abc import Callable, Mapping
 from core.api import APP_VERSION
 from core.app_log import RepeatLimiter
 from core.f95zone import extract_thread_id, normalize_thread_url
+from core.messages import msg
 from core.ownership import OWNERSHIP_WISHLIST, is_game_wishlisted
 
 if TYPE_CHECKING:
@@ -1227,7 +1228,10 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 if payload.get("state") == "error":
                     ui_events.post_event(
                         "wlib-launch-error",
-                        {"error": str(payload.get("error") or "Launch failed")},
+                        {
+                            "error": str(payload.get("error") or "")
+                            or msg("game.message.launch_failed")
+                        },
                     )
                 elif payload.get("state") == "warning":
                     # An After exit command or the automatic save backup of a

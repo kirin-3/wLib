@@ -13,6 +13,7 @@ import sqlite3
 import threading
 
 from core import data_folder as df
+from core import i18n
 from core.api_mixins.app_update import ACTIVE_STATES, READY_STATES, AppUpdateMixin
 from core.bridge_exposure import python_only
 from core.data_folder_check import FolderPlan, FolderRefused, validate_data_folder
@@ -23,13 +24,14 @@ from core.host_platform import (
     get_base_data_dir,
     get_data_dir,
 )
+from core.messages import msg
 
 _BUSY_TEXT = {
-    "game": "A game is running. Close it, then try again.",
-    "import": "A library import is running. Try again when it ends.",
-    "files": "wLib is changing game files. Try again when that ends.",
+    "game": msg("settings.message.game_running"),
+    "import": msg("settings.message.library_import_running"),
+    "files": msg("settings.message.wlib_changing_game_files"),
 }
-MSG_OVERRIDE = "The environment variable WLIB_DATA_DIR sets the data folder."
+MSG_OVERRIDE = msg("settings.message.environment_variable_wlib_data_dir_sets")
 
 
 def _protected_places() -> list[tuple[str, str]]:
@@ -42,20 +44,25 @@ def _protected_places() -> list[tuple[str, str]]:
 
     context = load_context()
     places = [
-        (folder, f"This folder is inside your library folder ({folder}).")
+        (folder, msg("settings.message.folder_inside_library_folder", folder=folder))
         for folder in context.library_folders
     ]
     backups = configured_folder()
     if backups:
         places.append(
-            (backups, f"This folder is inside your save backup folder ({backups}).")
+            (
+                backups,
+                msg(
+                    "settings.message.folder_inside_save_backup_folder", folder=backups
+                ),
+            )
         )
     for game in database.get_all_games():
         if not absolute_game_path(game.get("exe_path")):
             continue
-        title = str(game.get("title") or "a game")
+        title = str(game.get("title") or msg("common.message.a_game_2"))
         places += [
-            (item.root, f"This folder is inside the game folder of {title}.")
+            (item.root, msg("settings.message.folder_inside_game_folder", title=title))
             for item in game_roots(game, context)
             # A game that lies loose in the home folder does not own it.
             if item.root and not unsafe_game_root(item.root, context.library_folders)
@@ -88,19 +95,16 @@ class DataFolderMixin(AppUpdateMixin):
             or self._easyrpg_install_job.status()["state"] == "running"
             or self._nwjs_download.running()
         ):
-            return "wLib is installing something. Try again when that ends."
+            return msg("settings.message.wlib_installing_something")
         if self._storage_busy():
-            return "wLib is cleaning up its storage. Try again when that ends."
+            return msg("settings.message.wlib_cleaning_up_storage")
         if os.path.lexists(os.path.join(get_data_dir(), MOD_CHANGES_FILE)):
-            return (
-                "A mod change is not finished. Start wLib again, so it can undo "
-                "the change, then try again."
-            )
+            return msg("settings.message.mod_change_not_finished")
         state = self._app_update_state()
         if state in ACTIVE_STATES:
-            return "wLib is downloading an update of itself. Try again when that ends."
+            return msg("settings.message.wlib_downloading_update_of_itself")
         if state in READY_STATES or os.path.lexists(self._app_update_paths().pending):
-            return "An update of wLib is ready. Restart wLib to install it first."
+            return msg("settings.message.update_of_wlib_ready")
         from core.data_folder_start import runner_problem
 
         return runner_problem(get_base_data_dir())
@@ -174,7 +178,10 @@ class DataFolderMixin(AppUpdateMixin):
         except FolderRefused as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}
         except (MoveError, *FAILURES) as exc:
-            return {"success": False, "error": f"wLib cannot check this folder: {exc}"}
+            return {
+                "success": False,
+                "error": msg("settings.message.wlib_cannot_check_folder", reason=exc),
+            }
         return {
             "success": True,
             "action": plan.action,
@@ -198,7 +205,10 @@ class DataFolderMixin(AppUpdateMixin):
                 # Else the new process gave up waiting for this one.
                 waiting is not None and waiting.state in ("requested", "moving")
             ):
-                return {"success": False, "error": "wLib is about to restart."}
+                return {
+                    "success": False,
+                    "error": msg("settings.message.wlib_about_to_restart"),
+                }
             busy = self._data_folder_busy()
             if busy:
                 return {"success": False, "error": busy, "error_code": "busy"}
@@ -210,14 +220,16 @@ class DataFolderMixin(AppUpdateMixin):
             except (MoveError, *FAILURES) as exc:
                 return {
                     "success": False,
-                    "error": f"wLib cannot check this folder: {exc}",
+                    "error": msg(
+                        "settings.message.wlib_cannot_check_folder", reason=exc
+                    ),
                 }
             if plan.action not in ("move", "use") or (
                 plan.action != action or plan.target != target
             ):
                 return {
                     "success": False,
-                    "error": "The folder changed since you chose it. Choose it again.",
+                    "error": msg("settings.message.folder_changed_since_chose"),
                     "error_code": "changed",
                 }
             choice = df.current_choice(base)
@@ -227,19 +239,26 @@ class DataFolderMixin(AppUpdateMixin):
                 action=plan.action,
                 source_created=choice.created,
                 device=df.drive_of(plan.target),
+                language=i18n.language(),
             )
             try:
                 df.remove_record(base)
                 df.write_record(base, record)
             except OSError as exc:
-                return {"success": False, "error": f"Could not save the change: {exc}"}
+                return {
+                    "success": False,
+                    "error": msg("settings.message.could_not_save_change", reason=exc),
+                }
             from core.app_update import restart_command
 
             try:
                 _ = self._app_update_spawn(restart_command(os.getpid()))
             except OSError as exc:
                 df.remove_record(base)
-                return {"success": False, "error": f"Could not start wLib: {exc}"}
+                return {
+                    "success": False,
+                    "error": msg("common.message.could_not_start", reason=exc),
+                }
             self._data_folder_changing: bool = True
         timer = threading.Timer(0.3, self._app_update_close_window)
         timer.daemon = True

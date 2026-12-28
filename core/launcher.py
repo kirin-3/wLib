@@ -63,6 +63,8 @@ from .host_platform import (
 
 from .wine_process_names import WINE_BACKGROUND_NAMES
 
+from core.i18n import language_arguments
+
 # Consecutive failed sandbox process-list reads (one per second) before the
 # playtime tracker treats the game as ended.
 SANDBOX_LIST_FAILURE_LIMIT = 60
@@ -2975,6 +2977,7 @@ class Launcher:
                 player.append("--sandboxed")
             # Links cannot leave a sandboxed or offline player.
             player += ["--links", "ignore" if (sandboxed or block) else "open"]
+            player += language_arguments()
             if web_player_devtools_enabled():
                 player.append("--devtools")
             player_env = self_env(without_wine_proton_env({**env, **user_env}))

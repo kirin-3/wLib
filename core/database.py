@@ -137,6 +137,7 @@ from core.manual_details import (
     decode_user_screenshots as decode_user_screenshots,
     validate_manual_fields as validate_manual_fields,
 )
+from core.messages import msg, msg_join, msg_list
 from core.metadata_locks import (
     LOCKABLE_FIELDS as LOCKABLE_FIELDS,
     LOCKED_FIELDS_COLUMN as LOCKED_FIELDS_COLUMN,
@@ -200,7 +201,7 @@ DB_BACKUP_DIR_NAME = "db-backups"
 DB_BACKUP_KEEP = 3
 _DB_BACKUP_RE = re.compile(r"wlib-\d{8}-\d{6}\.db")
 
-DEFAULT_PLAY_STATUS = "Not Started"
+DEFAULT_PLAY_STATUS = "Not Started"  # i18n-ignore: saved values
 DEFAULT_LAUNCH_MODE = "auto"
 RPGMAKER_LINUX_LAUNCH_MODE = "rpgmaker_linux"
 RPGMAKER_LINUX_RUNNER_SETTING = "rpgmaker_linux_runner_path"
@@ -471,30 +472,30 @@ CANONICAL_LAUNCH_MODES = (
 )
 CANONICAL_PLAY_STATUSES = (
     DEFAULT_PLAY_STATUS,
-    "Plan to Play",
-    "Playing",
-    "Waiting For Update",
-    "On Hold",
-    "Completed",
-    "Archived",
+    "Plan to Play",  # i18n-ignore: saved values
+    "Playing",  # i18n-ignore: saved values
+    "Waiting For Update",  # i18n-ignore: saved values
+    "On Hold",  # i18n-ignore: saved values
+    "Completed",  # i18n-ignore: saved values
+    "Archived",  # i18n-ignore: saved values
 )
-# The names on screen, the same as PLAY_STATUS_LABELS in
-# ui/src/utils/playStatus.ts. "Completed" is shown as "Finished" on purpose:
-# the user finished the game, and "Completed" is the developer's thread state.
-PLAY_STATUS_LABELS = {
-    DEFAULT_PLAY_STATUS: "Not started",
-    "Plan to Play": "Plan to play",
-    "Playing": "Playing",
-    "Waiting For Update": "Waiting for update",
-    "On Hold": "On hold",
-    "Completed": "Finished",
-    "Archived": "Archived",
+# The names on screen, the same as in ui/src/utils/playStatus.ts. "Completed" is
+# shown as "Finished" on purpose: the user finished the game, and "Completed" is
+# the developer's thread state.
+_PLAY_STATUS_TEXTS = {
+    DEFAULT_PLAY_STATUS: "not_started",
+    "Plan to Play": "plan_to_play",
+    "Playing": "playing",
+    "Waiting For Update": "waiting_for_update",
+    "On Hold": "on_hold",
+    "Completed": "finished",
+    "Archived": "archived",
 }
 
 _CANONICAL_PLAY_STATUS_MAP = {
     status.lower(): status for status in CANONICAL_PLAY_STATUSES
 }
-_LEGACY_PLAY_STATUS_MAP = {
+_LEGACY_PLAY_STATUS_MAP = {  # i18n-ignore: saved values
     "completed": "Completed",
     "in_progress": "Playing",
     "replaying": "Playing",
@@ -502,7 +503,7 @@ _LEGACY_PLAY_STATUS_MAP = {
     # The play status "Abandoned" was renamed to "Archived".
     "abandoned": "Archived",
 }
-_LEGACY_RECOVERABLE_PLAY_STATUSES = {
+_LEGACY_RECOVERABLE_PLAY_STATUSES = {  # i18n-ignore: saved values
     "",
     DEFAULT_PLAY_STATUS.lower(),
     "on hold",
@@ -589,7 +590,9 @@ def _normalize_status_key(value: object) -> str:
 
 def default_downloads_folder() -> str:
     """OS Downloads folder: `xdg-user-dir DOWNLOAD` with `~/Downloads` fallback."""
-    fallback = os.path.abspath(os.path.expanduser(os.path.join("~", "Downloads")))
+    fallback = os.path.abspath(
+        os.path.expanduser(os.path.join("~", "Downloads"))
+    )  # i18n-ignore: name of a folder
     if is_windows():
         # The Downloads folder can be moved off the profile (Properties > Location).
         return windows_known_folder(WINDOWS_FOLDER_DOWNLOADS) or fallback
@@ -633,14 +636,12 @@ def normalize_target_launch_mode(value: object) -> str:
 def validate_target_launch_mode(value: object) -> str:
     """Validate a target's own launch mode being written; "" follows the game."""
     if not isinstance(value, str):
-        raise ValueError("The launch mode of a launch target must be text")
+        raise ValueError(msg("internal.database.launch_mode_of_launch_target"))
     normalized = value.strip().lower()
     if normalized == "custom":
-        raise ValueError(
-            "Custom command is for the whole game. A launch target cannot have its own."
-        )
+        raise ValueError(msg("internal.database.custom_command_for_whole_game"))
     if normalized and normalized not in TARGET_LAUNCH_MODES:
-        raise ValueError("Unknown launch mode for a launch target")
+        raise ValueError(msg("internal.database.unknown_launch_mode_for_launch_target"))
     return normalized
 
 
@@ -704,10 +705,11 @@ def normalize_play_status(
 
 def play_status_label(play_status: str) -> str:
     """The name on screen of a stored play status; a custom status has its own."""
-    return PLAY_STATUS_LABELS.get(play_status, play_status)
+    name = _PLAY_STATUS_TEXTS.get(play_status)
+    return msg(f"common.play_status.{name}") if name else play_status
 
 
-ARCHIVED_PLAY_STATUS = "Archived"
+ARCHIVED_PLAY_STATUS = "Archived"  # i18n-ignore: saved values
 
 
 def is_archived(game: Mapping[str, object]) -> bool:
@@ -883,12 +885,10 @@ def validate_launch_target_version_kind(value: object) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise ValueError("Launch target version kind must be text")
+        raise ValueError(msg("internal.database.launch_target_version_kind_must_text"))
     normalized = value.strip()
     if normalized not in LAUNCH_TARGET_VERSION_KINDS:
-        raise ValueError(
-            "Launch target version kind must be empty, 'kept', 'installed', or 'part'"
-        )
+        raise ValueError(msg("internal.database.launch_target_version_kind_must_empty"))
     return normalized
 
 
@@ -1112,7 +1112,7 @@ def format_version_target_label(version: object) -> str:
     """Default visible label for a version target: 'v<version>' or 'Previous version'."""
     text = str(version or "").strip()
     if not text:
-        return "Previous version"
+        return "Previous version"  # i18n-ignore: saved in the library
     if len(text) >= 2 and text[0] in ("v", "V") and text[1].isdigit():
         return f"v{text[1:]}"
     return f"v{text}"
@@ -1122,7 +1122,9 @@ def _normalize_launch_target_optional_text(value: object, field_name: str) -> st
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise ValueError(f"Launch target {field_name} must be text")
+        raise ValueError(
+            msg("internal.database.launch_target_must_text", name=field_name)
+        )
     return value.strip()
 
 
@@ -1232,14 +1234,16 @@ def build_update_trial(
 def _normalize_launch_target_label(label: object) -> str:
     normalized = str(label or "").strip()
     if not normalized:
-        raise ValueError("Launch target label is required")
+        raise ValueError(msg("internal.database.launch_target_label_required"))
     return normalized
 
 
 def _normalize_launch_target_path(exe_path: object) -> str:
     normalized = str(exe_path or "").strip()
     if not normalized:
-        raise ValueError("Launch target executable path is required")
+        raise ValueError(
+            msg("internal.database.launch_target_executable_path_required")
+        )
     return normalized
 
 
@@ -2083,7 +2087,9 @@ def _check_database(conn: sqlite3.Connection) -> None:
         rows = cast(
             list[tuple[object]], conn.execute("PRAGMA quick_check(1)").fetchall()
         )
-        detail = "" if rows == [("ok",)] else str(rows[0][0] if rows else "no result")
+        detail = (
+            "" if rows == [("ok",)] else str(rows[0][0] if rows else "no result")
+        )  # i18n-ignore: like SQLite
     except sqlite3.OperationalError:
         # Locked or unreadable, not damaged; the caller's own query reports it.
         raise
@@ -2094,20 +2100,20 @@ def _check_database(conn: sqlite3.Connection) -> None:
     detail = " ".join(detail.replace("*** in database main ***", "").split())
     backups = list_db_backups()
     if backups:
-        recovery = (
-            f"wLib made copies before earlier updates in {db_backup_dir()} "
-            f"(newest: {backups[-1]}). To use one, close wLib, move wlib.db, "
-            "wlib.db-wal and wlib.db-shm out of the data folder, then put the "
-            "copy there with the name wlib.db."
+        recovery = msg(
+            "window.start.library_has_copies",
+            folder=db_backup_dir(),
+            newest=backups[-1],
         )
     else:
-        recovery = (
-            "There is no local copy. Move wlib.db, wlib.db-wal and wlib.db-shm "
-            "out of the data folder to start with an empty library, then "
-            "import a library backup or connect sync again."
-        )
+        recovery = msg("window.start.library_has_no_copy")
     raise DatabaseDamagedError(
-        f"The library database {DB_PATH} is damaged ({detail}). {recovery}"
+        msg_join(
+            [
+                msg("window.start.library_damaged", path=DB_PATH, reason=detail),
+                recovery,
+            ]
+        )
     )
 
 
@@ -2221,7 +2227,10 @@ def _ensure_wal_mode(conn: sqlite3.Connection) -> None:
     new_mode = str(updated[0]).lower() if updated and updated[0] is not None else ""
     if new_mode != "wal":
         raise sqlite3.OperationalError(
-            f"Could not enable WAL journal mode (SQLite returned {new_mode or 'unknown'!r})."
+            msg(
+                "internal.database.could_not_enable_wal_journal_mode",
+                mode=repr(new_mode or "unknown"),
+            )
         )
 
 
@@ -3194,7 +3203,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                 f"CREATE TRIGGER {trigger} AFTER {action} ON {table} BEGIN {bump_sync_time} END"
             )
         row = "OLD" if action == "DELETE" else "NEW"
-        condition = f"{row}.key IN ({keys})"
+        condition = f"{row}.key IN ({keys})"  # i18n-ignore: SQL
         if action == "UPDATE":
             condition += " AND OLD.value IS NOT NEW.value"
         _ = cursor.execute(f"DROP TRIGGER IF EXISTS sync_settings_{action.lower()}")
@@ -3293,13 +3302,16 @@ def add_game(
         _ = conn.execute("BEGIN IMMEDIATE")
         if normalized_lc and _find_lc_game_row(conn, normalized_lc):
             raise sqlite3.IntegrityError(
-                f"LewdCorner thread already in the library: {normalized_lc}"
+                msg(
+                    "library.message.lewdcorner_thread_already_in_library",
+                    address=normalized_lc,
+                )
             )
         if (
             normalized_url
             and find_matching_game_row(cursor, normalized_url) is not None
         ):
-            raise sqlite3.IntegrityError("duplicate f95_url")
+            raise sqlite3.IntegrityError(msg("internal.database.duplicate_f95_url"))
 
         resolved_sandbox, resolved_network = resolve_new_game_isolation_defaults(
             sandbox_enabled=sandbox_enabled,
@@ -3406,7 +3418,7 @@ def insert_wishlist_game(
     Raises ``sqlite3.IntegrityError`` when the thread is already in the library."""
     normalized_url = normalize_thread_url(f95_url)
     if normalized_url and find_matching_game_row(cursor, normalized_url) is not None:
-        raise sqlite3.IntegrityError("duplicate f95_url")
+        raise sqlite3.IntegrityError(msg("internal.database.duplicate_f95_url"))
     normalized_lc = lewdcorner.validated_thread_url(lc_url)
     baseline = _tag_list(f95_tags)
     tags = _merge_tag_lists(baseline, extra_tags)
@@ -3440,7 +3452,7 @@ def insert_wishlist_game(
     )
     game_id = cursor.lastrowid
     if game_id is None:
-        raise sqlite3.DatabaseError("game insert returned no id")
+        raise sqlite3.DatabaseError(msg("internal.database.game_insert_returned_no_id"))
     _ = _reconcile_source_state([game_id], cursor.connection)
     if link is not None:
         add_game_link(game_id, link, connection=cursor.connection)
@@ -3646,7 +3658,7 @@ def replace_game_links(
     `give_back=False` and does that once at its end.
     """
     if origin not in LINK_ORIGINS:
-        raise ValueError("Invalid store link origin")
+        raise ValueError(msg("internal.database.invalid_store_link_origin"))
     incoming = {
         (link["source"], link["id"]): link["url"]
         for link in normalize_store_links(links)
@@ -3802,11 +3814,11 @@ def _insert_game_launch_target(
     target_path = _normalize_launch_target_path(exe_path)
     target_version = _normalize_launch_target_optional_text(version, "version")
     target_install_root = _normalize_launch_target_optional_text(
-        install_root, "install folder"
+        install_root, msg("internal.database.install_folder")
     )
     target_version_kind = validate_launch_target_version_kind(version_kind)
     target_trial_root = _normalize_launch_target_optional_text(
-        trial_root, "trial folder"
+        trial_root, msg("internal.database.trial_folder")
     )
     target_trial_seconds = _coerce_trial_seconds(trial_seconds)
     target_launch_mode = validate_target_launch_mode(launch_mode)
@@ -3894,7 +3906,7 @@ def _checked_launch_target_fields(fields: Mapping[str, object]) -> dict[str, obj
         )
     if "install_root" in fields:
         safe_fields["install_root"] = _normalize_launch_target_optional_text(
-            fields["install_root"], "install folder"
+            fields["install_root"], msg("internal.database.install_folder")
         )
     if "version_kind" in fields:
         safe_fields["version_kind"] = validate_launch_target_version_kind(
@@ -4105,7 +4117,7 @@ def swap_default_with_launch_target(
         new_default_version, "version"
     )
     default_label = _normalize_launch_target_optional_text(
-        new_default_label, "default label"
+        new_default_label, msg("internal.database.default_label")
     )
     target_label = _normalize_launch_target_label(new_target_label)
     target_exe = _normalize_launch_target_path(new_target_exe)
@@ -4113,7 +4125,7 @@ def swap_default_with_launch_target(
         new_target_version, "version"
     )
     target_install_root = _normalize_launch_target_optional_text(
-        new_target_install_root, "install folder"
+        new_target_install_root, msg("internal.database.install_folder")
     )
     target_version_kind = validate_launch_target_version_kind(new_target_version_kind)
     relocated = [
@@ -4196,12 +4208,14 @@ def reorder_game_launch_targets(
 ) -> list[LaunchTarget]:
     normalized_ids = [int(target_id) for target_id in target_ids]
     if len(set(normalized_ids)) != len(normalized_ids):
-        raise ValueError("Launch target order contains duplicate targets")
+        raise ValueError(
+            msg("internal.database.launch_target_order_contains_duplicate_targets")
+        )
 
     existing = list_game_launch_targets(game_id)
     existing_ids = {target["id"] for target in existing}
     if set(normalized_ids) != existing_ids:
-        raise ValueError("Launch target order must include all targets for the game")
+        raise ValueError(msg("internal.database.launch_target_order_must_include_all"))
 
     now_iso = local_now_iso()
     with closing(get_connection()) as conn:
@@ -4306,7 +4320,12 @@ def get_games_by_ids(game_ids: Sequence[int]) -> list[dict[str, object]]:
     """
     unique = list(dict.fromkeys(int(game_id) for game_id in game_ids))
     if len(unique) > GAMES_BY_IDS_MAX:
-        raise ValueError(f"At most {GAMES_BY_IDS_MAX} games at once")
+        raise ValueError(
+            msg(
+                "internal.database.at_most_games_at_once",
+                number=GAMES_BY_IDS_MAX,
+            )
+        )
     if not unique:
         return []
     return _read_game_records(unique)
@@ -5154,7 +5173,7 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
             ).fetchone(),
         )
         if row is None:
-            raise sqlite3.IntegrityError("The game was not found.")
+            raise sqlite3.IntegrityError(msg("common.message.game_not_found_2"))
         own_version = default_part_version(dict(row))
         changed: dict[str, object] = {}
         for column in _REPOINT_GAME_COLUMNS:
@@ -5233,7 +5252,7 @@ def clear_game_install(game_id: int) -> None:
                 ).fetchone(),
             )
             if game_row is None:
-                raise sqlite3.IntegrityError("The game was not found.")
+                raise sqlite3.IntegrityError(msg("common.message.game_not_found_2"))
             version_target_rows = cast(
                 list[sqlite3.Row],
                 conn.execute(
@@ -5246,7 +5265,7 @@ def clear_game_install(game_id: int) -> None:
                 (OWNERSHIP_OWNED, game_id),
             )
             if cursor.rowcount == 0:
-                raise sqlite3.IntegrityError("The game was not found.")
+                raise sqlite3.IntegrityError(msg("common.message.game_not_found_2"))
             _ = conn.execute(
                 "DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,)
             )
@@ -5284,7 +5303,7 @@ def set_game_local_cover(
         ).fetchone(),
     )
     if row is None:
-        raise ValueError("Game was not found")
+        raise ValueError(msg("common.message.game_not_found"))
     old = str(cast(object, row[0]) or "")
     _ = connection.execute(
         "UPDATE games SET cover_local = ? WHERE id = ?", (name, game_id)
@@ -5625,7 +5644,7 @@ def rename_series(old_name: object, new_name: object) -> dict[str, object]:
     old = normalize_series_name(old_name)
     new = normalize_series_name(new_name)
     if not old:
-        raise ValueError("Choose a series")
+        raise ValueError(msg("library.message.choose_series"))
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
         _ = cursor.execute("BEGIN IMMEDIATE")
@@ -6343,7 +6362,7 @@ def update_game(
     if "nwjs_version" in safe_fields:
         nwjs_version = nwjs_versions.normalize_version(safe_fields["nwjs_version"])
         if nwjs_version is None:
-            raise ValueError("The NW.js version is not a version number like 0.90.0")
+            raise ValueError(msg("game.message.nw_js_version_not_version_number"))
         safe_fields["nwjs_version"] = nwjs_version
     if "series" in safe_fields:
         safe_fields["series"] = normalize_series_name(safe_fields["series"])
@@ -6356,7 +6375,7 @@ def update_game(
     if "completed_at" in safe_fields:
         completed_at = str(safe_fields["completed_at"]).strip()
         if completed_at and play_history.moment(completed_at) is None:
-            raise ValueError("The completion date is not a valid date")
+            raise ValueError(msg("game.message.completion_date_not_valid_date"))
         safe_fields["completed_at"] = completed_at
     if "default_target_label" in safe_fields:
         safe_fields["default_target_label"] = str(
@@ -6451,7 +6470,10 @@ def update_game(
             lc_url = str(safe_fields["lc_url"])
             if lc_url and _find_lc_game_row(conn, lc_url, game_id):
                 raise sqlite3.IntegrityError(
-                    f"LewdCorner thread already in the library: {lc_url}"
+                    msg(
+                        "library.message.lewdcorner_thread_already_in_library",
+                        address=lc_url,
+                    )
                 )
             row = cast(
                 sqlite3.Row | None,
@@ -6525,7 +6547,7 @@ def update_game(
             str(updated_url),
             exclude_id=game_id,
         ):
-            raise sqlite3.IntegrityError("duplicate f95_url")
+            raise sqlite3.IntegrityError(msg("internal.database.duplicate_f95_url"))
 
         if "f95_url" in safe_fields:
             _ = cursor.execute(
@@ -6722,10 +6744,13 @@ def update_game(
         if update_trial_action is not None:
             trial_mode = str(update_trial_action.get("mode") or "").strip()
             if trial_mode not in {"clear", "follow"}:
-                raise ValueError("Invalid update trial action mode")
+                raise ValueError(
+                    msg("internal.database.invalid_update_trial_action_mode")
+                )
             if trial_mode == "follow":
                 trial_follow_root = _normalize_launch_target_optional_text(
-                    update_trial_action.get("trial_root", ""), "trial folder"
+                    update_trial_action.get("trial_root", ""),
+                    msg("internal.database.trial_folder"),
                 )
                 prev_row = cast(
                     sqlite3.Row | None,
@@ -7274,7 +7299,9 @@ def add_version_event(
 ) -> int:
     """Insert a device-local version event and commit it."""
     if kind not in VERSION_EVENT_KINDS:
-        raise ValueError(f"Unsupported version event kind: {kind!r}")
+        raise ValueError(
+            msg("internal.database.unsupported_version_event_kind", kind=repr(kind))
+        )
     clean_version = str(version or "").strip()
     event_at = (at or "").strip() or local_now_iso()
     if conn is not None:
@@ -7572,12 +7599,14 @@ def count_removed_games() -> int:
 def normalize_library_folders(raw: object) -> list[str]:
     """Strip and deduplicate folders by identity, preserving the first spelling."""
     if not isinstance(raw, list):
-        raise ValueError("Library folders must be a list of paths")
+        raise ValueError(msg("internal.database.library_folders_must_list_of_paths"))
     folders: list[str] = []
     seen: set[str] = set()
     for entry in cast(list[object], raw):
         if not isinstance(entry, str):
-            raise ValueError("Library folders must be a list of paths")
+            raise ValueError(
+                msg("internal.database.library_folders_must_list_of_paths")
+            )
         path = entry.strip()
         identity = os.path.realpath(os.path.expanduser(path))
         if path and identity not in seen:
@@ -8105,11 +8134,13 @@ def add_chosen_collections(game_id: int, names: Sequence[str]) -> None:
 def _validate_new_collection_name(name: object, collections: Sequence[str]) -> str:
     normalized = str(name or "").strip()
     if not 1 <= len(normalized) <= 40:
-        raise ValueError("Collection names must contain 1–40 characters")
+        raise ValueError(msg("library.collection.collection_names_must_contain_1"))
     if normalized.casefold() in RESERVED_COLLECTION_KEYS:
-        raise ValueError("'All' is reserved for the library-wide tab")
+        raise ValueError(msg("library.collection.all_is_reserved"))
     if any(normalized.casefold() == other.casefold() for other in collections):
-        raise ValueError(f"A collection named '{normalized}' already exists")
+        raise ValueError(
+            msg("library.collection.collection_named_already_exists", name=normalized)
+        )
     return normalized
 
 
@@ -8207,7 +8238,7 @@ def create_collection(name: object, game_id: int | None = None) -> list[str]:
         if game_id is not None:
             members = _read_game_collections(cursor, game_id)
             if members is None:
-                raise ValueError("Game not found")
+                raise ValueError(msg("library.message.game_not_found"))
             if normalized.casefold() not in {m.casefold() for m in members}:
                 members.append(normalized)
                 _write_game_collections(cursor, game_id, members)
@@ -8234,19 +8265,26 @@ def rename_collection(old_name: object, new_name: object) -> list[str]:
             None,
         )
         if old_index is None:
-            raise ValueError(f"Collection '{old_name}' does not exist")
+            raise ValueError(
+                msg("library.message.collection_does_not_exist", name=old_name)
+            )
         new_normalized = str(new_name or "").strip()
         if not 1 <= len(new_normalized) <= 40:
-            raise ValueError("Collection names must contain 1–40 characters")
+            raise ValueError(msg("library.collection.collection_names_must_contain_1"))
         if new_normalized.casefold() in RESERVED_COLLECTION_KEYS:
-            raise ValueError("'All' is reserved for the library-wide tab")
+            raise ValueError(msg("library.collection.all_is_reserved"))
         new_key = new_normalized.casefold()
         if any(
             new_key == name.casefold()
             for index, name in enumerate(collections)
             if index != old_index
         ) or any(new_key == name.casefold() for name in preset_names):
-            raise ValueError(f"A collection named '{new_normalized}' already exists")
+            raise ValueError(
+                msg(
+                    "library.collection.collection_named_already_exists",
+                    name=new_normalized,
+                )
+            )
         collections[old_index] = new_normalized
         _write_collections_setting(cursor, collections)
         # Rename keeps members: rewrite matching names in the same transaction.
@@ -8269,7 +8307,9 @@ def delete_collection(name: object) -> list[str]:
         cursor = conn.cursor()
         collections = _read_collections(cursor)
         if not any(name.casefold() == key for name in collections):
-            raise ValueError(f"Collection '{name}' does not exist")
+            raise ValueError(
+                msg("library.message.collection_does_not_exist", name=name)
+            )
         remaining = [name for name in collections if name.casefold() != key]
         _write_collections_setting(cursor, remaining)
         # Games keep everything but this membership.
@@ -8293,11 +8333,15 @@ def reorder_collections(names: Sequence[object]) -> list[str]:
             key = str(name or "").strip().casefold()
             canonical = canonical_by_key.get(key)
             if canonical is None or key in seen:
-                raise ValueError("Collection order must list every collection once")
+                raise ValueError(
+                    msg("library.message.collection_order_must_list_every_collection")
+                )
             seen.add(key)
             reordered.append(canonical)
         if len(reordered) != len(collections):
-            raise ValueError("Collection order must list every collection once")
+            raise ValueError(
+                msg("library.message.collection_order_must_list_every_collection")
+            )
         _write_collections_setting(cursor, reordered)
         conn.commit()
     return reordered
@@ -8309,7 +8353,7 @@ def set_game_collections(game_id: int, names: Sequence[object]) -> list[str]:
         _ = conn.execute("BEGIN IMMEDIATE")
         cursor = conn.cursor()
         if _read_game_collections(cursor, game_id) is None:
-            raise ValueError("Game not found")
+            raise ValueError(msg("library.message.game_not_found"))
         canonical_by_key = {name.casefold(): name for name in _read_collections(cursor)}
         members: list[str] = []
         seen: set[str] = set()
@@ -8317,9 +8361,13 @@ def set_game_collections(game_id: int, names: Sequence[object]) -> list[str]:
             key = str(name or "").strip().casefold()
             canonical = canonical_by_key.get(key)
             if canonical is None:
-                raise ValueError(f"Collection '{name}' does not exist")
+                raise ValueError(
+                    msg("library.message.collection_does_not_exist", name=name)
+                )
             if key in seen:
-                raise ValueError(f"Collection '{canonical}' is listed twice")
+                raise ValueError(
+                    msg("internal.database.collection_listed_twice", name=canonical)
+                )
             seen.add(key)
             members.append(canonical)
         _write_game_collections(cursor, game_id, members)
@@ -8353,7 +8401,7 @@ def _archived_filter_statuses[Status](statuses: Sequence[Status]) -> list[Status
             isinstance(status, str)
             and status.strip().casefold() in _ARCHIVED_STATUS_ALIASES
         ):
-            value = "Archived"
+            value = "Archived"  # i18n-ignore: saved values
         if value not in result:
             result.append(value)
     return result
@@ -8520,19 +8568,21 @@ def get_library_filter_presets() -> list[dict[str, object]]:
 
 def save_library_filter_presets(presets: object) -> list[dict[str, object]]:
     if not isinstance(presets, list):
-        raise ValueError("Filter presets must be a list")
+        raise ValueError(msg("internal.database.filter_presets_must_list"))
     validated: list[dict[str, object]] = []
     seen: set[str] = set()
     for entry in cast(list[object], presets):
         preset = normalize_filter_preset(entry)
         if preset is None:
-            raise ValueError("Each filter preset needs a name of 1–40 characters")
+            raise ValueError(msg("library.message.each_filter_preset_needs_name"))
         name = str(preset["name"])
         key = name.casefold()
         if key in RESERVED_COLLECTION_KEYS:
-            raise ValueError("'All' is reserved for the library-wide tab")
+            raise ValueError(msg("library.collection.all_is_reserved"))
         if key in seen:
-            raise ValueError(f"A collection named '{name}' already exists")
+            raise ValueError(
+                msg("library.collection.collection_named_already_exists", name=name)
+            )
         seen.add(key)
         validated.append(preset)
     with closing(get_connection()) as conn:
@@ -8548,7 +8598,9 @@ def save_library_filter_presets(presets: object) -> list[dict[str, object]]:
             name = str(preset["name"])
             key = name.casefold()
             if key in collection_keys and key not in stored_preset_keys:
-                raise ValueError(f"A collection named '{name}' already exists")
+                raise ValueError(
+                    msg("library.collection.collection_named_already_exists", name=name)
+                )
         _ = cursor.execute(
             "INSERT INTO settings (key, value) VALUES ('library_filter_presets', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (json.dumps(validated),),
@@ -8598,29 +8650,31 @@ def normalize_companion_tool(
     path = fields.get("path", "")
     arguments = fields.get("arguments", "")
     if not isinstance(name, str) or not name.strip():
-        raise ValueError("Name must not be empty")
+        raise ValueError(msg("settings.message.name_must_not_empty"))
     if kind not in ("wine", "native", "command"):
-        raise ValueError("Kind must be Wine, Native or Command")
+        raise ValueError(msg("settings.message.kind_must_wine_native_or_command"))
     if not isinstance(path, str) or not isinstance(arguments, str):
-        raise ValueError("Path and arguments must be text")
+        raise ValueError(msg("internal.database.path_and_arguments_must_text"))
     path = path.strip()
     try:
         tokens, _ = split_companion_arguments(arguments)
     except ValueError as exc:
         raise ValueError(
-            "Command line / arguments cannot be parsed: " + str(exc)
+            msg(
+                "settings.message.command_line_arguments_cannot_parsed", reason=str(exc)
+            )
         ) from exc
     if kind == "command":
         path = ""
         if not tokens or not tokens[0]:
-            raise ValueError("Command line must contain a command")
+            raise ValueError(msg("settings.message.command_line_must_contain_command"))
     else:
         if kind == "wine" and os.path.splitext(path)[1].lower() not in (".exe", ".bat"):
-            raise ValueError("Path: Wine tools need a .exe or .bat file")
+            raise ValueError(msg("settings.message.path_wine_tools_need_exe"))
         if not path or (
             validate_paths and not os.path.isfile(os.path.expanduser(path))
         ):
-            raise ValueError("Path must point to an existing file")
+            raise ValueError(msg("settings.message.path_must_point_to_existing_file"))
         if validate_paths:
             path = os.path.abspath(os.path.expanduser(path))
     return dict(
@@ -8681,10 +8735,12 @@ def save_companion_tool(fields: Mapping[str, object]) -> CompanionTool:
                     (*tool.values(), now, tool_id),
                 )
                 if cursor.rowcount == 0:
-                    raise ValueError("Tool was not found")
+                    raise ValueError(msg("settings.message.tool_not_found"))
             conn.commit()
         except sqlite3.IntegrityError as exc:
-            raise ValueError("Name is already used by another tool") from exc
+            raise ValueError(
+                msg("settings.message.name_already_used_by_another_tool")
+            ) from exc
     saved = get_companion_tool(int(str(tool_id)))
     assert saved is not None
     return saved
@@ -8723,7 +8779,7 @@ def set_game_companion_tool_override(
     game_id: int, tool_id: int, visible: object
 ) -> None:
     if visible is not None and not isinstance(visible, bool):
-        raise ValueError("Visible must be true, false or null")
+        raise ValueError(msg("internal.database.visible_must_true_false_or_null"))
     with closing(get_connection()) as conn:
         if visible is None:
             _ = conn.execute(
@@ -8857,7 +8913,12 @@ def update_download_job(job_id: str, fields: Mapping[str, object]) -> bool:
     }
     unknown = set(fields) - _DOWNLOAD_JOB_UPDATABLE
     if unknown:
-        raise ValueError(f"Unknown download job fields: {', '.join(sorted(unknown))}")
+        raise ValueError(
+            msg(
+                "internal.database.unknown_download_job_fields",
+                names=msg_list(sorted(unknown)),
+            )
+        )
     _ = values.setdefault("updated_at", time.time())
     assignments = ", ".join(f"{key} = ?" for key in values)
     with closing(get_connection()) as conn:

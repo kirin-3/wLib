@@ -49,6 +49,7 @@ from core.archive_install import (
     unique_stamped_path,
 )
 from core.install_prefixes import own_wine_prefixes
+from core.messages import size_text
 from core.wine_process_names import WINE_BACKGROUND_NAMES
 
 _log = logging.getLogger(__name__)
@@ -800,7 +801,7 @@ def _free_bytes(path: str) -> int | None:
 
 
 def _gb(size: int) -> str:
-    return f"{size / (1024**3):.1f} GB"
+    return size_text(size / 1024**3, "gb")
 
 
 def move_problem(root: str, dest_parent: str) -> str:

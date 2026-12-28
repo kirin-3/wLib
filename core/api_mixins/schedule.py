@@ -114,7 +114,9 @@ class ScheduleMixin(UpdatesMixin, AppUpdateMixin):
                 for game in database.get_games_by_ids(some)
             )
 
-        found = database.read_while_unchanged("games to check", look)
+        found = database.read_while_unchanged(
+            "games to check", look
+        )  # i18n-ignore: for the log
         self._games_to_check: tuple[float, bool] | None = (now, found)
         return found
 

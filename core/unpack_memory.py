@@ -31,6 +31,8 @@ from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, replace
 from typing import cast
 
+from core.messages import size_text
+
 MiB = 1024**2
 GiB = 1024**3
 
@@ -403,8 +405,8 @@ def measure(platform: str | None = None) -> Room | None:
 
 def describe(size: int) -> str:
     if size >= GiB:
-        return f"{size / GiB:.1f} GiB"
-    return f"{max(1, size // MiB)} MiB"
+        return size_text(size / GiB, "gib")
+    return size_text(max(1, size // MiB), "mib", 0)
 
 
 def budget_for(dictionary: int, found: Room | None) -> int | None:

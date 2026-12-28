@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from core import game_sandbox
+from core import game_sandbox, i18n, web_player
 from core.host_platform import host_open_env
 from core.web_launch import resolve_web_player
 from core.launcher import (
@@ -862,3 +862,28 @@ def test_real_windows_window_gets_a_close_request():
         assert output.strip() == "written"
     finally:
         proc.kill()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="simulates a Linux host; POSIX paths only"
+)
+def test_the_player_gets_the_language_of_wlib(game_dir, in_language, monkeypatch):
+    _, popen, _, _ = _launch(game_dir)
+    assert "--language" not in popen.call_args.args[0]
+    _ = in_language("tr", {"window.player.save_as": "Farklı kaydet"})
+    _, popen, _, _ = _launch(game_dir)
+    argv = popen.call_args.args[0]
+    assert argv[argv.index("--language") + 1] == "tr"
+
+    # On the other side it has wLib's own file of the language.
+    args = web_player.parse_args(argv[argv.index("--play-web") + 1 :])
+    assert args.language == "tr"
+    i18n.reset_for_tests()
+    i18n.start_helper(args.language)
+    assert i18n.t("window.player.save_as") == "Farklı kaydet"
+    # A language that only a tried file has, and hidden languages: English.
+    i18n.start_helper("de")
+    assert i18n.t("window.player.save_as") == "Save as"
+    monkeypatch.delenv(i18n.SHOW_VARIABLE)
+    i18n.start_helper("tr")
+    assert i18n.t("window.player.save_as") == "Save as"

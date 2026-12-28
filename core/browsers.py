@@ -19,6 +19,7 @@ from core.host_platform import (
     is_linux,
     is_windows,
 )
+from core.messages import msg
 
 CACHE_TTL_SECONDS = 30.0
 
@@ -191,8 +192,14 @@ def browser_argv(browser: BrowserInfo, url: str, private: bool = False) -> list[
     template = browser.private_command if private else browser.command
     if not template:
         if private:
-            raise ValueError(f"{browser.name} has no private window command")
-        raise ValueError(f"{browser.name} has no launch command")
+            raise ValueError(
+                msg(
+                    "internal.browsers.has_no_private_window_command", name=browser.name
+                )
+            )
+        raise ValueError(
+            msg("internal.browsers.has_no_launch_command", name=browser.name)
+        )
 
     argv: list[str] = []
     url_inserted = False
@@ -361,7 +368,7 @@ def _find_private_action_exec(
     sections: Mapping[str, Mapping[str, str]],
 ) -> tuple[str, ...] | None:
     action_sections: dict[str, Mapping[str, str]] = {}
-    prefix = "Desktop Action "
+    prefix = "Desktop Action "  # i18n-ignore: name in the system
     for name, entries in sections.items():
         if name.startswith(prefix):
             action_id = name[len(prefix) :].strip().lower()
@@ -636,7 +643,7 @@ class _WinregReader:
             return int(cast(int, getattr(reg, "HKEY_CURRENT_USER")))
         if hive == "HKLM":
             return int(cast(int, getattr(reg, "HKEY_LOCAL_MACHINE")))
-        raise ValueError(f"Unsupported registry hive: {hive}")
+        raise ValueError(msg("internal.browsers.unsupported_registry_hive", name=hive))
 
     def enum_subkeys(self, hive: str, subkey: str) -> Sequence[str]:
         reg = self._module()

@@ -85,7 +85,7 @@ def _wine_has_wayland(wine_path: str) -> bool:
                     for dir in lib lib64 files/lib; do
                         [ ! -f "$root/$dir/wine/x86_64-unix/winewayland.so" ] || exit 0
                     done
-                    exit 1""",
+                    exit 1""",  # i18n-ignore: a script
                     "sh",
                     wine_path,
                     *(str(path) for path in _wine_driver_paths(wine)),
@@ -166,7 +166,9 @@ def _wayland_plan(
         (directory or os.path.isabs(display))
         and os.path.exists(os.path.join(directory or "", display))
     ):
-        return DisplayPlan(log=["Display mode skipped: no Wayland display found"])
+        return DisplayPlan(
+            log=["Display mode skipped: no Wayland display found"]
+        )  # i18n-ignore: log of a launch
 
     plan = DisplayPlan(
         set={
@@ -180,14 +182,16 @@ def _wayland_plan(
     if runtime == "native" and _legacy_renpy_sdl(game_dir):
         del plan.set["SDL_VIDEODRIVER"]
         del plan.set["SDL_VIDEO_DRIVER"]
-        plan.log.append("Using the bundled SDL display defaults for this Ren'Py build")
+        plan.log.append(
+            "Using the bundled SDL display defaults for this Ren'Py build"
+        )  # i18n-ignore: log of a launch
     if runtime == "proton":
         plan.set["PROTON_ENABLE_WAYLAND"] = "1"
     elif runtime == "wine":
         if _wine_has_wayland(wine_path):
             return DisplayPlan(set=plan.set, unset=("DISPLAY",))
         plan.log.append(
-            "Wine Wayland driver not found. Keeping the X display available."
+            "Wine Wayland driver not found. Keeping the X display available."  # i18n-ignore: log of a launch
         )
     elif runtime == "nwjs" and not any(
         arg == "--ozone-platform" or arg.startswith("--ozone-platform=")

@@ -52,6 +52,7 @@ from core.instance_lock import (
     acquire_instance_lock,
     lock_file,
 )
+from core.messages import msg
 
 DATABASE_SIDE_FILES = tuple(
     df.DATABASE_FILE + suffix for suffix in ("-wal", "-shm", "-journal")
@@ -93,10 +94,7 @@ _NO_FSYNC = frozenset({errno.EINVAL, errno.ENOTSUP, errno.ENOSYS})
 _LEFT_NAMES = 5
 # FAT and exFAT store times in steps of 2 seconds.
 _TIME_TOLERANCE = 2_000_000_000
-MSG_INTERRUPTED = (
-    "wLib or the computer stopped before all data was copied. "
-    "The old folder is still in use, with all your data."
-)
+MSG_INTERRUPTED = msg("settings.message.wlib_or_computer_stopped_before_all")
 FAILURES = (OSError, sqlite3.Error, ValueError)
 
 Kind = Literal["dir", "file", "link", "special"]
@@ -209,8 +207,10 @@ def list_data(root: str, *, is_base: bool) -> Listing:
             info = os.lstat(child.path)
             if _is_junction(child.path):
                 raise MoveError(
-                    f"{child.path} is a link to another folder (a junction). "
-                    + "wLib cannot move it. Replace it with a normal folder first."
+                    msg(
+                        "settings.message.link_to_another_folder_junction",
+                        path=child.path,
+                    )
                 )
             if stat.S_ISDIR(info.st_mode):
                 entries.append(Entry("dir", path, 0, info.st_mtime_ns, copy))
@@ -394,13 +394,15 @@ def check_library(folder: str) -> str:
                 list[tuple[object]], conn.execute("PRAGMA quick_check(1)").fetchall()
             )
             if rows != [("ok",)]:
-                return f"The library in {folder} is damaged."
+                return msg("settings.message.library_in_damaged", folder=folder)
             if not conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'games'"
             ).fetchone():
-                return f"{path} is not a wLib library."
+                return msg("settings.message.not_wlib_library", path=path)
     except sqlite3.Error as exc:
-        return f"wLib cannot open the library in {folder}: {exc}"
+        return msg(
+            "settings.message.wlib_cannot_open_library", folder=folder, reason=exc
+        )
     return ""
 
 
@@ -427,12 +429,9 @@ def copy_database(
     with closing(_connect_existing(partial)) as to_db:
         rows = cast(list[tuple[object]], to_db.execute("PRAGMA quick_check").fetchall())
         if rows != [("ok",)]:
-            raise MoveError(
-                "The copy of the library did not pass SQLite's check. "
-                + "The library itself can be damaged."
-            )
+            raise MoveError(msg("settings.message.copy_of_library_did_not_pass"))
         if _table_counts(to_db) != counts:
-            raise MoveError("The copy of the library is not complete.")
+            raise MoveError(msg("settings.message.copy_of_library_not_complete"))
     with suppress(OSError):
         os.chmod(partial, 0o600)
     with open(partial, "r+b") as handle:
@@ -537,7 +536,7 @@ class DataMove:
         is_base = df.same_path(source, self.base)
         self._start("listing", 0)
         if not os.path.isfile(os.path.join(source, df.DATABASE_FILE)):
-            raise MoveError(f"There is no library in {source}.")
+            raise MoveError(msg("settings.message.there_no_library", folder=source))
         listing = list_data(source, is_base=is_base)
         self._check()
         self._check_drive(listing, target)
@@ -569,9 +568,13 @@ class DataMove:
         """Time passed since the user confirmed. Without this, the copy could
         fill the system drive below an empty mount point."""
         if self.record.device not in (None, df.drive_of(target)):
-            raise MoveError(f"The drive of {target} is not available any more.")
+            raise MoveError(
+                msg("settings.message.drive_of_not_available_any_more", folder=target)
+            )
         if shutil.disk_usage(df.nearest_folder(target)).free < listing.bytes:
-            raise MoveError(f"There is not enough free space for {target}.")
+            raise MoveError(
+                msg("settings.message.there_not_enough_free_space", folder=target)
+            )
 
     def _prepare_target(self, source: str, target: str) -> None:
         if not os.path.isdir(target):
@@ -580,10 +583,14 @@ class DataMove:
         to_base = df.same_path(target, self.base)
         found = other_content(target, is_base=to_base)
         if found:
-            raise MoveError(f"{target} is not empty any more ({found[0]}).")
+            raise MoveError(
+                msg(
+                    "settings.message.not_empty_any_more", folder=target, found=found[0]
+                )
+            )
         self._target_lock = acquire_instance_lock(target)
         if self._target_lock is None:
-            raise MoveError(f"Another wLib uses {target}.")
+            raise MoveError(msg("window.data_folder.another_wlib_uses", folder=target))
         for folder in (source, target):
             with open(os.path.join(folder, marker_name(self.record.token)), "xb"):
                 pass
@@ -605,7 +612,12 @@ class DataMove:
                 return
             info = os.lstat(old)
             if not stat.S_ISREG(info.st_mode) or info.st_mtime_ns != item.mtime:
-                raise MoveError(f"Another program changed {old} during the move.")
+                raise MoveError(
+                    msg(
+                        "settings.message.another_program_changed_during_move_2",
+                        path=old,
+                    )
+                )
             # Under its own name only when it is complete, so an undo can tell
             # it from a file of someone else. Private until it has its mode.
             part = os.path.join(
@@ -629,7 +641,9 @@ class DataMove:
                 os.chmod(part, stat.S_IMODE(info.st_mode))
             os.utime(part, ns=(info.st_atime_ns, info.st_mtime_ns))
             if os.path.lexists(new):
-                raise MoveError(f"Another program made {new} during the move.")
+                raise MoveError(
+                    msg("settings.message.another_program_made_during_move", path=new)
+                )
             df.replace_file(part, new)
 
         items = [item for item in listing.entries if item.copy and item.kind != "dir"]
@@ -697,7 +711,9 @@ class DataMove:
                     old, new, self._check, _ignore if again else self._add
                 )
             if not same:
-                raise MoveError(f"The copy of {old} is not equal to the original.")
+                raise MoveError(
+                    msg("settings.message.copy_of_not_equal_to_original", path=old)
+                )
 
         _run_parallel(
             compare,
@@ -715,8 +731,10 @@ class DataMove:
         for path in sorted(before.keys() | after.keys()):
             if before.get(path) != after.get(path):
                 raise MoveError(
-                    f"Another program changed {_native(source, path)} during the "
-                    + "move. Close programs that wLib started, then try again."
+                    msg(
+                        "settings.message.another_program_changed_during_move",
+                        path=_native(source, path),
+                    )
                 )
 
 
@@ -890,7 +908,7 @@ def undo(base: str, record: df.MoveRecord) -> Left:
     somebody can have used it since then."""
     target = record.target
     if df.read_choice(base).token == record.token:
-        raise MoveError("The new folder is in use.")
+        raise MoveError(msg("settings.message.new_folder_in_use"))
     marker = os.path.join(target, marker_name(record.token))
     own_marker = os.path.join(record.source, marker_name(record.token))
     if not record.marked:
@@ -950,11 +968,11 @@ def delete_old_copy(base: str, record: df.MoveRecord) -> Left:
         # which removes the choice file.
         return Left()
     if choice.token != record.token or not record.database:
-        raise MoveError("The new folder is not in use.")
+        raise MoveError(msg("settings.message.new_folder_not_in_use"))
     if df.same_path(os.path.realpath(source), os.path.realpath(target)):
-        raise MoveError("The old and the new folder are the same.")
+        raise MoveError(msg("settings.message.old_and_new_folder_same"))
     if df.is_missing(target):
-        raise MoveError("The new folder is not available.")
+        raise MoveError(msg("settings.message.new_folder_not_available"))
     if not os.path.isfile(own_marker):
         return _end_deletion(base, record)
     entries = read_list(base, record.token)

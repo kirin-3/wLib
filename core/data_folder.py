@@ -40,16 +40,14 @@ from core.data_choice import (
     same_path as same_path,
 )
 from core.host_platform import data_dir_override, get_base_data_dir, is_windows
+from core.messages import msg, read_message, to_record
 
 RECORD_FILE = "data-move.json"
 LIST_FILE = "data-move-files.txt"
 DATABASE_FILE = "wlib.db"
 TEMPORARY_SUFFIX = ".tmp"
 
-MSG_MOVING = (
-    "wLib is moving its data to another folder. "
-    "It starts again by itself when that is done."
-)
+MSG_MOVING = msg("settings.message.wlib_moving_data_to_another_folder")
 
 # requested: the user confirmed, wLib restarts for it.
 # moving: a process works on it, or stopped while it did.
@@ -120,7 +118,9 @@ def write_choice(
     """Use `folder` from the next start on. This is the only switch between two
     libraries, and it is one atomic step."""
     if not os.path.isfile(os.path.join(folder, DATABASE_FILE)):
-        raise FileNotFoundError(f"There is no wLib library in {folder}")
+        raise FileNotFoundError(
+            msg("settings.message.there_no_wlib_library", folder=folder)
+        )
     path = os.path.join(base, CHOICE_FILE)
     if same_path(folder, base) and not token:
         with suppress(FileNotFoundError):
@@ -173,7 +173,9 @@ def make_data_folder(folder: str) -> None:
     """Create the data folder, but refuse a chosen one that is missing."""
     if is_chosen(folder):
         if is_missing(folder):
-            raise FileNotFoundError(2, "The data folder is not available", folder)
+            raise FileNotFoundError(
+                2, msg("settings.message.data_folder_not_available"), folder
+            )
         return
     os.makedirs(folder, exist_ok=True)
 
@@ -219,6 +221,9 @@ class MoveRecord:
     left_kept: bool = False
     # The user has read the result.
     seen: bool = False
+    # The language of wLib when the user confirmed, for the window of the move.
+    # "" is that of the computer, also in the file of an older wLib.
+    language: str = ""
 
 
 _record_lock = threading.RLock()
@@ -255,6 +260,7 @@ def _record_from(data: Mapping[str, object]) -> MoveRecord | None:
     )
     count = data.get("left_count")
     device = data.get("device")
+    language = data.get("language")
     return MoveRecord(
         source=source,
         target=target,
@@ -268,12 +274,13 @@ def _record_from(data: Mapping[str, object]) -> MoveRecord | None:
         copied=_pair(data.get("copied")),
         device=device if isinstance(device, int) else None,
         result=cast(MoveResult, result),
-        error=str(data.get("error") or ""),
+        error=read_message(str(data.get("error") or ""), data.get("error_message")),
         left_in=str(data.get("left_in") or ""),
         left=left,
         left_count=count if isinstance(count, int) else len(left),
         left_kept=data.get("left_kept") is True,
         seen=data.get("seen") is True,
+        language=language if isinstance(language, str) else "",
     )
 
 
@@ -304,11 +311,14 @@ def write_record(base: str, record: MoveRecord) -> None:
         "device": record.device,
         "result": record.result,
         "error": record.error,
+        # The same as a message, which an older wLib ignores.
+        "error_message": to_record(record.error),
         "left_in": record.left_in,
         "left": list(record.left),
         "left_count": record.left_count,
         "left_kept": record.left_kept,
         "seen": record.seen,
+        "language": record.language,
     }
     with _record_lock:
         write_text_atomic(os.path.join(base, RECORD_FILE), json.dumps(payload) + "\n")

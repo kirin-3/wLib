@@ -18,6 +18,7 @@ from core.messages import (
     number,
     read_message,
     record_text,
+    size_text,
     to_record,
 )
 
@@ -101,6 +102,19 @@ def test_what_loses_the_name_is_plain_english(german, change):
 # --- in a language --------------------------------------------------------------------
 
 
+def test_values(german):
+    named = msg("common.named_reason", name="My game", reason=ValueError(release()))
+    assert named == "My game: wLib 2.2 is available"
+    assert i18n.shown(named) == "My game – wLib 2.2 ist da"
+    size = size_text(1234.56, "gb")
+    assert size == "1234.6 GB" and i18n.shown(size) == "1.234,6 GB frei"
+    assert size_text(999, "b") == "999 B"
+    ports = msg("common.named_reason", name=8183, reason=number(8183))
+    assert i18n.shown(ports) == "8183 – 8.183"
+    assert str(number(12345, grouped=True)) == "12,345"
+    assert str(number(-0.25, 1)) == "-0.2"
+
+
 def test_plural_forms(german):
     one, more = (msg_count("tray.status.downloads", count) for count in (1, 1500))
     assert (one, more) == ("1 download", "1500 downloads")
@@ -133,6 +147,20 @@ def test_a_text_without_a_translation_has_its_values(german):
 
 
 # --- saved messages -------------------------------------------------------------------
+
+
+def test_a_record_holds_everything_inside(german):
+    text = msg(
+        "common.named_reason",
+        name=msg_list(["A", release()], "and"),
+        reason=msg_join([msg_count("tray.status.downloads", 2), size_text(1.5, "gb")]),
+    )
+    saved = json.loads(record_text(text))
+    assert saved["text"] == text
+    again = read_message(str.__str__(text), saved)
+    assert again == text
+    assert i18n.shown(again) == i18n.shown(text)
+    assert i18n.shown(again) == "A und wLib 2.2 ist da – 2 Downloads! 1,5 GB frei"
 
 
 @pytest.mark.parametrize(

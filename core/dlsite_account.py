@@ -28,6 +28,7 @@ from core import dlsite_login
 from core.dlsite_login import SessionCookie, SignInResult
 from core.downloads import credentials
 from core.host_platform import no_console_window
+from core.i18n import language_arguments
 
 API_ROOT = "https://play.dlsite.com/api/v3"
 COUNT_URL = f"{API_ROOT}/content/count"
@@ -316,7 +317,7 @@ def run_sign_in_window() -> SignInResult | None:
     """Start the sign-in window, wait for it, and read its result (None: cancelled)."""
     try:
         completed = subprocess.run(
-            _sign_in_command(),
+            [*_sign_in_command(), *language_arguments()],
             env=_sign_in_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

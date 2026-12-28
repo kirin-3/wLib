@@ -6849,3 +6849,20 @@ def test_the_qt_picker_takes_several_files_only_when_asked(monkeypatch):
     Window.answer = None
     assert api._browse_qt_dialog("file", multiple=True) == []
     assert api._browse_qt_dialog("file") == ""
+
+
+def test_a_custom_status_cannot_have_the_name_of_another_one(in_language):
+    api = Api()
+    assert api.save_settings({"custom_play_statuses": ["Oynanıyor"]})["success"]
+    shown = in_language("tr", {"common.play_status.playing": "Oynanıyor"})
+
+    # One that is stored already stays, also when other statuses change.
+    saved = api.save_settings({"custom_play_statuses": ["Oynanıyor", "Later"]})
+    assert saved["success"], saved
+    assert api.save_settings({"custom_play_statuses": ["Later"]})["success"]
+    # Compared as Settings does it: without case and accents, dotted or not.
+    for name in ("OYNANIYOR", "oynaniyor", "Playing", "playing"):
+        refused = api.save_settings({"custom_play_statuses": ["Later", name]})
+        assert refused["success"] is False, name
+        assert shown(refused)["error"]
+    assert api.get_settings()["custom_play_statuses"] == ["Later"]

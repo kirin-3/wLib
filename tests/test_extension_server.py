@@ -2356,3 +2356,20 @@ def test_user_screenshot_route_follows_no_link_out_of_the_folder(
         handler.send_error = MagicMock()
         handler.do_GET()
         handler.send_error.assert_called_once_with(404)
+
+
+def test_the_extension_gets_english_in_every_language(in_language):
+    in_language()
+    url = "https://f95zone.to/threads/demo.123/"
+    handler = _make_extension_handler(
+        f"/api/check?url={url}",
+        matching_game={
+            "id": 8,
+            "f95_url": url,
+            "ownership": "owned",
+            "play_status": "Playing",
+        },
+    )
+    handler.do_GET()
+    body = json.loads(handler.wfile.getvalue())
+    assert (body["playStatus"], body["playStatusLabel"]) == ("Playing", "Playing")

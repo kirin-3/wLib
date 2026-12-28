@@ -19,6 +19,9 @@ from collections.abc import Iterable
 from typing import TypedDict, cast
 from urllib.parse import urlsplit
 
+from core.i18n import start_helper, t
+
+
 LOGIN_URL = "https://play.dlsite.com/login"
 PLAY_HOST = "play.dlsite.com"
 TIME_LIMIT_SECONDS = 600
@@ -147,8 +150,9 @@ class _Outcome:
         self.finishing: bool = False
 
 
-def run() -> int:
+def run(language: str = "") -> int:
     """Open the sign-in window and block until it is done, closed or timed out."""
+    start_helper(language)
     # Qt types are imported here so the helpers above need no display or Qt.
     from PyQt6.QtCore import QTimer, QUrl
     from PyQt6.QtNetwork import QNetworkCookie
@@ -157,7 +161,7 @@ def run() -> int:
     from PyQt6.QtWidgets import QApplication
 
     app = QApplication([sys.argv[0]])
-    app.setApplicationName("wLib DLsite sign-in")
+    app.setApplicationName("wLib DLsite sign-in")  # i18n-ignore: the name of the app
 
     # A profile without a storage name is off the record: nothing on disk.
     profile = QWebEngineProfile(app)
@@ -194,7 +198,7 @@ def run() -> int:
     page = QWebEnginePage(profile, app)
     view = QWebEngineView()
     view.setPage(page)
-    view.setWindowTitle("Sign in to DLsite")
+    view.setWindowTitle(t("window.dlsite.sign_in_to_dlsite"))
     view.resize(520, 760)
 
     outcome = _Outcome()

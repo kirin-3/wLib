@@ -19,7 +19,6 @@ from core.database import (
     get_tag_colors,
     CANONICAL_PLAY_STATUSES,
     DEFAULT_PLAY_STATUS,
-    PLAY_STATUS_LABELS,
     DEFAULT_LAUNCH_MODE,
     RPGMAKER_LINUX_RUNNER_SETTING,
     SYNC_GAME_COLUMNS,
@@ -2997,8 +2996,9 @@ def test_shown_play_status_names_equal_the_ui_list():
             r'^\s*(?:"([^"]+)"|(\w+)): "([^"]+)",$', block, re.MULTILINE
         )
     }
-    assert shown == PLAY_STATUS_LABELS
-    assert tuple(PLAY_STATUS_LABELS) == CANONICAL_PLAY_STATUSES
+    assert shown == {
+        status: play_status_label(status) for status in CANONICAL_PLAY_STATUSES
+    }
     assert play_status_label("Completed") == "Finished"
     assert play_status_label("Backlog") == "Backlog"
 

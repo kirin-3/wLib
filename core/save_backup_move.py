@@ -63,6 +63,7 @@ from core.game_saves import (
     scan_tree,
     write_backup_note,
 )
+from core.messages import size_text
 
 _log = logging.getLogger(__name__)
 
@@ -403,11 +404,11 @@ def _delete_tree(path: str) -> bool:
 
 def _format_size(size: int) -> str:
     value = float(size)
-    for unit in ("B", "KB", "MB"):
+    for unit in ("b", "kb", "mb"):
         if value < 1024:
-            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+            return size_text(int(value) if unit == "b" else value, unit)
         value /= 1024
-    return f"{value:.1f} GB"
+    return size_text(value, "gb")
 
 
 def _is_alias(a: str, b: str) -> bool:

@@ -19,7 +19,7 @@ from typing import cast, final
 
 MAX_STATE_BYTES = 256 * 1024
 # The reason of a page that only waits for an answer (utils/pageResume.ts).
-REQUEST_OPEN = "a request has no answer yet"
+REQUEST_OPEN = "a request has no answer yet"  # i18n-ignore: for the log
 
 
 def _fits(state: object) -> bool:
@@ -39,7 +39,7 @@ class PageUnload:
         self._idle = idle
         self._lock = threading.Lock()
         self._allowed = False
-        self._reason = "the page has not answered"
+        self._reason = "the page has not answered"  # i18n-ignore: for the log
         self._state: object = None
         # A page was unloaded, and the next one continues it.
         self._resume = False
@@ -51,14 +51,17 @@ class PageUnload:
 
     def report(self, allowed: bool, reason: str, state: object) -> None:
         if allowed and not _fits(state):
-            allowed, reason = False, "its state is too large"
+            allowed, reason = (
+                False,
+                "its state is too large",
+            )  # i18n-ignore: for the log
         with self._lock:
             if self._loads:
                 # Chromium hides a page before it goes, so the old one still
                 # says what it says in the tray.
                 return
             self._allowed = allowed
-            self._reason = reason or "the page says no"
+            self._reason = reason or "the page says no"  # i18n-ignore: for the log
             self._state = state if allowed else None
             self._resume = False
 
@@ -70,7 +73,7 @@ class PageUnload:
             state = None
         with self._lock:
             self._allowed = False
-            self._reason = "the page has not answered"
+            self._reason = "the page has not answered"  # i18n-ignore: for the log
             self._resume = state is not None
             self._state = state
             self._loads = True
@@ -87,7 +90,7 @@ class PageUnload:
             if self._resume:
                 return
             self._allowed = False
-            self._reason = "the page has not answered"
+            self._reason = "the page has not answered"  # i18n-ignore: for the log
             self._state = None
 
     def take_resume(self) -> dict[str, object]:

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { useLanguage } from "../i18n/index.ts";
 import { dismissToast, errorReason, followPageVisibility, notify, notifyUndo, setToastHeld, toasts } from "./toast.ts";
 
 test("action toasts close after 8 s while error action toasts stay", (context) => {
@@ -228,6 +229,18 @@ test("errorReason gives a readable sentence for any thrown value", () => {
   assert.equal(errorReason({}), "Something went wrong. Try again.");
   assert.equal(errorReason(undefined, "Try again."), "Try again.");
   assert.equal(errorReason(new Error("Saved nothing!")), "Saved nothing!");
+});
+
+test("errorReason leaves a reason in another language as it is", () => {
+  useLanguage("tr", { "frame.unknown_error": "Bilinmeyen hata" }, []);
+  try {
+    assert.equal(errorReason(new Error("Error: indirme klasörü yok")), "indirme klasörü yok");
+    assert.equal(errorReason("文件不存在。"), "文件不存在。");
+    assert.equal(errorReason("Bilinmeyen hata"), "Something went wrong. Try again.");
+    assert.equal(errorReason(""), "Something went wrong. Try again.");
+  } finally {
+    useLanguage("en", {}, []);
+  }
 });
 
 test("a keyed toast closes the open toast with the same key and ends its offer", (context) => {

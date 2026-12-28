@@ -20,9 +20,10 @@ from core.host_platform import (
     is_linux,
     is_windows,
 )
+from core.messages import msg
 
 KEEP_AWAKE_SETTING = "keep_awake_downloads"
-REASON = "Downloading"
+REASON = msg("common.message.downloading")
 # Battery power and the end of a download that the queue did not report.
 RECHECK_SECONDS = 30.0
 
@@ -77,7 +78,7 @@ class _DBusService:
             # 4: the session must not be suspended for being idle.
             ["wLib", _uint(0), reason, _uint(4)] if self._gnome else ["wLib", reason]
         )
-        reply = self._call("Inhibit", arguments)
+        reply = self._call("Inhibit", arguments)  # i18n-ignore: a method of the system
         if not reply or not isinstance(reply[0], int):
             return False
         self._cookie = reply[0]
@@ -229,7 +230,10 @@ def system_services() -> list[Service]:
             "UnInhibit",
         ),
         _DBusService(
-            gnome, (gnome, "/org/gnome/SessionManager", gnome), "Uninhibit", gnome=True
+            gnome,
+            (gnome, "/org/gnome/SessionManager", gnome),
+            "Uninhibit",  # i18n-ignore: a method of the system
+            gnome=True,
         ),
         _SystemdInhibit(),
     ]

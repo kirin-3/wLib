@@ -6,19 +6,23 @@ import math
 from dataclasses import dataclass, replace
 from typing import cast
 
+from core.messages import msg
+
 MAX_NODES = 50_000
 MAX_DEPTH = 32
 MAX_TEXT = 10_000
 MAX_REPLY = 32 * 1024 * 1024
 # Their value is an entry count, which is not a game value to search for.
-CONTAINER_KINDS = frozenset({"object", "array", "class", "Map", "Set"})
+CONTAINER_KINDS = frozenset(
+    {"object", "array", "class", "Map", "Set"}
+)  # i18n-ignore: types of JavaScript
 
 DETECT = """(() => {
     try {
         const root = window.SugarCube.State.variables;
         return JSON.stringify(!!root && typeof root === "object");
     } catch (_) { return "false"; }
-})()"""
+})()"""  # i18n-ignore: a script
 
 _COMMON = r"""
     const plain = x => Array.isArray(x) || Object.getPrototypeOf(x) === null ||
@@ -27,7 +31,7 @@ _COMMON = r"""
     const writable = (key, d) => key !== "__proto__" && key.length <= maxText &&
         d.writable && (typeof d.value !== "string" ||
             (d.value.length <= maxText && !/[\r\n\u2028\u2029]/.test(d.value)));
-"""
+"""  # i18n-ignore: a script
 
 _SNAPSHOT = r"""
     const root = window.SugarCube.State.variables;
@@ -111,7 +115,7 @@ _SNAPSHOT = r"""
     const hash = h + ":" + body.length + ":" + cut;
     return hash === previous ? '"unchanged"' :
         "[" + JSON.stringify(hash) + "," + cut + "," + body + "]";
-"""
+"""  # i18n-ignore: a script
 
 
 def snapshot_script(previous: str = "") -> str:
@@ -142,13 +146,13 @@ _WRITE = """
         parent = d.value;
     }
     return "null";
-"""
+"""  # i18n-ignore: a script
 
 
 def write_script(path: tuple[str, ...], kind: str, value: str | float | bool) -> str:
     args = json.dumps([MAX_TEXT, path, kind, value], allow_nan=False)
     return (
-        "(function(maxText,path,expected,value){'use strict';try{"
+        "(function(maxText,path,expected,value){'use strict';try{"  # i18n-ignore: a script
         + _COMMON
         + _WRITE
         + "}catch(_){return 'null';}}).apply(null,"
@@ -299,5 +303,5 @@ def parse_input(kind: str, text: str) -> str | float | bool:
             number = math.nan
         if math.isfinite(number):
             return number
-        raise ValueError("Enter a finite number.")
-    raise ValueError("Enter a single line of text or choose True or False.")
+        raise ValueError(msg("window.variables.enter_finite_number"))
+    raise ValueError(msg("window.variables.enter_single_line_of_text"))

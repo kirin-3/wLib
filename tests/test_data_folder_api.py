@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -16,11 +17,12 @@ from core import data_folder as df
 from core import data_folder_check as check
 from core import data_folder_move as mv
 from core import data_folder_start as start
-from core import database
+from core import database, i18n
 from core.api import Api
 from core.api_mixins import data_folder as mixin
 from core.game_mods import CHANGES_FILE
 from core.instance_lock import DATA_USE_LOCK_FILE, lock_file
+from core.messages import msg
 from tests.data_folder_helpers import library_games, make_library
 
 
@@ -338,3 +340,48 @@ def test_a_new_library_needs_a_drive_for_prefixes_and_programs(
     make_library(folder)
     plan = check.validate_data_folder(str(folder), base=str(base), current="")
     assert plan.action == "use"
+
+
+def test_the_move_gets_the_language_of_the_window(
+    api: Api,
+    base: Path,
+    tmp_path: Path,
+    in_language: Callable[..., object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _ = in_language("tr", {"window.data_folder.copying": "Kopyalanıyor…"})
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    target = str(drive)
+    assert api.start_data_folder_change(target, "move", target)["success"]
+    record = df.read_record(str(base))
+    assert record is not None and record.language == "tr"
+
+    # The step at the start has no settings, and the computer is English.
+    used: list[str] = []
+    monkeypatch.setattr(
+        start, "_handle_record", lambda *_args: used.append(i18n.language())
+    )
+    start.run([])
+    assert (used, i18n.language()) == (["tr"], "en")
+
+
+def test_a_failed_move_keeps_its_reason_in_every_language(
+    base: Path, tmp_path: Path, in_language: Callable[..., Callable[[str], str]]
+) -> None:
+    reason = msg("window.data_folder.another_wlib_uses", folder="/data")
+    record = df.MoveRecord(str(base), str(tmp_path / "new"), error=reason)
+    df.write_record(str(base), record)
+    shown = in_language("tr", {"window.data_folder.another_wlib_uses": "{{folder}}!"})
+    saved = df.read_record(str(base))
+    assert saved is not None and saved.error == "Another wLib uses /data."
+    assert shown(saved.error) == "/data!"
+
+    # An older wLib knows neither key.
+    path = base / df.RECORD_FILE
+    data = json.loads(path.read_text("utf-8"))
+    del data["error_message"], data["language"]
+    _ = path.write_text(json.dumps(data), "utf-8")
+    saved = df.read_record(str(base))
+    assert saved is not None and saved.language == ""
+    assert shown(saved.error) == "Another wLib uses /data."

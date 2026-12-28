@@ -11,6 +11,8 @@ import threading
 from collections.abc import Callable, Sequence
 
 from core.host_platform import host_command, host_which, is_windows
+from core.i18n import shown
+from core.messages import msg, msg_count, msg_join, msg_list
 
 logger = logging.getLogger(__name__)
 
@@ -22,39 +24,38 @@ def build_update_summary(
 ) -> tuple[str, str] | None:
     counts: list[str] = []
     if updated_titles:
-        counts.append(
-            f"{len(updated_titles)} game update{'s' if len(updated_titles) != 1 else ''}"
-        )
+        counts.append(msg_count("notice.game_updates", len(updated_titles)))
     if completed_titles:
-        counts.append(
-            f"{len(completed_titles)} wishlist game{'s' if len(completed_titles) != 1 else ''} completed"
-        )
+        counts.append(msg_count("notice.wishlist_completed", len(completed_titles)))
     if abandoned_titles:
-        counts.append(
-            f"{len(abandoned_titles)} game{'s' if len(abandoned_titles) != 1 else ''} abandoned"
-        )
+        counts.append(msg_count("notice.games_abandoned", len(abandoned_titles)))
     if not counts:
         return None
     # A game can be in two lists (a new build and the Abandoned prefix); name it once.
     titles = list(
         dict.fromkeys([*updated_titles, *completed_titles, *abandoned_titles])
     )
-    body = ", ".join(titles[:2])
-    if len(titles) > 2:
-        body += f" and {len(titles) - 2} more"
-    return ", ".join(counts), body
+    return msg_list(counts), some_names(titles)
+
+
+def some_names(names: Sequence[str]) -> str:
+    """ "A, B and 3 more"."""
+    text = msg_list(names[:2])
+    if len(names) <= 2:
+        return text
+    return msg("common.names_and_more", names=text, number=len(names) - 2)
 
 
 def build_nothing_new(checked: int, failed: int, error: str = "") -> tuple[str, str]:
     """The end of a check from the tray that found nothing."""
     if failed and not checked:
-        return "Update check failed", "No game could be checked."
+        return msg("notice.update_check_failed"), msg("notice.no_game_checked")
     if error and not failed:
-        return "Update check failed", error
-    body = f"wLib checked {checked} game{'s' if checked != 1 else ''}."
+        return msg("notice.update_check_failed"), error
+    body: list[str] = [msg_count("notice.checked_games", checked)]
     if failed:
-        body += f" {failed} could not be checked."
-    return "No new game updates", body
+        body.append(msg_count("notice.games_not_checked", failed))
+    return msg("notice.no_new_updates"), msg_join(body)
 
 
 def _send(title: str, body: str) -> None:
@@ -128,7 +129,9 @@ def set_tray_sender(sender: Callable[[str, str, str], None] | None) -> None:
 
 def send_notification(title: str, body: str, route: str = "/updates") -> None:
     """Best effort. `route` is the page of the app that a click opens, where
-    the system tells wLib about clicks (Windows)."""
+    the system tells wLib about clicks (Windows). It shows in the language in
+    use."""
+    title, body = shown(title), shown(body)
     if is_windows():
         sender = _tray_sender
         if sender is not None:

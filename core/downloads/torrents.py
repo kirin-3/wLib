@@ -29,6 +29,7 @@ from core.archive_formats import ARCHIVE_SUFFIXES as _ARCHIVE_SUFFIXES
 from core.downloads import roots, seeding, torrent_settings
 from core.downloads.bencode import TorrentMeta, parse_torrent
 from core.downloads.transfer import DownloadError
+from core.messages import size_text
 from core.network_policy import explicit_network_scope
 from core.source_choices import local_only
 
@@ -108,11 +109,11 @@ def free_space(path: Path) -> int:
 
 def _size_text(size: int) -> str:
     value = float(size)
-    for unit in ("B", "KiB", "MiB", "GiB"):
-        if value < 1024 or unit == "GiB":
-            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+    for unit in ("b", "kib", "mib"):
+        if value < 1024:
+            return size_text(int(value) if unit == "b" else value, unit)
         value /= 1024
-    return f"{value:.1f} GiB"
+    return size_text(value, "gib")
 
 
 def find_payload(data_dir: Path) -> tuple[str, str]:

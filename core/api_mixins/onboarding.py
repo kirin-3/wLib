@@ -16,6 +16,7 @@ from core.database import (
     update_setting,
     update_settings,
 )
+from core.messages import msg
 
 
 class OnboardingMixin(ApiBase):
@@ -47,27 +48,38 @@ class OnboardingMixin(ApiBase):
         except sqlite3.Error as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not read onboarding state",
+                "error": str(exc)
+                or msg("setup.message.could_not_read_onboarding_state"),
             }
 
     def set_onboarding_step(self, step: object = None) -> dict[str, object]:
         if not isinstance(step, str) or step not in LEGACY_ONBOARDING_STEPS:
-            return {"success": False, "error": "Invalid onboarding step"}
+            return {
+                "success": False,
+                "error": msg("internal.onboarding.invalid_onboarding_step"),
+            }
         mapped = LEGACY_ONBOARDING_STEPS[step]
         if mapped not in ONBOARDING_STEPS:
-            return {"success": False, "error": "Invalid onboarding step"}
+            return {
+                "success": False,
+                "error": msg("internal.onboarding.invalid_onboarding_step"),
+            }
         try:
             update_setting("onboarding_step", mapped)
             return {"success": True, "step": mapped}
         except sqlite3.Error as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not save onboarding step",
+                "error": str(exc)
+                or msg("setup.message.could_not_save_onboarding_step"),
             }
 
     def finish_onboarding(self, status: object = None) -> dict[str, object]:
         if not isinstance(status, str) or status not in ONBOARDING_FINISHED_STATES:
-            return {"success": False, "error": "Invalid onboarding status"}
+            return {
+                "success": False,
+                "error": msg("internal.onboarding.invalid_onboarding_status"),
+            }
         try:
             # The hold stays when this write fails, so nothing goes out
             # before the choice is stored.
@@ -87,7 +99,7 @@ class OnboardingMixin(ApiBase):
         except (sqlite3.Error, OSError, RuntimeError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not finish onboarding",
+                "error": str(exc) or msg("setup.message.could_not_finish_onboarding"),
             }
 
     def dismiss_onboarding_intro(self) -> dict[str, object]:
@@ -98,7 +110,8 @@ class OnboardingMixin(ApiBase):
         except sqlite3.Error as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not save the introduction state",
+                "error": str(exc)
+                or msg("setup.message.could_not_save_introduction_state"),
             }
 
     def release_catalog_hold(self) -> dict[str, object]:
@@ -112,5 +125,6 @@ class OnboardingMixin(ApiBase):
         except (sqlite3.Error, OSError, RuntimeError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not release catalog hold",
+                "error": str(exc)
+                or msg("setup.message.could_not_release_catalog_hold"),
             }

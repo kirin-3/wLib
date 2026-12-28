@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Final, Protocol
 
 from core.drive_names import NameMapper, has_unsafe_drive_part
+from core.messages import size_text
 
 ENGINE_RENPY = "renpy"
 ENGINE_RPGM = "rpgm"
@@ -138,11 +139,11 @@ def detect_engine(folder: str, exe_path: str = "") -> str:
 
 def format_bytes(size: int) -> str:
     value = float(size)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+    for unit in ("b", "kb", "mb"):
+        if value < 1024:
+            return size_text(value, unit)
         value /= 1024
-    return f"{value:.1f} GB"
+    return size_text(value, "gb")
 
 
 # ── Shared extraction helpers ──

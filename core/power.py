@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import cast
 
 POWER_SUPPLY_DIR = "/sys/class/power_supply"
-_MAINS_TYPES = ("Mains", "USB")
+_MAINS_TYPES = ("Mains", "USB")  # i18n-ignore: a value of the system
 
 
 def _read(path: Path) -> str:

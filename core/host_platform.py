@@ -10,6 +10,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Literal, TypedDict, cast, final
 
 from core.data_choice import chosen_folder
+from core.messages import msg
 
 
 MOD_CHANGES_FILE = "mod-changes.json"
@@ -75,7 +76,9 @@ def _default_data_dir(
     if host == "windows":
         base = str(env.get("LOCALAPPDATA") or "").strip()
         if not base:
-            base = os.path.join(_home(home), "AppData", "Local")
+            base = os.path.join(
+                _home(home), "AppData", "Local"
+            )  # i18n-ignore: name of a folder
     else:
         legacy_dir = os.path.join(_home(home), ".local", "share", "wLib")
         xdg_home = str(env.get("XDG_DATA_HOME") or "").strip()
@@ -274,7 +277,7 @@ def get_platform_capabilities(platform: str | None = None) -> PlatformCapabiliti
 def unsupported_on_host(feature: str) -> dict[str, object]:
     return {
         "success": False,
-        "error": f"{feature} is only available on Linux.",
+        "error": msg("common.message.only_available_on_linux", feature=feature),
         "code": "unsupported_platform",
         "error_code": "unsupported_platform",
     }
@@ -341,7 +344,7 @@ def _host_directory_arg(cwd: str | None = None) -> str:
 # yet). The trap escalates to SIGKILL on the host because flatpak-spawn cannot
 # forward the sandbox-side SIGKILL from Launcher.stop().
 _HOST_SUPERVISOR_SCRIPT = (
-    'setsid "$@" & g=$!; '
+    'setsid "$@" & g=$!; '  # i18n-ignore: a script
     'trap "kill -TERM -$g 2>/dev/null; (sleep 4; kill -KILL -$g 2>/dev/null) &" TERM INT HUP; '
     "while kill -0 $g 2>/dev/null || kill -0 -$g 2>/dev/null; do sleep 1; done"
 )
@@ -556,7 +559,7 @@ def _start_and_wait_host_process(
 
     cmd = [str(part) for part in argv]
     if not cmd:
-        return False, "No command to run"
+        return False, msg("common.message.no_command_to_run")
     try:
         process = subprocess.Popen(
             cmd,
@@ -577,7 +580,9 @@ def _start_and_wait_host_process(
         return True, ""
     if returncode == 0:
         return True, ""
-    return False, f"{label or cmd[0]} exited with code {returncode}"
+    return False, msg(
+        "common.message.exited_with_code", name=label or cmd[0], code=returncode
+    )
 
 
 def open_on_host(target: str, missing_opener_error: str) -> tuple[bool, str]:
@@ -622,7 +627,7 @@ def launch_browser_on_windows(argv: Sequence[str]) -> tuple[bool, str]:
     """Start a chosen browser executable on Windows without a console window."""
     cmd = [str(part) for part in argv]
     if not cmd:
-        return False, "No browser command to run"
+        return False, msg("common.message.no_browser_command_to_run")
     try:
         _ = subprocess.Popen(
             cmd,
@@ -696,7 +701,7 @@ def host_system_layout() -> tuple[bool, dict[str, str]]:
                 continue
         return os.path.isdir("/nix/store"), links
     script = (
-        "[ -d /nix/store ] && echo nix; "
+        "[ -d /nix/store ] && echo nix; "  # i18n-ignore: a script
         'for p in "$@"; do [ -L "$p" ] && printf "link %s %s\\n" "$p" "$(readlink "$p")"; done'
     )
     try:
@@ -755,7 +760,7 @@ def host_x11_sockets() -> tuple[str, ...]:
         except OSError:
             return ()
     else:
-        script = 'for p in "$1"/*; do [ -S "$p" ] && printf "%s\\n" "${p##*/}"; done; :'
+        script = 'for p in "$1"/*; do [ -S "$p" ] && printf "%s\\n" "${p##*/}"; done; :'  # i18n-ignore: a script
         try:
             completed = subprocess.run(
                 [
@@ -898,7 +903,9 @@ def _posix_language(locale: str) -> str:
     """ "de-AT" for "de_AT.UTF-8@euro"."""
     name, _, variant = locale.partition("@")
     language, *region = name.partition(".")[0].replace("-", "_").split("_")
-    script = {"latin": "Latn", "cyrillic": "Cyrl"}.get(variant.lower())
+    script = {"latin": "Latn", "cyrillic": "Cyrl"}.get(
+        variant.lower()
+    )  # i18n-ignore: codes of scripts
     return "-".join([language, *([script] if script else []), *region])
 
 
@@ -964,11 +971,13 @@ def open_windows_system_target(
     target: str, *, platform: str | None = None
 ) -> tuple[bool, str]:
     if not is_windows(platform):
-        return False, "Windows system associations are unavailable on this host."
+        return False, msg(
+            "settings.message.windows_system_associations_unavailable_on_host"
+        )
 
     startfile = getattr(os, "startfile", None)
     if not callable(startfile):
-        return False, "Windows system association API is unavailable."
+        return False, msg("settings.message.windows_system_association_api_unavailable")
 
     try:
         _ = startfile(target)

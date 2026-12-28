@@ -13,7 +13,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import final
 
+from core.desktop_notify import some_names
 from core.downloads import failures
+from core.messages import msg, msg_count
 
 DOWNLOAD_NOTIFICATIONS_SETTING = "download_notifications"
 DOWNLOADS_ROUTE = "/downloads"
@@ -22,26 +24,26 @@ GROUP_SECONDS = 3.0
 # The page has the full sentence with its actions (`failureInfo()` in
 # `ui/src/utils/downloadQueue.ts`); this is the short reason.
 REASONS: dict[str, str] = {
-    failures.NETWORK: "the host stopped responding",
-    failures.REMOVED: "the file is no longer available",
-    failures.QUOTA: "the host's transfer limit was reached",
-    failures.CHALLENGE: "the host asks for a check in the browser",
-    failures.INVALID: "the file cannot be used",
-    failures.FILE_TYPE: "wLib cannot install this file type",
-    failures.DISK: "there is not enough disk space",
-    failures.WRITE: "wLib could not write the file",
-    failures.DOWNLOAD_ROOT_MISSING: "the download folder is not available",
-    failures.SIGN_IN: "you need to sign in again",
-    failures.EXTENSION: "it needs the browser extension",
-    failures.NEEDS_BROWSER: "it continues in the browser",
-    failures.CHECK_TIMEOUT: "the check in the browser was not finished",
-    failures.PERMISSION: "a permission in the browser extension is off",
-    failures.MIRROR_GONE: "the download link is no longer offered",
-    failures.NO_FILE: "no downloaded file was found",
-    failures.ENGINE: "the torrent engine stopped",
+    failures.NETWORK: msg("notice.reason.network"),
+    failures.REMOVED: msg("notice.reason.removed"),
+    failures.QUOTA: msg("notice.reason.quota"),
+    failures.CHALLENGE: msg("notice.reason.browser_check"),
+    failures.INVALID: msg("notice.reason.unusable"),
+    failures.FILE_TYPE: msg("notice.reason.file_type"),
+    failures.DISK: msg("notice.reason.disk"),
+    failures.WRITE: msg("notice.reason.write"),
+    failures.DOWNLOAD_ROOT_MISSING: msg("notice.reason.folder_missing"),
+    failures.SIGN_IN: msg("notice.reason.sign_in"),
+    failures.EXTENSION: msg("notice.reason.needs_extension"),
+    failures.NEEDS_BROWSER: msg("notice.reason.needs_browser"),
+    failures.CHECK_TIMEOUT: msg("notice.reason.check_timeout"),
+    failures.PERMISSION: msg("notice.reason.permission"),
+    failures.MIRROR_GONE: msg("notice.reason.link_gone"),
+    failures.NO_FILE: msg("notice.reason.no_file"),
+    failures.ENGINE: msg("notice.reason.torrent_engine"),
 }
-BROWSER_CHECK_REASON = "the host asks for a check in the browser"
-OTHER_REASON = "the download failed"
+BROWSER_CHECK_REASON = msg("notice.reason.browser_check")
+OTHER_REASON = msg("notice.reason.other")
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,7 @@ def change_from_job(info: Mapping[str, object], title: str) -> Change:
         reason = REASONS.get(code, OTHER_REASON)
     part = info.get("part")
     return Change(
-        title or "A game",
+        title or msg("common.message.a_game"),
         ready,
         info.get("mod") is True,
         reason,
@@ -78,23 +80,20 @@ def change_from_job(info: Mapping[str, object], title: str) -> Change:
 
 
 def _names(changes: Sequence[Change]) -> str:
-    titles = list(dict.fromkeys(change.name for change in changes))
-    text = ", ".join(titles[:2])
-    return text + (f" and {len(titles) - 2} more" if len(titles) > 2 else "")
+    return some_names(list(dict.fromkeys(change.name for change in changes)))
 
 
 def _ready_text(changes: Sequence[Change]) -> str:
     if len(changes) == 1:
         change = changes[0]
-        return (
-            f"A mod for {change.title} is ready"
-            if change.mod
-            else f"{change.name} is ready to install"
-        )
+        if change.mod:
+            return msg("notice.mod_ready", title=change.title)
+        return msg("notice.game_ready", title=change.name)
     if all(change.mod for change in changes):
-        return f"{len(changes)} mods are ready"
-    kind = "downloads" if any(change.mod for change in changes) else "games"
-    return f"{len(changes)} {kind} are ready to install"
+        return msg_count("notice.mods_ready", len(changes))
+    if any(change.mod for change in changes):
+        return msg_count("notice.downloads_ready", len(changes))
+    return msg_count("notice.games_ready", len(changes))
 
 
 def build_notification(changes: Sequence[Change]) -> tuple[str, str] | None:
@@ -104,20 +103,31 @@ def build_notification(changes: Sequence[Change]) -> tuple[str, str] | None:
     if stuck and not ready:
         if len(stuck) == 1:
             change = stuck[0]
-            name = f"A mod for {change.title}" if change.mod else change.name
-            return "Download needs you", f"{name}: {change.reason}"
-        return f"{len(stuck)} downloads need you", _names(stuck)
+            name = (
+                msg("notice.mod_for", title=change.title) if change.mod else change.name
+            )
+            return (
+                msg("notice.download_needs_you"),
+                msg("common.named_reason", name=name, reason=change.reason),
+            )
+        return msg_count("notice.downloads_need_you", len(stuck)), _names(stuck)
     if not ready:
         return None
     if stuck:
         more = (
-            f"{stuck[0].name} needs you: {stuck[0].reason}"
+            msg(
+                "notice.needs_you_because",
+                title=stuck[0].name,
+                reason=stuck[0].reason,
+            )
             if len(stuck) == 1
-            else f"{len(stuck)} downloads need you: {_names(stuck)}"
+            else msg_count(
+                "notice.downloads_need_you_named", len(stuck), names=_names(stuck)
+            )
         )
         return _ready_text(ready), more
     if len(ready) == 1:
-        return "Download finished", _ready_text(ready)
+        return msg("notice.download_finished"), _ready_text(ready)
     return _ready_text(ready), _names(ready)
 
 

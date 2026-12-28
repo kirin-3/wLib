@@ -50,7 +50,9 @@ def websocket_accept_key(client_key: str) -> str:
 def encode_server_frame(opcode: int, payload: bytes, *, fin: bool = True) -> bytes:
     """Encode one unfragmented, unmasked server frame."""
     if len(payload) > MAX_MESSAGE_BYTES:
-        raise MessageTooLarge("server message exceeds 8 MiB")
+        raise MessageTooLarge(
+            "server message exceeds 8 MiB"
+        )  # i18n-ignore: the protocol, for the log
     first = (0x80 if fin else 0x00) | (opcode & 0x0F)
     header = bytearray([first])
     length = len(payload)
@@ -88,7 +90,9 @@ def encode_client_frame(
     if mask is None:
         mask = b"\x01\x02\x03\x04"
     if len(mask) != 4:
-        raise ValueError("mask must be 4 bytes")
+        raise ValueError(
+            "mask must be 4 bytes"
+        )  # i18n-ignore: the protocol, for the log
     first = (0x80 if fin else 0x00) | (opcode & 0x0F)
     header = bytearray([first])
     length = len(payload)
@@ -111,7 +115,9 @@ def _read_exactly(rfile: BinaryIO | BufferedIOBase, count: int) -> bytes:
     while remaining > 0:
         chunk = rfile.read(remaining)
         if not chunk:
-            raise WebSocketError("connection closed mid-frame")
+            raise WebSocketError(
+                "connection closed mid-frame"
+            )  # i18n-ignore: the protocol, for the log
         chunks.append(chunk)
         remaining -= len(chunk)
     return b"".join(chunks)
@@ -131,19 +137,29 @@ def read_frame(rfile: BinaryIO | BufferedIOBase) -> tuple[bool, int, bytes]:
     masked = bool(second & 0x80)
     length = second & 0x7F
     if opcode >= 0x8 and not fin:
-        raise WebSocketError("fragmented control frame")
+        raise WebSocketError(
+            "fragmented control frame"
+        )  # i18n-ignore: the protocol, for the log
     if not masked:
-        raise WebSocketError("client frames must be masked")
+        raise WebSocketError(
+            "client frames must be masked"
+        )  # i18n-ignore: the protocol, for the log
     if length == 126:
         length = struct.unpack("!H", _read_exactly(rfile, 2))[0]
     elif length == 127:
         length = struct.unpack("!Q", _read_exactly(rfile, 8))[0]
         if length >> 63:
-            raise WebSocketError("invalid 64-bit length")
+            raise WebSocketError(
+                "invalid 64-bit length"
+            )  # i18n-ignore: the protocol, for the log
     if opcode >= 0x8 and length > 125:
-        raise WebSocketError("control frame too large")
+        raise WebSocketError(
+            "control frame too large"
+        )  # i18n-ignore: the protocol, for the log
     if length > MAX_MESSAGE_BYTES:
-        raise MessageTooLarge("frame exceeds 8 MiB")
+        raise MessageTooLarge(
+            "frame exceeds 8 MiB"
+        )  # i18n-ignore: the protocol, for the log
     mask = _read_exactly(rfile, 4)
     raw = _read_exactly(rfile, length) if length else b""
     payload = bytes(b ^ mask[i % 4] for i, b in enumerate(raw))
@@ -171,15 +187,21 @@ def recv_message(
         fin, opcode, payload = read_frame(rfile)
         if opcode == OP_TEXT:
             if message.active:
-                raise WebSocketError("new data frame inside fragments")
+                raise WebSocketError(
+                    "new data frame inside fragments"
+                )  # i18n-ignore: the protocol, for the log
             if fin:
                 if len(payload) > MAX_MESSAGE_BYTES:
-                    raise MessageTooLarge("message exceeds 8 MiB")
+                    raise MessageTooLarge(
+                        "message exceeds 8 MiB"
+                    )  # i18n-ignore: the protocol, for the log
                 return ("text", payload)
             message.start(payload)
         elif opcode == OP_CONT:
             if not message.active:
-                raise WebSocketError("orphan continuation frame")
+                raise WebSocketError(
+                    "orphan continuation frame"
+                )  # i18n-ignore: the protocol, for the log
             message.add(payload)
             if fin:
                 return ("text", message.finish())
@@ -190,7 +212,9 @@ def recv_message(
         elif opcode == OP_CLOSE:
             return ("close", payload)
         else:
-            raise WebSocketError(f"unsupported opcode {opcode:#x}")
+            raise WebSocketError(
+                f"unsupported opcode {opcode:#x}"
+            )  # i18n-ignore: the protocol, for the log
 
 
 @final
@@ -217,10 +241,14 @@ class MessageState:
         self.frames += 1
         if len(self.buffer) + len(payload) > MAX_MESSAGE_BYTES:
             self._reset()
-            raise MessageTooLarge("message exceeds 8 MiB")
+            raise MessageTooLarge(
+                "message exceeds 8 MiB"
+            )  # i18n-ignore: the protocol, for the log
         if self.frames > MAX_MESSAGE_FRAGMENTS:
             self._reset()
-            raise MessageTooLarge("message has too many fragments")
+            raise MessageTooLarge(
+                "message has too many fragments"
+            )  # i18n-ignore: the protocol, for the log
         self.buffer += payload
 
     def finish(self) -> bytes:
