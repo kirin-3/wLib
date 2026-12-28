@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { ref } from "vue";
+import { t } from "../i18n";
 import type { RpgmPatch } from "../services/api";
 import {
   draftError,
@@ -65,7 +66,7 @@ const preview = (value: unknown): string => {
   <ul class="raw-list" role="tree">
     <li v-for="child in rawChildren(node).slice(0, shown)" :key="String(child.key)" role="treeitem" :aria-expanded="child.container ? open.has(child.key) : undefined">
       <div class="raw-row">
-        <button v-if="child.container" type="button" class="raw-toggle" :aria-label="`${open.has(child.key) ? 'Collapse' : 'Expand'} ${child.key}`" @click="toggle(child.key)">
+        <button v-if="child.container" type="button" class="raw-toggle" :aria-label="open.has(child.key) ? t('tools.save_editor.collapse', { name: child.key }) : t('tools.save_editor.expand', { name: child.key })" @click="toggle(child.key)">
           {{ open.has(child.key) ? "▾" : "▸" }}
         </button>
         <span v-else class="raw-toggle"></span>
@@ -79,7 +80,7 @@ const preview = (value: unknown): string => {
             class="raw-input"
             :class="{ 'raw-dirty': patches.has(pathKey([...path, child.key])) }"
             :value="shownText(child.key, child.value)"
-            :aria-label="`Value of ${child.key}`"
+            :aria-label="t('tools.save_editor.value_of', { key: child.key })"
             v-bind="invalidAttrs(child.key)"
             @input="typed(child.key, child.value as RawScalar, $event)"
             @blur="emit('settle', fieldId(child.key))"
@@ -89,15 +90,15 @@ const preview = (value: unknown): string => {
             class="raw-input"
             :class="{ 'raw-dirty': patches.has(pathKey([...path, child.key])) }"
             :value="String(current(child.key, child.value))"
-            :aria-label="`Value of ${child.key}`"
+            :aria-label="t('tools.save_editor.value_of', { key: child.key })"
             @change="typed(child.key, child.value as RawScalar, $event)"
             @blur="emit('settle', fieldId(child.key))"
           >
-            <option value="true">true</option>
-            <option value="false">false</option>
+            <option value="true">{{ t("tools.save_editor.true") }}</option>
+            <option value="false">{{ t("tools.save_editor.false") }}</option>
           </select>
         </template>
-        <span v-else class="raw-readonly" :title="child.meta ? 'Used by RPG Maker, read-only' : 'Read-only'">{{ child.value === null ? "null" : preview(child.value) }}</span>
+        <span v-else class="raw-readonly" :title="child.meta ? t('tools.save_editor.used_by_rpgmaker_read_only') : t('tools.save_editor.read_only')">{{ child.value === null ? t("tools.save_editor.null") : preview(child.value) }}</span>
         <span v-if="errorOf(child.key)" :id="fieldErrorId(fieldId(child.key))" class="raw-error">{{ errorOf(child.key) }}</span>
       </div>
       <RpgmRawNode
@@ -111,7 +112,7 @@ const preview = (value: unknown): string => {
       />
     </li>
     <li v-if="rawChildren(node).length > shown">
-      <button type="button" class="raw-more" @click="shown += MAX_ROWS">Show more ({{ rawChildren(node).length - shown }} left)</button>
+      <button type="button" class="raw-more" @click="shown += MAX_ROWS">{{ t("tools.save_editor.show_more_left", { shown: rawChildren(node).length - shown }) }}</button>
     </li>
   </ul>
 </template>

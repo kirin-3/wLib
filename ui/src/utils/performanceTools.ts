@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { LaunchMode } from "./launchMode";
 
 export type PerformanceTool = "gamemode" | "mangohud" | "gamescope";
@@ -10,9 +11,9 @@ export function performanceToolName(tool: PerformanceTool): string {
 }
 
 export function performanceToolState(tool: PerformanceTool, installed: boolean, sandboxEnabled: boolean, launchMode?: LaunchMode): { disabled: boolean; note: string } {
-  if (!installed) return { disabled: true, note: `${TOOL_NAMES[tool]} is not installed.` };
-  if (tool === "gamemode" && sandboxEnabled) return { disabled: true, note: "GameMode does not work in the sandbox." };
+  if (!installed) return { disabled: true, note: t("game.performance.is_not_installed", { tool: TOOL_NAMES[tool] }) };
+  if (tool === "gamemode" && sandboxEnabled) return { disabled: true, note: t("game.performance.gamemode_does_not_work") };
   // Not greyed out: launch targets in other modes still use the setting.
-  if (tool === "mangohud" && launchMode === "rpgmaker_linux") return { disabled: false, note: "MangoHud is not used with the RPG Maker Linux runner." };
+  if (tool === "mangohud" && launchMode === "rpgmaker_linux") return { disabled: false, note: t("game.performance.mangohud_is_not_used") };
   return { disabled: false, note: "" };
 }

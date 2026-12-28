@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { IconAlertTriangle } from "@tabler/icons-vue";
+import { formatFixed, t } from "../i18n";
 import { api, type GameFilePlanEntry, type GameRecord, type UninstallOptions } from "../services/api";
 import { actionableEntries, backupDefault, canCheckAgain, confirmLabel, confirmReason, footerReason, hasInUseWarning, planProblem, showBackupOption } from "../utils/gameFiles";
 import { hiddenSelectionNote } from "../utils/librarySelectionSummary";
@@ -47,7 +48,7 @@ const plan = async () => {
   try {
     const res = await api.planGameUninstall(props.games.map((game) => game.id), overrides.value, props.targetId);
     if (current !== request || !isOpen.value) return;
-    if (!res.success) loadError.value = res.error || "Could not check the game folders.";
+    if (!res.success) loadError.value = res.error || t("game.uninstall.could_not_check_the_game");
     const hadBackupOption = backupVisible.value;
     entries.value = res.games ?? [];
     if (!hadBackupOption) backup.value = backupDefault(entries.value);
@@ -100,36 +101,36 @@ const confirm = () => {
           <div class="flex gap-4">
             <span class="files-icon" aria-hidden="true"><IconAlertTriangle class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
-              <h3 id="uninstall-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ single ? `Uninstall ${entries[0]?.title || games[0]?.title || ""}?` : !loading && goingCount && goingCount < entries.length ? `Uninstall ${goingCount} of ${entries.length} games?` : `Uninstall ${games.length} games?` }}</h3>
-              <p class="mt-1 text-sm" style="color: var(--text-secondary)">wLib deletes the folders shown below. You can undo for a few seconds after you confirm.</p>
+              <h3 id="uninstall-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ single ? t("game.uninstall.title_game", { title: entries[0]?.title || games[0]?.title }) : !loading && goingCount && goingCount < entries.length ? t("game.uninstall.uninstall_of_games", { going_count: formatFixed(goingCount), number: formatFixed(entries.length) }) : t("game.uninstall.uninstall_games", { number: formatFixed(games.length) }) }}</h3>
+              <p class="mt-1 text-sm" style="color: var(--text-secondary)">{{ t("game.uninstall.wlib_deletes_the_folders_shown") }}</p>
               <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
           </div>
 
-          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders…</p>
-          <ul v-else class="space-y-2" aria-label="Games to uninstall">
+          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">{{ t("game.uninstall.checking_the_game_folders") }}</p>
+          <ul v-else class="space-y-2" :aria-label="t('game.uninstall.games_to_uninstall')">
             <li v-for="entry in entries" :key="entry.game_id" class="files-row rounded-lg p-3" :class="{ 'files-row--skipped': planProblem(entry) }">
               <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1">
                   <div v-if="!single || isHidden(entry.game_id) || planProblem(entry)" class="flex items-center gap-2 min-w-0">
                     <span v-if="!single || isHidden(entry.game_id)" class="files-title text-sm font-semibold truncate">{{ entry.title }}</span>
-                    <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">Hidden by filters</span>
-                    <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">Skipped</span>
+                    <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">{{ t("game.uninstall.hidden_by_filters") }}</span>
+                    <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">{{ t("game.uninstall.skipped") }}</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
                   <div v-for="version in entry.versions" :key="version.target_id ?? version.root" class="files-path mt-1 text-xs">
                     {{ version.label }} · <PathText :path="version.root" />
-                    <span v-if="version.saves_inside_root">Saves are inside this folder.</span>
+                    <span v-if="version.saves_inside_root">{{ t("game.uninstall.saves_are_inside_this_folder") }}</span>
                   </div>
                   <div v-if="entry.in_use_warning" class="mt-1 text-xs" style="color: var(--warning-text)" role="note">{{ entry.in_use_warning }}</div>
                   <div v-if="entry.root && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">
-                    <template v-if="entry.saves_inside_root">Saves are inside this folder.</template>
-                    <template v-else-if="entry.saves_folder">Saves stay in {{ entry.saves_folder }}</template>
-                    <template v-else>No save folder found</template>
+                    <template v-if="entry.saves_inside_root">{{ t("game.uninstall.saves_are_inside_this_folder") }}</template>
+                    <template v-else-if="entry.saves_folder">{{ t("game.uninstall.saves_stay", { saves_folder: entry.saves_folder }) }}</template>
+                    <template v-else>{{ t("game.uninstall.no_save_folder_found") }}</template>
                   </div>
                   <div v-if="planProblem(entry)" class="files-reason mt-1 text-xs" role="note">{{ planProblem(entry) }}</div>
                 </div>
-                <button v-if="entry.root && !entry.blocked_reason" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface shrink-0" :aria-label="`Change the folder of ${entry.title}`" @click="changeRoot(entry)">Change…</button>
+                <button v-if="entry.root && !entry.blocked_reason" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface shrink-0" :aria-label="t('game.uninstall.change_the_folder', { title: entry.title })" @click="changeRoot(entry)">{{ t("game.uninstall.change") }}</button>
               </div>
             </li>
           </ul>
@@ -137,21 +138,21 @@ const confirm = () => {
           <div class="space-y-2">
             <label v-if="backupVisible" class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
               <input v-model="backup" type="checkbox" />
-              Back up saves first
+              {{ t("game.uninstall.back_up_saves_first") }}
             </label>
             <label v-if="!targetId" class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
               <input v-model="removeFromLibrary" type="checkbox" />
-              Also remove from library
+              {{ t("game.uninstall.also_remove_from_library") }}
             </label>
-            <p v-if="targetId" class="text-xs">The default version stays installed.</p>
-            <p v-else class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? "The game leaves the library. Save backups stay." : "The game stays in the library as Owned, with its playtime, notes and status." }}</p>
+            <p v-if="targetId" class="text-xs">{{ t("game.uninstall.default_version_stays_installed") }}</p>
+            <p v-else class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? t("game.uninstall.game_leaves_the_library_save") : t("game.uninstall.game_stays_in_the_library") }}</p>
           </div>
         </div>
         <div data-toast-floor class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <span v-if="footerNote && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ footerNote }}</span>
-          <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
-          <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading" @click="plan()">Check again</button>
-          <button class="ui-cancel-btn files-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
+          <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ t("game.uninstall.some_skipped", { going_count: formatFixed(entries.length - goingCount) }) }}</span>
+          <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading" @click="plan()">{{ t("game.uninstall.check_again") }}</button>
+          <button class="ui-cancel-btn files-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">{{ t("common.button.cancel") }}</button>
           <button class="ui-danger-btn ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason" :title="footerNote" @click="confirm">{{ confirmLabel("uninstall", goingCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>

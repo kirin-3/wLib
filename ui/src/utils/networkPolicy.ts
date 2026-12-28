@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { reactive } from "vue";
+import { t } from "../i18n/index.ts";
 
 export interface NetworkPolicyState {
   setupHold: boolean;
@@ -134,19 +135,18 @@ export function declinedNetworkResult<T>(result: T): T {
   return {
     ...(record ?? {}),
     success: false,
-    error: "Not started. Local only stays on for this device.",
+    error: t("frame.network.declined"),
     error_code: LOCAL_ONLY_DECLINED_CODE,
   } as T;
 }
 
 export function localOnlyConfirmPrompt(action: string, detail = ""): LocalOnlyConfirmPrompt {
-  const extra = detail.trim() ? ` ${detail.trim()}` : "";
+  const question = t("frame.network.question", { action });
+  const rest = t("frame.network.stays_on");
   return {
-    title: "Allow network access once?",
-    message:
-      `Local only is turned on for this device. Allow this one-time ${action} to contact the network?` +
-      `${extra} Local only stays on for all other automatic activity, retries and seeding.`,
-    confirmLabel: "Allow once",
-    cancelLabel: "Cancel",
+    title: t("frame.network.title"),
+    message: [question, detail.trim(), rest].filter(Boolean).join(" "),
+    confirmLabel: t("settings.network.local_only_confirm_prompt.confirm_button"),
+    cancelLabel: t("common.button.cancel"),
   };
 }

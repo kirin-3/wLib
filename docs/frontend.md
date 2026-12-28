@@ -90,7 +90,7 @@ The wLib UI is a Vue 3 SPA built with the Composition API, TypeScript, and Vite.
 
 - `ui/src/main.ts`: the first step: styles, error reporter and the texts of the language ([Localization](localization.md)).
 - `ui/src/startApp.ts`: app bootstrap and plugin registration. `main.ts` imports it once the texts are there.
-- `ui/src/i18n/`: `t()`, `tCount()`, `formatNumber()`, `formatDate()` and the names of all texts.
+- `ui/src/i18n/`: `t()`, `tCount()`, `formatNumber()`, `formatDate()`, the names of all texts, and the test that finds text in the code of the page.
 - `ui/src/router/index.ts`: route definitions.
 - `ui/src/services/api.ts`: the only frontend-to-backend bridge.
 
@@ -595,7 +595,7 @@ Keep these event names stable unless backend and frontend are updated together.
 
 The UI uses Tailwind utility classes plus CSS variables in `ui/src/style.css` for theming. Dark/light mode behavior should remain compatible across all updated components.
 
-Text comes from `locales/en.json` in the parts that were moved there: the Stats page and the language rows in Settings ([Localization](localization.md)). A translation can be 40 % longer than English, so let text wrap and never give a button or label a fixed width. New text in other files may use `t()` too.
+All text of the page comes from `locales/en.json` through `t()`, `tCount()` and `TText`; `movedFiles.test.ts` refuses text in the code ([Localization](localization.md)). A translation can be 40 % longer than English, so let text wrap and never give a button or label a fixed width.
 
 ### Page layout
 

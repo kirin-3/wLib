@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { formatDateTime, formatNumber, t, tCount } from "../i18n/index.ts";
 import type { CatalogStatusResponse } from "../services/api";
 import { formatSize } from "./torrentDownloads.ts";
 
@@ -16,9 +17,9 @@ export const CATALOG_SOURCE_LABELS: Record<string, string> = {
 const SOURCE_ORDER = Object.keys(CATALOG_SOURCE_LABELS);
 
 export const formatCatalogTime = (value: string | null | undefined): string => {
-  if (!value) return "never";
+  if (!value) return t("settings.catalog.never");
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : formatDateTime(date);
 };
 
 export interface CatalogSourceLine {
@@ -38,44 +39,44 @@ export const catalogSourceLines = (status: CatalogStatusResponse | null): Catalo
     .map((key) => ({
       key,
       label: CATALOG_SOURCE_LABELS[key] ?? key,
-      count: typeof sources[key]?.count === "number" ? sources[key].count.toLocaleString() : "—",
+      count: typeof sources[key]?.count === "number" ? formatNumber(sources[key].count) : "—",
       updated: formatCatalogTime(sources[key]?.updated_at),
     }));
 };
 
 export const catalogSummary = (status: CatalogStatusResponse | null): string => {
-  if (!status) return "Loading catalog status…";
-  if (status.success === false) return status.error || "Could not read the catalog status.";
-  if (!status.enabled) return "Turned off. wLib does not download the catalog.";
-  if (status.checking && !status.installed) return "Downloading the catalog…";
-  if (!status.installed) return "Not downloaded yet.";
-  return `Built ${formatCatalogTime(status.built_at)}.`;
+  if (!status) return t("settings.catalog.loading_catalog_status");
+  if (status.success === false) return status.error || t("settings.catalog.could_not_read_the_catalog");
+  if (!status.enabled) return t("settings.catalog.turned_off_wlib_does");
+  if (status.checking && !status.installed) return t("settings.catalog.downloading_the_catalog");
+  if (!status.installed) return t("settings.catalog.not_downloaded_yet");
+  return t("settings.catalog.built", { catalog_time: formatCatalogTime(status.built_at) });
 };
 
 /** One line on optional catalog data (device-local, off by default). */
 export const catalogOptionalSummary = (status: CatalogStatusResponse | null): string => {
   if (!status || status.success === false) return "";
-  if (!status.enabled) return "Turn on the game catalog to use optional data.";
+  if (!status.enabled) return t("settings.catalog.turn_on_the_game_catalog");
   const optional = status.optional;
-  if (!optional?.enabled) return "Off. wLib downloads no optional data.";
+  if (!optional?.enabled) return t("settings.catalog.off_wlib_downloads_no_optional");
   const gallery = optional.packages.gallery;
   const releases = optional.packages.releases;
   const parts: string[] = [];
   if (gallery?.active) {
-    const listings = gallery.rows === 1 ? "1 listing" : `${gallery.rows.toLocaleString()} listings`;
-    parts.push(`Image links for ${listings}`);
+    const listings = tCount("settings.catalog.listings", gallery.rows);
+    parts.push(t("settings.catalog.image_links", { listings }));
   }
   if (releases?.active) {
-    const works = releases.rows === 1 ? "1 visual novel" : `${releases.rows.toLocaleString()} visual novels`;
-    parts.push(`VNDB releases for ${works}`);
+    const works = tCount("settings.catalog.visual_novels", releases.rows);
+    parts.push(t("settings.catalog.vndb_releases", { works }));
   }
   if (parts.length) {
     const size = (gallery?.active ? gallery.size : 0) + (releases?.active ? releases.size : 0);
-    return `${parts.join("; ")}, ${formatSize(size)}.`;
+    return t("settings.catalog.optional_data", { data: parts.join("; "), size: formatSize(size) });
   }
-  if (gallery || releases) return "Waiting for data that matches the installed catalog.";
-  if (status.checking) return "Downloading optional data…";
-  return "Not downloaded yet.";
+  if (gallery || releases) return t("settings.catalog.waiting_for_data_that_matches");
+  if (status.checking) return t("settings.catalog.downloading_optional_data");
+  return t("settings.catalog.not_downloaded_yet");
 };
 
 /** Bytes the optional packages use on disk. */

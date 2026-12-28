@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { IconExternalLink } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import { api } from "../../services/api";
 import { settingsGroupTitle } from "../../utils/settingsVisibility";
 import { notifyError } from "../../utils/toast";
@@ -24,24 +25,24 @@ const url = computed(() => `${WIKI_URL}/${props.page}${props.anchor ? `#${props.
 const title = computed(() => props.page.replace(/-/g, " "));
 const group = inject(settingsGroupTitle, null);
 const context = computed(() => props.topic || group?.value || "");
-const label = computed(() => `Help: ${title.value}${context.value ? `, ${context.value}` : ""}. Opens in your browser.`);
+const label = computed(() => context.value ? t("settings.help.opens_in_browser_with_context", { title: title.value, context: context.value }) : t("settings.help.opens_in_browser", { title: title.value }));
 
 const open = async () => {
   try {
     const result = await api.openInBrowser(url.value);
     if (result && result.success === false) {
-      notifyError(result.error || "Could not open link in your browser.");
+      notifyError(result.error || t("settings.help.could_not_open_link"));
     }
   } catch (error) {
-    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
+    notifyError(error instanceof Error ? error.message : t("settings.help.could_not_open_link"));
   }
 };
 </script>
 
 <template>
   <button type="button" class="ui-card-btn ui-card-btn--link settings-help-link shrink-0" data-settings-help
-    :aria-label="label" :title="`${title} in the user guide`" @click="open">
-    Help<IconExternalLink class="w-3.5 h-3.5" aria-hidden="true" />
+    :aria-label="label" :title="t('settings.help.in_the_user_guide', { title: title })" @click="open">
+    {{ t("settings.help.help") }}<IconExternalLink class="w-3.5 h-3.5" aria-hidden="true" />
   </button>
 </template>
 

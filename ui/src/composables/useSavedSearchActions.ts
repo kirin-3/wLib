@@ -2,6 +2,7 @@
 // Connects the saved searches to the Discover page: which pill is active, what
 // a click loads, the name field of "Save search", and where the focus goes.
 import { computed, nextTick, ref, watch, type Ref } from "vue";
+import { t } from "../i18n/index.ts";
 import type { DiscoverHiddenList } from "../services/api";
 import { confirmAction } from "../utils/confirm";
 import {
@@ -89,14 +90,14 @@ export function useSavedSearchActions(page: {
     if (answer.error_code === "name_in_use") {
       const used = findSavedSearch(saved.value.searches, name)?.name ?? name.trim();
       const replace = await confirmAction({
-        title: "Replace this saved search?",
-        message: `“${used}” already exists. Replace it with the current search and filters?`,
-        confirmLabel: "Replace",
+        title: t("discover.saved.save_as.title"),
+        message: t("discover.saved.save_as.message", { used }),
+        confirmLabel: t("common.button.replace"),
       });
       if (!replace) return "";
       answer = await store.save(name, text, filters, "replace");
     }
-    if (!answer.success) return answer.error || "Could not save this search.";
+    if (!answer.success) return answer.error || t("discover.saved.could_not_save_this_search");
     const stored = findSavedSearch(saved.value.searches, name)?.name ?? "";
     loadedName.value = stored;
     saveOpen.value = false;
@@ -109,8 +110,8 @@ export function useSavedSearchActions(page: {
     const entry = findSavedSearch(saved.value.searches, name);
     if (!entry) return;
     const answer = await store.save(name, savedSearchText(search.value), updatedFilters(view.value, entry, hidden.value), "update");
-    if (answer.success) notify(`Updated the saved search “${name}”.`, "success");
-    else notifyError(answer.error || "Could not update the saved search.");
+    if (answer.success) notify(t("discover.saved.updated_the_saved_search", { name }), "success");
+    else notifyError(answer.error || t("discover.saved.could_not_update_the_saved"));
     await focusPill(() => pills()[0]);
   }
 
@@ -125,11 +126,11 @@ export function useSavedSearchActions(page: {
     }
     // Its pill and the name field are gone.
     if (answer.error_code === "not_found") {
-      notifyError(answer.error || "This saved search no longer exists");
+      notifyError(answer.error || t("discover.saved.this_saved_search_no_longer"));
       await focusPill(() => pills()[0]);
       return "";
     }
-    return answer.error || "Could not rename the saved search.";
+    return answer.error || t("discover.saved.could_not_rename_the_saved");
   }
 
   async function remove(name: string): Promise<void> {
@@ -140,9 +141,9 @@ export function useSavedSearchActions(page: {
 
   async function setDefault(name: string): Promise<void> {
     const answer = await store.setDefault(name);
-    if (!answer.success) notifyError(answer.error || "Could not change the default.");
-    else if (name) notify(`“${name}” is the default. It loads when you first open Discover after a start.`, "success");
-    else notify("No default. After a start, Discover opens with your last filters.", "success");
+    if (!answer.success) notifyError(answer.error || t("discover.saved.could_not_change_the_default"));
+    else if (name) notify(t("discover.saved.is_the_default_it_loads", { name }), "success");
+    else notify(t("discover.saved.no_default_after_a_start"), "success");
     await focusPill(() => pills()[0]);
   }
 

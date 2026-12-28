@@ -7,6 +7,7 @@ import VersionText from "./VersionText.vue";
 import { autoBackupNote, backupReasonText, formatBackupLabel, getSaveActionState, keepText } from "../utils/gameSaves";
 import { notify, notifyError } from "../utils/toast";
 import { useEventListener } from "../composables/useEventListener";
+import { t } from "../i18n";
 import PathStatus from "./PathStatus.vue";
 
 const props = defineProps<{
@@ -36,7 +37,7 @@ const load = async (gameId: number, keepVisible = false) => {
     if (request !== requestId || props.gameId !== gameId) return;
     if (result.success === false || !("detected" in result)) {
       saves.value = null;
-      loadError.value = result.error || "Could not load saves";
+      loadError.value = result.error || t("tools.saves.could_not_load_saves");
     } else {
       saves.value = result;
     }
@@ -107,18 +108,18 @@ useEventListener(window, "wlib-save-backup", (event: Event) => {
 const open = async (path: string) => {
   try {
     const res = await api.openFolder(path);
-    if (res && res.success === false) notifyError("Failed to open folder: " + (res.error || "Unknown error"));
+    if (res && res.success === false) notifyError(t("tools.saves.failed_to_open_folder", { reason: res.error || t("frame.unknown_error") }));
   } catch (error) {
-    notifyError("Error opening folder: " + String(error));
+    notifyError(t("tools.saves.error_opening_folder", { reason: String(error) }));
   }
 };
 
 const openBackup = async (name: string) => {
   try {
     const res = await api.openGameSaveBackup(props.gameId, name);
-    if (res && res.success === false) notifyError("Failed to open backup: " + (res.error || "Unknown error"));
+    if (res && res.success === false) notifyError(t("tools.saves.failed_to_open_backup", { reason: res.error || t("frame.unknown_error") }));
   } catch (error) {
-    notifyError("Error opening backup: " + String(error));
+    notifyError(t("tools.saves.error_opening_backup", { reason: String(error) }));
   }
 };
 
@@ -136,7 +137,7 @@ const run = async <T extends { success?: boolean; error?: string; message?: stri
     const result = await call(gameId);
     if (props.gameId !== gameId) return null;
     if (result.success === false) {
-      notifyError(result.error || "Save operation failed");
+      notifyError(result.error || t("tools.saves.save_operation_failed"));
       return null;
     }
     const text = successMessage ? successMessage(result) : result.message;
@@ -166,7 +167,7 @@ const chooseFolder = async () => {
     const picked = await api.browseDirectory(saves.value?.override || saves.value?.effective || "");
     if (picked) await setFolder(picked);
   } catch (error) {
-    notifyError("Error browsing folder: " + String(error));
+    notifyError(t("tools.saves.error_browsing_folder", { reason: String(error) }));
   }
 };
 
@@ -183,7 +184,7 @@ const importFolder = async () => {
     const result = await run("import", (id) => api.importGameSaves(id, picked));
     if (result) await refresh(props.gameId);
   } catch (error) {
-    notifyError("Error importing saves: " + String(error));
+    notifyError(t("tools.saves.error_importing_saves", { reason: String(error) }));
   }
 };
 
@@ -197,13 +198,13 @@ const restore = async (name: string) => {
 const busyText = computed(() => {
   switch (busy.value) {
     case "backup":
-      return "Backing up saves…";
+      return t("tools.saves.backing_up_saves");
     case "import":
-      return "Importing saves…";
+      return t("tools.saves.importing_saves");
     case "restore":
-      return "Restoring backup…";
+      return t("tools.saves.restoring_backup");
     case "choose":
-      return "Saving folder…";
+      return t("tools.saves.saving_folder");
     default:
       return "";
   }
@@ -213,7 +214,7 @@ const busyText = computed(() => {
 <template>
   <div class="saves-section" :aria-busy="busy !== '' || loading">
     <div class="flex items-center justify-between mb-3">
-      <h3 class="detail-group-heading">Saves</h3>
+      <h3 class="detail-group-heading">{{ t("tools.saves.saves") }}</h3>
       <button
         type="button"
         class="ui-card-btn"
@@ -221,13 +222,13 @@ const busyText = computed(() => {
         @click="load(gameId, true)"
       >
         <IconRefresh class="ui-action-icon" />
-        Search again
+        {{ t("tools.saves.search_again") }}
       </button>
     </div>
 
     <p v-if="loading && !saves" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Looking for saves…
+      {{ t("tools.saves.looking_for_saves") }}
     </p>
     <p v-else-if="loadError" role="alert" class="text-xs" style="color: var(--danger-text)">{{ loadError }}</p>
 
@@ -237,14 +238,14 @@ const busyText = computed(() => {
         class="rounded-lg p-3"
         style="background: var(--bg-raised); border: 1px solid var(--border)"
       >
-        <p class="text-xs mb-1" style="color: var(--text-muted)">Saves folder (chosen by you)</p>
+        <p class="text-xs mb-1" style="color: var(--text-muted)">{{ t("tools.saves.saves_folder_chosen") }}</p>
         <p class="text-xs font-mono break-all" style="color: var(--text-primary)">{{ saves.override }}</p>
         <PathStatus :path="saves.override" kind="dir" />
       </div>
 
       <template v-else>
         <p v-if="!saves.detected.length" class="text-xs" style="color: var(--text-muted)">
-          No saves folder was found. The game may store saves in an unexpected location.
+          {{ t("tools.saves.no_saves_folder_was_found") }}
         </p>
         <ul v-else class="space-y-2">
           <li
@@ -261,7 +262,7 @@ const busyText = computed(() => {
                   v-if="entry.path === saves.effective"
                   class="saves-in-use ml-1 text-xs"
                   style="color: var(--brand-text)"
-                  >In use</span
+                  >{{ t("tools.saves.in_use") }}</span
                 >
               </p>
               <p class="truncate text-xs font-mono" style="color: var(--text-muted)" :title="entry.path">
@@ -277,10 +278,10 @@ const busyText = computed(() => {
               type="button"
               class="ui-card-btn"
               :disabled="busy !== ''"
-              :aria-label="`Open folder: ${entry.description}`"
+              :aria-label="t('tools.saves.open_folder', { description: entry.description })"
               @click="open(entry.path)"
             >
-              Open folder
+              {{ t("tools.saves.open_folder_button") }}
             </button>
             <button
               v-if="entry.path !== saves.effective"
@@ -289,12 +290,12 @@ const busyText = computed(() => {
               :disabled="busy !== ''"
               @click="setFolder(entry.path)"
             >
-              Use this
+              {{ t("tools.saves.use") }}
             </button>
           </li>
         </ul>
         <p v-if="saves.detected.some((entry) => !entry.eligible)" class="text-xs italic" style="color: var(--text-muted)">
-          wLib does not use the game's own folder on its own, because it may hold other files too. If your saves are there, choose "Use this".
+          {{ t("tools.saves.wlib_does_not_use") }}
         </p>
       </template>
 
@@ -307,7 +308,7 @@ const busyText = computed(() => {
           @click="open(saves.effective)"
         >
           <IconFolderOpenFilled class="ui-action-icon" />
-          Open folder
+          {{ t("tools.saves.open_folder_button") }}
         </button>
         <button
           type="button"
@@ -316,7 +317,7 @@ const busyText = computed(() => {
           :aria-describedby="actions.canBackup ? undefined : blockedReason"
           @click="backup"
         >
-          Back up
+          {{ t("tools.saves.back_up") }}
         </button>
         <button
           type="button"
@@ -325,7 +326,7 @@ const busyText = computed(() => {
           :aria-describedby="actions.canImport ? undefined : blockedReason"
           @click="importFolder"
         >
-          Import…
+          {{ t("tools.saves.import") }}
         </button>
         <button
           type="button"
@@ -333,7 +334,7 @@ const busyText = computed(() => {
           :disabled="busy !== ''"
           @click="chooseFolder"
         >
-          Choose folder…
+          {{ t("tools.saves.choose_folder") }}
         </button>
         <button
           v-if="saves.override"
@@ -342,7 +343,7 @@ const busyText = computed(() => {
           :disabled="busy !== ''"
           @click="setFolder('')"
         >
-          Use detected folder
+          {{ t("tools.saves.use_detected_folder") }}
         </button>
       </div>
 
@@ -359,11 +360,11 @@ const busyText = computed(() => {
       </p>
 
       <div>
-        <h4 class="saves-label">Backups</h4>
+        <h4 class="saves-label">{{ t("tools.saves.backups") }}</h4>
         <p v-if="!saves.backups_available" role="status" class="text-xs" style="color: var(--warning-text)" data-testid="save-backups-unavailable">
-          The save backup folder is not available. Connect its drive, or choose another folder in Settings. New backups fail until then.
+          {{ t("tools.saves.save_backup_folder") }}
         </p>
-        <p v-else-if="!saves.backups.length" class="text-xs" style="color: var(--text-muted)">No backups yet.</p>
+        <p v-else-if="!saves.backups.length" class="text-xs" style="color: var(--text-muted)">{{ t("tools.saves.no_backups_yet") }}</p>
         <ul v-else class="space-y-2">
           <li
             v-for="item in saves.backups"
@@ -381,26 +382,26 @@ const busyText = computed(() => {
               type="button"
               class="ui-card-btn"
               :disabled="busy !== ''"
-              :aria-label="`Open folder: backup of ${formatBackupLabel(item.name)}`"
+              :aria-label="t('tools.saves.open_folder_backup', { backup: formatBackupLabel(item.name) })"
               @click="openBackup(item.name)"
             >
-              Open folder
+              {{ t("tools.saves.open_folder_button") }}
             </button>
             <button
               type="button"
               class="ui-card-btn"
               :disabled="!actions.canRestore"
-              :aria-label="`Restore the backup of ${formatBackupLabel(item.name)}`"
+              :aria-label="t('tools.saves.restore_the_backup', { backup: formatBackupLabel(item.name) })"
               :aria-describedby="actions.canRestore ? undefined : blockedReason"
               :title="actions.canRestore ? undefined : actions.message"
               @click="restore(item.name)"
             >
-              {{ restoring === item.name ? "Restoring…" : "Restore" }}
+              {{ restoring === item.name ? t("tools.saves.restoring") : t("common.button.restore") }}
             </button>
           </li>
         </ul>
         <p class="text-xs mt-2" style="color: var(--text-muted)">
-          {{ keepLabel }} Change this in Settings. Restore and Import replace saves that have the same file name and keep the others. wLib backs up your current saves first.
+          {{ t("tools.saves.change_this_in_settings_restore", { keep_label: keepLabel }) }}
         </p>
       </div>
     </div>

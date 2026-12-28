@@ -6,6 +6,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { IconDownload, IconFileImport, IconListCheck, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-vue";
+import { t, tCountPlain } from "../i18n";
 import { api, type ApiBasicResponse, type GameMod, type GameModJobResult, type InstallRecipe } from "../services/api";
 import { confirmAction } from "../utils/confirm";
 import { appliedRecipeIds, isPreviewPiece, needsCheckAgain, recipeSummary, sortRecipes, unhashedNote } from "../utils/recipes";
@@ -50,7 +51,7 @@ const sorted = computed(() => sortRecipes(recipes.value, applied.value));
 const load = async () => {
   try {
     const result = await api.listRecipes();
-    if (result.success === false) listError.value = result.error || "Could not load the recipes.";
+    if (result.success === false) listError.value = result.error || t("tools.recipes.could_not_load_the_recipes");
     else recipes.value = result.recipes ?? [];
   } catch (error) {
     listError.value = errorReason(error);
@@ -68,7 +69,7 @@ const check = async (recipe: InstallRecipe, mode: "apply" | "recheck") => {
   const failed = await props.runJob(
     () => api.checkRecipe(props.gameId, recipe.id, props.targetId),
     (result) => {
-      if (result.success === false) listError.value = result.error || "Could not check the recipe.";
+      if (result.success === false) listError.value = result.error || t("tools.recipes.could_not_check_the_recipe");
       else checkFor.value = { recipe, check: result, mode };
     },
   );
@@ -83,7 +84,7 @@ const preview = async (files: string[], acceptWarnings: boolean) => {
     () => api.applyRecipe(props.gameId, current.recipe.id, { step: "preview", files, accept_warnings: acceptWarnings }, props.targetId),
     (result) => {
       if (result.success === false) {
-        dialogError.value = result.error || "Could not read the recipe files.";
+        dialogError.value = result.error || t("tools.recipes.could_not_read_the_recipe");
         if (result.requires && checkFor.value) {
           checkFor.value = { ...checkFor.value, check: { ...checkFor.value.check, requires: result.requires, blocked: true } };
         }
@@ -112,11 +113,11 @@ const applyRecipe = async (launch: { run_japanese_locale?: boolean; launch_targe
     (result) => {
       previewFor.value = null;
       if (result.success === false) {
-        listError.value = `The recipe was not applied: ${result.error || "the mod change failed."} The game is as before.`;
+        listError.value = t("tools.recipes.not_applied", { reason: result.error || t("tools.recipes.mod_change_failed") });
         return;
       }
       const count = result.mod_ids?.length ?? 0;
-      notify(`${count === 1 ? "1 mod was" : `${count} mods were`} added and turned on.`, "success", current.recipe.name);
+      notify(tCountPlain("tools.recipes.mods_were_added_and_turned", count), "success", current.recipe.name);
     },
   );
   if (failed) dialogError.value = failed;
@@ -142,18 +143,20 @@ const importRecipe = async () => {
     let result = await api.importRecipeFile(path);
     if (result.success === false && result.error_code === "recipe_exists") {
       const replace = await confirmAction({
-        title: "Replace recipe?",
-        message: `"${result.existing_name ?? "A recipe"}" has the same ID as "${result.name ?? "this recipe"}". Replace it with the file you chose?`,
-        confirmLabel: "Replace",
+        title: t("tools.recipes.import_recipe.title"),
+        message: t("tools.recipes.same_id", {
+          old: result.existing_name ?? t("tools.recipes.a_recipe"), new: result.name ?? t("tools.recipes.this_recipe"),
+        }),
+        confirmLabel: t("common.button.replace"),
       });
       if (!replace) return;
       result = await api.importRecipeFile(path, true);
     }
     if (result.success === false) {
-      listError.value = result.error || "Could not import the recipe.";
+      listError.value = result.error || t("tools.recipes.could_not_import_the_recipe");
       return;
     }
-    notify(`Recipe "${result.recipe?.name ?? ""}" was imported.`, "success");
+    notify(t("tools.recipes.was_imported", { name: result.recipe?.name }), "success");
     await load();
   } catch (error) {
     listError.value = errorReason(error);
@@ -166,8 +169,8 @@ const exportRecipe = async (recipe: InstallRecipe) => {
     const folder = await api.browseDirectory("");
     if (!folder) return;
     const result = await api.exportRecipeFile(recipe.id, folder);
-    if (result.success === false) listError.value = result.error || "Could not export the recipe.";
-    else notify(`Saved to ${result.path ?? folder}`, "success", recipe.name);
+    if (result.success === false) listError.value = result.error || t("tools.recipes.could_not_export_the_recipe");
+    else notify(t("tools.recipes.saved", { folder: result.path ?? folder }), "success", recipe.name);
   } catch (error) {
     listError.value = errorReason(error);
   }
@@ -175,14 +178,14 @@ const exportRecipe = async (recipe: InstallRecipe) => {
 
 const deleteRecipe = async (recipe: InstallRecipe) => {
   const confirmed = await confirmAction({
-    title: "Delete recipe?",
-    message: `"${recipe.name}" is deleted from wLib. Mods it added stay in their games.`,
-    confirmLabel: "Delete",
+    title: t("tools.recipes.delete_recipe.title"),
+    message: t("tools.recipes.delete_recipe.message", { recipe: recipe.name }),
+    confirmLabel: t("common.button.delete"),
     danger: true,
   });
   if (!confirmed) return;
   const result = await api.deleteRecipe(recipe.id).catch((error: unknown) => ({ success: false, error: errorReason(error) }));
-  if (result.success === false) listError.value = result.error || "Could not delete the recipe.";
+  if (result.success === false) listError.value = result.error || t("tools.recipes.could_not_delete_the_recipe");
   await load();
 };
 
@@ -192,12 +195,12 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
   try {
     const result = await api.makeRecipeFromMods(props.gameId, options, props.targetId);
     if (result.success === false) {
-      makeError.value = result.error || "Could not make the recipe.";
+      makeError.value = result.error || t("tools.recipes.could_not_make_the_recipe");
       return;
     }
     makeOpen.value = false;
     const note = unhashedNote(result.unhashed ?? []);
-    notify(note || "Export it to share it.", note ? "info" : "success", `Recipe "${result.recipe?.name ?? options.name}" was made`);
+    notify(note || t("tools.recipes.export_it_to_share"), note ? "info" : "success", t("tools.recipes.recipe_was_made", { name: result.recipe?.name ?? options.name }));
     await load();
   } catch (error) {
     makeError.value = errorReason(error);
@@ -210,11 +213,11 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
 <template>
   <section class="space-y-2" aria-labelledby="recipes-heading" data-testid="recipes-section">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 id="recipes-heading" class="detail-group-heading !mb-0">Recipes</h3>
+      <h3 id="recipes-heading" class="detail-group-heading !mb-0">{{ t("tools.recipes.recipes") }}</h3>
       <div class="flex flex-wrap gap-2">
         <button type="button" class="ui-card-btn !text-xs" :disabled="running" data-testid="recipe-import" @click="importRecipe">
           <IconFileImport class="ui-action-icon" />
-          Import recipe
+          {{ t("tools.recipes.import_recipe") }}
         </button>
         <button
           type="button"
@@ -225,18 +228,18 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
           @click="makeError = ''; makeOpen = true"
         >
           <IconPlus class="ui-action-icon" />
-          Make a recipe
+          {{ t("tools.recipes.make_a_recipe") }}
         </button>
       </div>
     </div>
     <p class="text-xs" style="color: var(--text-muted)">
-      A recipe lists mod files and where they go. Apply one to add its mods in one step.
+      {{ t("tools.recipes.recipe_lists_mod_files") }}
     </p>
     <p v-if="!mods.length" id="recipe-make-hint" class="text-xs" style="color: var(--text-muted)" data-testid="recipe-make-hint">
-      To make a recipe, add a mod first: a recipe is made from this game's mods.
+      {{ t("tools.recipes.to_make_a_recipe_add") }}
     </p>
     <p v-if="listError" class="save-status-error" role="alert" data-testid="recipe-error">{{ listError }}</p>
-    <p v-if="!sorted.length" class="text-sm" style="color: var(--text-muted)">No recipes yet.</p>
+    <p v-if="!sorted.length" class="text-sm" style="color: var(--text-muted)">{{ t("tools.recipes.no_recipes_yet") }}</p>
     <ul v-else class="space-y-2">
       <li
         v-for="recipe in sorted"
@@ -250,7 +253,7 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
             <span class="truncate">{{ recipe.name }}</span>
           </p>
           <p class="text-xs" style="color: var(--text-muted)">
-            {{ recipeSummary(recipe) }}<template v-if="recipe.game.title"> · {{ recipe.game.title }}</template><template v-if="applied.has(recipe.id)"> · applied here</template>
+            {{ recipeSummary(recipe) }}<template v-if="recipe.game.title"> · {{ recipe.game.title }}</template><template v-if="applied.has(recipe.id)">{{ " " }}{{ t("tools.recipes.applied_here") }}</template>
           </p>
         </div>
         <div class="flex flex-wrap gap-1.5">
@@ -263,20 +266,20 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
             @click="check(recipe, 'recheck')"
           >
             <IconRefresh class="ui-action-icon" />
-            Check again
+            {{ t("tools.recipes.check_again") }}
           </button>
           <button type="button" class="ui-card-btn !text-xs" :disabled="running" data-testid="recipe-apply-start" @click="check(recipe, 'apply')">
-            Apply
+            {{ t("common.button.apply") }}
           </button>
-          <button type="button" class="ui-card-btn !text-xs" :disabled="running" :aria-label="`Export ${recipe.name}`" @click="exportRecipe(recipe)">
+          <button type="button" class="ui-card-btn !text-xs" :disabled="running" :aria-label="t('tools.recipes.export', { recipe: recipe.name })" @click="exportRecipe(recipe)">
             <IconDownload class="ui-action-icon" />
-            Export
+            {{ t("common.button.export") }}
           </button>
           <button
             type="button"
             class="ui-card-btn ui-card-btn--danger !text-xs"
             :disabled="running"
-            :aria-label="`Delete ${recipe.name}`"
+            :aria-label="t('tools.recipes.delete', { recipe: recipe.name })"
             data-testid="recipe-delete"
             @click="deleteRecipe(recipe)"
           >

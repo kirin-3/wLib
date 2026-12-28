@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type {
   RpgmakerLinuxRunnerStatus,
   RpgmakerRunnerInstallStatus,
@@ -25,7 +26,7 @@ export const formatRpgmakerInstallStage = (
   installStatus: RpgmakerRunnerInstallStatus | null | undefined,
 ): string => {
   if (!installStatus || !installStatus.running) return "";
-  const base = installStatus.stage || "Installing…";
+  const base = installStatus.stage || t("settings.rpgmaker_runner.installing");
   if (installStatus.total > 0 && installStatus.done > 0) {
     return `${base} (${formatSize(installStatus.done)} / ${formatSize(installStatus.total)})`;
   }
@@ -49,8 +50,8 @@ export const getRpgmakerRunnerUiState = (
     mkxpzInstalled,
     mkxpzPath,
     mkxpzStatusText: mkxpzInstalled
-      ? `Installed: ${mkxpzPath}`
-      : "Optional · not installed",
+      ? t("settings.rpgmaker_runner.installed", { mkxpz_path: mkxpzPath })
+      : t("settings.rpgmaker_runner.optional_not_installed"),
     showMkxpzInstall: status.available && !mkxpzInstalled && supported,
     installing,
     installTarget: installStatus?.target || "",

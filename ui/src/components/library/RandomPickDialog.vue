@@ -5,6 +5,7 @@
 // of the pool was shown. Play uses the library's launch path and guards.
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconDice5, IconPlayerPlayFilled } from "@tabler/icons-vue";
+import { t, tCountPlain } from "../../i18n";
 import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
@@ -37,7 +38,7 @@ const canPickAgain = computed(() => props.pool.length > 1);
 const statusMeta = computed(() => (picked.value ? getGamePlayStatusMeta(picked.value) : null));
 const playtime = computed(() => {
   const seconds = Number(picked.value?.playtime_seconds ?? 0);
-  return seconds > 0 ? formatPlaytime(seconds) : "Not played yet";
+  return seconds > 0 ? formatPlaytime(seconds) : t("library.random.not_played_yet");
 });
 
 const pick = () => {
@@ -89,9 +90,9 @@ const details = () => {
         <div class="px-6 pt-5 pb-4 overflow-y-auto min-h-0 space-y-4">
           <div class="flex items-center justify-between gap-3">
             <h3 id="random-pick-title" class="ui-dialog-title inline-flex items-center gap-2" style="color: var(--text-primary)">
-              <IconDice5 class="w-5 h-5" style="color: var(--brand)" aria-hidden="true" />Random game
+              <IconDice5 class="w-5 h-5" style="color: var(--brand)" aria-hidden="true" />{{ t("library.random.random_game") }}
             </h3>
-            <span id="random-pick-pool" class="text-xs" style="color: var(--text-muted)" data-testid="random-pick-pool">From {{ pool.length }} {{ pool.length === 1 ? "game" : "games" }}</span>
+            <span id="random-pick-pool" class="text-xs" style="color: var(--text-muted)" data-testid="random-pick-pool">{{ tCountPlain("library.random.from_games", pool.length) }}</span>
           </div>
           <div class="random-cover" aria-hidden="true">
             <div :key="pickCount" class="random-cover-inner">
@@ -110,15 +111,15 @@ const details = () => {
               <span aria-hidden="true">·</span>
               <span>{{ playtime }}</span>
             </p>
-            <p v-if="running" class="text-xs" style="color: var(--text-muted)">This game is running.</p>
+            <p v-if="running" class="text-xs" style="color: var(--text-muted)">{{ t("library.random.this_game_is_running") }}</p>
           </div>
         </div>
         <div data-toast-floor class="random-footer px-6 py-4 flex flex-wrap items-center justify-end gap-2">
-          <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" @click="close">Close</button>
-          <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" @click="details">Details</button>
-          <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" :disabled="!canPickAgain" :title="canPickAgain ? undefined : 'Only one game matches the current view'" @click="pick">Pick again</button>
+          <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" @click="close">{{ t("common.button.close") }}</button>
+          <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" @click="details">{{ t("library.random.details") }}</button>
+          <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" :disabled="!canPickAgain" :title="canPickAgain ? undefined : t('library.random.only_one_game_matches')" @click="pick">{{ t("library.random.pick_again") }}</button>
           <button ref="playButton" type="button" data-controller-primary class="random-primary px-4 py-2 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5" :disabled="running" @click="play">
-            <IconPlayerPlayFilled class="w-4 h-4" aria-hidden="true" />Play
+            <IconPlayerPlayFilled class="w-4 h-4" aria-hidden="true" />{{ t("common.button.play") }}
           </button>
         </div>
       </section>

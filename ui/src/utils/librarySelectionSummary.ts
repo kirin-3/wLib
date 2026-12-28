@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure helpers for keeping library selections intact across search/filters,
 // reporting hidden counts, and describing hidden games in destructive dialogs.
+import { formatFixed, t, tCount, tCountPlain } from "../i18n/index.ts";
 import type { GameRecord } from "../services/api.ts";
 
 export interface LibrarySelectionSummary {
@@ -44,18 +45,18 @@ export function summarizeLibrarySelection(
 
 export function formatSelectionSummary(totalCount: number, hiddenCount: number): string {
   if (hiddenCount > 0) {
-    return `${totalCount} selected (${hiddenCount} hidden by filters)`;
+    return t("library.selection.selected_hidden_by_filters", { total_count: formatFixed(totalCount), hidden_count: formatFixed(hiddenCount) });
   }
-  return `${totalCount} selected`;
+  return t("library.selection.selected", { total_count: formatFixed(totalCount) });
 }
 
 export function hiddenSelectionNote(hiddenCount: number, totalCount: number): string {
   if (hiddenCount <= 0 || totalCount <= 0) return "";
-  if (totalCount === 1) return "This game is currently hidden by your filters.";
+  if (totalCount === 1) return t("library.selection.this_game_is_currently_hidden");
   if (hiddenCount === totalCount) {
-    return `All ${totalCount} games are currently hidden by your filters.`;
+    return t("library.selection.all_games_are_currently_hidden", { total_count: formatFixed(totalCount) });
   }
-  return `${hiddenCount} of these games ${hiddenCount === 1 ? "is" : "are"} currently hidden by your filters.`;
+  return tCountPlain("library.selection.of_these_games_are_currently", hiddenCount);
 }
 
 export interface BulkRemoveConfirmOptions {
@@ -76,20 +77,20 @@ export function bulkRemoveWithHiddenConfirmOptions(
   const hiddenIds = new Set(hidden.map((game) => game.id));
   const title =
     totalCount === 1
-      ? `Remove ${selected[0]?.title || "game"} from library?`
-      : `Remove ${totalCount} games from library?`;
+      ? (selected[0]?.title ? t("library.selection.remove_title", { title: selected[0].title }) : t("library.selection.remove_unnamed"))
+      : t("library.selection.remove_games_from_library", { total_count: formatFixed(totalCount) });
 
   const lead =
     totalCount === 1
-      ? `${selected[0]?.title || "This game"} is currently hidden by your filters. Game files on disk stay.`
-      : `${hiddenCount === totalCount ? `All ${totalCount} selected games` : `${hiddenCount} of the ${totalCount} selected games`} ${hiddenCount === 1 ? "is" : "are"} currently hidden by your filters. Game files on disk stay.`;
+      ? (selected[0]?.title ? t("library.selection.one_hidden", { title: selected[0].title }) : t("library.selection.one_hidden_unnamed"))
+      : (hiddenCount === totalCount ? tCount("library.selection.all_selected_games_are_currently", hiddenCount, { total_count: formatFixed(totalCount) }) : tCountPlain("library.selection.of_the_selected_games", hiddenCount, { total_count: formatFixed(totalCount) }));
 
   if (totalCount === 1) {
     return {
       title,
       message: lead,
-      confirmLabel: "Remove from library",
-      cancelLabel: "Cancel",
+      confirmLabel: t("library.selection.bulk_remove_with_hidden.confirm_button"),
+      cancelLabel: t("common.button.cancel"),
       danger: true,
     };
   }
@@ -97,26 +98,26 @@ export function bulkRemoveWithHiddenConfirmOptions(
   const lines: string[] = [];
   if (totalCount <= MAX_LISTED_GAMES) {
     for (const game of selected) {
-      lines.push(hiddenIds.has(game.id) ? `• ${game.title} (hidden by filters)` : `• ${game.title}`);
+      lines.push(hiddenIds.has(game.id) ? t("library.selection.hidden_by_filters", { title: game.title }) : `• ${game.title}`);
     }
   } else {
     for (const game of hidden.slice(0, MAX_LISTED_HIDDEN)) {
-      lines.push(`• ${game.title} (hidden by filters)`);
+      lines.push(t("library.selection.hidden_by_filters", { title: game.title }));
     }
     const remainingHidden = hiddenCount - Math.min(hiddenCount, MAX_LISTED_HIDDEN);
     if (remainingHidden > 0) {
-      lines.push(`… and ${remainingHidden} more hidden by filters`);
+      lines.push(t("library.selection.and_more_hidden_by_filters", { remaining_hidden: remainingHidden }));
     }
     if (visible.length > 0) {
-      lines.push(`Plus ${visible.length} visible ${visible.length === 1 ? "game" : "games"}.`);
+      lines.push(tCountPlain("library.selection.plus_visible_games", visible.length));
     }
   }
 
   return {
     title,
     message: `${lead}\n\n${lines.join("\n")}`,
-    confirmLabel: "Remove from library",
-    cancelLabel: "Cancel",
+    confirmLabel: t("library.selection.bulk_remove_with_hidden.confirm_button"),
+    cancelLabel: t("common.button.cancel"),
     danger: true,
   };
 }

@@ -5,6 +5,7 @@ import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCop
 import {useRouter} from 'vue-router';
 import {api, type DownloadRanking, type DownloadReview, type DownloadSite, type DownloadSiteOption, type GameChangelogView, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
+import { formatFixed, t } from '../../i18n';
 import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
 import GameChangelogText from '../GameChangelogText.vue';
@@ -54,7 +55,7 @@ const loading = ref(false);
 const rpdl = ref<RpdlSearchResponse | null>(null);
 const rpdlLoading = ref(false);
 const rpdlError = ref('');
-const RPDL_LOCAL_ONLY_NOTE = 'Local only is on. Choose Search RPDL to search once.';
+const RPDL_LOCAL_ONLY_NOTE = t('downloads.picker.local_only_is_on_choose');
 const chosenTorrent = ref<RpdlTorrent | null>(null);
 // Set once the user picks something, so a late RPDL answer never changes the choice.
 let userChose = false;
@@ -154,7 +155,7 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
     // The asked-for site is gone (LC turned off, or an LC Plus thread): show the default site.
     if (!response.success && !response.site && siteUnavailable(site, response.sites)) { void loadLinks(''); return; }
     if (response.site) activeSite.value = response.site;
-    if (!response.success) throw new Error(response.error || 'Could not load links');
+    if (!response.success) throw new Error(response.error || t('downloads.picker.could_not_load_links'));
     platform.value = capabilities.platform === 'windows' ? 'windows' : 'linux';
     builds.value = response.builds || []; version.value = response.version || '';
     archivePassword.value = visibleArchivePassword(response.archive_password);
@@ -217,7 +218,7 @@ async function loadRpdl(refresh: boolean) {
   try {
     const response = await api.findRpdlTorrents(game.value.id, updateVersion.value, refresh);
     if (current !== rpdlGeneration) return;
-    if (!response.success) throw new Error(response.error || 'Could not search RPDL');
+    if (!response.success) throw new Error(response.error || t('downloads.picker.could_not_search_rpdl'));
     rpdl.value = response;
     preselectTorrent();
   } catch (e) { if (current === rpdlGeneration) rpdlError.value = String(e instanceof Error ? e.message : e); }
@@ -240,9 +241,9 @@ function chooseTorrent(torrent: RpdlTorrent) { if (!torrentsChoosable.value) ret
 async function passkeyWarningAccepted(): Promise<boolean> {
   if (exportWarningAccepted.value) return true;
   const accepted = await confirmAction({
-    title: 'Keep your passkey private',
-    message: 'The .torrent file and the magnet link contain your private RPDL passkey. Do not share them. Anyone with the passkey can use your RPDL account.',
-    confirmLabel: 'I understand',
+    title: t('downloads.picker.passkey_warning_accepted.title'),
+    message: t('downloads.picker.passkey_warning_accepted.message'),
+    confirmLabel: t('downloads.picker.passkey_warning_accepted.confirm_button'),
   });
   if (!accepted) return false;
   exportWarningAccepted.value = true;
@@ -264,18 +265,18 @@ const saveTorrentFile = () => runExport(async torrentId => {
   const folder = await api.browseDirectory('');
   if (!folder) return;
   const response = await api.saveRpdlTorrent(torrentId, folder);
-  if (!response.success) throw new Error(response.error || 'Could not save the .torrent file');
-  exportNotice.value = `Saved ${response.path || 'the .torrent file'}`;
+  if (!response.success) throw new Error(response.error || t('downloads.picker.could_not_save_the_torrent'));
+  exportNotice.value = response.path ? t('downloads.picker.saved_path', { path: response.path }) : t('downloads.picker.saved_torrent');
 });
 const copyMagnet = () => runExport(async torrentId => {
   const response = await api.getRpdlMagnet(torrentId);
-  if (!response.success || !response.magnet) throw new Error(response.error || 'Could not get the magnet link');
-  if (!(await copyText(response.magnet))) throw new Error('Could not copy the magnet link to the clipboard');
-  exportNotice.value = 'Magnet link copied';
+  if (!response.success || !response.magnet) throw new Error(response.error || t('downloads.picker.could_not_get_the_magnet'));
+  if (!(await copyText(response.magnet))) throw new Error(t('downloads.picker.could_not_copy_the_magnet'));
+  exportNotice.value = t('downloads.picker.magnet_link_copied');
 });
 const sendToClient = () => runExport(async torrentId => {
   const response = await api.sendRpdlTorrentToWatchFolder(torrentId);
-  if (!response.success) throw new Error(response.error || 'Could not send the torrent to the watch folder');
+  if (!response.success) throw new Error(response.error || t('downloads.picker.could_not_send_the_torrent'));
   sentMessage.value = torrentSentMessage(response.folder || watchFolder.value);
 });
 // A build that is not a verified match of the tracked version needs an explicit yes.
@@ -283,8 +284,8 @@ async function reviewAccepted(): Promise<boolean> {
   const current = review.value;
   if (modMode.value || chosenTorrent.value || !activeSite.value) return true;
   const reasons = [current?.message];
-  if (chosenBuild.value?.kind === "old") reasons.push("This build is listed under older versions.");
-  if (chosenBuild.value && !suitable(chosenBuild.value, platform.value)) reasons.push("This build may be incompatible with your platform.");
+  if (chosenBuild.value?.kind === "old") reasons.push(t('downloads.picker.this_build_is_listed_under'));
+  if (chosenBuild.value && !suitable(chosenBuild.value, platform.value)) reasons.push(t('downloads.picker.this_build_may_be_incompatible'));
   const message = reasons.filter(Boolean).join(" ");
   if (!message) return true;
   const session = pickerSession;
@@ -314,7 +315,7 @@ async function start(inApp = false) {
       notify: () => {
         const settings = downloads.queue.value?.settings;
         const waits = !!settings?.download_pause_while_playing && downloads.runningGames.value.includes(current.id);
-        notify(addedNotice(current.title, waits), 'success', '', {label: 'Open Downloads', run: () => { void router.push('/downloads'); }});
+        notify(addedNotice(current.title, waits), 'success', '', {label: t('downloads.picker.open_downloads'), run: () => { void router.push('/downloads'); }});
       },
       showError: message => { error.value = message; },
     });
@@ -332,9 +333,9 @@ async function startExtra(build: UpdateBuild, mirror: UpdateMirror, browser: boo
   if (status.state === 'added') {
     downloads.refresh();
     const message = browser
-      ? `wLib will look for the mod ${build.label} for ${current.title} when you return.`
+      ? t('downloads.picker.wlib_will_look', { build: build.label, title: current.title })
       : addedNotice(current.title, !!downloads.queue.value?.settings?.download_pause_while_playing && downloads.runningGames.value.includes(current.id));
-    notify(message, 'success', '', {label: 'Open Downloads', run: () => { void router.push('/downloads'); }});
+    notify(message, 'success', '', {label: t('downloads.picker.open_downloads'), run: () => { void router.push('/downloads'); }});
   }
   if (session === pickerSession) setExtraStatus(build, status);
 }
@@ -346,7 +347,7 @@ async function openBrowser() {
   const session = pickerSession;
   // Read before the answer: closing the picker resets the mode.
   const forMod = modMode.value;
-  const what = forMod ? `the mod ${chosenBuild.value?.label || ''} for ${current.title}` : `the archive for ${current.title}`;
+  const modLabel = chosenBuild.value?.label || '';
   busy.value = true;
   error.value='';
   try {
@@ -358,15 +359,17 @@ async function openBrowser() {
     if (response.success && 'job_id' in response && response.job_id) {
       downloads.refresh();
       if (session === pickerSession) close();
-      notify(`wLib will look for ${what} when you return.`, 'success', '', {
-        label: 'Open Downloads',
+      notify(forMod
+        ? t('downloads.picker.wlib_will_look', { build: modLabel, title: current.title })
+        : t('downloads.picker.wlib_will_look_for_the_archive', { title: current.title }), 'success', '', {
+        label: t('downloads.picker.open_downloads'),
         run: () => { void router.push('/downloads'); },
       });
     } else if (!response.success && session === pickerSession) {
-      error.value = response.error || 'Could not open browser';
+      error.value = response.error || t('downloads.picker.could_not_open_browser');
     }
   } catch (e) {
-    if (session === pickerSession) error.value = e instanceof Error ? e.message : 'Could not open browser';
+    if (session === pickerSession) error.value = e instanceof Error ? e.message : t('downloads.picker.could_not_open_browser');
   } finally {
     if (session === pickerSession) busy.value = false;
   }
@@ -388,7 +391,7 @@ const torrentTabIndex = (index: number) => {
 async function copyArchivePassword() {
   if (!archivePassword.value) return;
   if (!(await copyText(archivePassword.value))) {
-    notify('Could not copy the password. Select it and copy it by hand.', 'error');
+    notify(t('downloads.picker.could_not_copy_the_password'), 'error');
     return;
   }
   passwordCopied.value = true;
@@ -415,7 +418,7 @@ async function copyArchivePassword() {
             <span>{{ versionLine.label }}</span>
             <span class="font-mono">
               <template v-if="versionLine.from">
-                <span class="whitespace-nowrap">{{ versionLine.from }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only">to </span></span>
+                <span class="whitespace-nowrap">{{ versionLine.from }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only">{{ t("downloads.picker.to") }}{{ " " }}</span></span>
                 <span class="version-new font-semibold">{{ versionLine.to }}</span>
               </template>
               <span v-else class="version-only">{{ versionLine.to }}</span>
@@ -423,7 +426,7 @@ async function copyArchivePassword() {
           </p>
           <p v-if="modsNote" class="text-xs mt-1" style="color: var(--text-secondary)" data-testid="picker-mods-note">{{ modsNote }}</p>
         </div>
-        <button type="button" @click="close" aria-label="Close" title="Close (Esc)" data-toast-ceiling class="close-btn ui-icon-btn shrink-0 -mr-2 -mt-1 rounded-lg">
+        <button type="button" @click="close" :aria-label="t('common.button.close')" :title="t('downloads.picker.close_esc')" data-toast-ceiling class="close-btn ui-icon-btn shrink-0 -mr-2 -mt-1 rounded-lg">
           <IconX class="w-5 h-5" aria-hidden="true" />
         </button>
       </header>
@@ -431,7 +434,7 @@ async function copyArchivePassword() {
       <div class="p-6 space-y-5 overflow-y-auto flex-1 min-h-0">
         <!-- Toggle buttons, not radios or tabs: a site button reloads that thread's
              links (an action), and the RPDL list below does not change with it. -->
-        <div v-if="sites.length > 1" class="flex flex-wrap gap-2" role="group" aria-label="Download site">
+        <div v-if="sites.length > 1" class="flex flex-wrap gap-2" role="group" :aria-label="t('downloads.picker.download_site')">
           <button
             v-for="option in sites"
             :key="option.site"
@@ -443,7 +446,7 @@ async function copyArchivePassword() {
             @click="selectSite(option.site)"
           >
             <span>{{ siteNames[option.site] }}</span>
-            <span class="chip font-mono">{{ option.version || 'Unknown' }}</span>
+            <span class="chip font-mono">{{ option.version || t("downloads.picker.unknown") }}</span>
             <span v-if="reviewChip(option)" class="chip chip-warn" :title="option.review_message || undefined">{{ reviewChip(option) }}</span>
           </button>
         </div>
@@ -457,11 +460,11 @@ async function copyArchivePassword() {
         </div>
         <div v-if="!modMode && review && !loading" class="callout callout-warn" role="note" data-testid="picker-review">
           <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <p>{{ review.message }} Check it before you download: wLib asks you to confirm.</p>
+          <p>{{ t("downloads.picker.check_it_before_you_download", { message: review.message }) }}</p>
         </div>
         <div v-if="loading" class="flex items-center gap-3 py-8 justify-center text-sm" style="color: var(--text-muted)">
           <IconLoader2 class="w-5 h-5 animate-spin" aria-hidden="true" />
-          Loading download links…
+          {{ t("downloads.picker.loading_download_links") }}
         </div>
 
         <div v-else-if="error && !builds.length" class="callout callout-danger">
@@ -472,23 +475,23 @@ async function copyArchivePassword() {
               <button v-if="showExtensionHelp" type="button" class="ui-card-btn modal-btn" @click="openSiteSettings">
                 <IconPuzzle class="w-4 h-4" aria-hidden="true" />{{ FAILURE_ACTION_LABELS.extension }}
               </button>
-              <button type="button" class="ui-card-btn modal-btn" @click="loadLinks()"><IconRefresh class="w-4 h-4" aria-hidden="true" />Retry</button>
+              <button type="button" class="ui-card-btn modal-btn" @click="loadLinks()"><IconRefresh class="w-4 h-4" aria-hidden="true" />{{ t("common.button.retry") }}</button>
             </div>
           </div>
         </div>
 
         <template v-else>
           <div v-if="archivePassword" class="flex items-center gap-2 flex-wrap text-sm" data-testid="archive-password-row">
-            <span style="color: var(--text-secondary)">Archive password</span>
+            <span style="color: var(--text-secondary)">{{ t("downloads.picker.archive_password") }}</span>
             <code class="font-mono px-2 py-0.5 rounded-sm select-all break-all" style="background: var(--bg-overlay); color: var(--text-primary)">{{ archivePassword }}</code>
             <button type="button" class="ui-card-btn modal-btn modal-btn-quiet modal-btn-small shrink-0" @click="copyArchivePassword">
               <IconCheck v-if="passwordCopied" class="w-4 h-4" aria-hidden="true" />
               <IconCopy v-else class="w-4 h-4" aria-hidden="true" />
-              {{ passwordCopied ? 'Copied' : 'Copy' }}
+              {{ passwordCopied ? t("downloads.picker.copied") : t("common.button.copy") }}
             </button>
           </div>
-          <p v-if="modMode && !listedCount" class="text-sm py-6 text-center" style="color: var(--text-muted)" data-testid="no-mod-builds">This thread lists no mods or extras.</p>
-          <p v-else-if="!builds.length" class="text-sm py-6 text-center" style="color: var(--text-muted)">No download links found on the game's page.</p>
+          <p v-if="modMode && !listedCount" class="text-sm py-6 text-center" style="color: var(--text-muted)" data-testid="no-mod-builds">{{ t("downloads.picker.this_thread_lists_no_mods") }}</p>
+          <p v-else-if="!builds.length" class="text-sm py-6 text-center" style="color: var(--text-muted)">{{ t("downloads.picker.no_download_links_found") }}</p>
 
           <UpdateBuildGroup
             v-for="(build, buildIndex) in ordered.suitable"
@@ -504,7 +507,7 @@ async function copyArchivePassword() {
           <details v-if="ordered.other.length" class="other">
             <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
               <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
-              Other platforms ({{ ordered.other.length }})
+              {{ t("downloads.picker.other_platforms", { number: formatFixed(ordered.other.length) }) }}
             </summary>
             <div class="space-y-4 mt-3">
               <UpdateBuildGroup
@@ -523,7 +526,7 @@ async function copyArchivePassword() {
           <details v-if="ordered.variants.length" class="other" data-testid="other-builds">
             <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
               <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
-              Other builds and episodes ({{ ordered.variants.length }})
+              {{ t("downloads.picker.other_builds_and_episodes", { number: formatFixed(ordered.variants.length) }) }}
             </summary>
             <div class="space-y-4 mt-3">
               <UpdateBuildGroup
@@ -542,7 +545,7 @@ async function copyArchivePassword() {
           <details v-if="ordered.old.length" class="other" data-testid="older-versions">
             <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
               <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
-              Older versions ({{ ordered.old.length }})
+              {{ t("downloads.picker.older_versions", { number: formatFixed(ordered.old.length) }) }}
             </summary>
             <div class="space-y-4 mt-3">
               <UpdateBuildGroup
@@ -561,7 +564,7 @@ async function copyArchivePassword() {
           <details v-if="ordered.extras.length" class="other" data-testid="additional-files">
             <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
               <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
-              Additional files ({{ ordered.extras.length }})
+              {{ t("downloads.picker.additional_files", { number: formatFixed(ordered.extras.length) }) }}
             </summary>
             <div class="space-y-4 mt-3">
               <UpdateBuildGroup
@@ -590,7 +593,7 @@ async function copyArchivePassword() {
           >
             <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
               <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
-              <span>Changelog</span>
+              <span>{{ t("downloads.picker.changelog") }}</span>
             </summary>
             <div v-if="changelogOpen" class="mt-3">
               <GameChangelogText
@@ -604,20 +607,20 @@ async function copyArchivePassword() {
 
           <div v-if="chosenBuild?.kind === 'old'" class="callout callout-warn" data-testid="older-version-note">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <p>This is an older version than the thread's current one ({{ version || 'Unknown' }}).</p>
+            <p>{{ t("downloads.picker.older_than_current", { version: version || t("downloads.picker.unknown") }) }}</p>
           </div>
           <div v-if="chosenBuild?.kind === 'patch' && modMode" class="callout callout-warn" data-testid="mod-patch-note">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <p>A patch can also be a game update patch. Check the thread before you add it as a mod.</p>
+            <p>{{ t("downloads.picker.patch_can_also") }}</p>
           </div>
           <div v-else-if="chosenBuild?.kind === 'patch'" class="callout callout-warn">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <p>This patch updates an existing install. Keep the old version when installing it.</p>
+            <p>{{ t("downloads.picker.this_patch_updates_an_existing") }}</p>
           </div>
           <div v-if="chosenMirror?.host === 'buzzheavier'" class="callout">
             <IconInfoCircle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <div class="flex-1 min-w-0">
-              <p>Enable Buzzheavier downloads in the extension settings.</p>
+              <p>{{ t("downloads.picker.enable_buzzheavier_downloads") }}</p>
               <button type="button" class="ui-card-btn modal-btn mt-2" @click="openSiteSettings">
                 <IconPuzzle class="w-4 h-4" aria-hidden="true" />{{ FAILURE_ACTION_LABELS.extension }}
               </button>
@@ -640,30 +643,30 @@ async function copyArchivePassword() {
         <details v-if="!modMode" class="other" :open="rpdlOpen" data-testid="rpdl-section" @toggle="onRpdlToggle">
           <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
             <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
-            <span>RPDL torrents<template v-if="rpdlSummaryInfo.count"> ({{ rpdlSummaryInfo.count }})</template></span>
+            <span>{{ rpdlSummaryInfo.count ? t("downloads.picker.rpdl_torrents_count", { number: rpdlSummaryInfo.count }) : t("downloads.picker.rpdl_torrents") }}</span>
             <span v-if="rpdlSummaryInfo.state" class="summary-state" :class="`summary-${rpdlSummaryInfo.tone}`" data-testid="rpdl-summary-state">{{ rpdlSummaryInfo.state }}</span>
           </summary>
           <div class="space-y-2 mt-3">
             <!-- Names the torrent radio group without the count and state. -->
-            <span id="rpdl-heading" hidden>RPDL torrents</span>
+            <span id="rpdl-heading" hidden>{{ t("downloads.picker.rpdl_torrents") }}</span>
             <div v-if="rpdlLoading" class="flex items-center gap-2 text-sm py-2" style="color: var(--text-muted)">
-              <IconLoader2 class="w-4 h-4 animate-spin" aria-hidden="true" />Searching RPDL…
+              <IconLoader2 class="w-4 h-4 animate-spin" aria-hidden="true" />{{ t("downloads.picker.searching_rpdl") }}
             </div>
             <div v-else-if="rpdlError" class="callout" :class="rpdlError === RPDL_LOCAL_ONLY_NOTE ? 'callout-warn' : 'callout-danger'" :role="rpdlError === RPDL_LOCAL_ONLY_NOTE ? 'status' : 'alert'">
               <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <div class="flex-1 min-w-0">
                 <p>{{ rpdlError }}</p>
-                <button type="button" class="ui-card-btn modal-btn mt-3" @click="loadRpdl(true)"><IconRefresh class="w-4 h-4" aria-hidden="true" />{{ rpdlError === RPDL_LOCAL_ONLY_NOTE ? 'Search RPDL' : 'Retry' }}</button>
+                <button type="button" class="ui-card-btn modal-btn mt-3" @click="loadRpdl(true)"><IconRefresh class="w-4 h-4" aria-hidden="true" />{{ rpdlError === RPDL_LOCAL_ONLY_NOTE ? t("downloads.picker.search_rpdl") : t("common.button.retry") }}</button>
               </div>
             </div>
-            <p v-else-if="!rpdl?.results?.length" class="text-sm" style="color: var(--text-muted)">No matching torrents on RPDL.</p>
+            <p v-else-if="!rpdl?.results?.length" class="text-sm" style="color: var(--text-muted)">{{ t("downloads.picker.no_matching_torrents_on_rpdl") }}</p>
             <template v-else>
               <div v-if="!torrentsChoosable" id="rpdl-sign-in-note" class="callout items-center justify-between gap-3 flex-wrap" data-testid="rpdl-sign-in">
                 <div class="flex items-start gap-2 min-w-0">
                   <IconInfoCircle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <p>{{ rpdlNoteText }}</p>
                 </div>
-                <button type="button" class="ui-card-btn modal-btn shrink-0" @click="openRpdlSettings"><IconSettings class="w-4 h-4" aria-hidden="true" />Open RPDL settings</button>
+                <button type="button" class="ui-card-btn modal-btn shrink-0" @click="openRpdlSettings"><IconSettings class="w-4 h-4" aria-hidden="true" />{{ t("downloads.picker.open_rpdl_settings") }}</button>
               </div>
               <div class="torrent-list" role="radiogroup" aria-labelledby="rpdl-heading" :aria-disabled="!torrentsChoosable || undefined" @keydown="onRadioGroupKeydown">
                 <button
@@ -683,8 +686,8 @@ async function copyArchivePassword() {
                     <span class="block text-sm font-medium truncate" :title="torrent.title">{{ torrent.title }}</span>
                     <span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style="color: var(--text-muted)">
                       <span>{{ formatSize(torrent.size) }}</span>
-                      <span>{{ torrent.seeders }} seeders</span>
-                      <span>{{ torrent.leechers }} leechers</span>
+                      <span>{{ t("downloads.picker.seeders", { seeders: torrent.seeders }) }}</span>
+                      <span>{{ t("downloads.picker.leechers", { leechers: torrent.leechers }) }}</span>
                       <span v-if="formatUploadDate(torrent.date)">{{ formatUploadDate(torrent.date) }}</span>
                       <span v-for="mark in rpdlMarks(torrent)" :key="mark.text" class="chip" :class="mark.tone === 'warn' ? 'chip-warn' : 'chip-good'">{{ mark.text }}</span>
                     </span>
@@ -693,8 +696,8 @@ async function copyArchivePassword() {
                 </button>
               </div>
               <div v-if="canDownloadTorrent" class="flex flex-wrap items-center gap-2" data-testid="rpdl-export-actions">
-                <button type="button" class="ui-card-btn modal-btn" :disabled="exporting || busy" @click="saveTorrentFile"><IconDeviceFloppy class="w-4 h-4" aria-hidden="true" />Save .torrent</button>
-                <button type="button" class="ui-card-btn modal-btn" :disabled="exporting || busy" @click="copyMagnet"><IconCopy class="w-4 h-4" aria-hidden="true" />Copy magnet</button>
+                <button type="button" class="ui-card-btn modal-btn" :disabled="exporting || busy" @click="saveTorrentFile"><IconDeviceFloppy class="w-4 h-4" aria-hidden="true" />{{ t("downloads.picker.save_torrent") }}</button>
+                <button type="button" class="ui-card-btn modal-btn" :disabled="exporting || busy" @click="copyMagnet"><IconCopy class="w-4 h-4" aria-hidden="true" />{{ t("downloads.picker.copy_magnet") }}</button>
                 <IconLoader2 v-if="exporting" class="w-4 h-4 animate-spin" style="color: var(--text-muted)" aria-hidden="true" />
                 <p v-if="exportNotice" class="text-xs min-w-0 break-all" style="color: var(--text-secondary)" role="status">{{ exportNotice }}</p>
               </div>
@@ -707,7 +710,7 @@ async function copyArchivePassword() {
                 <p class="break-words min-w-0">{{ sentMessage }}</p>
               </div>
             </template>
-            <button v-if="!rpdlLoading && !rpdlError" type="button" class="search-again" @click="loadRpdl(true)"><IconRefresh class="w-3.5 h-3.5" aria-hidden="true" />Search RPDL again</button>
+            <button v-if="!rpdlLoading && !rpdlError" type="button" class="search-again" @click="loadRpdl(true)"><IconRefresh class="w-3.5 h-3.5" aria-hidden="true" />{{ t("downloads.picker.search_rpdl_again") }}</button>
           </div>
         </details>
 
@@ -719,16 +722,16 @@ async function copyArchivePassword() {
           class="ui-card-btn modal-btn modal-btn-quiet"
           :class="{ 'footer-wide': loading || !(chosenMirror || onlySuitablePatches) }"
           @click="close"
-        >Close</button>
+        >{{ t("common.button.close") }}</button>
         <template v-if="!loading">
-          <button v-if="chosenMirror || onlySuitablePatches" type="button" class="ui-card-btn modal-btn" :disabled="busy || exporting" @click="openBrowser"><IconExternalLink class="w-4 h-4 shrink-0" aria-hidden="true" />Open in browser</button>
+          <button v-if="chosenMirror || onlySuitablePatches" type="button" class="ui-card-btn modal-btn" :disabled="busy || exporting" @click="openBrowser"><IconExternalLink class="w-4 h-4 shrink-0" aria-hidden="true" />{{ t("downloads.picker.open_in_browser") }}</button>
           <button
             v-if="canDownloadTorrent && primaryAction === 'send'"
             type="button"
             class="ui-card-btn ui-card-btn--link link-btn footer-wide"
             :disabled="busy || exporting"
             @click="start(true)"
-          >Download in wLib instead</button>
+          >{{ t("downloads.picker.download_in_wlib_instead") }}</button>
           <button
             v-if="canDownload || onlySuitablePatches"
             :disabled="!canDownload || busy || exporting"

@@ -10,6 +10,7 @@ import { useEventListener } from "../composables/useEventListener";
 import MenuButton, { type MenuButtonItem } from "../components/MenuButton.vue";
 import UpdateSettingsDialog from "../components/UpdateSettingsDialog.vue";
 import ChangelogDialog from "../components/ChangelogDialog.vue";
+import TText from "../components/TText.vue";
 import { changelogTarget } from "../utils/gameChangelog";
 import { useRoute, useRouter } from "vue-router";
 import { UPDATE_SETTINGS_HASH } from "../utils/settingsPointers";
@@ -46,7 +47,7 @@ import { downloadSites, latestSiteLabel } from "../utils/lewdcorner";
 import { hasCheckSource, updateCheckDescription } from "../utils/gameSources";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import { getSafeNotesLinkUrl, renderedLinkHref } from "../utils/notesLinks";
-import { gamePage, libraryOpenQuery } from "../utils/storeLinks";
+import { copyPageLinkText, gamePage, libraryOpenQuery, openPageText } from "../utils/storeLinks";
 import { APP_RELEASE_EVENT, APP_UPDATE_HASH, isNewerVersion } from "../utils/appVersion";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { downloadReviewIds, takeDownloadReview } from "../utils/downloadReview";
@@ -72,6 +73,7 @@ import {
 import type { BulkUpdateStartResponse, DownloadOffer, GameRecord, SourceHealthRow, UpdateStatusResponse } from "../services/api";
 import { renderReleaseNotes } from "../utils/releaseNotesHtml";
 import { useAppUpdate } from "../composables/useAppUpdate";
+import { formatFixed, formatTime, t, tCountPlain } from "../i18n";
 import { appUpdateCardView, type AppUpdateAction } from "../utils/appUpdateView";
 import { copyText } from "../utils/copyText";
 import { copyLink } from "../utils/copyLink";
@@ -149,23 +151,23 @@ const recheck = async (game: GameRecord) => {
       return;
     }
     if (result.no_version) {
-      notify(`${game.title}: ${result.note ?? "Checked; no version to compare."}`, "success");
+      notify(`${game.title}: ${result.note ?? t("updates.page.checked_no_version_to_compare")}`, "success");
       return;
     }
     if (result.note) notify(result.note, "info");
-    if (result.newly_abandoned) notify(`${game.title} was abandoned by its developer`, "info");
+    if (result.newly_abandoned) notify(t("updates.page.was_abandoned_by_its_developer", { title: game.title }), "info");
     if (result.newly_finished) {
-      notify(`${game.title} was completed by its developer`, "success");
+      notify(t("updates.page.was_completed_by_its_developer", { title: game.title }), "success");
       return;
     }
     notify(
       result.has_update
-        ? `${game.title}: latest version is ${result.version}.`
-        : `${game.title}: no newer version (${result.version}).`,
+        ? t("updates.page.latest_version", { title: game.title, version: result.version })
+        : t("updates.page.no_newer_version", { title: game.title, version: result.version }),
       "success",
     );
   } catch (error) {
-    notifyError(`${game.title}: could not check for updates. ${errorReason(error)}`);
+    notifyError(t("updates.page.could_not_check_for_updates", { title: game.title, reason: errorReason(error) }));
   } finally {
     recheckingIds.value.delete(game.id);
   }
@@ -178,9 +180,9 @@ const markAsUpdated = async (game: GameRecord) => {
     const result = await runBulk([game], (item) => api.markGameUpdated(item),
       (item) => versionSnapshot(item, (id, fields) => api.updateGame(id, fields)));
     if (result.failed || !result.changed) throw new Error("not saved");
-    notifyUndo(`${game.title}: installed version set to ${game.latest_version?.trim()}.`, result.undo);
+    notifyUndo(t("updates.page.installed_version_set", { title: game.title, version: game.latest_version?.trim() ?? "" }), result.undo);
   } catch {
-    notifyError(`Could not mark ${game.title} as updated. Try again.`);
+    notifyError(t("updates.page.could_not_mark_as_updated", { title: game.title }));
   } finally {
     markingUpdatedIds.value.delete(game.id);
   }
@@ -191,8 +193,8 @@ const skipVersion = async (game: GameRecord) => {
     const previous = item.skipped_version || "";
     return () => api.updateGame(item.id, { skipped_version: previous });
   });
-  if (result.failed) notifyError(`Could not skip the new version of ${game.title}. Try again.`);
-  else notifyUndo(`${game.title}: skipping version ${game.latest_version}.`, result.undo, { key: `skip-version:${game.id}` });
+  if (result.failed) notifyError(t("updates.page.could_not_skip_the_new", { title: game.title }));
+  else notifyUndo(t("updates.page.skipping_version", { title: game.title, version: game.latest_version ?? "" }), result.undo, { key: `skip-version:${game.id}` });
 };
 const status = ref<UpdateStatusResponse>({
   running: false,
@@ -258,7 +260,7 @@ const loadUpdateSettings = async () => {
     desktopNotifications.value = settings.update_notifications !== false;
     notificationSettingLoaded.value = true;
   } catch (error) {
-    notificationSettingError.value = `Could not load desktop notifications: ${String(error)}`;
+    notificationSettingError.value = t("updates.page.could_not_load_desktop_notifications", { reason: String(error) });
   }
 };
 const setDesktopNotifications = async (event: Event) => {
@@ -266,7 +268,7 @@ const setDesktopNotifications = async (event: Event) => {
   savingNotifications.value = true;
   try {
     const result = await api.saveSettings({ update_notifications: enabled });
-    if (!result.success) throw new Error(result.error || "Could not save desktop notifications");
+    if (!result.success) throw new Error(result.error || t("updates.page.could_not_save_desktop_notifications"));
     desktopNotifications.value = enabled;
   } catch (error) {
     (event.target as HTMLInputElement).checked = desktopNotifications.value;
@@ -312,12 +314,12 @@ const setFrequency = async (freq: AutoCheckFrequency) => {
     const res = await api.setAutoCheckSetting(freq);
     if (res && res.success === false) {
       if (autoCheckFreq.value === freq) autoCheckFreq.value = previous;
-      notifyError(`Could not save the automatic check setting. ${errorReason(res.error)}`);
+      notifyError(t("updates.page.could_not_save_the_automatic", { reason: errorReason(res.error) }));
     }
   } catch (e) {
     console.error("Failed to set frequency", e);
     if (autoCheckFreq.value === freq) autoCheckFreq.value = previous;
-    notifyError(`Could not save the automatic check setting. ${errorReason(e)}`);
+    notifyError(t("updates.page.could_not_save_the_automatic", { reason: errorReason(e) }));
   }
 };
 
@@ -346,16 +348,16 @@ const startCheck = async (ids?: number[]) => {
   try {
     const result = await api.checkAllUpdates(ids);
     if (result && result.success === false) {
-      notifyError(`Could not start the update check. ${errorReason(result.error)}`);
+      notifyError(t("updates.page.could_not_start_the_update", { reason: errorReason(result.error) }));
     } else if (result && result.success) {
       statusError.value = "";
-      lastCheckTime.value = new Date().toLocaleTimeString();
+      lastCheckTime.value = formatTime(new Date());
       applyRunningCheck(result);
       startPolling();
     }
   } catch (e) {
     console.error("Failed to start update check", e);
-    notifyError(`Could not start the update check. ${errorReason(e)}`);
+    notifyError(t("updates.page.could_not_start_the_update", { reason: errorReason(e) }));
   } finally {
     startingCheck.value = false;
   }
@@ -366,11 +368,11 @@ const cancelCheck = async () => {
   try {
     const result = await api.cancelUpdateCheck();
     if (result && result.success === false) {
-      notifyError(`Could not stop the update check. ${errorReason(result.error)}`);
+      notifyError(t("updates.page.could_not_stop_the_update", { reason: errorReason(result.error) }));
     }
   } catch (e) {
     console.error("Failed to cancel", e);
-    notifyError(`Could not stop the update check. ${errorReason(e)}`);
+    notifyError(t("updates.page.could_not_stop_the_update", { reason: errorReason(e) }));
   }
 };
 
@@ -396,7 +398,7 @@ const pollStatus = async () => {
     if (s && s.success === false) {
       console.error("Poll status failed:", s.error);
       failPolling(
-        "Could not read the update-check status: " + (s.error || "Unknown error"),
+        t("updates.page.could_not_read_the_update_check", { reason: s.error || t("frame.unknown_error") }),
       );
     } else if (s) {
       statusError.value = "";
@@ -412,7 +414,7 @@ const pollStatus = async () => {
   } catch (e) {
     if (request !== statusRequest) return;
     console.error("Poll failed", e);
-    failPolling("Could not read the update-check status: " + String(e));
+    failPolling(t("updates.page.could_not_read_the_update_check", { reason: String(e) }));
   }
 };
 
@@ -434,7 +436,7 @@ const openInBrowser = async (url?: string) => {
   if (!url) return;
   try {
     const result = await api.openInBrowser(url);
-    if (result && result.success === false) notifyError(result.error || "Could not open the link");
+    if (result && result.success === false) notifyError(result.error || t("updates.page.could_not_open_the_link"));
   } catch (error) {
     notifyError(String(error));
   }
@@ -578,14 +580,14 @@ const applyDownloadReview = async () => {
   }), review);
   review = undefined;
   if (!ids.size) {
-    notify("None of the selected updates are still available to download.", "info");
+    notify(t("updates.page.none_of_the_selected_updates"), "info");
     return;
   }
   selectedUpdateIds.value = ids;
   await nextTick();
   downloadSelectedButton.value?.focus({ preventScroll: true });
   downloadSelectedButton.value?.scrollIntoView({ block: "center" });
-  announce(`${ids.size} ${ids.size === 1 ? "update" : "updates"} selected from Library.`);
+  announce(tCountPlain("updates.page.updates_selected_from_library", ids.size));
 };
 const toggleAllUpdates = (event: Event) => {
   selectedUpdateIds.value = (event.target as HTMLInputElement).checked ? new Set(persistedUpdates.value.map((game) => game.id)) : new Set();
@@ -596,14 +598,14 @@ const bulkDownloading = ref(false);
 const bulkDownloadCancelled = ref(false);
 const bulkDownloadProgress = ref({ index: 0, total: 0, title: "" });
 const needsChoice = ref(new Map<number, string>());
-const BULK_DOWNLOAD_REASON = "Wait for Download selected to finish";
+const BULK_DOWNLOAD_REASON = t("updates.page.wait_for_download_selected");
 const bulkDownload = async () => {
   if (status.value.running || startingCheck.value || bulkBusy.value || bulkDownloading.value) return;
   const selected = persistedUpdates.value.filter((game) => selectedUpdateIds.value.has(game.id));
   if (!selected.length) return;
   bulkDownloading.value = true;
   bulkDownloadCancelled.value = false;
-  announce(`Preparing downloads for ${selected.length} ${selected.length === 1 ? "game" : "games"}.`);
+  announce(tCountPlain("updates.page.preparing_downloads_for_games", selected.length));
   let queued = 0, choose = 0, skipped = 0;
   try {
     const capabilities = await loadPlatformCapabilities();
@@ -617,10 +619,10 @@ const bulkDownload = async () => {
         const decision = bulkDownloadDecision(await api.getUpdateDownloadLinks(game.id, ""), host);
         if (decision.kind === "start") {
           const started = await api.startUpdateDownload(game.id, decision.mirror.link_id, null);
-          if (!started.success) reason = `Download did not start: ${started.error || "unknown error"}`;
+          if (!started.success) reason = t("updates.page.download_did_not_start", { reason: started.error || t("downloads.bulk.unknown_error") });
         } else reason = decision.reason;
       } catch (error) {
-        reason = `Links did not load: ${error instanceof Error ? error.message : String(error)}`;
+        reason = t("updates.page.links_did_not_load", { reason: error instanceof Error ? error.message : String(error) });
       } finally {
         try { await api.closeUpdateDownloadLinks(game.id); } catch (error) { console.warn("Could not close the download links", error); }
       }
@@ -630,16 +632,23 @@ const bulkDownload = async () => {
       needsChoice.value = next;
     }
   } catch (error) {
-    notifyError(`Download selected stopped: ${error instanceof Error ? error.message : String(error)}`);
+    notifyError(t("updates.page.download_selected_stopped", { reason: error instanceof Error ? error.message : String(error) }));
   } finally {
     const stopped = bulkDownloadCancelled.value;
     bulkDownloading.value = false;
     bulkDownloadCancelled.value = false;
     selectedUpdateIds.value = new Set();
     updateDownloads.refresh();
-    const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-    const message = `${stopped ? "Stopped. " : ""}${plural(queued, "download was", "downloads were")} queued, ${plural(choose, "game needs", "games need")} a build choice and ${skipped} ${skipped === 1 ? "was" : "were"} skipped.`;
-    notify(message, queued ? "success" : "info", "", { label: "Open Downloads", run: openDownloads });
+    // Three counts, so three clauses with their own plural forms.
+    const clauses = {
+      queued: tCountPlain("updates.page.bulk_result.queued", queued),
+      choice: tCountPlain("updates.page.bulk_result.choice", choose),
+      skipped: tCountPlain("updates.page.bulk_result.skipped", skipped),
+    };
+    const message = stopped
+      ? t("updates.page.bulk_result.stopped", clauses)
+      : t("updates.page.bulk_result.done", clauses);
+    notify(message, queued ? "success" : "info", "", { label: t("updates.page.open_downloads"), run: openDownloads });
     announce(message);
   }
 };
@@ -668,17 +677,22 @@ const bulkUpdate = async (action: "updated" | "skip" | "check") => {
     return () => api.updateGame(game.id, { skipped_version: previous });
   });
   bulkBusy.value = false;
-  const gameCount = (count: number) => `${count} ${count === 1 ? "game" : "games"}`;
-  const done = action === "updated" ? `${gameCount(result.changed)} marked updated` : `Skipping the new version of ${gameCount(result.changed)}`;
-  const notDone = [result.skipped ? `${result.skipped} skipped` : "", result.failed ? `${result.failed} failed` : ""].filter(Boolean).join(", ");
-  if (result.changed) notifyUndo(`${done}${notDone ? ` (${notDone})` : ""}.`, result.undo);
-  else notifyError(`No games changed (${notDone || "0 changed"}). Try again.`);
+  const done = action === "updated"
+    ? tCountPlain("updates.page.games_marked_updated", result.changed)
+    : tCountPlain("updates.page.skipping_the_new_version", result.changed);
+  const notDone = [result.skipped ? t("updates.page.skipped", { skipped: result.skipped }) : "", result.failed ? t("updates.page.failed", { failed: result.failed }) : ""].filter(Boolean).join(t("common.list_separator"));
+  if (result.changed) notifyUndo(notDone
+    ? t("updates.page.bulk_changed_not_all", { done, not_done: notDone })
+    : t("updates.page.bulk_changed", { done }), result.undo);
+  else notifyError(notDone
+    ? t("updates.page.no_games_changed_not_done", { not_done: notDone })
+    : t("updates.page.no_games_changed"));
 };
 
 // Each row has one split button. The main part is the most direct way to get
 // the new version; the menu lists every other action that applies.
 type UpdateMainAction = "install-offer" | "download" | "install-file";
-const CHECK_RUNNING_REASON = "Wait for the update check to finish";
+const CHECK_RUNNING_REASON = t("updates.page.wait_for_the_update_check");
 
 const updateMainAction = (game: GameRecord): UpdateMainAction => {
   if (downloadOffers.value.get(game.id)) return "install-offer";
@@ -687,8 +701,8 @@ const updateMainAction = (game: GameRecord): UpdateMainAction => {
 };
 
 const downloadDisabledReason = (game: GameRecord): string => {
-  if (updateDownloads.runningGames.value.includes(game.id)) return "Close the game before you download an update";
-  if (hasUnfinishedDownload(game.id)) return "A download for this game is in progress";
+  if (updateDownloads.runningGames.value.includes(game.id)) return t("updates.page.close_the_game_before");
+  if (hasUnfinishedDownload(game.id)) return t("updates.page.download_for_this_game");
   return "";
 };
 
@@ -698,10 +712,10 @@ const updateMainDisabled = (game: GameRecord): boolean =>
 const updateMainTitle = (game: GameRecord): string => {
   if (bulkDownloading.value) return BULK_DOWNLOAD_REASON;
   const action = updateMainAction(game);
-  if (action === "download") return downloadDisabledReason(game) || "Choose a build from the game thread and download it";
+  if (action === "download") return downloadDisabledReason(game) || t("updates.page.choose_a_build");
   if (status.value.running) return CHECK_RUNNING_REASON;
-  if (action === "install-offer") return `Install from ${downloadOffers.value.get(game.id)?.archive_path ?? ""}`;
-  return "Install the new version from a downloaded archive";
+  if (action === "install-offer") return t("updates.page.install_from", { path: downloadOffers.value.get(game.id)?.archive_path ?? "" });
+  return t("updates.page.install_the_new_version");
 };
 
 const updateMenuItems = (game: GameRecord): MenuButtonItem[] => {
@@ -710,26 +724,26 @@ const updateMenuItems = (game: GameRecord): MenuButtonItem[] => {
   const items: MenuButtonItem[] = [];
   if (hasDownloadSite(game) && main !== "download") {
     const reason = downloadDisabledReason(game);
-    items.push({ id: "download", label: "Download update", icon: IconDownload, disabled: !!reason, disabledReason: reason });
+    items.push({ id: "download", label: t("updates.page.download_update"), icon: IconDownload, disabled: !!reason, disabledReason: reason });
   }
   if (main !== "install-file") {
-    items.push({ id: "install-file", label: "Install from file", icon: IconFileZip, disabled: running, disabledReason: CHECK_RUNNING_REASON });
+    items.push({ id: "install-file", label: t("updates.page.install_from_file"), icon: IconFileZip, disabled: running, disabledReason: CHECK_RUNNING_REASON });
   }
   const marking = markingUpdatedIds.value.has(game.id);
   items.push({
-    id: "mark", label: "Mark updated", icon: IconCheck, disabled: marking || running,
-    disabledReason: running ? CHECK_RUNNING_REASON : "Marking this game updated",
+    id: "mark", label: t("updates.page.mark_updated"), icon: IconCheck, disabled: marking || running,
+    disabledReason: running ? CHECK_RUNNING_REASON : t("updates.page.marking_this_game_updated"),
   });
-  items.push({ id: "skip", label: `Skip version ${game.latest_version ?? ""}`.trim(), icon: IconPlayerSkipForward, disabled: running, disabledReason: CHECK_RUNNING_REASON });
+  items.push({ id: "skip", label: game.latest_version ? t("updates.page.skip_this_version", { version: game.latest_version }) : t("updates.page.skip_version"), icon: IconPlayerSkipForward, disabled: running, disabledReason: CHECK_RUNNING_REASON });
   let recheckReason = "";
-  if (!canCheckGame(game)) recheckReason = "This game has no update source";
+  if (!canCheckGame(game)) recheckReason = t("updates.page.this_game_has_no_update");
   else if (running) recheckReason = CHECK_RUNNING_REASON;
-  else if (recheckingIds.value.has(game.id)) recheckReason = "Checking this game now";
-  items.push({ id: "recheck", label: "Re-check", icon: IconReload, disabled: !!recheckReason, disabledReason: recheckReason });
+  else if (recheckingIds.value.has(game.id)) recheckReason = t("updates.page.checking_this_game_now");
+  items.push({ id: "recheck", label: t("updates.page.re_check"), icon: IconReload, disabled: !!recheckReason, disabledReason: recheckReason });
   const page = gamePage(game, game.latest_site);
   if (page) {
-    items.push({ id: "thread", label: `Open ${page.label}`, icon: IconExternalLink });
-    items.push({ id: "copy-thread", label: `Copy ${page.label} link`, icon: IconCopy });
+    items.push({ id: "thread", label: openPageText(page), icon: IconExternalLink });
+    items.push({ id: "copy-thread", label: copyPageLinkText(page), icon: IconCopy });
   }
   return items;
 };
@@ -821,12 +835,12 @@ const hasStatusContent = computed(() =>
 const bulkDisabledReason = computed(() => {
   if (status.value.running || startingCheck.value) return CHECK_RUNNING_REASON;
   if (bulkDownloading.value) return BULK_DOWNLOAD_REASON;
-  if (bulkBusy.value) return "Wait for the selected games to change";
+  if (bulkBusy.value) return t("updates.page.wait_for_the_selected_games");
   return "";
 });
 const bulkRecheckReason = computed(() => bulkDisabledReason.value
   || (persistedUpdates.value.some((game) => selectedUpdateIds.value.has(game.id) && canCheckGame(game))
-    ? "" : "No selected game has an active update thread"));
+    ? "" : t("updates.page.no_selected_game")));
 const checkDisabledReason = computed(() => (bulkDownloading.value ? BULK_DOWNLOAD_REASON : ""));
 // "Re-check failed" checks only the failed games that have an update thread.
 const recheckFailedIds = computed(() => {
@@ -888,7 +902,7 @@ const emptyState = computed(() => updatesEmptyState({
 }));
 const checkDescription = computed(() => updateCheckDescription(games.value, providers.value, catalogEnabled.value, sitesOff.value));
 const checkPace = computed(() =>
-  `wLib spaces out F95Zone requests by ${statusDelaySeconds.value} seconds.`,
+  t("updates.page.wlib_spaces_out_f95zone_requests", { seconds: statusDelaySeconds.value }),
 );
 // The first-run card holds the only "Check all games" button, so the page has
 // one primary action instead of two.
@@ -963,7 +977,7 @@ const copyUpdateCommand = async () => {
     clearTimeout(commandCopiedTimer);
     commandCopiedTimer = setTimeout(() => { commandCopied.value = false; }, 4000);
   } else {
-    appUpdater.actionError.value = "The command could not be copied. Select it and copy it by hand.";
+    appUpdater.actionError.value = t("updates.page.command_could_not_be_copied");
   }
 };
 
@@ -1017,7 +1031,7 @@ onMounted(() => {
     const loaded = await loadGames();
     if (review) {
       await settings;
-      if (!loaded && !disposed) notifyError("Could not refresh the library to review downloads.");
+      if (!loaded && !disposed) notifyError(t("updates.page.could_not_refresh_the_library"));
       else await applyDownloadReview();
     }
     await loadAutoCheckSetting();
@@ -1031,13 +1045,13 @@ onMounted(() => {
     } catch (e) {
       if (request !== statusRequest) return;
       console.error("Poll status failed:", e);
-      failPolling("Could not read the update-check status: " + String(e));
+      failPolling(t("updates.page.could_not_read_the_update_check", { reason: String(e) }));
       return;
     }
     if (s && s.success === false) {
       console.error("Poll status failed:", s.error);
       failPolling(
-        "Could not read the update-check status: " + (s.error || "Unknown error"),
+        t("updates.page.could_not_read_the_update_check", { reason: s.error || t("frame.unknown_error") }),
       );
     } else if (s) {
       statusError.value = "";
@@ -1081,16 +1095,14 @@ usePageResume("updates", () => {
           style="color: var(--text-primary)"
         >
           <IconReload class="ui-page-heading-icon" aria-hidden="true" />
-          <span>Updates</span>
+          <span>{{ t("updates.page.updates") }}</span>
         </h2>
         <p class="text-sm" style="color: var(--text-secondary)">
           {{ checkDescription }}
         </p>
         <p class="mt-2 text-xs" style="color: var(--text-secondary)" data-testid="updates-last-checked">
           <!-- Each part stays on one line; a narrow window breaks between them. -->
-          <span class="whitespace-nowrap">Last check:
-            <time v-if="lastCheck.full" :datetime="lastAutoCheck" :title="lastCheck.full">{{ lastCheck.text }}</time>
-            <template v-else>{{ lastCheck.text }}</template></span>
+          <span class="whitespace-nowrap"><TText name="updates.page.last_check" :values="{ time: lastCheck.text }"><template #time="{ text }"><time v-if="lastCheck.full" :datetime="lastAutoCheck" :title="lastCheck.full">{{ text }}</time><template v-else>{{ text }}</template></template></TText></span>
           · <span class="whitespace-nowrap">{{ frequencyLabel }}</span>
         </p>
       </div>
@@ -1101,7 +1113,7 @@ usePageResume("updates", () => {
           @click="settingsOpen = true"
         >
           <IconSettings class="ui-action-icon" aria-hidden="true" />
-          Update settings
+          {{ t("updates.page.update_settings") }}
         </button>
         <button
           v-if="!status.running && !firstRun"
@@ -1115,7 +1127,7 @@ usePageResume("updates", () => {
         >
           <IconLoader2 v-if="startingCheck" class="ui-action-icon animate-spin" aria-hidden="true" />
           <IconReload v-else class="ui-action-icon" aria-hidden="true" />
-          Check all games
+          {{ t("updates.page.check_all_games") }}
         </button>
         <button
           v-else-if="status.running"
@@ -1126,7 +1138,7 @@ usePageResume("updates", () => {
           class="ui-card-btn ui-card-btn--danger page-btn"
         >
           <IconX class="ui-action-icon" aria-hidden="true" />
-          {{ status.cancelling ? "Cancelling…" : "Cancel" }}
+          {{ status.cancelling ? t("updates.page.cancelling") : t("common.button.cancel") }}
         </button>
         <span v-if="checkDisabledReason" id="check-disabled-reason" class="sr-only">{{ checkDisabledReason }}</span>
       </div>
@@ -1160,20 +1172,20 @@ usePageResume("updates", () => {
           <IconLoader2 class="ui-action-icon animate-spin" aria-hidden="true" />
           <span
             role="progressbar"
-            aria-label="Download selected progress"
+            :aria-label="t('updates.page.download_selected_progress')"
             aria-valuemin="0"
             :aria-valuemax="bulkDownloadProgress.total"
             :aria-valuenow="bulkDownloadProgress.index"
-            :aria-valuetext="`Preparing downloads ${bulkDownloadProgress.index} of ${bulkDownloadProgress.total}`"
+            :aria-valuetext="t('updates.page.preparing_downloads', { index: bulkDownloadProgress.index, total: formatFixed(bulkDownloadProgress.total) })"
             class="font-semibold tabular-nums"
-          >Preparing downloads {{ bulkDownloadProgress.index }} / {{ bulkDownloadProgress.total }}</span>
+          >{{ t("updates.page.preparing_downloads_short", { index: bulkDownloadProgress.index, total: formatFixed(bulkDownloadProgress.total) }) }}</span>
           <span class="truncate min-w-0 flex-1">{{ bulkDownloadProgress.title }}</span>
           <button
             type="button"
             class="ui-card-btn"
             :disabled="bulkDownloadCancelled"
             @click="cancelBulkDownload"
-          >{{ bulkDownloadCancelled ? "Stopping after this game…" : "Cancel" }}</button>
+          >{{ bulkDownloadCancelled ? t("updates.page.stopping_after_this_game") : t("common.button.cancel") }}</button>
         </div>
         <div v-if="status.running || status.checked > 0 || (checkSummary && !statusError)" class="space-y-2">
           <div
@@ -1183,7 +1195,7 @@ usePageResume("updates", () => {
           >
             <span class="flex min-w-0 items-center gap-2" data-testid="update-check-current">
               <IconLoader2 class="ui-action-icon shrink-0 animate-spin" style="color: var(--brand)" aria-hidden="true" />
-              <span class="truncate">{{ status.current ? `Checking: ${status.current}` : "Starting the check…" }}</span>
+              <span class="truncate">{{ status.current ? t("updates.page.checking", { current: status.current }) : t("updates.page.starting_the_check") }}</span>
             </span>
             <span class="shrink-0 tabular-nums">{{ status.checked }}/{{ status.total }}</span>
           </div>
@@ -1212,11 +1224,11 @@ usePageResume("updates", () => {
           <div
             v-if="status.running || status.checked > 0"
             role="progressbar"
-            aria-label="Update check progress"
+            :aria-label="t('updates.page.update_check_progress')"
             aria-valuemin="0"
             :aria-valuemax="Math.max(status.total, status.checked)"
             :aria-valuenow="status.checked"
-            :aria-valuetext="`${status.checked} of ${status.total} games checked`"
+            :aria-valuetext="t('updates.page.of_games_checked', { checked: status.checked, total: formatFixed(status.total) })"
             data-testid="update-check-progress"
             class="h-2 rounded-(--radius-full) overflow-hidden"
             style="background: var(--bg-raised)"
@@ -1235,7 +1247,7 @@ usePageResume("updates", () => {
             class="ml-2 underline font-semibold"
             @click="retryStatus"
           >
-            Try again
+            {{ t("common.button.try_again") }}
           </button>
         </p>
         <p
@@ -1276,29 +1288,29 @@ usePageResume("updates", () => {
               style="color: var(--text-primary)"
             >
               <IconArrowUp class="ui-section-icon" aria-hidden="true" />
-              wLib update available
+              {{ t("updates.page.wlib_update_available") }}
             </h3>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <span
                 class="max-w-full truncate whitespace-nowrap text-xs font-mono px-2 py-0.5 rounded-md"
-                :title="`Current: ${currentVersion}`"
+                :title="t('updates.page.current', { current_version: currentVersion })"
                 style="
                   background: var(--bg-raised);
                   color: var(--text-muted);
                   border: 1px solid var(--border);
                 "
-                >Current: {{ currentVersion }}</span
+                >{{ t("updates.page.current", { current_version: currentVersion }) }}</span
               >
               <span class="text-xs" style="color: var(--text-muted)" aria-hidden="true">→</span>
               <span
                 class="max-w-full truncate whitespace-nowrap text-xs font-mono px-2 py-0.5 rounded-md font-bold animate-pulse"
-                :title="`New: ${appUpdate.version}`"
+                :title="t('updates.page.new', { version: appUpdate.version })"
                 style="
                   background: var(--brand-glow);
                   color: var(--brand);
                   border: 1px solid var(--brand-deep);
                 "
-                >New: {{ appUpdate.version }}</span
+                >{{ t("updates.page.new", { version: appUpdate.version }) }}</span
               >
             </div>
           </div>
@@ -1311,7 +1323,7 @@ usePageResume("updates", () => {
               @click="router.push('/whats-new')"
             >
               <IconSparkles class="ui-action-icon" aria-hidden="true" />
-              See what's new
+              {{ t("updates.page.see_whats_new") }}
             </button>
             <button
               v-if="appUpdateView.primary"
@@ -1348,7 +1360,7 @@ usePageResume("updates", () => {
               v-if="appUpdateView.progressPercent !== null"
               class="app-update-bar h-2 rounded-(--radius-full) overflow-hidden"
               role="progressbar"
-              aria-label="Update download"
+              :aria-label="t('updates.page.update_download')"
               :aria-valuenow="appUpdateView.progressPercent"
               aria-valuemin="0"
               aria-valuemax="100"
@@ -1361,8 +1373,7 @@ usePageResume("updates", () => {
           </p>
           <div v-if="appUpdateView.manualPath" class="flex flex-col gap-2 min-w-0">
             <p class="text-xs min-w-0" style="color: var(--text-muted)">
-              Downloaded file:
-              <span class="font-mono break-all" style="color: var(--text-secondary)" data-testid="app-update-path">{{ appUpdateView.manualPath }}</span>
+              <TText name="updates.page.downloaded_file" :values="{ path: appUpdateView.manualPath }"><template #path="{ text }"><span class="font-mono break-all" style="color: var(--text-secondary)" data-testid="app-update-path">{{ text }}</span></template></TText>
             </p>
             <div v-if="appUpdateView.manualCommand" class="flex flex-col gap-1 min-w-0">
               <code
@@ -1370,7 +1381,7 @@ usePageResume("updates", () => {
                 data-testid="app-update-command"
               >{{ appUpdateView.manualCommand }}</code>
               <p v-if="commandCopied" class="text-xs" style="color: var(--success-text)" role="status" data-testid="app-update-copied">
-                <IconCheck class="inline w-3.5 h-3.5 align-[-2px]" aria-hidden="true" /> Command copied.
+                <IconCheck class="inline w-3.5 h-3.5 align-[-2px]" aria-hidden="true" /> {{ t("updates.page.command_copied") }}
               </p>
             </div>
           </div>
@@ -1415,7 +1426,7 @@ usePageResume("updates", () => {
       >
         <h3 class="ui-section-heading text-lg font-semibold mb-4">
           <IconArrowUp class="ui-section-icon" aria-hidden="true" />
-          Updates available ({{ persistedUpdates.length }})
+          {{ t("updates.page.updates_available", { number: formatFixed(persistedUpdates.length) }) }}
         </h3>
 
         <!-- Select all, then the bulk actions for the selected rows. The actions
@@ -1428,15 +1439,15 @@ usePageResume("updates", () => {
               :indeterminate="selectedUpdateIds.size > 0 && selectedUpdateIds.size < persistedUpdates.length"
               @change="toggleAllUpdates"
             />
-            <span>Select all <span class="bulk-count">({{ selectedUpdateIds.size }} selected)</span></span>
+            <span><TText name="updates.page.select_all" :values="{ selected: tCountPlain('updates.page.selected_count', selectedUpdateIds.size) }"><template #selected="{ text }"><span class="bulk-count">{{ text }}</span></template></TText></span>
           </label>
           <div v-if="selectedUpdateIds.size" class="bulk-actions">
             <button ref="downloadSelectedButton" type="button" class="ui-card-btn ui-card-btn--primary" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkDownload">
-              <IconDownload class="ui-action-icon" aria-hidden="true" />Download selected
+              <IconDownload class="ui-action-icon" aria-hidden="true" />{{ t("updates.page.download_selected") }}
             </button>
-            <button type="button" class="ui-card-btn" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkUpdate('updated')">Mark updated</button>
-            <button type="button" class="ui-card-btn" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkUpdate('skip')">Skip version</button>
-            <button type="button" class="ui-card-btn" :aria-disabled="!!bulkRecheckReason || undefined" :aria-describedby="bulkRecheckReason ? 'bulk-recheck-reason' : undefined" @click="bulkUpdate('check')">Re-check</button>
+            <button type="button" class="ui-card-btn" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkUpdate('updated')">{{ t("updates.page.mark_updated") }}</button>
+            <button type="button" class="ui-card-btn" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkUpdate('skip')">{{ t("updates.page.skip_version") }}</button>
+            <button type="button" class="ui-card-btn" :aria-disabled="!!bulkRecheckReason || undefined" :aria-describedby="bulkRecheckReason ? 'bulk-recheck-reason' : undefined" @click="bulkUpdate('check')">{{ t("updates.page.re_check") }}</button>
           </div>
           <p v-if="selectedUpdateIds.size && (bulkDisabledReason || bulkRecheckReason)" class="bulk-reason text-xs" style="color: var(--text-secondary)">
             <span v-if="bulkDisabledReason" id="bulk-disabled-reason" data-testid="bulk-disabled-reason">{{ bulkDisabledReason }}</span>
@@ -1450,7 +1461,7 @@ usePageResume("updates", () => {
             :data-update-row="game.id"
             class="update-row flex flex-wrap items-center gap-x-3 gap-y-2 py-3"
           >
-            <label class="flex items-center" data-page-kept><input type="checkbox" :aria-label="`Select ${game.title}`" :checked="selectedUpdateIds.has(game.id)" @change="cancelReview(); ($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
+            <label class="flex items-center" data-page-kept><input type="checkbox" :aria-label="t('updates.page.select', { title: game.title })" :checked="selectedUpdateIds.has(game.id)" @change="cancelReview(); ($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
             <RowCover :game="game" :title="game.title" />
             <div class="min-w-[10rem] flex-1">
               <p class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-base">
@@ -1458,7 +1469,7 @@ usePageResume("updates", () => {
                   type="button"
                   @click="openGame(game)"
                   class="update-entry min-w-0 max-w-full truncate text-left font-semibold rounded-md"
-                  :title="`Open ${game.title}`"
+                  :title="t('updates.page.open_hint', { title: game.title })"
                 >
                   {{ game.title }}
                 </button>
@@ -1466,7 +1477,7 @@ usePageResume("updates", () => {
                   <span class="whitespace-nowrap">
                     <span>{{ game.version }}</span>
                     <span class="mx-1" aria-hidden="true">→</span>
-                    <span class="sr-only">to</span>
+                    <span class="sr-only">{{ t("updates.page.to") }}</span>
                   </span>
                   <span class="update-version-new font-bold" style="color: var(--success-text)">{{ game.latest_version }}</span>
                   <span v-if="latestSiteLabel(game)" class="ml-1 whitespace-nowrap text-xs" style="color: var(--text-muted)">{{ latestSiteLabel(game) }}</span>
@@ -1481,17 +1492,17 @@ usePageResume("updates", () => {
                   v-if="changelogTarget(game)"
                   type="button"
                   class="changelog-row-btn text-xs font-medium rounded-md px-1 py-0.5 shrink-0"
-                  :aria-label="`Changelog for ${game.title}`"
+                  :aria-label="t('updates.page.changelog', { title: game.title })"
                   data-testid="update-changelog-btn"
                   @click="openChangelog(game)"
                 >
-                  Changelog
+                  {{ t("updates.page.changelog_button") }}
                 </button>
                 <button
                   v-if="downloadStatus(game.id)"
                   type="button"
                   class="download-status text-xs font-medium tabular-nums rounded-md px-1.5 py-0.5"
-                  :title="`${downloadStatus(game.id)}. Open Downloads`"
+                  :title="t('updates.page.open_downloads_hint', { status: downloadStatus(game.id) })"
                   data-testid="game-download-status"
                   @click="openDownloads"
                 >
@@ -1502,7 +1513,7 @@ usePageResume("updates", () => {
                   class="font-medium"
                   style="color: var(--warning-text)"
                   data-testid="update-needs-choice"
-                >{{ needsChoice.get(game.id) }}. Open Download update to choose a build.</span>
+                >{{ t("updates.page.open_download_update_to_choose", { reason: needsChoice.get(game.id) }) }}</span>
               </p>
             </div>
             <MenuButton
@@ -1511,8 +1522,8 @@ usePageResume("updates", () => {
               class="ml-auto"
               :data-update-row-action="game.id"
               :items="updateMenuItems(game)"
-              menu-label="More update actions"
-              button-label="More update actions"
+              :menu-label="t('updates.page.more_update_actions')"
+              :button-label="t('updates.page.more_update_actions')"
               :disabled="bulkDownloading"
               :main-disabled="updateMainDisabled(game)"
               :main-disabled-reason="updateMainDisabled(game) ? updateMainTitle(game) : undefined"
@@ -1523,7 +1534,7 @@ usePageResume("updates", () => {
               <template #main>
                 <IconDownload v-if="updateMainAction(game) === 'download'" class="ui-action-icon" aria-hidden="true" />
                 <IconFileZip v-else class="ui-action-icon" aria-hidden="true" />
-                {{ updateMainAction(game) === "install-offer" ? "Install found archive" : updateMainAction(game) === "download" ? "Download update" : "Install from file" }}
+                {{ updateMainAction(game) === "install-offer" ? t("updates.page.install_found_archive") : updateMainAction(game) === "download" ? t("updates.page.download_update") : t("updates.page.install_from_file") }}
               </template>
             </MenuButton>
           </div>
@@ -1537,17 +1548,17 @@ usePageResume("updates", () => {
       >
         <h3 id="updates-not-checked-heading" class="ui-section-heading text-lg font-semibold mb-2">
           <IconClock class="ui-section-icon" aria-hidden="true" />
-          Not checked yet
+          {{ t("updates.page.not_checked_yet") }}
         </h3>
         <div class="max-w-prose space-y-2 text-sm" style="color: var(--text-secondary)">
           <p>
-            Games with a newer version appear here after the check.
+            {{ t("updates.page.games_with_a_newer_version") }}
           </p>
           <p>
-            {{ checkPace }} With many games this takes a while; you can keep using wLib meanwhile.
+            {{ t("updates.page.with_many_games_this_takes", { check_pace: checkPace }) }}
           </p>
           <p v-if="lcEnabled && lcPlus">
-            LewdCorner Plus games need a LewdCorner login in the browser with the wLib extension.
+            {{ t("updates.page.lewdcorner_plus_games_need") }}
           </p>
         </div>
         <button
@@ -1561,19 +1572,19 @@ usePageResume("updates", () => {
         >
           <IconLoader2 v-if="startingCheck" class="ui-action-icon animate-spin" aria-hidden="true" />
           <IconReload v-else class="ui-action-icon" aria-hidden="true" />
-          Check all games
+          {{ t("updates.page.check_all_games") }}
         </button>
       </section>
       <section v-else class="section-card rounded-xl p-6" data-testid="updates-empty">
         <p v-if="emptyState === 'up-to-date'" class="flex items-center gap-2 text-sm" style="color: var(--text-secondary)">
           <IconCheck class="ui-action-icon" style="color: var(--success-text)" aria-hidden="true" />
-          Your games are up to date.
+          {{ t("updates.page.your_games_are_up") }}
         </p>
         <p v-else-if="emptyState === 'checking'" class="text-sm" style="color: var(--text-secondary)">
-          No updates found yet. Games with a newer version appear here during the check.
+          {{ t("updates.page.no_updates_found_yet_games") }}
         </p>
         <p v-else class="text-sm" style="color: var(--text-secondary)">
-          No updates found.
+          {{ t("updates.page.no_updates_found") }}
         </p>
       </section>
       <!-- Last check results and recorded source issues -->
@@ -1586,7 +1597,7 @@ usePageResume("updates", () => {
           style="color: var(--text-primary)"
         >
           <IconInfoCircle class="ui-section-icon" aria-hidden="true" />
-          {{ status.results.length > 0 ? "Last check results" : "Source check issues" }}
+          {{ status.results.length > 0 ? t("updates.page.last_check_results") : t("updates.page.source_check_issues") }}
         </h3>
 
         <div v-if="status.results.length > 0" class="grid grid-cols-3 gap-2 sm:gap-4 mb-4">
@@ -1600,7 +1611,7 @@ usePageResume("updates", () => {
             <p class="text-2xl font-bold tabular-nums" style="color: var(--text-primary)" data-testid="results-checked">
               {{ status.checked }}
             </p>
-            <p class="text-xs" style="color: var(--text-muted)">Games checked</p>
+            <p class="text-xs" style="color: var(--text-muted)">{{ t("updates.page.games_checked") }}</p>
           </div>
           <div
             class="min-w-0 rounded-lg px-1.5 py-3 text-center sm:px-3"
@@ -1612,7 +1623,7 @@ usePageResume("updates", () => {
             <p class="text-2xl font-bold tabular-nums" :style="{ color: gamesWithUpdates.length ? 'var(--success-text)' : 'var(--text-muted)' }" data-testid="results-updates">
               {{ gamesWithUpdates.length }}
             </p>
-            <p class="text-xs" style="color: var(--text-muted)">Updates found</p>
+            <p class="text-xs" style="color: var(--text-muted)">{{ t("updates.page.updates_found") }}</p>
           </div>
           <div
             class="min-w-0 rounded-lg px-1.5 py-3 text-center sm:px-3"
@@ -1628,13 +1639,13 @@ usePageResume("updates", () => {
             >
               {{ gamesWithErrors.length }}
             </p>
-            <p class="text-xs" style="color: var(--text-muted)">Checks failed</p>
+            <p class="text-xs" style="color: var(--text-muted)">{{ t("updates.page.checks_failed") }}</p>
           </div>
         </div>
 
         <ul v-if="mutedResults.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">
           <li v-for="result in mutedResults" :key="`muted-${result.id}`">
-            <span class="font-medium">{{ result.title }}</span> · {{ result.archived ? "Archived" : "Update checks off" }}, so the update is not shown.<template v-if="result.latest_version"> Latest version: {{ result.latest_version }}.</template>
+            <span class="font-medium">{{ result.title }}</span> · {{ result.archived ? t("updates.page.archived_not_shown") : t("updates.page.checks_off_not_shown") }}<template v-if="result.latest_version">{{ " " }}{{ t("updates.page.latest_version_of", { version: result.latest_version }) }}</template>
           </li>
         </ul>
         <ul v-if="gamesWithNotes.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">
@@ -1680,7 +1691,7 @@ usePageResume("updates", () => {
                 />
                 <span class="min-w-0 flex-1 text-xs">
                   <span class="font-semibold" style="color: var(--text-primary)">{{ line.siteName }}</span>
-                  <span class="ml-1.5 tabular-nums" style="color: var(--text-muted)">· {{ line.affectedCount }} {{ line.affectedCount === 1 ? "game" : "games" }}</span>
+                  <span class="ml-1.5 tabular-nums" style="color: var(--text-muted)">· {{ tCountPlain("common.count.games", line.affectedCount) }}</span>
                   <span class="block mt-0.5 break-words" style="color: var(--text-secondary)">{{ line.message }}</span>
                 </span>
               </button>
@@ -1692,9 +1703,9 @@ usePageResume("updates", () => {
                 />
                 <div class="min-w-0 flex-1 text-xs">
                   <span class="font-semibold" style="color: var(--text-primary)">{{ line.siteName }}</span>
-                  <span class="ml-1.5 tabular-nums" style="color: var(--text-muted)">· {{ line.affectedCount }} {{ line.affectedCount === 1 ? "game" : "games" }}</span>
+                  <span class="ml-1.5 tabular-nums" style="color: var(--text-muted)">· {{ tCountPlain("common.count.games", line.affectedCount) }}</span>
                   <p class="mt-0.5 break-words" style="color: var(--text-secondary)">
-                    {{ line.message }}<template v-if="isSilentProviderLine(line, 0)"> {{ line.affectedCount }} {{ line.affectedCount === 1 ? "game" : "games" }} kept {{ line.affectedCount === 1 ? "its" : "their" }} stored details.</template>
+                    {{ line.message }}<template v-if="isSilentProviderLine(line, 0)"> {{ tCountPlain("updates.page.games_kept_their_stored_details", line.affectedCount) }}</template>
                   </p>
                 </div>
               </div>
@@ -1709,7 +1720,7 @@ usePageResume("updates", () => {
                 @click="recheckSourceLine($event, line)"
               >
                 <IconReload class="ui-action-icon" aria-hidden="true" />
-                Check these games again
+                {{ t("updates.page.check_these_games_again") }}
               </button>
               <p
                 v-if="lineRetryReason(line)"
@@ -1746,7 +1757,7 @@ usePageResume("updates", () => {
         <div v-if="unfoldedFailedChecks.length" data-testid="failed-checks">
           <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
             <p id="failed-checks-label" class="text-xs" style="color: var(--text-muted)">
-              Failed checks:
+              {{ t("updates.page.failed_checks") }}
             </p>
             <button
               v-if="recheckFailedIds.length"
@@ -1759,7 +1770,7 @@ usePageResume("updates", () => {
               @click="recheckFailed"
             >
               <IconReload class="ui-action-icon" aria-hidden="true" />
-              Re-check failed ({{ recheckFailedIds.length }})
+              {{ t("updates.page.re_check_failed", { number: formatFixed(recheckFailedIds.length) }) }}
             </button>
             <span v-if="recheckFailedReason" id="recheck-failed-reason" class="sr-only">{{ recheckFailedReason }}</span>
           </div>

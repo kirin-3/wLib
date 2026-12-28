@@ -6,6 +6,7 @@
  * "separate" mode each chosen row is added on its own; a row that was added
  * is locked, so a retry sends only the rows that failed.
  */
+import { t } from "../i18n/index.ts";
 import type { AddGameLookupResponse, AddGameLookupRow, GameMatchCandidate } from "../services/api";
 import { siteLabel } from "./addGameLookup.ts";
 
@@ -52,7 +53,7 @@ export function correctedPasteRow(
   reply: AddGameLookupResponse | null,
 ): PasteRow | string {
   if (!reply?.success || (reply.kind !== "identity" && reply.kind !== "bookmark")) {
-    return reply?.error || "Enter one game link or code.";
+    return reply?.error || t("add.paste.enter_one_game_link");
   }
   const row: AddGameLookupRow = {
     index: current.row.index, text, kind: reply.kind,
@@ -65,7 +66,7 @@ export function correctedPasteRow(
   if (items.some((item) => item !== current && (
     (row.identity && item.row.identity?.key === row.identity.key) ||
     (row.bookmark && item.row.bookmark?.url === row.bookmark.url)
-  ))) return "This link is already in the list.";
+  ))) return t("add.paste.this_link_is_already");
   const next = initialPasteRows([row])[0]!;
   if (current.title.trim() && current.title !== current.row.candidate?.title) next.title = current.title;
   return next;
@@ -81,16 +82,16 @@ export function rowSelectable(item: PasteRow, mode: PasteMode | ""): boolean {
 /** What a row shows when it cannot take part. */
 export function rowNote(item: PasteRow, mode: PasteMode | ""): string {
   const { row } = item;
-  if (item.status === "added") return "Added";
-  if (row.kind === "repeat") return row.error || "This link is already in the list.";
+  if (item.status === "added") return t("add.paste.added");
+  if (row.kind === "repeat") return row.error || t("add.paste.this_link_is_already");
   if (row.kind === "bookmark") {
-    return mode === "separate" ? "A bookmark needs a game. Choose One game to keep it." : "Unknown site: saved as a personal bookmark only if you select it.";
+    return mode === "separate" ? t("add.paste.bookmark_needs_a_game_choose") : t("add.paste.unknown_site_saved");
   }
-  if (row.existing) return `Already in your library as ${row.existing.title}`;
+  if (row.existing) return t("add.lookup.already_as", { title: row.existing.title });
   const conflict = candidateOf(row)?.conflict;
-  if (conflict) return `Already in your library as ${conflict.title}`;
-  if (row.kind !== "identity") return row.error || "This line is not a game link.";
-  if (row.identity && !row.identity.enabled) return row.error || `${row.identity.label} is turned off in Settings.`;
+  if (conflict) return t("add.lookup.already_as", { title: conflict.title });
+  if (row.kind !== "identity") return row.error || t("add.paste.this_line");
+  if (row.identity && !row.identity.enabled) return row.error || t("add.lookup.site_off", { site: row.identity.label });
   return "";
 }
 
@@ -122,14 +123,14 @@ export function pasteProblems(
       if (!identity) continue;
       const label = siteLabel(identity.site);
       if ((bySite.get(identity.site)?.size ?? 0) > 1) {
-        problems.set(item.row.index, `Choose one ${label} link for one game.`);
+        problems.set(item.row.index, t("add.paste.choose_one_link", { site: label }));
       } else if (draft.some((own) => own.site === identity.site && own.id.toLowerCase() !== identity.id.toLowerCase())) {
-        problems.set(item.row.index, `This game already has a ${label} link.`);
+        problems.set(item.row.index, t("add.paste.has_link", { site: label }));
       }
     }
   } else if (mode === "separate") {
     for (const item of chosen) {
-      if (!item.title.trim()) problems.set(item.row.index, "Enter a title.");
+      if (!item.title.trim()) problems.set(item.row.index, t("add.paste.enter_a_title"));
     }
   }
   return problems;

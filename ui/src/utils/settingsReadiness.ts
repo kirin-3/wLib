@@ -5,6 +5,7 @@
 // resolve_runner). Wine runs Windows games directly; any Proton build runs
 // through umu-launcher and needs a prepared Steam Linux Runtime
 // (core/launcher.py refuses the launch otherwise). Everything else is optional.
+import { formatFixed, t } from "../i18n/index.ts";
 
 export interface RunnerOption { name: string; path: string }
 
@@ -62,7 +63,7 @@ export function isRunnerPath(runner: string): boolean {
 export function runnerLabel(runner: string, runners: RunnerOption[]): string {
   const known = runners.find(option => option.path === runner);
   if (known) return known.name;
-  if (runner === "wine") return "System Wine";
+  if (runner === "wine") return t("settings.readiness.system_wine");
   const file = basename(runner);
   // ".../GE-Proton9-20/proton" and ".../wine-ge/bin/wine" name the build by a folder.
   if (file === "proton" || file === "wine" || file === "wine64") {
@@ -86,42 +87,43 @@ export function runnerChoiceOf(saved: string, runners: RunnerOption[] | null): s
 /** The options of the default runner select. The values are the stored `proton_path` values; "" is automatic. */
 export function runnerChoices(saved: string, runners: RunnerOption[] | null): { value: string; label: string }[] {
   const systemWine = runners?.some(option => option.path === "wine");
-  const choices = [{ value: "", label: runners ? `Automatic (${systemWine ? "System Wine" : "UMU-Proton"})` : "Automatic" }];
-  if (systemWine || saved.trim() === "wine") choices.push({ value: "wine", label: runners && !systemWine ? "System Wine (not installed)" : "System Wine" });
-  choices.push({ value: "UMU-Proton", label: "UMU-Proton" }, { value: "GE-Proton", label: "GE-Proton (latest)" });
+  const choices = [{ value: "", label: runners ? (systemWine ? t("settings.readiness.automatic_system_wine") : t("settings.readiness.automatic_umu_proton")) : t("settings.readiness.automatic") }];
+  if (systemWine || saved.trim() === "wine") choices.push({ value: "wine", label: runners && !systemWine ? t("settings.readiness.system_wine_not_installed") : t("settings.readiness.system_wine") });
+  choices.push({ value: "UMU-Proton", label: "UMU-Proton" }, { value: "GE-Proton", label: t("settings.readiness.ge_proton_latest") });
   for (const option of runners ?? []) if (!NAMED_RUNNERS.has(option.path)) choices.push({ value: option.path, label: option.name });
   if (!runners && isRunnerPath(saved)) choices.push({ value: saved, label: runnerLabel(saved, []) });
-  choices.push({ value: CUSTOM_RUNNER, label: "Custom path…" });
+  choices.push({ value: CUSTOM_RUNNER, label: t("settings.readiness.custom_path") });
   return choices;
 }
 
 export function windowsReadiness(input: WindowsReadinessInput): WindowsReadiness {
   const typed = input.runner.trim();
-  if (!input.runners) return { tone: "checking", text: "Windows games: checking…", action: null, usesProton: null };
+  if (!input.runners) return { tone: "checking", text: t("settings.readiness.windows_games_checking"), action: null, usesProton: null };
   const systemWine = input.runners.some(option => option.path === "wine");
   const runner = typed || (systemWine ? "wine" : "UMU-Proton");
   const usesProton = isProtonRunner(runner);
   if (typed === "wine" && !systemWine) {
-    return { tone: "action", text: "Windows games: System Wine is not installed.", action: { label: "Choose a runner", target: "wine-proton" }, usesProton };
+    return { tone: "action", text: t("settings.readiness.windows_games_system_wine"), action: { label: t("settings.readiness.choose_a_runner"), target: "wine-proton" }, usesProton };
   }
   if (isRunnerPath(runner)) {
-    if (input.runnerPathOk === null) return { tone: "checking", text: "Windows games: checking…", action: null, usesProton };
+    if (input.runnerPathOk === null) return { tone: "checking", text: t("settings.readiness.windows_games_checking"), action: null, usesProton };
     if (!input.runnerPathOk) {
-      return { tone: "action", text: "Windows games: the Proton / Wine path was not found.", action: { label: "Check the path", target: "wine-proton" }, usesProton };
+      return { tone: "action", text: t("settings.readiness.windows_games_the_proton_wine"), action: { label: t("settings.readiness.check_the_path"), target: "wine-proton" }, usesProton };
     }
   }
   const label = runnerLabel(runner, input.runners);
   // "UMU-Proton" with nothing typed: say why wLib picked Proton.
-  const why = !typed && !systemWine ? " Wine is not installed, so wLib uses Proton." : "";
-  if (!usesProton) return { tone: "ready", text: `Windows games: ready. They run in ${label}.`, action: null, usesProton };
+  const why = !typed && !systemWine ? t("settings.readiness.why_proton") : "";
+  const needs = (text: string) => (why ? `${text} ${why}` : text);
+  if (!usesProton) return { tone: "ready", text: t("settings.readiness.windows_games_ready_they_run", { label }), action: null, usesProton };
   const umu = input.umu;
-  if (!umu) return { tone: "checking", text: "Windows games: checking…", action: null, usesProton };
-  if (umu.busy) return { tone: "checking", text: "Windows games: Proton setup is running…", action: null, usesProton };
-  const setUp = { label: "Set up Proton", target: "umu" as const };
-  if (!umu.python3) return { tone: "action", text: `Windows games: ${label} needs Python 3 on this computer.${why}`, action: setUp, usesProton };
-  if (!umu.installed) return { tone: "action", text: `Windows games: ${label} needs umu-launcher.${why}`, action: setUp, usesProton };
-  if (!umu.runtimeReady) return { tone: "action", text: `Windows games: ${label} needs the Steam Linux Runtime.${why}`, action: setUp, usesProton };
-  return { tone: "ready", text: `Windows games: ready. They run in ${label} through umu-launcher.`, action: null, usesProton };
+  if (!umu) return { tone: "checking", text: t("settings.readiness.windows_games_checking"), action: null, usesProton };
+  if (umu.busy) return { tone: "checking", text: t("settings.readiness.windows_games_proton_setup"), action: null, usesProton };
+  const setUp = { label: t("settings.readiness.set_up_proton"), target: "umu" as const };
+  if (!umu.python3) return { tone: "action", text: needs(t("settings.readiness.windows_games_needs_python", { label })), action: setUp, usesProton };
+  if (!umu.installed) return { tone: "action", text: needs(t("settings.readiness.windows_games_needs_umu_launcher", { label })), action: setUp, usesProton };
+  if (!umu.runtimeReady) return { tone: "action", text: needs(t("settings.readiness.windows_games_needs_the_steam", { label })), action: setUp, usesProton };
+  return { tone: "ready", text: t("settings.readiness.windows_games_ready_they_run_in_through", { label }), action: null, usesProton };
 }
 
 export interface OptionalTool {
@@ -137,8 +139,8 @@ export interface OptionalToolsSummary {
 }
 
 export function optionalToolsSummary(tools: OptionalTool[]): OptionalToolsSummary {
-  if (tools.some(tool => tool.installed === null)) return { tone: "checking", text: "Optional tools: checking…", missing: [] };
+  if (tools.some(tool => tool.installed === null)) return { tone: "checking", text: t("settings.readiness.optional_tools_checking"), missing: [] };
   const installed = tools.filter(tool => tool.installed).length;
   const missing = tools.filter(tool => !tool.installed).map(tool => tool.name);
-  return { tone: "ready", text: `Optional tools: ${installed} of ${tools.length} installed.`, missing };
+  return { tone: "ready", text: t("settings.readiness.optional_tools_of_installed", { installed, number: formatFixed(tools.length) }), missing };
 }

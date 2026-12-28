@@ -8,6 +8,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 
 import { IconEyeOff, IconX, IconZoom } from "@tabler/icons-vue";
 import { api, type DiscoverHiddenGame, type DiscoverHiddenKind, type DiscoverSite, type DiscoverTagOption } from "../../services/api";
 import { useDiscoverHidden } from "../../composables/useDiscoverHidden";
+import { formatNumber, t } from "../../i18n";
 import { controllerFocusText, refreshControllerHints, useControllerActions } from "../../utils/controllerActions";
 import { discoverSiteNames } from "../../utils/discoverView";
 import { hiddenEntries, hiddenEntryValue, hiddenListRows, listWindow, searchTags, type HiddenRow } from "../../utils/discoverHidden";
@@ -18,9 +19,9 @@ const props = defineProps<{ open: boolean; tab: DiscoverHiddenKind; tags: readon
 const emit = defineEmits<{ close: [] }>();
 
 const TABS: { kind: DiscoverHiddenKind; label: string }[] = [
-  { kind: "game", label: "Games" },
-  { kind: "developer", label: "Developers" },
-  { kind: "tag", label: "Tags" },
+  { kind: "game", label: t("discover.hidden_list.games") },
+  { kind: "developer", label: t("discover.hidden_list.developers") },
+  { kind: "tag", label: t("discover.hidden_list.tags") },
 ];
 const { hidden, hide, unhide } = useDiscoverHidden();
 const active = ref<DiscoverHiddenKind>("game");
@@ -60,11 +61,11 @@ useControllerActions(dialog, {
   nextTab: () => cycleTab(1),
   search: () => { if (searchInput.value) controllerFocusText(searchInput.value); },
   hints: () => [
-    { button: "A", label: "Select" },
-    { button: "LB/RB", label: "Tabs" },
-    ...(canUndo.value ? [{ button: "X", label: "Undo" }] : []),
-    { button: "Y", label: "Search" },
-    { button: "B", label: "Close" },
+    { button: "A", label: t("frame.controller.select") },
+    { button: "LB/RB", label: t("frame.controller.tabs") },
+    ...(canUndo.value ? [{ button: "X", label: t("frame.controller.undo") }] : []),
+    { button: "Y", label: t("frame.controller.search") },
+    { button: "B", label: t("frame.controller.close") },
   ],
 });
 
@@ -87,24 +88,35 @@ watch([search, active], () => {
 onBeforeUnmount(() => { clearTimeout(timer); request += 1; });
 const results = computed(() => (active.value === "tag" ? searchTags(props.tags, search.value) : developers.value));
 
-const siteNames = (game: DiscoverHiddenGame) => discoverSiteNames(game.ids.map((id) => id.split(":", 1)[0] as DiscoverSite)).join(", ");
+const siteNames = (game: DiscoverHiddenGame) => discoverSiteNames(game.ids.map((id) => id.split(":", 1)[0] as DiscoverSite)).join(t("common.list_separator"));
 // Hidden from the results of this search (see hiddenListRows).
 const justHidden = ref<string[]>([]);
 watch([search, active], () => { justHidden.value = []; }, { flush: "sync" });
 const rows = computed(() => hiddenListRows(hidden.value, active.value, search.value, results.value, siteNames, justHidden.value));
-const kindName = computed(() => (active.value === "game" ? "games" : active.value === "developer" ? "developers" : "tags"));
-const searchHint = computed(() => (active.value === "game" ? "Search hidden games…" : `Search ${kindName.value} to view or hide…`));
+const SEARCH_HINTS: Record<DiscoverHiddenKind, { placeholder: string; label: string }> = {
+  game: { placeholder: t("discover.hidden_list.search_games_placeholder"), label: t("discover.hidden_list.search_games") },
+  developer: { placeholder: t("discover.hidden_list.search_developers_placeholder"), label: t("discover.hidden_list.search_developers") },
+  tag: { placeholder: t("discover.hidden_list.search_tags_placeholder"), label: t("discover.hidden_list.search_tags") },
+};
+const searchHint = computed(() => SEARCH_HINTS[active.value]);
+const LIST_LABELS: Record<DiscoverHiddenKind, string> = {
+  game: t("discover.hidden_list.hidden_games"),
+  developer: t("discover.hidden_list.hidden_developers"),
+  tag: t("discover.hidden_list.hidden_tags"),
+};
 const emptyText = computed(() => {
-  if (search.value.trim()) return "No hidden game matches your search.";
-  if (active.value === "game") return "No hidden games. To hide a game, open its card menu in Discover and choose Hide this game.";
-  if (active.value === "developer") return "No hidden developers. Search for one here, or choose Hide developer in the menu of a game card.";
-  return "No hidden tags. Search for one here, or click a tag in a game's preview and choose Hide tag.";
+  if (search.value.trim()) return t("discover.hidden_list.no_hidden_game_matches");
+  if (active.value === "game") return t("discover.hidden_list.no_hidden_games_to_hide");
+  if (active.value === "developer") return t("discover.hidden_list.no_hidden_developers_search");
+  return t("discover.hidden_list.no_hidden_tags_search");
 });
 const entryRows = computed(() => rows.value.filter((row) => row.type === "entry").length);
 const status = computed(() => {
   if (!search.value.trim()) return "";
-  const found = `${entryRows.value} on the Hidden list`;
-  return active.value === "game" || results.value === null || results.value === "error" ? found : `${found}, ${results.value.length} in the catalog`;
+  const number = entryRows.value;
+  return active.value === "game" || results.value === null || results.value === "error"
+    ? t("discover.hidden_list.found", { number })
+    : t("discover.hidden_list.found_and_catalog", { number, catalog: results.value.length });
 });
 
 // --- The row window ----------------------------------------------------------------
@@ -192,14 +204,14 @@ async function hideRow(row: HiddenRow): Promise<void> {
       >
         <header class="hidden-head">
           <div class="min-w-0">
-            <h2 id="hidden-list-title" class="ui-dialog-title">Hidden list</h2>
-            <p class="hidden-intro text-xs">Discover leaves these out. Your library does not change.</p>
+            <h2 id="hidden-list-title" class="ui-dialog-title">{{ t("discover.hidden_list.hidden_list") }}</h2>
+            <p class="hidden-intro text-xs">{{ t("discover.hidden_list.discover_leaves_these_out") }}</p>
           </div>
-          <button type="button" class="ui-icon-btn hidden-close" aria-label="Close" title="Close (Esc)" @click="close">
+          <button type="button" class="ui-icon-btn hidden-close" :aria-label="t('common.button.close')" :title="t('discover.hidden_list.close_esc')" @click="close">
             <IconX class="w-5 h-5" aria-hidden="true" />
           </button>
         </header>
-        <div class="hidden-tabs" role="tablist" aria-label="Hidden list">
+        <div class="hidden-tabs" role="tablist" :aria-label="t('discover.hidden_list.hidden_list')">
           <button
             v-for="(tab, index) in TABS"
             :id="`hidden-tab-${tab.kind}`"
@@ -212,18 +224,18 @@ async function hideRow(row: HiddenRow): Promise<void> {
             :tabindex="active === tab.kind ? 0 : -1"
             @click="selectTab(tab.kind)"
             @keydown="onTabKeydown($event, index)"
-          >{{ tab.label }} <span class="hidden-tab-count">{{ count(tab.kind).toLocaleString("en-US") }}</span></button>
+          >{{ tab.label }} <span class="hidden-tab-count">{{ formatNumber(count(tab.kind), undefined, "en-US") }}</span></button>
         </div>
         <div id="hidden-panel" role="tabpanel" :aria-labelledby="`hidden-tab-${active}`" class="hidden-panel">
           <div class="relative">
             <IconZoom class="hidden-search-icon" aria-hidden="true" />
-            <input ref="searchInput" v-model="search" type="search" class="settings-input hidden-search w-full" :aria-label="searchHint.replace('…', '')" :placeholder="searchHint" />
+            <input ref="searchInput" v-model="search" type="search" class="settings-input hidden-search w-full" :aria-label="searchHint.label" :placeholder="searchHint.placeholder" />
           </div>
           <p class="sr-only" role="status">{{ status }}</p>
           <p v-if="!rows.length" class="hidden-empty text-sm">{{ emptyText }}</p>
           <!-- Rows sit at their own place in a box as high as the whole list. -->
           <div v-show="rows.length" ref="list" class="hidden-rows" data-testid="hidden-rows" @scroll.passive="measure" @focusin="onFocusin" @focusout="onFocusout">
-            <div role="list" :aria-label="`Hidden ${kindName}`" class="relative" :style="{ height: `calc(var(--hidden-row) * ${rows.length})` }">
+            <div role="list" :aria-label="LIST_LABELS[active]" class="relative" :style="{ height: `calc(var(--hidden-row) * ${rows.length})` }">
               <div
                 v-for="{ row, index } in shown"
                 :key="row.key"
@@ -246,9 +258,9 @@ async function hideRow(row: HiddenRow): Promise<void> {
                     type="button"
                     class="ui-card-btn hidden-row-btn"
                     :data-hidden-action="index"
-                    :aria-label="`Remove ${row.name} from the Hidden list`"
+                    :aria-label="t('discover.hidden_list.remove_from_the_hidden_list', { row: row.name })"
                     @click="$event.detail > 1 || removeRow(row, index)"
-                  >Remove</button>
+                  >{{ t("common.button.remove") }}</button>
                   <!-- aria-disabled, not removed: the button keeps focus after a hide. -->
                   <button
                     v-else-if="row.type === 'result'"
@@ -256,11 +268,11 @@ async function hideRow(row: HiddenRow): Promise<void> {
                     class="ui-card-btn hidden-row-btn"
                     :data-hidden-action="index"
                     :aria-disabled="row.hidden ? 'true' : undefined"
-                    :aria-label="row.hidden ? `${row.name} is hidden` : `Hide ${row.name}`"
+                    :aria-label="row.hidden ? t('discover.hidden_list.is_hidden', { row: row.name }) : t('discover.hidden_list.hide', { row: row.name })"
                     @click="hideRow(row)"
                   >
                     <IconEyeOff class="w-3.5 h-3.5" aria-hidden="true" />
-                    {{ row.hidden ? "Hidden" : "Hide" }}
+                    {{ row.hidden ? t("discover.hidden_list.hidden_button") : t("common.button.hide") }}
                   </button>
                 </template>
               </div>

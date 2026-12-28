@@ -24,10 +24,9 @@ import type {
 import {
   DOWNLOAD_POLICY_SITES,
   DOWNLOAD_POLICY_SITE_NAMES,
-  effectivePolicy,
   normalizeOrder,
-  rankDownloadSites,
 } from "../../utils/downloadPolicy.ts";
+import { effectivePolicy, rankDownloadSites } from "./downloadRanking.ts";
 import { sourceInUse } from "../../utils/gameSources.ts";
 import { isRecord, readMockGames } from "./games";
 import { readMockSettings } from "./settings";

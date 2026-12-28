@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { formatList, t, tCountPlain, type TextName } from "../i18n/index.ts";
 import type {
   GameTracking,
   RefreshInfoPrevious,
@@ -142,6 +143,7 @@ export interface UpdateCheckErrorText {
   detail: string;
 }
 
+/** python-text: the backend's reason as a sentence. */
 const sentence = (text: string): string => {
   const trimmed = text.trim();
   if (!trimmed) return "";
@@ -149,9 +151,10 @@ const sentence = (text: string): string => {
   return /[.!?]$/.test(capital) ? capital : `${capital}.`;
 };
 
-const NETWORK_ERROR =
+// python-text: updateCheckErrorText() recognizes the backend's English errors, and those of Python itself.
+const NETWORK_ERROR = // i18n-ignore: errors that are recognized
   /name or service not known|temporary failure in name resolution|getaddrinfo|nodename nor servname|network is unreachable|no route to host|connection (?:refused|reset|aborted)|remote end closed|urlopen error|certificate|ssl|eof occurred/i;
-const EXTENSION_LOGIN = "Log in to F95Zone in the browser with the wLib extension.";
+const EXTENSION_LOGIN = t("updates.check.extension_login");
 
 export const updateCheckErrorText = ({
   error,
@@ -166,34 +169,32 @@ export const updateCheckErrorText = ({
   const plain = (message: string): UpdateCheckErrorText => ({ message, detail: "" });
   const technical = (message: string): UpdateCheckErrorText => ({ message, detail: raw });
 
-  if (!raw && !code) return plain("The check failed. wLib got no reason. Try again.");
+  if (!raw && !code) return plain(t("updates.check.check_failed_wlib_got_no"));
   // LewdCorner messages are already plain and say what to do.
   if (siteKey === "lc" || code.startsWith("lc_") || /lewdcorner/i.test(raw)) {
-    return plain(sentence(raw) || "The LewdCorner check failed. Try again.");
+    return plain(sentence(raw) || t("updates.check.lewdcorner_check_failed_try_again"));
   }
 
   // Non-F95, non-LC providers (Ryuugames, VNDB, Steam, etc.) use provider-neutral
   // wording that names the provider and never mentions F95Zone.
   if (siteKey && siteKey !== "f95") {
     const name = siteLabel(siteKey);
-    const keptSuffix =
-      siteKey === "vndb" || siteKey === "steam"
-        ? " This game kept its stored details."
-        : "";
+    const kept = (message: string): string =>
+      siteKey === "vndb" || siteKey === "steam" ? `${message} ${t("updates.check.kept_details")}` : message;
     if (code === "rate_limited" || status === 429 || /rate limit|too many requests/i.test(raw)) {
-      const message = `${name} limited requests. Try again later.${keptSuffix}`;
+      const message = kept(t("updates.check.site_limited", { site: name }));
       return status ? technical(message) : plain(message);
     }
     if (code === "blocked" || status === 403) {
-      const message = `${name} refused the request. Try again later.${keptSuffix}`;
+      const message = kept(t("updates.check.site_refused", { site: name }));
       return status ? technical(message) : plain(message);
     }
     if (code === "server_error" || status >= 500) {
-      const message = `${name} has a server problem. Try again later.${keptSuffix}`;
+      const message = kept(t("updates.check.site_server_problem", { site: name }));
       return status ? technical(message) : plain(message);
     }
     if (code === "navigation_timeout" || code === "timeout" || /timed out|timeout/i.test(raw)) {
-      return plain(`${name} did not answer in time. Try again later.${keptSuffix}`);
+      return plain(kept(t("updates.check.site_too_slow", { site: name })));
     }
     if (
       code === "ryuugames_unreachable" ||
@@ -206,48 +207,50 @@ export const updateCheckErrorText = ({
       /could not be reached|did not answer/i.test(raw)
     ) {
       return NETWORK_ERROR.test(raw)
-        ? technical(`${name} did not answer. Try again later.${keptSuffix}`)
-        : plain(`${name} did not answer. Try again later.${keptSuffix}`);
+        ? technical(kept(t("updates.check.site_no_answer", { site: name })))
+        : plain(kept(t("updates.check.site_no_answer", { site: name })));
     }
-    return plain(sentence(raw) || `${name} check failed. Try again later.${keptSuffix}`);
+    return plain(sentence(raw) || kept(t("updates.check.site_failed", { site: name })));
   }
 
   if (code === "rate_limited" || status === 429 || /rate limit|too many requests/i.test(raw)) {
     const wait = raw.match(/try again in (\d+) seconds?/i)?.[1];
-    const message = `F95Zone limited the number of requests. Try again ${wait ? `in ${wait} seconds` : "later"}.`;
+    const message = wait
+      ? tCountPlain("updates.check.f95_limited_wait", Number(wait))
+      : t("updates.check.f95_limited");
     return status ? technical(message) : plain(message);
   }
   if (code === "blocked" || /anti-bot|challenge|cloudflare|just a moment/i.test(raw)) {
-    const intro = "F95Zone showed a browser check.";
-    if (browser_fallback === "unavailable") return plain(`${intro} Open a browser with the wLib extension and try again.`);
-    if (browser_fallback === "failed") return plain(`${intro} Open F95Zone in the browser with the wLib extension, complete the check, and try again.`);
-    return plain(`${intro} Try again later.`);
+    const intro = t("updates.check.browser_check");
+    if (browser_fallback === "unavailable") return plain(`${intro} ${t("updates.check.open_a_browser")}`);
+    if (browser_fallback === "failed") return plain(`${intro} ${t("updates.check.complete_the_check")}`);
+    return plain(`${intro} ${t("updates.check.try_again_later")}`);
   }
   if (code === "login_required" || /login is required|must be logged.in|sign in to f95zone/i.test(raw)) {
-    const intro = "This thread needs an F95Zone login.";
-    if (browser_fallback === "unavailable") return plain(`${intro} Open the browser with the wLib extension and try again.`);
-    if (browser_fallback === "failed") return plain(`${intro} The wLib extension could not open the thread. Try again.`);
+    const intro = t("updates.check.needs_login");
+    if (browser_fallback === "unavailable") return plain(`${intro} ${t("updates.check.open_the_browser")}`);
+    if (browser_fallback === "failed") return plain(`${intro} ${t("updates.check.extension_could_not_open")}`);
     return plain(`${intro} ${EXTENSION_LOGIN}`);
   }
   if (code === "not_found" || status === 404 || /thread not found|could not be found/i.test(raw)) {
-    return plain("F95Zone thread not found. The thread was possibly deleted or moved. Check the thread link of the game.");
+    return plain(t("updates.check.f95zone_thread_not_found"));
   }
-  if (status === 403) return technical(`F95Zone refused the request. ${EXTENSION_LOGIN} Then try again.`);
+  if (status === 403) return technical(t("updates.check.f95_refused"));
   if (code === "navigation_timeout" || /timed out|timeout/i.test(raw)) {
-    return plain("F95Zone did not answer in time. Try again later.");
+    return plain(t("updates.check.f95zone_did_not_answer"));
   }
-  if (code === "server_error" || status >= 500) return technical("F95Zone has a server problem. Try again later.");
-  if (code === "extract_failed") return plain("wLib could not find a version in the thread. Open the thread to see the version.");
-  if (code === "db_write_failed") return technical("wLib could not save the result. Try again.");
-  if (/unexpected reply/i.test(raw)) return plain("F95Zone sent an answer that wLib cannot read. Try again later.");
-  if (NETWORK_ERROR.test(raw)) return technical("wLib could not connect to F95Zone. Check your internet connection and try again.");
-  if (/^update check interrupted/i.test(raw)) return plain("The update check stopped before the end. Try again.");
+  if (code === "server_error" || status >= 500) return technical(t("updates.check.f95zone_has_a_server_problem"));
+  if (code === "extract_failed") return plain(t("updates.check.wlib_could_not_find"));
+  if (code === "db_write_failed") return technical(t("updates.check.wlib_could_not_save"));
+  if (/unexpected reply/i.test(raw)) return plain(t("updates.check.f95zone_sent_an_answer"));
+  if (NETWORK_ERROR.test(raw)) return technical(t("updates.check.wlib_could_not_connect"));
+  if (/^update check interrupted/i.test(raw)) return plain(t("updates.check.update_check_stopped_before"));
   if (/^update check failed/i.test(raw)) {
-    return { message: "The update check stopped because of an error. Try again.", detail: raw.replace(/^update check failed(?: to start)?:\s*/i, "") };
+    return { message: t("updates.check.update_check_error_text.message"), detail: raw.replace(/^update check failed(?: to start)?:\s*/i, "") };
   }
-  if (/^some games could not be checked/i.test(raw)) return plain("Some games could not be checked. See the failed checks below.");
-  if (/^batch update check failed/i.test(raw)) return plain("F95Zone did not answer the check. Try again later.");
-  if (status) return technical(`F95Zone returned an error. Try again later.`);
+  if (/^some games could not be checked/i.test(raw)) return plain(t("updates.check.some_games_could"));
+  if (/^batch update check failed/i.test(raw)) return plain(t("updates.check.f95zone_did_not_answer_the_check"));
+  if (status) return technical(t("updates.check.f95_error"));
   return plain(sentence(raw));
 };
 
@@ -273,8 +276,6 @@ export interface UpdateCheckSummary {
   rawError: string;
 }
 
-const countOf = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
 export const updateCheckSummary = ({
   outcome,
   total,
@@ -283,17 +284,16 @@ export const updateCheckSummary = ({
   errors,
 }: UpdateCheckSummaryInput): UpdateCheckSummary | null => {
   if (!outcome || outcome === "idle" || outcome === "running") return null;
-  const progress = `${checked} of ${countOf(total, "game", "games")} checked`;
-  const failedChecks = `${countOf(errors, "check", "checks")} failed.`;
   const none = { reason: null, rawError: "" };
-  if (outcome === "cancelled") return { tone: "neutral", text: `Update check stopped: ${progress}.`, ...none };
+  if (outcome === "cancelled") return { tone: "neutral", text: tCountPlain("updates.summary.stopped", total, { checked }), ...none };
   const ranThrough = total > 0 && checked >= total;
-  if (outcome === "completed" && !errors) return { tone: "success", text: `Update check finished: ${progress}.`, ...none };
-  if (ranThrough && errors > 0) return { tone: "warning", text: `Update check finished: ${progress}. ${failedChecks}`, ...none };
+  const finished = tCountPlain("updates.summary.finished", total, { checked });
+  if (outcome === "completed" && !errors) return { tone: "success", text: finished, ...none };
+  if (ranThrough && errors > 0) return { tone: "warning", text: `${finished} ${tCountPlain("updates.summary.checks_failed", errors)}`, ...none };
   const rawError = (error ?? "").trim();
   return {
     tone: "danger",
-    text: `Update check failed: ${progress}.`,
+    text: tCountPlain("updates.summary.failed", total, { checked }),
     reason: rawError ? updateCheckErrorText({ error: rawError }) : null,
     rawError,
   };
@@ -318,15 +318,15 @@ export const updateCheckAnnouncement = (
   next: UpdateCheckAnnouncementInput,
 ): string => {
   if (!wasRunning && next.running) {
-    if (next.checked > 0) return `Update check running: ${next.checked} of ${countOf(next.total, "game", "games")} checked.`;
-    return `Update check started for ${countOf(next.total, "game", "games")}.`;
+    if (next.checked > 0) return tCountPlain("updates.summary.running", next.total, { checked: next.checked });
+    return tCountPlain("updates.summary.started", next.total);
   }
   if (!wasRunning || next.running) return "";
   const summary = updateCheckSummary({ ...next, outcome: next.outcome || "completed" });
   if (!summary) return "";
   if (summary.tone === "danger") return summary.reason ? `${summary.text} ${summary.reason.message}` : summary.text;
   if (summary.tone === "neutral") return summary.text;
-  return `${summary.text} ${countOf(next.updates, "update", "updates")} found.`;
+  return `${summary.text} ${tCountPlain("updates.summary.updates_found", next.updates)}`;
 };
 
 // The header's "Last check" value: a relative time ("3 days ago") with the
@@ -338,7 +338,7 @@ export interface LastCheckText {
 
 export const lastCheckText = (value: string | null | undefined, nowMs = Date.now()): LastCheckText => {
   const raw = (value ?? "").trim();
-  if (!raw) return { text: "never", full: "" };
+  if (!raw) return { text: t("updates.last_check_never"), full: "" };
   const date = new Date(raw);
   const time = date.getTime();
   if (!Number.isFinite(time)) return { text: raw, full: "" };
@@ -347,22 +347,22 @@ export const lastCheckText = (value: string | null | undefined, nowMs = Date.now
 
 // The header's automatic check setting, in words.
 export const autoCheckText = (frequency: string | null | undefined): string => {
-  if (frequency === "off") return "Automatic check: off";
-  if (frequency === "monthly") return "Automatic check: every month";
-  if (frequency === "daily") return "Automatic check: every day";
-  if (frequency === "start") return "Automatic check: every start";
-  if (frequency === "catalog") return "Automatic check: catalog only";
-  return "Automatic check: every week";
+  if (frequency === "off") return t("updates.check.automatic_check_off");
+  if (frequency === "monthly") return t("updates.check.automatic_check_every_month");
+  if (frequency === "daily") return t("updates.check.automatic_check_every_day");
+  if (frequency === "start") return t("updates.check.automatic_check_every_start");
+  if (frequency === "catalog") return t("updates.check.automatic_check_catalog_only");
+  return t("updates.check.automatic_check_every_week");
 };
 
 /** What the automatic check does while wLib stays open, for the Update settings dialog. */
 export const autoCheckHint = (frequency: string | null | undefined): string => {
-  if (frequency === "off") return "wLib checks only when you ask it to.";
-  if (frequency === "start") return "A wLib that stays open checks once a day.";
+  if (frequency === "off") return t("updates.check.wlib_checks_only");
+  if (frequency === "start") return t("updates.check.wlib_that_stays_open_checks");
   if (frequency === "catalog") {
-    return "wLib finds updates in the game catalog that it downloads, without asking the sites. The catalog can be some hours behind and does not list every thread.";
+    return t("updates.check.wlib_finds_updates");
   }
-  return "wLib also checks while it stays open, with or without its window.";
+  return t("updates.check.wlib_also_checks_while");
 };
 
 /**
@@ -376,8 +376,8 @@ export const catalogOnlyDisabled = (frequency: string, catalogEnabled: boolean):
 export const catalogOnlyNote = (frequency: string, catalogEnabled: boolean): string => {
   if (catalogEnabled) return "";
   return frequency === "catalog"
-    ? "The game catalog is off on this computer, so wLib finds no updates by itself. Turn the catalog on in Settings, or choose another option."
-    : "“Catalog only” needs the game catalog, which is off. You can turn it on in Settings.";
+    ? t("updates.check.game_catalog_is_off")
+    : t("updates.check.catalog_only_needs_the_game");
 };
 
 // ---------------------------------------------------------------------------
@@ -386,9 +386,10 @@ export const catalogOnlyNote = (frequency: string, catalogEnabled: boolean): str
 
 export const TRACKING_ROLES: readonly TrackingRole[] = ["version", "status"];
 
+export const TRACKING_ROLE_NAMES = { version: "common.version.name", status: "updates.tracking.development_status" } satisfies Record<TrackingRole, TextName>;
 export const TRACKING_ROLE_LABELS: Record<TrackingRole, string> = {
-  version: "Version",
-  status: "Development status",
+  version: t(TRACKING_ROLE_NAMES.version),
+  status: t("updates.tracking.development_status"),
 };
 
 /** The providers of each role, in built-in order (`core/tracking_policy.py`). */
@@ -402,16 +403,16 @@ const TRACKING_SOURCE_NAMES: Record<string, string> = {
   lc: "LewdCorner",
   ryuugames: "Ryuugames",
   vndb: "VNDB",
-  both: "F95Zone and LewdCorner",
+  both: formatList(["F95Zone", "LewdCorner"]),
 };
 
 export const trackingSourceName = (site: string): string => TRACKING_SOURCE_NAMES[site] ?? site;
 
 const STATUS_VALUE_LABELS: Record<string, string> = {
-  "": "In development",
-  completed: "Completed",
-  onhold: "On hold",
-  abandoned: "Abandoned",
+  "": t("updates.check.in_development"),
+  completed: t("updates.check.completed"),
+  onhold: t("updates.check.on_hold"),
+  abandoned: t("updates.check.abandoned"),
 };
 
 export const trackingStatusLabel = (value: string): string => STATUS_VALUE_LABELS[value] ?? value;
@@ -421,13 +422,13 @@ const sameSources = (a: readonly string[], b: readonly string[]): boolean =>
 
 /** One line for a policy: "Automatic", "Prefer LewdCorner, then F95Zone", "Only VNDB", … */
 export const trackingPolicySummary = (policy: TrackingRolePolicy | null | undefined, role: TrackingRole = "version"): string => {
-  if (!policy || policy.mode === "automatic" || !policy.sources.length) return "Automatic";
+  if (!policy || policy.mode === "automatic" || !policy.sources.length) return t("updates.check.automatic");
   const names = policy.sources.map(trackingSourceName);
   if (policy.mode === "multiple") return role === "status"
-    ? `Compare statuses in order — ${names.join(", ")}`
-    : `Highest version of ${names.join(", ")}`;
-  if (names.length === 1) return `Only ${names[0]}`;
-  return `Prefer ${names[0]}, then ${names.slice(1).join(", ")}`;
+    ? t("updates.tracking.compare_statuses", { sites: names.join(t("common.list_separator")) })
+    : t("updates.tracking.highest_version", { sites: names.join(t("common.list_separator")) });
+  if (names.length === 1) return t("updates.tracking.only", { site: names[0] });
+  return t("updates.tracking.prefer", { site: names[0], others: names.slice(1).join(t("common.list_separator")) });
 };
 
 export interface TrackingOption {
@@ -451,31 +452,31 @@ export const trackingOptions = (
   const providers = TRACKING_PROVIDERS[role];
   const options: TrackingOption[] = [];
   if (inherited !== undefined) {
-    options.push({ value: "inherit", label: `Library setting (${trackingPolicySummary(inherited, role)})`, policy: null });
+    options.push({ value: "inherit", label: t("updates.tracking.library_setting", { choice: trackingPolicySummary(inherited, role) }), policy: null });
   }
-  options.push({ value: "automatic", label: "Automatic", policy: { mode: "automatic", sources: [] } });
+  options.push({ value: "automatic", label: t("updates.check.automatic"), policy: { mode: "automatic", sources: [] } });
   for (const site of providers) {
     const others = providers.filter((other) => other !== site);
     options.push({
       value: `prefer:${site}`,
-      label: `Prefer ${trackingSourceName(site)}, then others`,
+      label: t("updates.tracking.prefer_then_others", { site: trackingSourceName(site) }),
       policy: { mode: "preferred", sources: [site, ...others] },
     });
   }
   for (const site of providers) {
     options.push({
       value: `only:${site}`,
-      label: `Only ${trackingSourceName(site)}`,
+      label: t("updates.tracking.only", { site: trackingSourceName(site) }),
       policy: { mode: "preferred", sources: [site] },
     });
   }
   options.push({
     value: "multiple",
-    label: role === "version" ? "Highest version of all sources" : "Compare all statuses in source order",
+    label: role === "version" ? t("updates.check.highest_version_of_all_sources") : t("updates.check.compare_all_statuses_in_source"),
     policy: { mode: "multiple", sources: [...providers] },
   });
   if (current && !options.some((option) => option.value === trackingOptionValue(role, current, inherited))) {
-    options.push({ value: "custom", label: `Custom: ${trackingPolicySummary(current, role)}`, policy: current });
+    options.push({ value: "custom", label: t("updates.tracking.custom", { choice: trackingPolicySummary(current, role) }), policy: current });
   }
   return options;
 };
@@ -505,17 +506,17 @@ export const trackingChoiceText = (
   role: TrackingRole = "version",
 ): string =>
   gamePolicy
-    ? `This game: ${trackingPolicySummary(gamePolicy, role)}`
-    : `Library setting: ${trackingPolicySummary(globalPolicy, role)}`;
+    ? t("updates.tracking.from_this_game", { choice: trackingPolicySummary(gamePolicy, role) })
+    : t("updates.tracking.from_library", { choice: trackingPolicySummary(globalPolicy, role) });
 
 /** Which source supplied an explicit result, with fallback and stale marks; "" when automatic. */
 export const trackingAttribution = (result: TrackingRoleResult | undefined): string => {
   if (!result || result.mode === "automatic") return "";
-  if (!result.site) return "No chosen source has reported yet";
+  if (!result.site) return t("updates.check.no_chosen_source_has_reported");
   const name = trackingSourceName(result.site);
-  if (result.stale) return `Last known from ${name} (not in use now)`;
-  if (result.fallback) return `From ${name} (fallback)`;
-  return `From ${name}`;
+  if (result.stale) return t("updates.tracking.stale", { site: name });
+  if (result.fallback) return t("updates.tracking.fallback", { site: name });
+  return t("updates.tracking.from", { site: name });
 };
 
 /** The other sources that disagree with the result (no order between them); "" when none. */
@@ -524,7 +525,7 @@ export const trackingConflictText = (role: TrackingRole, result: TrackingRoleRes
   const parts = result.conflicts.map((item) =>
     `${trackingSourceName(item.site)} ${role === "status" ? trackingStatusLabel(item.value) : item.value}`,
   );
-  return `Also reported: ${parts.join(", ")}`;
+  return t("updates.tracking.also_reported", { others: parts.join(t("common.list_separator")) });
 };
 
 /**
@@ -535,5 +536,6 @@ export const updateTrackingNote = (game: { tracking?: GameTracking | undefined }
   const version = game.tracking?.version;
   const conflicts = trackingConflictText("version", version);
   if (!version || (!version.fallback && !version.stale && !conflicts)) return "";
-  return [trackingAttribution(version), conflicts].filter(Boolean).join(". ");
+  const from = trackingAttribution(version);
+  return from && conflicts ? t("updates.tracking.note", { source: from, others: conflicts }) : from || conflicts;
 };

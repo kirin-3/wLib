@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed } from "vue";
+import { t } from "../i18n";
 import type { GameMatchIdentity } from "../services/api";
 import { MATCH_SITE_LABELS } from "../utils/gameMatch";
 
@@ -26,7 +27,7 @@ const items = computed(() =>
 </script>
 
 <template>
-  <div v-if="items.length" class="identity-picker" role="group" aria-label="Links to save" data-match-identities>
+  <div v-if="items.length" class="identity-picker" role="group" :aria-label="t('add.match.links_to_save')" data-match-identities>
     <button
       v-for="item in items"
       :key="item.key"
@@ -35,12 +36,12 @@ const items = computed(() =>
       :class="{ 'is-chosen': item.chosen }"
       :aria-pressed="item.chosen"
       :disabled="item.locked"
-      :title="item.locked ? 'The game already has a link for this site' : item.chosen ? 'Saved with the game' : 'Catalog partner: not saved'"
+      :title="item.locked ? t('add.match.game_already_has_a_link') : item.chosen ? t('add.match.saved_with_the_game') : t('add.match.catalog_partner_not_saved')"
       :data-identity="item.key"
       @click="emit('toggle', item.key)"
     >
       <span class="truncate">{{ item.label }}</span>
-      <span class="identity-state">{{ item.locked ? "kept" : item.chosen ? "save" : "partner" }}</span>
+      <span class="identity-state">{{ item.locked ? t("add.match.kept") : item.chosen ? t("add.match.save") : t("add.match.partner") }}</span>
     </button>
   </div>
 </template>

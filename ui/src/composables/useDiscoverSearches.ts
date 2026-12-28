@@ -2,6 +2,7 @@
 // The saved searches of Discover: the list, and each change as one request.
 // useSavedSearchActions.ts connects them to the page.
 import { computed, ref, shallowRef } from "vue";
+import { t } from "../i18n/index.ts";
 import {
   api,
   type DiscoverSavedFilterValue,
@@ -51,15 +52,15 @@ const setDefault = (name: string) => send(() => api.setDefaultDiscoverSearch(nam
 async function remove(name: string, restored: (name: string) => void): Promise<boolean> {
   const answer = await send(() => api.deleteDiscoverSearch(name));
   if (!answer.success || !("removed" in answer) || !answer.removed) {
-    notifyError(answer.error || "Could not delete the saved search.");
+    notifyError(answer.error || t("discover.saved.could_not_delete_the_saved"));
     return false;
   }
   const { removed, index = 0, was_default: wasDefault = false } = answer;
   // The page moves the focus to the pill that takes this one's place.
-  notifyUndo(`Deleted the saved search “${removed.name}”.`, async () => {
+  notifyUndo(t("discover.saved.deleted_the_saved_search", { removed: removed.name }), async () => {
     const back = await send(() => api.restoreDiscoverSearch(removed, index, wasDefault));
     if (back.success) restored(removed.name);
-    else notifyError(back.error || "Could not bring the saved search back.");
+    else notifyError(back.error || t("discover.saved.could_not_bring_the_saved"));
   }, { keepFocus: true });
   return true;
 }

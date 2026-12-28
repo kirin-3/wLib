@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Why a save failed, in plain words with the next step. The raw cause stays in
 // the log (core/api_mixins/settings.py prints it, the save composables use console.error).
+import { t } from "../i18n/index.ts";
 import { errorReason } from "./toast.ts";
 
 const CAUSES: [RegExp, string][] = [
   [/(?:database|table)(?: \S+)? is locked|database locked|SQLITE_(?:BUSY|LOCKED)/i,
-    "Another task is using the wLib database. Wait a few seconds, then try again."],
+    t("frame.save.another_task_is_using")],
   [/disk is full|no space left|not enough space|\bENOSPC\b|\[Errno 28\]|\[WinError 112\]/i,
-    "The disk is full. Free some space, then try again."],
+    t("frame.save.the_disk_is_full_free")],
   [/read-?only (?:database|file ?system)|\bEROFS\b|\[Errno 30\]/i,
-    "wLib cannot write here: the folder or disk is read-only. Make it writable, then try again."],
+    t("frame.save.wlib_cannot_write_here")],
   [/permission denied|access is denied|operation not permitted|\bEACCES\b|\bEPERM\b|\[Errno 13\]|\[WinError 5\]/i,
-    "wLib has no permission to write here. Check the folder permissions, then try again."],
+    t("frame.save.wlib_has_no_permission")],
 ];
 
 /** The text after "Not saved." for a raw error. An unknown cause keeps its own words. */

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t, tCountPlain } from "../i18n/index.ts"
 import type {
   RpgmPluginAddAgainItem,
   RpgmPluginAddAgainResultItem,
@@ -18,10 +19,10 @@ export interface PluginConfirm {
 }
 
 export const PLUGIN_CODE_NOTICE =
-  "A plugin is JavaScript code that runs with the game and has the same access as the game.";
+  t("tools.plugins.code_notice");
 
 export const PLUGIN_SAVE_WARNING =
-  "Plugin changes can break existing saves. Back up the saves first if you want to keep them. wLib keeps a copy of the plugin list, so you can restore it.";
+  t("tools.plugins.save_warning");
 
 /** Entries whose name or description contains the query, letter case ignored. */
 export const filterPlugins = (entries: RpgmPluginEntry[], query: string): RpgmPluginEntry[] => {
@@ -38,37 +39,42 @@ export const pluginCounts = (entries: RpgmPluginEntry[]): { on: number; off: num
   return { on, off: entries.length - on };
 };
 
-const joinNames = (names: string[]): string => names.join(", ");
+const joinNames = (names: string[]): string => names.join(t("common.list_separator"));
+
+const needsText = (names: string[]): string =>
+  tCountPlain("tools.plugins.needs", names.length, { names: joinNames(names) });
 
 /** One line of text for an issue; the level label is shown apart from it. */
 export const issueText = (issue: RpgmPluginIssue): string => {
   switch (issue.code) {
     case "missing_file":
       return issue.level === "warning"
-        ? "File is missing. The game stops when it tries to load this plugin."
-        : "File is missing. It cannot be switched on.";
+        ? t("tools.plugins.missing_stops")
+        : t("tools.plugins.missing_off");
     case "unsafe_name":
-      return "Unsafe name. wLib does not read its file and does not switch it on.";
+      return t("tools.plugins.unsafe_name");
     case "missing_dependency":
-      return `Needs ${joinNames(issue.names)}, which ${issue.names.length === 1 ? "does" : "do"} not load.`;
+      return needsText(issue.names);
     case "wrong_order":
-      return `Must load ${issue.direction === "before" ? "before" : "after"} ${joinNames(issue.names)}.`;
+      return issue.direction === "before"
+        ? t("tools.plugins.must_load_before", { names: joinNames(issue.names) })
+        : t("tools.plugins.must_load_after", { names: joinNames(issue.names) });
     case "case_mismatch":
-      return "Letter case of the file name differs. It can fail to load on case-sensitive file systems.";
+      return t("tools.plugins.case_mismatch");
     case "duplicate":
-      return "Not loaded, duplicate. An earlier entry of the same plugin loads.";
+      return t("tools.plugins.duplicate");
     default:
-      return "Unknown issue.";
+      return t("tools.plugins.unknown_issue");
   }
 };
 
-export const issueLabel = (issue: RpgmPluginIssue): string => (issue.level === "warning" ? "Warning" : "Note");
+export const issueLabel = (issue: RpgmPluginIssue): string => (issue.level === "warning" ? t("tools.plugins.warning") : t("tools.plugins.note"));
 
 /** Whether a row's switch can be used, and why not. */
 export const pluginSwitchState = (entry: RpgmPluginEntry, busy: boolean): { enabled: boolean; reason: string } => {
   if (!entry.enabled && !entry.can_enable) {
     const unsafe = entry.issues.some((issue) => issue.code === "unsafe_name");
-    return { enabled: false, reason: unsafe ? "Its name is unsafe" : "Its file is missing" };
+    return { enabled: false, reason: unsafe ? t("tools.plugins.name_is_unsafe") : t("tools.plugins.file_is_missing") };
   }
   if (busy) return { enabled: false, reason: "" };
   return { enabled: true, reason: "" };
@@ -94,15 +100,16 @@ export const pluginRestoreState = (state: RpgmPluginsState, busy: boolean): Plug
         visible: false,
         enabled: false,
         confirm: false,
-        reason: `Restore is not available. ${backup.reason || "The backup cannot be used."}`,
+        reason: t("tools.plugins.no_restore", { reason: backup.reason || t("tools.plugins.backup_cannot_be_used") }),
       };
     default:
       return { visible: false, enabled: false, confirm: false, reason: "" };
   }
 };
 
-const neededByText = (entryName: string, needed: string[]): string =>
-  `${needed.length} loaded ${needed.length === 1 ? "plugin declares" : "plugins declare"} that ${needed.length === 1 ? "it needs" : "they need"} ${entryName}: ${joinNames(needed)}. ${needed.length === 1 ? "It" : "They"} can stop working, and the game can stop with an error.`;
+const neededByText = (name: string, needed: string[]): string =>
+  tCountPlain("tools.plugins.needed_by",
+    needed.length, { name, names: joinNames(needed) });
 
 /** The confirmation before a switch, or null when the switch runs at once. */
 export const switchConfirmation = (
@@ -117,9 +124,9 @@ export const switchConfirmation = (
   if (needed.length) parts.push(neededByText(entry.name, needed));
   if (saveWarning) parts.push(PLUGIN_SAVE_WARNING);
   return {
-    title: `Switch ${enabled ? "on" : "off"} ${entry.name}?`,
+    title: enabled ? t("tools.plugins.switch_on_question", { name: entry.name }) : t("tools.plugins.switch_off_question", { name: entry.name }),
     message: parts.join("\n\n"),
-    confirmLabel: enabled ? "Switch on" : "Switch off",
+    confirmLabel: enabled ? t("tools.plugins.switch_on") : t("tools.plugins.switch_off"),
     danger: needed.length > 0,
   };
 };
@@ -130,12 +137,12 @@ export const removeConfirmation = (state: RpgmPluginsState, entry: RpgmPluginEnt
   const parts: string[] = [];
   if (needed.length) parts.push(neededByText(entry.name, needed));
   parts.push(
-    `Takes ${entry.name} out of the plugin list and deletes its file if wLib wrote it. The copy on your plugin shelf stays.`,
+    t("tools.plugins.remove_text", { name: entry.name }),
   );
   return {
-    title: `Remove ${entry.name}?`,
+    title: t("tools.plugins.remove_question", { name: entry.name }),
     message: parts.join("\n\n"),
-    confirmLabel: "Remove",
+    confirmLabel: t("common.button.remove"),
     danger: needed.length > 0,
   };
 };
@@ -144,19 +151,18 @@ export const removeConfirmation = (state: RpgmPluginsState, entry: RpgmPluginEnt
 export const restoreConfirmation = (state: RpgmPluginsState): PluginConfirm | null => {
   if (state.backup?.state !== "changed") return null;
   const parts: string[] = [
-    "The current plugin list has other changes than on/off values, or it cannot be read. " +
-      "A game update can cause this. Restore replaces the list with the backup, and those changes will be lost.",
+    t("tools.plugins.restore_text"),
   ];
   const removedAdded = state.restore_removes ?? [];
   if (removedAdded.length) {
     parts.push(
-      `This also takes out ${removedAdded.length === 1 ? "a plugin" : "plugins"} that wLib added: ${joinNames(removedAdded)}.`,
+      tCountPlain("tools.plugins.restore_removes", removedAdded.length, { names: joinNames(removedAdded) }),
     );
   }
   return {
-    title: "Restore the plugin list?",
+    title: t("tools.plugins.restore_question"),
     message: parts.join("\n\n"),
-    confirmLabel: "Restore",
+    confirmLabel: t("tools.plugins.restore"),
     danger: true,
   };
 };
@@ -165,23 +171,21 @@ export const restoreConfirmation = (state: RpgmPluginsState): PluginConfirm | nu
 export const previewWarningText = (warning: RpgmPluginPreviewWarning): string => {
   switch (warning.code) {
     case "wrong_engine":
-      return `Made for RPG Maker ${warning.target || "another engine"}. It may not work in this game.`;
+      return warning.target
+        ? t("tools.plugins.wrong_engine", { engine: warning.target })
+        : t("tools.plugins.wrong_engine_unknown");
     case "no_target_mz":
-      return "Does not declare an RPG Maker engine. It may be made for MV.";
-    case "missing_dependency": {
-      const names = warning.names ?? [];
-      return `Needs ${joinNames(names)}, which ${names.length === 1 ? "does" : "do"} not load.`;
-    }
+      return t("tools.plugins.no_engine");
+    case "missing_dependency":
+      return needsText(warning.names ?? []);
     case "no_header":
-      return "No RPG Maker plugin header found. This file may not be a plugin.";
+      return t("tools.plugins.no_header");
     case "not_utf8":
-      return "File is not UTF-8 text. Some preview characters may look wrong, but the file is copied byte for byte.";
-    case "fixed_name_mismatch": {
-      const names = warning.names ?? [];
-      return `This plugin reads its settings as ${joinNames(names)}. With another name it may not find its settings.`;
-    }
+      return t("tools.plugins.not_utf8");
+    case "fixed_name_mismatch":
+      return t("tools.plugins.fixed_name", { names: joinNames(warning.names ?? []) });
     default:
-      return "Check this plugin before adding it.";
+      return t("tools.plugins.check_first");
   }
 };
 
@@ -190,39 +194,35 @@ export const previewBlockerText = (blocker: RpgmPluginBlocker): string => {
   if (blocker.message) return blocker.message;
   switch (blocker.code) {
     case "invalid_name":
-      return "This plugin name is not allowed.";
+      return t("tools.plugins.invalid_name");
     case "already_in_list":
-      return "The plugin list already has this plugin.";
+      return t("tools.plugins.already_in_list");
     case "file_conflict":
-      return "A different file with this name already exists in js/plugins.";
+      return t("tools.plugins.file_conflict");
     case "shelf_unavailable":
-      return "The plugin shelf cannot be read right now.";
+      return t("tools.plugins.shelf_unavailable");
     default:
-      return "This plugin cannot be added.";
+      return t("tools.plugins.cannot_be_added");
   }
 };
 
 export const previewSettingsText = (paramCount: number): string => {
-  if (paramCount <= 0) return "No settings declared.";
-  return paramCount === 1
-    ? "1 setting. wLib uses its default value."
-    : `${paramCount} settings. wLib uses their default values.`;
+  if (paramCount <= 0) return t("tools.plugins.no_settings");
+  return tCountPlain("tools.plugins.settings", paramCount);
 };
 
 export const previewTargetLabel = (targets: string[]): string => {
-  if (!targets.length) return "Not declared";
-  return targets.map((t) => (t === "MV" || t === "MZ" ? `RPG Maker ${t}` : t)).join(" / ");
+  if (!targets.length) return t("tools.plugins.not_declared");
+  return targets.map((target) => (target === "MV" || target === "MZ" ? `RPG Maker ${target}` : target)).join(" / "); // i18n-ignore: names of engines
 };
 
 export const shelfReplaceMessage = (conflict: RpgmPluginShelfConflict): string =>
-  `Your plugin shelf already has a different copy of ${conflict.name}. Replace the shelf copy with this file? Games that already have the earlier file keep it.`;
+  t("tools.plugins.shelf_replace", { name: conflict.name });
 
 export const addAgainSummary = (items: RpgmPluginAddAgainItem[]): string => {
   if (!items.length) return "";
   const names = joinNames(items.map((item) => item.name));
-  return items.length === 1
-    ? `A plugin added earlier is not in this list: ${names}.`
-    : `Plugins added earlier are not in this list: ${names}.`;
+  return tCountPlain("tools.plugins.not_in_list", items.length, { names });
 };
 
 export const addAgainResultMessage = (
@@ -233,20 +233,20 @@ export const addAgainResultMessage = (
   if (!failed.length) {
     return {
       text: added.length
-        ? `Added ${added.length === 1 ? "plugin" : `${added.length} plugins`} again: ${joinNames(added)}.`
-        : "No plugins needed to be added again.",
+        ? tCountPlain("tools.plugins.added_again", added.length, { names: joinNames(added) })
+        : t("tools.plugins.nothing_to_add"),
       tone: "success",
     };
   }
-  const failedText = failed.map((r) => `${r.name} (${r.error || "could not be added"})`).join("; ");
+  const failedText = failed.map((r) => t("tools.plugins.failed_item", { name: r.name, reason: r.error || t("tools.plugins.could_not_be_added") })).join("; ");
   if (added.length) {
     return {
-      text: `Added ${joinNames(added)}. Could not add ${failedText}.`,
+      text: t("tools.plugins.added_some", { added: joinNames(added), failed: failedText }),
       tone: "warning",
     };
   }
   return {
-    text: `Could not add ${failedText}.`,
+    text: t("tools.plugins.added_none", { failed: failedText }),
     tone: "error",
   };
 };

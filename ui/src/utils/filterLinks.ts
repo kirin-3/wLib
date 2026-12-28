@@ -3,6 +3,7 @@
 // the Library or in Discover: the link target, the hand-over to the other page,
 // the menu items, the message texts, and which spelling the other page uses.
 // The views apply a target themselves (`applyFilterTarget`).
+import { t } from "../i18n/index.ts";
 import type {
   DiscoverDevelopersResponse,
   DiscoverFiltersResponse,
@@ -11,6 +12,7 @@ import type {
   GameRecord,
 } from "../services/api";
 import { clearDiscoverFilters, developerKey, discoverTagKey, type DiscoverViewState } from "./discoverView.ts";
+import { engineLabel } from "./engines.ts";
 import { emptyFilterSet, type LibraryFilterSet } from "./libraryFilters.ts";
 import { engineFilterKey, gameTags, tagFilterKey } from "./libraryGames.ts";
 import { DEVELOPER_TAG_PREFIX } from "./threadDetails.ts";
@@ -55,19 +57,19 @@ export const focusIsFree = (cards: Element | null | undefined): boolean => {
 // --- Texts ----------------------------------------------------------------------------
 
 export const filterMessage = ({ kind, value }: FilterTarget): string =>
-  kind === "tag" ? `Showing games with the tag “${value}”.`
-    : kind === "developer" ? `Showing games by “${value}”.`
-      : `Showing games made with “${value}”.`;
+  kind === "tag" ? t("library.filter_link.showing_games_with_the_tag", { value })
+    : kind === "developer" ? t("library.filter_link.showing_games", { value })
+      : t("library.filter_link.showing_games_made", { value: engineLabel(value) });
 
 /** What a link does, for its tooltip and after its name for screen readers. */
 export const filterLinkHint = (kind: FilterTarget["kind"]): string =>
-  kind === "tag" ? "Show games with this tag"
-    : kind === "developer" ? "Show games by this developer"
-      : "Show games made with this engine";
-export const filterLinkName = ({ kind, value }: FilterTarget): string => {
-  const hint = filterLinkHint(kind);
-  return `${value}, ${hint.charAt(0).toLowerCase()}${hint.slice(1)}`;
-};
+  kind === "tag" ? t("library.filter_link.show_games_with_this_tag")
+    : kind === "developer" ? t("library.filter_link.show_games_by_this_developer")
+      : t("library.filter_link.show_games_made");
+export const filterLinkName = ({ kind, value }: FilterTarget): string =>
+  kind === "tag" ? t("library.filter_link.tag_name", { tag: value })
+    : kind === "developer" ? t("library.filter_link.developer_name", { name: value })
+      : t("library.filter_link.engine_name", { engine: engineLabel(value) });
 
 // --- Menu -------------------------------------------------------------------------------
 
@@ -77,11 +79,11 @@ export type FilterLookup =
   | { state: "loading" | "missing" | "hidden" | "unavailable" };
 
 const DISCOVER_LABELS: Record<FilterLookup["state"], string> = {
-  found: "Search in Discover",
-  loading: "Search in Discover",
-  missing: "Not in Discover",
-  hidden: "Hidden in Discover",
-  unavailable: "Discover is not available",
+  found: t("library.filter_link.search_in_discover"),
+  loading: t("library.filter_link.search_in_discover"),
+  missing: t("library.filter_link.not_in_discover"),
+  hidden: t("library.filter_link.hidden_in_discover"),
+  unavailable: t("library.filter_link.discover_is_not_available"),
 };
 
 export type FilterLinkAction = "show-library" | "search-discover";
@@ -89,7 +91,7 @@ export const filterLinkItems = (
   library: FilterLookup,
   discover: FilterLookup,
 ): { id: FilterLinkAction; label: string; disabled: boolean }[] => [
-  { id: "show-library", label: library.state === "found" ? "Show in Library" : "Not in your library", disabled: library.state !== "found" },
+  { id: "show-library", label: library.state === "found" ? t("library.filter_link.show_in_library") : t("library.filter_link.not_in_your_library"), disabled: library.state !== "found" },
   { id: "search-discover", label: DISCOVER_LABELS[discover.state], disabled: discover.state !== "found" },
 ];
 

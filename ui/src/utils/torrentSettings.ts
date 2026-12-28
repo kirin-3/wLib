@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { SettingsPayload, TorrentSeedMode } from "../services/api";
 
 export const SEED_MODE_OPTIONS: ReadonlyArray<{ value: TorrentSeedMode; label: string }> = [
-  { value: "ask", label: "Ask each time" },
-  { value: "always", label: "Always seed" },
-  { value: "never", label: "Never seed" },
+  { value: "ask", label: t("settings.torrents.ask_each_time") },
+  { value: "always", label: t("settings.torrents.always_seed") },
+  { value: "never", label: t("settings.torrents.never_seed") },
 ];
 
 /** The download limit moved to the download queue settings (download_limit_kib). */
@@ -22,10 +23,10 @@ const NUMBER = /^\d+(?:\.\d+)?$/;
 export function parseTorrentField(field: TorrentField, text: string): ParsedField {
   const trimmed = text.trim();
   if (!trimmed) return { value: field === "hours" ? "" : 0, error: "" };
-  if (!NUMBER.test(trimmed)) return { value: null, error: "Enter a number, such as 1.5." };
+  if (!NUMBER.test(trimmed)) return { value: null, error: t("settings.torrents.enter_a_number_such") };
   const number = Number(trimmed);
   if (field === "ratio" || field === "hours") return { value: number, error: "" };
-  if (!Number.isInteger(number)) return { value: null, error: "Enter a whole number of KiB/s." };
+  if (!Number.isInteger(number)) return { value: null, error: t("settings.torrents.enter_a_whole_number") };
   return { value: number, error: "" };
 }
 

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import { PROVIDER_ORDER, sourceInUse } from "./gameSources.ts";
 import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import type { GameRecord, StoreLink } from "../services/api";
 
 const SOURCES = new Set(["dlsite", "steam", "itch", "fanza", "patreon", "subscribestar", "gumroad", "vndb", "ryuugames", "animesharing", "other"]);
-export const storeLabel = (source: string): string => ({ dlsite: "DLsite", steam: "Steam", itch: "itch.io", fanza: "Fanza / DMM", patreon: "Patreon", subscribestar: "SubscribeStar", gumroad: "Gumroad", vndb: "VNDB", ryuugames: "Ryuugames", animesharing: "Anime-Sharing", other: "Website" }[source] || source);
+export const storeLabel = (source: string): string => ({ dlsite: "DLsite", steam: "Steam", itch: "itch.io", fanza: "Fanza / DMM", patreon: "Patreon", subscribestar: "SubscribeStar", gumroad: "Gumroad", vndb: "VNDB", ryuugames: "Ryuugames", animesharing: "Anime-Sharing", other: t("game.store_links.website") }[source] || source);
 export const queryText = (value: unknown): string => typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : "";
 export function readStoreLinks(value: unknown): StoreLink[] {
   if (typeof value === "string") {
@@ -28,13 +29,12 @@ export function extensionGameId(value: unknown): number | undefined {
 }
 type PageGame = Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode" | "links" | "primary_source">;
 
-const PAGE_LABELS: Record<string, string> = {
-  f95: "F95 thread",
-  lc: "LC thread",
-  dlsite: "DLsite page",
-  vndb: "VNDB page",
-  ryuugames: "Ryuugames page",
-};
+const PAGE_KINDS = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
+type PageKind = (typeof PAGE_KINDS)[number] | "store";
+const pageKind = (site: string): PageKind => PAGE_KINDS.find((kind) => kind === site) ?? "store";
+/** "Open F95 thread" and "Copy F95 thread link", for a button or menu. */
+export const openPageText = (page: Pick<GamePage, "site">): string => t(`common.game_page.open.${pageKind(page.site)}`);
+export const copyPageLinkText = (page: Pick<GamePage, "site">): string => t(`common.game_page.copy_link.${pageKind(page.site)}`);
 
 export interface GamePage {
   url: string;
@@ -48,7 +48,7 @@ export function gamePage(game: PageGame, preferredSite?: string): GamePage | und
     const url = site === "f95" ? game.f95_url
       : site === "lc" ? game.lc_url
       : game.links?.find(link => link.source === site)?.url;
-    return url ? { url, site, label: PAGE_LABELS[site] || "store page" } : undefined;
+    return url ? { url, site, label: t(`common.game_page.name.${pageKind(site)}`) } : undefined;
   };
   if (preferredSite) {
     const page = pageFor(preferredSite);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { reactive } from "vue";
+import { t } from "../i18n/index.ts";
 
 export type ToastType = "info" | "success" | "error";
 
@@ -141,7 +142,7 @@ export const runUndo = async (id: number): Promise<void> => {
   const [toast] = toasts.splice(index, 1);
   clearToastTimer(id);
   try { await toast?.undo?.(); }
-  catch (error) { notifyError(`Could not undo: ${String(error)}`); }
+  catch (error) { notifyError(t("frame.toast.undo_failed", { reason: String(error) })); }
 };
 
 export const runNewestUndo = async (): Promise<void> => {
@@ -184,13 +185,13 @@ export const notify = (
 
 export const notifyError = (message: string, title = ""): number => notify(message, "error", title);
 
-const GENERIC_FAILURE = "Something went wrong. Try again.";
+const GENERIC_FAILURE = t("frame.toast.something_went_wrong_try_again");
 
 /** The readable reason in a thrown value: no "Error:" prefix, no "[object Object]", never empty. */
 export const errorReason = (error: unknown, fallback = GENERIC_FAILURE): string => {
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const text = raw.replace(/^(?:[A-Za-z]*Error:\s*)+/, "").trim();
-  if (!text || /^unknown error\.?$/i.test(text) || text === "[object Object]" || text === "undefined") return fallback;
+  if (!text || /^unknown error\.?$/i.test(text) || text === t("frame.unknown_error") || text === "[object Object]" || text === "undefined") return fallback;
   // A word that starts lower case and has a capital later is a name (wLib): keep it.
   const sentence = /^[a-z]+[A-Z]/.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1);
   return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;

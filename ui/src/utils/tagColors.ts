@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { computed, readonly, ref } from "vue";
+import { t } from "../i18n/index.ts";
 import { api } from "../services/api";
 import { colorKey } from "./colorKey.ts";
 import { refreshEventGameIds } from "./libraryRefresh.ts";
@@ -89,7 +90,7 @@ export function createTagColors(getApi: () => Promise<TagColorApi>) {
     const save = queue.then(async () => {
       try {
         const result = await (await getApi()).setTagColor(name, swatch);
-        if (!result.success) throw new Error(result.error || "Could not save tag color");
+        if (!result.success) throw new Error(result.error || t("frame.tag_color.could_not_save_tag_color"));
         if (result.tag_colors) confirmed = normalize(result.tag_colors);
         else confirmed = withColor(confirmed, key, name, swatch);
         savedAt.set(key, ++saveCount);

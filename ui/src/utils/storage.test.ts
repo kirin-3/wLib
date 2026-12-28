@@ -56,7 +56,7 @@ test("router registers /storage and App.vue includes Storage sidebar link", () =
 
   const appSource = readFileSync(resolve(uiRoot, "App.vue"), "utf-8");
   assert.match(appSource, /to="\/storage"/);
-  assert.match(appSource, /to="\/storage"[\s\S]*?>\s*Storage\s*<\/span/);
+  assert.match(appSource, /to="\/storage"[\s\S]*?>\s*\{\{ t\("frame.nav.storage"\) \}\}\s*<\/span/);
 });
 
 test("StorageView polls every 500ms only while scanning or cleaning, and opens UninstallDialog", () => {
@@ -70,7 +70,7 @@ test("StorageView polls every 500ms only while scanning or cleaning, and opens U
 test("SettingsView exposes storage_recount_after_changes toggle in the Library section", () => {
   const settingsSource = readFileSync(resolve(uiRoot, "views/SettingsView.vue"), "utf-8");
   assert.match(settingsSource, /storage_recount_after_changes/);
-  assert.match(settingsSource, /Count a game's size again after install, update or move/);
+  assert.match(settingsSource, /settings\.library_downloads_storage_recount\.label/);
   assert.match(settingsSource, /library-downloads-storage-recount/);
 
   const mockSettingsSource = readFileSync(resolve(uiRoot, "services/mock/settings.ts"), "utf-8");

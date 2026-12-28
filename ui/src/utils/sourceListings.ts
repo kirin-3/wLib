@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { SourceListing, SourceListingProvider, SourceListingRelation } from "../services/api";
 import { observationLabels, observationPreview, observationSource } from "./listingObservations.ts";
 
@@ -6,11 +7,11 @@ import { observationLabels, observationPreview, observationSource } from "./list
 const FORUM_SITES = new Set(["f95", "lc"]);
 
 export const RELATION_LABELS: Record<SourceListingRelation, string> = {
-  own: "Your link",
-  partner: "Catalog match",
-  alternative: "Same work",
-  canonical: "Same work",
-  ambiguous: "Several works",
+  own: t("game.listings.your_link"),
+  partner: t("game.listings.catalog_match"),
+  alternative: t("game.listings.same_work"),
+  canonical: t("game.listings.same_work"),
+  ambiguous: t("game.listings.several_works"),
 };
 
 export interface ListingRowView {
@@ -91,8 +92,9 @@ export function buildListingGroups(providers: readonly SourceListingProvider[] |
       displayName: provider.display_name,
       canReset: Boolean(provider.chosen_id),
       note: provider.dormant
-        ? `Your chosen ${provider.display_name} listing ${provider.chosen_id} is not available now. ` +
-          (provider.listings.some(row => row.default) ? "wLib uses the listing marked In use until it returns." : "wLib will remember your choice.")
+        ? provider.listings.some(row => row.default)
+          ? t("game.listings.chosen_gone_default", { site: provider.display_name, id: provider.chosen_id })
+          : t("game.listings.chosen_gone", { site: provider.display_name, id: provider.chosen_id })
         : "",
       rows: provider.listings.map(rowView),
     }));
@@ -106,6 +108,6 @@ export function otherListingCount(groups: readonly ListingGroupView[]): number {
 /** The Undo toast text after a listing choice. */
 export function listingChoiceMessage(displayName: string, externalId: string): string {
   return externalId
-    ? `${displayName} now uses listing ${externalId}.`
-    : `${displayName} uses the automatic listing again.`;
+    ? t("game.listings.now_uses_listing", { display_name: displayName, external_id: externalId })
+    : t("game.listings.uses_the_automatic_listing_again", { display_name: displayName });
 }

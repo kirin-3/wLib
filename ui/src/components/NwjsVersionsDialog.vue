@@ -4,6 +4,7 @@
      the list. The parent runs the download, so it goes on when this closes. -->
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
+import { t, tCountPlain } from "../i18n";
 import { api, type AvailableNwjsVersion, type InstalledNwjsVersion, type NwjsDownloadStatus } from "../services/api";
 import { confirmAction } from "../utils/confirm";
 import { formatBytes } from "../utils/gameFiles";
@@ -36,7 +37,7 @@ useModalKeyboard(dialog, () => props.open, close, () => dialog.value);
 const loadInstalled = async () => {
   try {
     const result = await api.getNwjsVersions();
-    if (!result.success) throw new Error(result.error || "Could not read the installed versions.");
+    if (!result.success) throw new Error(result.error || t("tools.nwjs.could_not_read_the_installed"));
     installed.value = result.versions ?? [];
     installedError.value = "";
   } catch (error) {
@@ -48,7 +49,7 @@ const loadAvailable = async () => {
   listLoading.value = true;
   try {
     const result = await api.getNwjsDownloads();
-    if (!result.success) throw new Error(result.error || "Could not load the list of NW.js versions.");
+    if (!result.success) throw new Error(result.error || t("tools.nwjs.could_not_load_the_list"));
     available.value = result.versions ?? [];
     listError.value = "";
   } catch (error) {
@@ -74,29 +75,30 @@ watch(() => props.job?.state, () => {
 
 const isInstalled = (version: string) => !!installed.value?.some((item) => item.version === version);
 const missingChoice = computed(() => (props.chosen && installed.value && !isInstalled(props.chosen) ? props.chosen : ""));
-const usedBy = (games: number) => (games === 1 ? "1 game uses it" : games ? `${games} games use it` : "");
-const year = (item: AvailableNwjsVersion) => [item.date.slice(0, 4), item.chromium ? `Chromium ${item.chromium.split(".")[0]}` : ""].filter(Boolean).join(" · ");
+const usedBy = (games: number) => (games ? tCountPlain("tools.nwjs.games_use_it", games) : "");
+const year = (item: AvailableNwjsVersion) => [item.date.slice(0, 4), item.chromium ? `Chromium ${item.chromium.split(".")[0]}` : ""].filter(Boolean).join(" · "); // i18n-ignore: a name
+const versionText = (item: InstalledNwjsVersion) => (item.sdk ? `${item.version} (SDK)` : item.version); // i18n-ignore: a technical name
 
 const remove = async (item: InstalledNwjsVersion) => {
   if (removing.value) return;
-  const games = item.games
-    ? ` ${item.games === 1 ? "1 game chose it and goes" : `${item.games} games chose it and go`} back to the default version.`
-    : " No game chose it.";
+  const values = { size: formatBytes(item.size) };
   const confirmed = await confirmAction({
-    title: `Remove NW.js ${item.version}?`,
-    message: `Frees ${formatBytes(item.size)}.${games} You can download it again later.`,
-    confirmLabel: "Remove",
+    title: t("tools.nwjs.remove.title", { version: item.version }),
+    message: item.games
+      ? tCountPlain("tools.nwjs.remove.message_games", item.games, values)
+      : t("tools.nwjs.remove.message_unused", values),
+    confirmLabel: t("common.button.remove"),
     danger: true,
   });
   if (!confirmed) return;
   removing.value = item.version;
   try {
     const result = await api.removeNwjsVersion(item.version);
-    if (!result.success) throw new Error(result.error || "Could not remove the version.");
-    notify(`NW.js ${item.version} is removed.`, "success");
+    if (!result.success) throw new Error(result.error || t("tools.nwjs.could_not_remove_the_version"));
+    notify(t("tools.nwjs.nwjs_is_removed", { version: item.version }), "success");
     emit("removed");
   } catch (error) {
-    notifyError(errorReason(error), `Could not remove NW.js ${item.version}`);
+    notifyError(errorReason(error), t("tools.nwjs.could_not_remove_nwjs", { version: item.version }));
   } finally {
     removing.value = "";
     await loadInstalled();
@@ -113,9 +115,9 @@ const remove = async (item: InstalledNwjsVersion) => {
         class="nwjs-dialog w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none">
         <div class="px-6 pt-6 pb-4 overflow-y-auto min-h-0 space-y-5" data-controller-scroll>
           <div>
-            <h3 id="nwjs-title" class="ui-dialog-title" style="color: var(--text-primary)">NW.js versions</h3>
+            <h3 id="nwjs-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ t("tools.nwjs.nwjs_versions") }}</h3>
             <p class="mt-1 text-sm" style="color: var(--text-secondary)">
-              NW.js runs RPG Maker MV and MZ games. An older version can help when a game does not work well with the newest one.
+              {{ t("tools.nwjs.nwjs_runs_rpgmaker_mv") }}
             </p>
           </div>
 
@@ -123,9 +125,9 @@ const remove = async (item: InstalledNwjsVersion) => {
             <template v-if="running">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <p class="text-sm" style="color: var(--text-primary)" role="status">{{ downloadText(job) }}</p>
-                <button type="button" class="ui-card-btn" :disabled="job.cancelling" data-testid="nwjs-cancel" @click="emit('cancel')">Cancel</button>
+                <button type="button" class="ui-card-btn" :disabled="job.cancelling" data-testid="nwjs-cancel" @click="emit('cancel')">{{ t("common.button.cancel") }}</button>
               </div>
-              <div v-if="job.total" class="nwjs-track" role="progressbar" :aria-label="`Download of NW.js ${job.version}`" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="downloadPercent(job)">
+              <div v-if="job.total" class="nwjs-track" role="progressbar" :aria-label="t('tools.nwjs.download_of_nwjs', { version: job.version })" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="downloadPercent(job)">
                 <div class="nwjs-bar" :style="{ width: `${downloadPercent(job)}%` }"></div>
               </div>
             </template>
@@ -133,57 +135,57 @@ const remove = async (item: InstalledNwjsVersion) => {
           </div>
 
           <section aria-labelledby="nwjs-installed">
-            <h4 id="nwjs-installed" class="nwjs-heading">Installed</h4>
+            <h4 id="nwjs-installed" class="nwjs-heading">{{ t("tools.nwjs.installed") }}</h4>
             <p v-if="installedError" class="text-sm" role="alert" style="color: var(--danger-text)">{{ installedError }}</p>
-            <p v-else-if="!installed" class="text-sm" style="color: var(--text-muted)">Loading…</p>
-            <p v-else-if="!installed.length" class="text-sm" style="color: var(--text-secondary)">No version is installed.</p>
+            <p v-else-if="!installed" class="text-sm" style="color: var(--text-muted)">{{ t("tools.nwjs.loading") }}</p>
+            <p v-else-if="!installed.length" class="text-sm" style="color: var(--text-secondary)">{{ t("tools.nwjs.no_version_is_installed") }}</p>
             <ul v-else class="nwjs-list" data-testid="nwjs-installed-list">
               <li v-for="(item, index) in installed" :key="item.version" class="nwjs-row">
                 <div class="min-w-0">
-                  <p class="text-sm font-medium" style="color: var(--text-primary)">{{ item.version }}{{ item.sdk ? " (SDK)" : "" }}<span v-if="index === 0" class="nwjs-badge">Default</span></p>
+                  <p class="text-sm font-medium" style="color: var(--text-primary)">{{ versionText(item) }}<span v-if="index === 0" class="nwjs-badge">{{ t("tools.nwjs.default") }}</span></p>
                   <p class="text-xs" style="color: var(--text-muted)">{{ [formatBytes(item.size), usedBy(item.games)].filter(Boolean).join(" · ") }}</p>
                 </div>
-                <button type="button" class="ui-card-btn shrink-0" :disabled="installed.length < 2 || !!removing" :aria-label="`Remove NW.js ${item.version}`"
-                  :aria-describedby="installed.length < 2 ? 'nwjs-only' : undefined" @click="remove(item)">{{ removing === item.version ? "Removing…" : "Remove" }}</button>
+                <button type="button" class="ui-card-btn shrink-0" :disabled="installed.length < 2 || !!removing" :aria-label="t('tools.nwjs.remove_nwjs', { version: item.version })"
+                  :aria-describedby="installed.length < 2 ? 'nwjs-only' : undefined" @click="remove(item)">{{ removing === item.version ? t("tools.nwjs.removing") : t("common.button.remove") }}</button>
               </li>
             </ul>
-            <p v-if="installed?.length === 1" id="nwjs-only" class="mt-1 text-xs" style="color: var(--text-muted)">The runner needs one version, so the only one cannot be removed.</p>
+            <p v-if="installed?.length === 1" id="nwjs-only" class="mt-1 text-xs" style="color: var(--text-muted)">{{ t("tools.nwjs.runner_needs_one_version") }}</p>
           </section>
 
           <section aria-labelledby="nwjs-download" class="space-y-2">
-            <h4 id="nwjs-download" class="nwjs-heading">Download</h4>
+            <h4 id="nwjs-download" class="nwjs-heading">{{ t("tools.nwjs.download") }}</h4>
             <p v-if="downloadError" class="text-sm" style="color: var(--text-secondary)" data-testid="nwjs-no-download">{{ downloadError }}</p>
             <template v-else>
               <div v-if="missingChoice && !running" class="nwjs-box flex flex-wrap items-center justify-between gap-2" data-testid="nwjs-missing">
-                <p class="text-sm" style="color: var(--text-primary)">This game uses {{ missingChoice }}, which is not installed.</p>
-                <button type="button" class="ui-card-btn" @click="emit('download', missingChoice)">Download {{ missingChoice }}</button>
+                <p class="text-sm" style="color: var(--text-primary)">{{ t("tools.nwjs.this_game_uses_which", { missing_choice: missingChoice }) }}</p>
+                <button type="button" class="ui-card-btn" @click="emit('download', missingChoice)">{{ t("tools.nwjs.download_button", { missing_choice: missingChoice }) }}</button>
               </div>
               <template v-if="available">
-                <p class="text-xs" style="color: var(--text-secondary)">The version that you download is then used for this game.</p>
+                <p class="text-xs" style="color: var(--text-secondary)">{{ t("tools.nwjs.version_that_you_download") }}</p>
                 <ul class="nwjs-list nwjs-list--scroll" data-testid="nwjs-available-list" data-controller-scroll>
                   <li v-for="item in available" :key="item.version" class="nwjs-row">
                     <div class="min-w-0">
                       <p class="text-sm font-medium" style="color: var(--text-primary)">{{ item.version }}</p>
                       <p class="text-xs" style="color: var(--text-muted)">{{ year(item) }}</p>
                     </div>
-                    <span v-if="isInstalled(item.version)" class="text-xs shrink-0" style="color: var(--success-text)">Installed</span>
-                    <button v-else type="button" class="ui-card-btn shrink-0" :disabled="running" :aria-label="`Download NW.js ${item.version}`" @click="emit('download', item.version)">Download</button>
+                    <span v-if="isInstalled(item.version)" class="text-xs shrink-0" style="color: var(--success-text)">{{ t("tools.nwjs.installed") }}</span>
+                    <button v-else type="button" class="ui-card-btn shrink-0" :disabled="running" :aria-label="t('tools.nwjs.download_nwjs', { version: item.version })" @click="emit('download', item.version)">{{ t("common.button.download") }}</button>
                   </li>
                 </ul>
               </template>
               <template v-else>
                 <p v-if="listError" class="text-sm" role="alert" style="color: var(--danger-text)" data-testid="nwjs-list-error">{{ listError }}</p>
                 <button type="button" class="ui-card-btn" :aria-disabled="listLoading ? 'true' : undefined" data-testid="nwjs-show-list" @click="loadAvailable">
-                  {{ listLoading ? "Loading…" : listError ? "Try again" : "Show versions" }}
+                  {{ listLoading ? t("tools.nwjs.loading") : listError ? t("common.button.try_again") : t("tools.nwjs.show_versions") }}
                 </button>
-                <p class="text-xs" style="color: var(--text-muted)">Asks nwjs.io for the list. A download is about 75 to 210 MB.</p>
+                <p class="text-xs" style="color: var(--text-muted)">{{ t("tools.nwjs.asks_nwjs_io") }}</p>
               </template>
             </template>
           </section>
         </div>
         <div data-toast-floor class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <span v-if="running" class="mr-auto text-xs" style="color: var(--text-muted)">The download goes on when you close this.</span>
-          <button type="button" class="ui-card-btn" @click="close">Close</button>
+          <span v-if="running" class="mr-auto text-xs" style="color: var(--text-muted)">{{ t("tools.nwjs.download_goes") }}</span>
+          <button type="button" class="ui-card-btn" @click="close">{{ t("common.button.close") }}</button>
         </div>
       </section>
     </div>

@@ -2,6 +2,7 @@
 // The gallery choice of one game (customize-game-artwork-and-tags): follow
 // the automatic order, show one source, or combine sources in an order.
 // Pure helpers for GameGallerySources.vue; the backend checks every choice.
+import { t } from "../i18n/index.ts";
 
 export const GALLERY_MODES = ["auto", "provider", "combine"] as const;
 export type GalleryMode = (typeof GALLERY_MODES)[number];
@@ -20,21 +21,21 @@ export interface GalleryChoice {
 }
 
 export const GALLERY_MODE_LABELS: Record<GalleryMode, string> = {
-  auto: "Automatic",
-  provider: "One source",
-  combine: "Combine sources",
+  auto: t("game.gallery.automatic"),
+  provider: t("game.gallery.one_source"),
+  combine: t("game.gallery.combine_sources"),
 };
 
 export const GALLERY_MODE_HINTS: Record<GalleryMode, string> = {
-  auto: "F95Zone, then LewdCorner, then saved screenshots, then store galleries.",
-  provider: "Only the source you pick. Forum and personal images stay when it has none.",
-  combine: "The checked sources, in this order. The same image shows once.",
+  auto: t("game.gallery.f95zone_then_lewdcorner_then_saved"),
+  provider: t("game.gallery.only_the_source_you_pick"),
+  combine: t("game.gallery.checked_sources_in_this_order"),
 };
 
 /** Labels for store artwork classes; core and personal images have none. */
 export const CONTENT_LABELS: Record<string, string> = {
-  mature: "Mature",
-  unclassified: "Unclassified",
+  mature: t("game.gallery.mature"),
+  unclassified: t("game.gallery.unclassified"),
 };
 
 export function contentLabel(content: string | undefined): string {

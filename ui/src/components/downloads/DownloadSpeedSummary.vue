@@ -2,6 +2,7 @@
 <!-- Combined speed now, the last five minutes as a chart, the peak and the time left. -->
 <script setup lang="ts">
 import {computed} from 'vue';
+import { t } from '../../i18n';
 import type {DownloadQueueJob, DownloadQueueSummary} from '../../services/api';
 import {chartPoints, chartSummary, formatSeconds, totalTimeLeft} from '../../utils/downloadQueue';
 import {formatSpeed} from '../../utils/torrentDownloads';
@@ -25,14 +26,14 @@ const limit = computed(() => props.queue.settings.download_limit_kib);
 <template>
   <section class="summary" aria-labelledby="speed-heading" data-testid="speed-summary">
     <div class="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-      <h3 id="speed-heading" class="sr-only">Download speed</h3>
-      <p v-if="!running && queue.speed <= 0" class="text-sm" style="color: var(--text-secondary)" data-testid="speed-idle">Nothing is downloading.</p>
+      <h3 id="speed-heading" class="sr-only">{{ t("downloads.speed.download_speed") }}</h3>
+      <p v-if="!running && queue.speed <= 0" class="text-sm" style="color: var(--text-secondary)" data-testid="speed-idle">{{ t("downloads.speed.nothing_is_downloading") }}</p>
       <template v-else>
         <p class="text-2xl font-bold font-mono" style="color: var(--text-primary)">{{ formatSpeed(queue.speed) }}</p>
-        <p class="text-xs" style="color: var(--text-muted)">Peak {{ formatSpeed(queue.peak) }}</p>
-        <p v-if="timeLeft" class="text-xs" style="color: var(--text-muted)">{{ timeLeft }} left for all</p>
+        <p class="text-xs" style="color: var(--text-muted)">{{ t("downloads.speed.peak", { speed: formatSpeed(queue.peak) }) }}</p>
+        <p v-if="timeLeft" class="text-xs" style="color: var(--text-muted)">{{ t("downloads.speed.left_for_all", { time_left: timeLeft }) }}</p>
       </template>
-      <p v-if="limit > 0" class="text-xs ml-auto" style="color: var(--text-muted)">Limit {{ formatSpeed(limit * 1024) }}</p>
+      <p v-if="limit > 0" class="text-xs ml-auto" style="color: var(--text-muted)">{{ t("downloads.speed.limit", { speed: formatSpeed(limit * 1024) }) }}</p>
     </div>
     <figure v-if="points" class="mt-2">
       <svg :viewBox="`0 0 ${WIDTH} ${HEIGHT}`" preserveAspectRatio="none" class="chart" role="img" :aria-label="summary">

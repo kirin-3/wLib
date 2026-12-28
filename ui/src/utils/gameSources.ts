@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { formatList, t } from "../i18n/index.ts";
 import type {
   GameMatchCandidate,
   GameRecord,
@@ -66,8 +67,8 @@ export function updateCheckDescription(
     .filter(provider => provider.capabilities.includes("version") && inUse.has(provider.id))
     .map(provider => provider.display_name);
   return names.length
-    ? `Check ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)} for new game versions.`
-    : "No update sources in your library.";
+    ? t("updates.check.sites", { sites: formatList(names, "conjunction", "en") })
+    : t("updates.check.no_sites");
 }
 
 const SITE_LABELS: Record<string, string> = {
@@ -81,16 +82,17 @@ const SITE_LABELS: Record<string, string> = {
   animesharing: "Anime-Sharing",
 };
 
-export const RESET_FIELD_LABELS: Record<string, string> = {
-  title: "Title",
-  developer: "Developer",
-  cover_image_path: "Cover image",
-  rating: "Rating",
-  engine: "Engine",
-  overview: "Description",
-  original_title: "Original title",
-  language: "Languages",
+export const RESET_FIELD_LABELS = {
+  title: t("common.field.title"),
+  developer: t("common.field.developer"),
+  cover_image_path: t("common.field.cover_image_path"),
+  rating: t("common.field.rating_short"),
+  engine: t("common.field.engine"),
+  overview: t("common.field.overview"),
+  original_title: t("common.field.original_title"),
+  language: t("common.field.language"),
 };
+export type ResetField = keyof typeof RESET_FIELD_LABELS;
 
 export interface SourceRowViewModel {
   site: string;
@@ -122,9 +124,9 @@ export interface SourceRowViewModel {
 }
 
 const DEV_STATUS_LABELS: Record<string, string> = {
-  completed: "Completed",
-  abandoned: "Cancelled",
-  ongoing: "In development",
+  completed: t("game.sources.dev_status.completed"),
+  abandoned: t("game.sources.dev_status.cancelled"),
+  ongoing: t("game.sources.dev_status.in_development"),
 };
 
 /** The label of a status source's last status (VNDB); "" when never read. */
@@ -135,7 +137,7 @@ export const siteLabel = (site: string, fallback = ""): string => {
   return SITE_LABELS[key] || fallback || site;
 };
 
-const RATING_SITE_NAMES: Record<string, string> = { f95: "F95", lc: "LC", ryuugames: "Ryuu" };
+const RATING_SITE_NAMES: Record<string, string> = { f95: "F95", lc: "LC", ryuugames: "Ryuu" }; // i18n-ignore: names of sites
 
 export const ratingSiteName = (site: string | undefined): string => (
   site && PROVIDER_SITES.has(site) ? RATING_SITE_NAMES[site] || siteLabel(site) : ""
@@ -153,7 +155,7 @@ const ratedSource = (sources: GameSource[]): GameSource | undefined => {
 
 const sourceRatingLabel = (site: string, displayName = ""): string => {
   const key = site.trim().toLowerCase();
-  return `${RATING_SITE_NAMES[key] || siteLabel(key, displayName)} rating`;
+  return t("common.rating.of_site", { site: RATING_SITE_NAMES[key] || siteLabel(key, displayName) });
 };
 
 // The label of the rating that the game shows. "" when no loaded source has a rating.
@@ -201,7 +203,7 @@ export const shownRating = (
   const rating = String(game?.rating || "").trim();
   const site = ratingSiteName(game?.rating_site);
   return {
-    label: rating && site ? `${site} rating` : "Rating",
+    label: rating && site ? t("common.rating.of_site", { site }) : t("common.field.rating_short"),
     value: ratingScore(rating),
     rating,
     ratingCount: typeof game?.rating_count === "number" ? game.rating_count : null,
@@ -307,25 +309,26 @@ export const sourcesLineText = (
 ): string => {
   const used = rows.filter((row) => !row.turnedOff && !row.siteOff);
   const first = used.find((row) => row.primary) ?? used[0];
-  if (!first) return rows.length ? "No source in use" : "None";
-  return used.length > 1 ? `${first.displayName} + ${used.length - 1} more` : first.displayName;
+  if (!first) return rows.length ? t("game.sources.none_in_use") : t("game.sources.none");
+  return used.length > 1 ? t("game.sources.first_and_more", { site: first.displayName, number: used.length - 1 }) : first.displayName;
 };
 
 /** The Undo toast text after a Turn off, Turn on, Ignore or Restore. */
 export const sourceChoiceMessage = (source: SourceRowViewModel, ignored: boolean): string => {
   if (source.origin === "own") {
-    const what = source.site === "lc" || source.site === "f95"
-      ? source.displayName
-      : `${source.displayName} link`;
-    return `${what} turned ${ignored ? "off" : "on"} for this game.`;
+    const site = source.displayName;
+    if (source.site === "lc" || source.site === "f95") {
+      return ignored ? t("game.sources.site_turned_off", { site }) : t("game.sources.site_turned_on", { site });
+    }
+    return ignored ? t("game.sources.link_turned_off", { site }) : t("game.sources.link_turned_on", { site });
   }
   return ignored
-    ? `Ignored ${source.displayName} from catalog.`
-    : `Restored ${source.displayName} from catalog.`;
+    ? t("game.sources.ignored", { site: source.displayName })
+    : t("game.sources.restored", { site: source.displayName });
 };
 
 export const resetFieldLabel = (field: string): string =>
-  RESET_FIELD_LABELS[field] || field;
+  RESET_FIELD_LABELS[field as ResetField] || field;
 
 export const formatSourcePreview = (value: string, maxLength = 120): string => {
   const collapsed = value.replace(/\s+/g, " ").trim();
@@ -333,23 +336,20 @@ export const formatSourcePreview = (value: string, maxLength = 120): string => {
   return `${collapsed.slice(0, maxLength - 1).trimEnd()}…`;
 };
 
-export const resetTooltip = (field: string, sourceValue: string): string => {
-  const label = resetFieldLabel(field);
-  const preview = formatSourcePreview(sourceValue);
-  return preview
-    ? `Reset ${label.toLowerCase()} to source value: ${preview}`
-    : `Reset ${label.toLowerCase()} to source value`;
+export const resetTooltip = (field: ResetField, sourceValue: string): string => {
+  const value = formatSourcePreview(sourceValue);
+  return value ? t(`game.sources.reset_to.${field}`, { value }) : t(`game.sources.reset.${field}`);
 };
 
 // What saving a partner adds (`core/sources/issues.py` `BENEFIT_ORDER`).
 const BENEFIT_ORDER: readonly SourceBenefit[] = ["version", "status", "build", "artwork", "gallery", "metadata"];
 const BENEFIT_TEXT: Record<SourceBenefit, string> = {
-  version: "version checks",
-  status: "development status",
-  build: "downloads",
-  artwork: "artwork",
-  gallery: "screenshots",
-  metadata: "game details",
+  version: t("game.sources.benefit.version"),
+  status: t("game.sources.benefit.status"),
+  build: t("game.sources.benefit.build"),
+  artwork: t("game.sources.benefit.artwork"),
+  gallery: t("game.sources.benefit.gallery"),
+  metadata: t("game.sources.benefit.metadata"),
 };
 
 /** The benefits of one or more identities, once each, in backend order. */
@@ -360,13 +360,11 @@ export const mergeBenefits = (lists: readonly (readonly SourceBenefit[])[]): Sou
 
 /** "Adds version checks, development status, and downloads", or "". */
 export const describeBenefits = (benefits: readonly SourceBenefit[]): string => {
-  const names = mergeBenefits([benefits]).map((item) => BENEFIT_TEXT[item]);
-  if (!names.length) return "";
-  return `Adds ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)}`;
+  const known = mergeBenefits([benefits]);
+  return known.length ? t("game.sources.adds", { benefits: listText(known) }) : "";
 };
 
-const listText = (items: readonly SourceBenefit[]): string =>
-  new Intl.ListFormat("en", { type: "conjunction" }).format(items.map((item) => BENEFIT_TEXT[item]));
+const listText = (items: readonly SourceBenefit[]): string => formatList(items.map((item) => BENEFIT_TEXT[item]), "conjunction", "en");
 
 /**
  * The benefit line of a suggested partner. Benefits that local values back
@@ -382,10 +380,10 @@ export const describeSuggestion = (
   const all = mergeBenefits([benefits]);
   const seen = all.filter((item) => observed.includes(item));
   const potential = all.filter((item) => !observed.includes(item));
-  const parts: string[] = [];
-  if (seen.length) parts.push(`Adds ${listText(seen)}`);
-  if (potential.length) parts.push(`${seen.length ? "can" : "Can"} add ${listText(potential)}`);
-  return parts.join("; ");
+  if (!potential.length) return describeBenefits(seen);
+  return seen.length
+    ? t("game.sources.adds_and_can_add", { benefits: listText(seen), possible: listText(potential) })
+    : t("game.sources.can_add", { benefits: listText(potential) });
 };
 
 /**
@@ -399,7 +397,7 @@ export const candidateBenefitText = (candidate: {
 }): string => {
   if (!candidate.benefits) return "";
   const text = describeBenefits(mergeBenefits(Object.values(candidate.benefits)));
-  return text || (candidate.useful === false ? "Adds nothing new" : "");
+  return text || (candidate.useful === false ? t("game.sources.adds_nothing") : "");
 };
 
 /** Only a newly attached, active checker can cause a migration skip. */
@@ -432,11 +430,11 @@ export function migrationSkip(
 // "primary" shows as the row's Primary badge, not in the role words.
 const ROLE_ORDER: readonly Exclude<SourceRole, "primary">[] = ["details", "cover", "rating", "version", "status"];
 const ROLE_LABELS: Record<Exclude<SourceRole, "primary">, string> = {
-  details: "Details",
-  cover: "Cover",
-  rating: "Rating",
-  version: "Version checks",
-  status: "Development status",
+  details: t("game.sources.role.details"),
+  cover: t("game.sources.role.cover"),
+  rating: t("game.sources.role.rating"),
+  version: t("game.sources.role.version"),
+  status: t("game.sources.role.status"),
 };
 
 export interface SourceSummaryRow {
@@ -463,7 +461,7 @@ export interface SourceSummaryRow {
  * without a role fills fields only when the others have no value. */
 export const sourceRoleText = (roles: readonly SourceRole[]): string => {
   const known = ROLE_ORDER.filter((role) => roles.includes(role));
-  return known.length ? known.map((role) => ROLE_LABELS[role]).join(" · ") : "Used only when others have no value";
+  return known.length ? known.map((role) => ROLE_LABELS[role]).join(" · ") : t("game.sources.role.reserve");
 };
 
 /**
@@ -486,11 +484,11 @@ export const buildSourceSummaryRows = (providers: readonly SourceSummaryProvider
         primary: item.primary && !inactive,
         fromCatalog: item.origin === "group",
         inactive,
-        inactiveLabel: item.site_off ? "Turned off in Settings" : item.turned_off ? "Turned off" : "",
+        inactiveLabel: item.site_off ? t("game.sources.off_in_settings") : item.turned_off ? t("game.sources.off") : "",
         rating: inactive ? "" : item.rating,
-        roleText: inactive ? "Not used now" : sourceRoleText(item.roles),
+        roleText: inactive ? t("game.sources.not_used") : sourceRoleText(item.roles),
         alternatesText: item.alternates > 0
-          ? `${item.alternates} more on ${siteLabel(item.site, item.display_name)}`
+          ? t("game.sources.more_on_site", { number: item.alternates, site: siteLabel(item.site, item.display_name) })
           : "",
         canAttach: item.origin === "group" && item.attachable && !inactive,
       };
@@ -501,12 +499,20 @@ export const buildSourceSummaryRows = (providers: readonly SourceSummaryProvider
  * of a site that is off on this device is never named ("policy").
  */
 export const sourceFallbackText = (fallback: SourceSummaryFallback): string => {
-  const label = resetFieldLabel(fallback.field);
-  const shown = fallback.display_name || siteLabel(fallback.site);
-  const instead = shown ? ` ${shown} is used for now.` : " The saved value stays.";
+  const field = resetFieldLabel(fallback.field);
+  const site = fallback.display_name || siteLabel(fallback.site);
   if (fallback.reason === "policy") {
-    return `${label}: your chosen source is not available on this device.${instead} You can change this in Settings.`;
+    return site
+      ? t("game.sources.fallback.not_here_site_used", { field, site })
+      : t("game.sources.fallback.not_here_value_stays", { field });
   }
-  const chosen = fallback.choice_name || "your chosen source";
-  return `${label}: ${chosen} has no value now.${instead}`;
+  const chosen = fallback.choice_name;
+  if (!chosen) {
+    return site
+      ? t("game.sources.fallback.no_value_site_used", { field, site })
+      : t("game.sources.fallback.no_value_value_stays", { field });
+  }
+  return site
+    ? t("game.sources.fallback.chosen_no_value_site_used", { field, chosen, site })
+    : t("game.sources.fallback.chosen_no_value_value_stays", { field, chosen });
 };

@@ -6,6 +6,7 @@
      a screen reader hears the new rank. -->
 <script setup lang="ts" generic="Site extends string">
 import { nextTick, ref, useTemplateRef } from "vue";
+import { formatFixed, t } from "../i18n";
 import { moveTo } from "../utils/moveTo";
 
 const props = defineProps<{
@@ -25,7 +26,7 @@ const nameOf = (site: string) => props.names[site] ?? site;
 const move = async (site: Site, index: number, button: "top" | "up" | "down") => {
   emit("update:order", moveTo(props.order, site, index));
   await nextTick();
-  announcement.value = `${nameOf(site)} is now ${props.order.indexOf(site) + 1} of ${props.order.length}.`;
+  announcement.value = t("settings.source_order.is_now", { name_of: nameOf(site), value: props.order.indexOf(site) + 1, number: formatFixed(props.order.length) });
   // At an end the pressed button turns off: keep focus on another button of the same site.
   const again = list.value?.querySelector<HTMLButtonElement>(`[data-move="${site}-${button}"]:not(:disabled)`)
     ?? list.value?.querySelector<HTMLButtonElement>(`[data-move^="${site}-"]:not(:disabled)`);
@@ -40,18 +41,18 @@ const move = async (site: Site, index: number, button: "top" | "up" | "down") =>
         <span class="source-order-rank" aria-hidden="true">{{ index + 1 }}</span>
         <span class="source-order-name">
           {{ nameOf(site) }}
-          <span v-if="off?.includes(site)" class="source-order-off">Off on this device: skipped</span>
+          <span v-if="off?.includes(site)" class="source-order-off">{{ t("settings.source_order.off_on_this_device_skipped") }}</span>
         </span>
         <span class="source-order-moves">
           <button type="button" class="ui-card-btn source-order-move" :data-move="`${site}-top`"
-            :aria-label="`To top: ${nameOf(site)}`" :disabled="index === 0 || disabled"
-            @click="void move(site, 0, 'top')">To top</button>
+            :aria-label="t('settings.source_order.to_top', { name_of: nameOf(site) })" :disabled="index === 0 || disabled"
+            @click="void move(site, 0, 'top')">{{ t("settings.source_order.to_top_button") }}</button>
           <button type="button" class="ui-card-btn source-order-move" :data-move="`${site}-up`"
-            :aria-label="`Up: ${nameOf(site)}`" :disabled="index === 0 || disabled"
-            @click="void move(site, index - 1, 'up')">Up</button>
+            :aria-label="t('settings.source_order.up', { name_of: nameOf(site) })" :disabled="index === 0 || disabled"
+            @click="void move(site, index - 1, 'up')">{{ t("settings.source_order.up_button") }}</button>
           <button type="button" class="ui-card-btn source-order-move" :data-move="`${site}-down`"
-            :aria-label="`Down: ${nameOf(site)}`" :disabled="index === order.length - 1 || disabled"
-            @click="void move(site, index + 1, 'down')">Down</button>
+            :aria-label="t('settings.source_order.down', { name_of: nameOf(site) })" :disabled="index === order.length - 1 || disabled"
+            @click="void move(site, index + 1, 'down')">{{ t("settings.source_order.down_button") }}</button>
         </span>
       </li>
     </ol>

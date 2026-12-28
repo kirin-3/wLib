@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { useSitesOff } from "../../composables/useSitesOff";
-import { ENGINE_OPTIONS, isRpgMakerEngine, type EngineOption } from "../../utils/engines";
+import { ENGINE_OPTIONS, engineLabel, isRpgMakerEngine, type EngineOption } from "../../utils/engines";
 import SettingsHelpLink from "../settings/SettingsHelpLink.vue";
 import { confirmAction } from "../../utils/confirm";
 import { addLeaveGuard } from "../../utils/leaveGuard";
@@ -75,7 +75,7 @@ import {
   IconX,
   IconDeviceGamepad2Filled,
 } from "@tabler/icons-vue";
-import { gamePage, storeLabel, type GamePage } from "../../utils/storeLinks";
+import { gamePage, openPageText, storeLabel, type GamePage } from "../../utils/storeLinks";
 import { changelogTarget } from "../../utils/gameChangelog";
 import ChangelogDialog from "../ChangelogDialog.vue";
 import { downloadSites, latestSiteLabel, normalizeLcThreadUrl, showLcFields } from "../../utils/lewdcorner";
@@ -152,8 +152,9 @@ import { modalStack, rovingIndex, useModalKeyboard } from "../../utils/modalKeyb
 import { focusAfterRemoval, focusIfLost } from "../../utils/removalFocus";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { useOwnScreenshots } from "../../composables/useOwnScreenshots";
+import { formatFixed, formatList, formatNumber, t, tCount, tCountPlain } from "../../i18n";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
-import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isPartLaunchTarget, isVersionLaunchTarget, partVersionText, forgetTargetText, launchTargetDisplayLabel, launchTargetVersionBadge, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, type GameOwnership } from "../../utils/libraryGames";
+import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isPartLaunchTarget, isVersionLaunchTarget, partVersionText, forgetTargetText, launchTargetDisplayLabel, launchTargetVersionBadge, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, tagFilterLabel, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import {
   DEVELOPMENT_STATUS_LABELS,
@@ -240,6 +241,7 @@ import {
   journalDuration,
   versionEventLabel,
 } from "../../utils/playJournal";
+import TText from "../TText.vue";
 
 type UpdateCheckState = {
   running: boolean;
@@ -326,8 +328,8 @@ const openPrefixTool = async (tool: "winecfg" | "winetricks") => {
   try {
     const gameId = typeof props.game?.id === "number" ? props.game.id : null;
     const result = await api.openWinePrefixTool(tool, useCustomPrefix.value ? customPrefix.value : "", protonVersion.value, gameId);
-    if (!result.success) throw new Error(result.error || "Unknown error");
-    notify(`Opening ${tool === "winecfg" ? "Winecfg" : "Winetricks"}…`, "success");
+    if (!result.success) throw new Error(result.error || t("frame.unknown_error"));
+    notify(t("game.launch_tab.opening", { name: tool === "winecfg" ? "Winecfg" : "Winetricks" }), "success");
   } catch (error) { notifyError(String(error)); }
 };
 const blockNetwork = ref(false);
@@ -386,7 +388,7 @@ const addSitePage = async () => {
   const classified = await api.classifyManualLink(url, f95Url.value, lcUrl.value).catch(() => null);
   if (gameId == null || !isCurrentGame(gameId) || newSitePage.value.trim() !== url) return;
   if (!classified) {
-    siteLinkClientError.value = "Could not check this address. Try again.";
+    siteLinkClientError.value = t("game.links_tab.could_not_check_this_address");
     return;
   }
   if (classified.kind === "unknown_host" && classified.url) {
@@ -400,7 +402,7 @@ const addSitePage = async () => {
     classified.kind === "malformed_known_site" ||
     classified.kind === "thread_conflict"
   ) {
-    siteLinkClientError.value = classified.error || "Could not add this site page.";
+    siteLinkClientError.value = classified.error || t("game.links_tab.could_not_add_this_site");
     return;
   }
   newSitePage.value = "";
@@ -426,13 +428,13 @@ const confirmPendingBookmark = async () => {
     return;
   }
   if (added.duplicate) {
-    pendingBookmarkError.value = "This bookmark address is already listed.";
+    pendingBookmarkError.value = t("game.links_tab.this_bookmark_address_is_already");
     return;
   }
   personalBookmarks.value = added.bookmarks;
   const saved = await saveInstantField("personal_bookmarks");
   if (!saved) {
-    pendingBookmarkError.value = "Could not save this bookmark.";
+    pendingBookmarkError.value = t("game.links_tab.could_not_save_this_bookmark");
     return;
   }
   pendingBookmarkCandidate.value = null;
@@ -460,7 +462,7 @@ const addPersonalBookmarkEntry = async () => {
   const classified = await api.classifyManualLink(urlRes.url, f95Url.value, lcUrl.value).catch(() => null);
   if (input !== newBookmarkUrl.value || gameId == null || !isCurrentGame(gameId)) return;
   if (!classified?.success && classified?.kind !== "thread_conflict") {
-    newBookmarkError.value = classified?.error || "Could not check this address. Try again.";
+    newBookmarkError.value = classified?.error || t("game.links_tab.could_not_check_this_address");
     return;
   }
   const added = addPersonalBookmark(personalBookmarks.value, {
@@ -472,7 +474,7 @@ const addPersonalBookmarkEntry = async () => {
     return;
   }
   if (added.duplicate) {
-    newBookmarkError.value = "This bookmark address is already listed.";
+    newBookmarkError.value = t("game.links_tab.this_bookmark_address_is_already");
     return;
   }
   personalBookmarks.value = added.bookmarks;
@@ -513,7 +515,7 @@ const saveEditBookmark = async () => {
     const classified = await api.classifyManualLink(urlRes.url, f95Url.value, lcUrl.value).catch(() => null);
     if (input !== editBookmarkUrl.value || gameId == null || !isCurrentGame(gameId) || index !== editingBookmarkIndex.value || personalBookmarks.value[index] !== current) return;
     if (!classified?.success && classified?.kind !== "thread_conflict") {
-      editBookmarkError.value = classified?.error || "Could not check this address. Try again.";
+      editBookmarkError.value = classified?.error || t("game.links_tab.could_not_check_this_address");
       return;
     }
   }
@@ -621,7 +623,7 @@ const changeLocalCover = async (remove = false) => {
     const result = remove ? await api.clearGameCover(gameId) : await api.chooseGameCover(gameId);
     if (props.game?.id !== gameId) return;
     if (!result.success) {
-      coverError.value = result.error || "Could not update local cover.";
+      coverError.value = result.error || t("game.cover_tools.could_not_update_local_cover");
       return;
     }
     if ("cancelled" in result && result.cancelled) return;
@@ -685,7 +687,7 @@ const applyDroppedCover = async () => {
     const result = await api.applyDroppedCover(cover.stageId, cover.gameId);
     if (props.game?.id !== cover.gameId) return;
     if (!result.success) {
-      droppedCoverError.value = result.error || "Could not use the dropped cover.";
+      droppedCoverError.value = result.error || t("game.cover_tools.could_not_use_the_dropped");
       return;
     }
     if (result.game) {
@@ -727,7 +729,7 @@ const onTagSourcesChanged = (text: string) => {
   tags.value = parseGameTags(text);
   gamesStore.patch(gameId, { tags: text });
 };
-const engine = ref<EngineOption>("Others");
+const engine = ref<EngineOption>("Others"); // i18n-ignore: a saved value
 const newTag = ref("");
 // Tags show plain; "Edit tags" adds the remove buttons and the add field.
 const tagsEditing = ref(false);
@@ -738,7 +740,7 @@ const skippedVersion = ref("");
 const savingSkip = ref(false);
 // Launch says what starts (executable, targets, arguments); Compatibility says
 // how it runs (runtime, Wine / Proton, isolation, Advanced).
-const baseTabs = ["Overview", "Journal", "Launch", "Compatibility", "Info", "Notes"] as const;
+const baseTabs = ["Overview", "Journal", "Launch", "Compatibility", "Info", "Notes"] as const; // i18n-ignore: ids; tabLabel() has the text
 type DetailTab = (typeof baseTabs)[number] | "Tools" | "Mods";
 // The "Tools" tab holds save backups for every library game, so it is shown
 // as "Saves". A game whose folder is a supported engine also gets the save
@@ -747,7 +749,7 @@ const toolEngine = ref<GameToolEngine>("");
 // Mods are only for installed games (core/api_mixins/mods.py).
 const detailTabs = computed<DetailTab[]>(() => {
   if (typeof props.game?.id !== "number") return [...baseTabs];
-  return isInstalled(props.game) ? [...baseTabs, "Tools", "Mods"] : [...baseTabs, "Tools"];
+  return isInstalled(props.game) ? [...baseTabs, "Tools", "Mods"] : [...baseTabs, "Tools"]; // i18n-ignore: ids
 });
 const modsCount = ref(0);
 const modsBadge = ref(false);
@@ -759,8 +761,9 @@ const onModsSummary = (count: number, badge: boolean) => {
   modsBadge.value = badge;
 };
 const tabLabel = (tab: DetailTab): string =>
-  tab === "Tools" ? (toolEngine.value ? "Saves & tools" : "Saves") : tab === "Mods" ? modsTabLabel(modsCount.value) : tab;
-const activeTab = ref<DetailTab>("Overview");
+  tab === "Tools" ? (toolEngine.value ? t("game.tab.saves_tools") : t("game.tab.saves"))
+    : tab === "Mods" ? modsTabLabel(modsCount.value) : t(`game.tab.${tab.toLowerCase() as Lowercase<Exclude<DetailTab, "Tools" | "Mods">>}`);
+const activeTab = ref<DetailTab>("Overview") /* i18n-ignore: the id of a tab */;
 const notes = ref("");
 const noteLinks = ref<NoteLink[]>([]);
 const newNoteLinkUrl = ref("");
@@ -873,8 +876,8 @@ const migrateReviewOpen = ref(false);
 const migrateReviewEntries = ref<FindLinksReviewEntry[]>([]);
 
 const migrateDisabledReason = computed(() => {
-  if (migrateCatalogState.value === "off") return "Needs the game catalog";
-  if (migrateCatalogState.value === "preparing") return "The catalog is still being prepared";
+  if (migrateCatalogState.value === "off") return t("game.sources_tab.needs_the_game_catalog");
+  if (migrateCatalogState.value === "preparing") return t("game.sources_tab.catalog_is_still_being_prepared");
   return "";
 });
 
@@ -976,7 +979,7 @@ const INFO_PATH_SECTIONS: Record<InfoPath, string> = {
   locks: "metadata-protection-card",
 };
 const infoReturn = ref<{ path: InfoPath; opener: HTMLElement | null } | null>(null);
-const infoReturnLabel = computed(() => (infoReturn.value?.path === "data" ? "Back to Sources" : "Back to Overview"));
+const infoReturnLabel = computed(() => (infoReturn.value?.path === "data" ? t("game.sources_tab.back_to_sources") : t("game.sources_tab.back_to_overview")));
 const openInfoPath = (path: InfoPath, event?: Event, field?: LockableField) => {
   // From a field in Info itself there is no way back to offer.
   const opener = openerOf(event);
@@ -1029,22 +1032,22 @@ const openSingleMigrate = async (event?: Event) => {
     if (!resp?.success) {
       if (resp?.error_code === "catalog_off") {
         migrateCatalogState.value = "off";
-        notifyError("Needs the game catalog.");
+        notifyError(t("game.sources_tab.catalog_needed_error"));
       } else if (resp?.error_code === "not_ready") {
         migrateCatalogState.value = "preparing";
-        notifyError("The catalog is still being prepared.");
+        notifyError(t("game.sources_tab.catalog_not_ready_error"));
       } else {
-        notifyError(resp?.error || "Could not match this game.");
+        notifyError(resp?.error || t("game.sources_tab.could_not_match_this_game"));
       }
       return;
     }
     const result = resp.results?.[String(game.id)];
     if (!result && resp.no_additions?.includes(game.id)) {
-      notify("No useful sources to add for this game.", "info");
+      notify(t("game.sources_tab.no_useful_sources_to_add"), "info");
       return;
     }
     if (!result) {
-      notifyError("Could not match this game.");
+      notifyError(t("game.sources_tab.could_not_match_this_game"));
       return;
     }
     migrateReviewEntries.value = [
@@ -1078,8 +1081,8 @@ const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
     for (const site of pick.sites) {
       if (!removedSites.has(site)) {
         const url = site === "f95" ? (game.f95_url || "").trim() : (game.lc_url || "").trim();
-        const label = site === "f95" ? "F95Zone thread" : "LewdCorner thread";
-        liveTargets.push(url ? `${label} (${url})` : label);
+        const name = site === "f95" ? "F95Zone" : "LewdCorner";
+        liveTargets.push(url ? t("game.sources_tab.thread_at", { name, url }) : t("game.sources_tab.thread", { name }));
       }
     }
   } else if (pick.mode === "replace") {
@@ -1088,18 +1091,20 @@ const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
     const existingF95 = (game.f95_url || "").trim();
     const existingLc = (game.lc_url || "").trim();
     if (cand?.f95_url && existingF95 && cand.f95_url !== existingF95 && !removedSites.has("f95")) {
-      liveTargets.push(`F95Zone thread (${existingF95})`);
+      liveTargets.push(t("game.sources_tab.thread_at", { name: "F95Zone", url: existingF95 }));
     }
     if (cand?.lc_url && existingLc && cand.lc_url !== existingLc && !removedSites.has("lc")) {
-      liveTargets.push(`LewdCorner thread (${existingLc})`);
+      liveTargets.push(t("game.sources_tab.thread_at", { name: "LewdCorner", url: existingLc }));
     }
   }
   if (liveTargets.length) {
     const isUnlink = pick.action === "unlink";
     const confirmed = await confirmAction({
-      title: isUnlink ? "Unlink current thread" : "Replace current thread",
-      message: `${isUnlink ? "Unlink" : "Replace"} ${liveTargets.join(" and ")}? Stored latest version, thread states, and screenshots for that thread will be cleared.`,
-      confirmLabel: isUnlink ? "Unlink" : "Replace",
+      title: isUnlink ? t("game.sources_tab.apply_single_migrate.title") : t("game.sources_tab.apply_single_migrate.replace_current_thread"),
+      message: isUnlink
+        ? t("game.sources_tab.unlink_question", { threads: formatList(liveTargets) })
+        : t("game.sources_tab.replace_question", { threads: formatList(liveTargets) }),
+      confirmLabel: isUnlink ? t("game.sources_tab.apply_single_migrate.confirm_button") : t("common.button.replace"),
       danger: true,
     });
     if (!confirmed) return;
@@ -1128,7 +1133,7 @@ const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
         },
       );
     } else {
-      notifyError("Could not update this game's source.");
+      notifyError(t("game.sources_tab.could_not_update_this_games"));
     }
   } catch (error) {
     notifyError(String(error));
@@ -1152,7 +1157,7 @@ const sourceGone = computed(() => !!props.game?.source_issues?.includes("source_
 const sourceSiteOff = computed(() => !!props.game?.source_issues?.includes("source_off"));
 // Migrate stands in the notice when the game needs a (new) source, else inside Sources.
 const migrateInNotice = computed(() => sourceGone.value || (gameIsUnlinked.value && !matchExcluded.value));
-const sourcesLine = computed(() => (matchExcluded.value && !sourceRows.value.length ? "Local only" : sourcesLineText(sourceRows.value)));
+const sourcesLine = computed(() => (matchExcluded.value && !sourceRows.value.length ? t("game.sources_tab.local_only") : sourcesLineText(sourceRows.value)));
 const remainingStoreLinks = computed(() =>
   otherStoreLinks(props.game?.links, rawGameSources.value, rawIgnoredSources.value),
 );
@@ -1186,7 +1191,7 @@ const setMatchExcluded = async (event: Event) => {
     if (res.success) gamesStore.patch(game.id, { match_excluded: value });
     else {
       input.checked = !value;
-      matchChoiceError.value = res.error || "Could not save.";
+      matchChoiceError.value = res.error || t("game.sources_tab.could_not_save");
     }
   } finally {
     matchChoiceBusy.value = false;
@@ -1201,7 +1206,7 @@ const resetMatchRejections = async () => {
   try {
     const res = await api.clearGameMatchRejections(game.id);
     if (res.success) gamesStore.patch(game.id, { match_rejections: [] });
-    else matchChoiceError.value = res.error || "Could not reset.";
+    else matchChoiceError.value = res.error || t("game.sources_tab.could_not_reset");
   } finally {
     matchChoiceBusy.value = false;
   }
@@ -1273,7 +1278,7 @@ watch(
 const undoSourceAction = async (gameId: number, previous: Record<string, unknown>) => {
   const result = await api.updateGame(gameId, previous);
   if (!result.success) {
-    throw new Error(result.error || "Could not restore previous source state");
+    throw new Error(result.error || t("game.sources_tab.could_not_restore_previous_source"));
   }
   // api.updateGame already sent the library refresh for this game.
   if (isOpen.value && props.game?.id === gameId) {
@@ -1288,14 +1293,14 @@ const makePrimarySource = async (source: SourceRowViewModel) => {
   try {
     const result = await api.setGamePrimarySource(gameId, source.site);
     if (!result.success) {
-      notifyError(result.error || "Could not change primary source.");
+      notifyError(result.error || t("game.sources_tab.could_not_change_primary_source"));
       return;
     }
     // The API call already sent the library refresh (partial when it named the game).
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
-      notifyUndo(`Primary source set to ${source.displayName}.`, () =>
+      notifyUndo(t("game.sources_tab.primary_source_set", { display_name: source.displayName }), () =>
         undoSourceAction(gameId, previous),
       );
     }
@@ -1313,7 +1318,7 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
   try {
     const result = await api.setGameSourceIgnored(gameId, source.site, source.externalId, ignored);
     if (!result.success) {
-      notifyError(result.error || "Could not update source.");
+      notifyError(result.error || t("game.sources_tab.could_not_update_source"));
       return;
     }
     // The API call already sent the library refresh (partial when it named the game).
@@ -1338,7 +1343,7 @@ const chooseListing = async (group: ListingGroupView, externalId: string) => {
   try {
     const result = await api.setGameSourceListing(gameId, group.site, externalId);
     if (!result.success) {
-      notifyError(result.error || "Could not change the listing.");
+      notifyError(result.error || t("game.sources_tab.could_not_change_the_listing"));
       return;
     }
     await loadGameSources(gameId);
@@ -1360,14 +1365,17 @@ const toggleListing = async (group: ListingGroupView, row: ListingRowView, ignor
   try {
     const result = await api.setGameSourceIgnored(gameId, row.site, row.externalId, ignored);
     if (!result.success) {
-      notifyError(result.error || "Could not update the listing.");
+      notifyError(result.error || t("game.sources_tab.could_not_update_the_listing"));
       return;
     }
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
-      const action = row.own ? (ignored ? "turned off" : "turned on") : ignored ? "ignored" : "no longer ignored";
-      notifyUndo(`${group.displayName} listing ${row.externalId} ${action}.`, () =>
+      const listing = { name: group.displayName, id: row.externalId };
+      const message = row.own
+        ? ignored ? t("game.sources_tab.listing_turned_off", listing) : t("game.sources_tab.listing_turned_on", listing)
+        : ignored ? t("game.sources_tab.listing_ignored", listing) : t("game.sources_tab.listing_not_ignored", listing);
+      notifyUndo(message, () =>
         undoSourceAction(gameId, previous),
       );
     }
@@ -1383,9 +1391,9 @@ const replaceThread = async (group: ListingGroupView, row: ListingRowView) => {
   const game = props.game;
   if (!game || !row.replaceKey || sourcesBusy.value || migrateBusy.value) return;
   const confirmed = await confirmAction({
-    title: "Replace current thread",
-    message: `Replace this game's ${group.displayName} thread with thread ${row.externalId}? Stored latest version, thread states, and screenshots for the current thread will be cleared.`,
-    confirmLabel: "Replace",
+    title: t("game.sources_tab.replace_thread.title"),
+    message: t("game.sources_tab.replace_thread.message", { display_name: group.displayName, external_id: row.externalId }),
+    confirmLabel: t("common.button.replace"),
     danger: true,
   });
   if (!confirmed) return;
@@ -1394,15 +1402,15 @@ const replaceThread = async (group: ListingGroupView, row: ListingRowView) => {
     // The user confirmed above that the current thread state is cleared.
     const result = await api.applyGameMatch(game.id, row.replaceKey, "replace", true, [row.key]);
     if (!result.success) {
-      notifyError(result.error || "Could not replace the thread.");
+      notifyError(result.error || t("game.sources_tab.could_not_replace_the_thread"));
       return;
     }
     await loadGameSources(game.id);
     const added = result.added ?? null;
     const token = result.undo_token ?? "";
-    notifyUndo(`${group.displayName} thread replaced with ${row.externalId}.`, async () => {
+    notifyUndo(t("game.sources_tab.thread_replaced", { display_name: group.displayName, external_id: row.externalId }), async () => {
       const undone = await api.undoGameMatch(game.id, added, token);
-      if (!undone.success) throw new Error(undone.error || "Could not restore the thread");
+      if (!undone.success) throw new Error(undone.error || t("game.sources_tab.could_not_restore_the_thread"));
       if (isOpen.value && props.game?.id === game.id) await loadGameSources(game.id);
     });
   } catch (error) {
@@ -1426,14 +1434,14 @@ const attachSource = async (source: Pick<SourceRowViewModel, "site" | "displayNa
         // Something changed since the review: show the current state again.
         await loadGameSources(gameId);
         sourcesOpen.value = true;
-        notifyError("This suggestion changed. Check the Sources section again.");
+        notifyError(t("game.sources_tab.this_suggestion_changed_check"));
         return;
       }
-      notifyError(result.error || "Could not save the source.");
+      notifyError(result.error || t("game.sources_tab.could_not_save_the_source"));
       return;
     }
     await loadGameSources(gameId);
-    notify(`Saved ${source.displayName} to this game.`, "success");
+    notify(t("game.sources_tab.saved_to_this_game", { display_name: source.displayName }), "success");
     // The button is gone with its suggestion.
     if (!sourcesOpen.value) focusSoon(() => inDialog("[data-testid='sources-manage-toggle']"));
   } catch (error) {
@@ -1486,7 +1494,7 @@ const toggleLock = async (key: LockKey) => {
 
   const saved = await lockStatus[key].run(async () => {
     const result = await api.updateGame(gameId, patch);
-    if (!result.success) throw new Error(result.error || "Could not save metadata lock.");
+    if (!result.success) throw new Error(result.error || t("game.locks_tab.could_not_save_metadata_lock"));
   }, () => (isCurrentGame(gameId) ? toggleLock(key) : undefined));
   if (generation !== lockGeneration || !isCurrentGame(gameId)) return;
   if (!saved) {
@@ -1512,7 +1520,7 @@ const resetFieldToSource = async (field: LockableField) => {
   try {
     const result = await api.resetGameFields(gameId, [field]);
     if (!result.success) {
-      notifyError(result.error || "Could not reset field.");
+      notifyError(result.error || t("game.locks_tab.could_not_reset_field"));
       return;
     }
     // Show the source value in the field at once, and take it as the saved
@@ -1527,7 +1535,7 @@ const resetFieldToSource = async (field: LockableField) => {
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
-      notifyUndo(`${resetFieldLabel(field)} reset to source value.`, () =>
+      notifyUndo(t("game.locks_tab.reset_to_source_value", { reset_field: resetFieldLabel(field) }), () =>
         undoSourceAction(gameId, previous),
       );
     }
@@ -1555,8 +1563,8 @@ const displayServer = ref<GameDisplayServer>("default");
 const globalDisplayServer = ref<DisplayServer>("auto");
 const displayOptions = computed(() => gameDisplayServerOptions(globalDisplayServer.value));
 const displayServerNote = computed(() => gamescopeOn.value
-  ? "Gamescope decides the display server for this game."
-  : platformCapabilities.value.gaming_mode ? "Steam Gaming Mode decides the display server for this game." : "");
+  ? t("game.compatibility.gamescope_decides_the_display_server")
+  : platformCapabilities.value.gaming_mode ? t("game.compatibility.steam_gaming_mode_decides") : "");
 const autoInjectCe = ref(false);
 const customPrefix = ref("");
 const protonVersion = ref("");
@@ -1793,7 +1801,7 @@ const deleting = ref(false);
 const customStatuses = ref<string[]>([]);
 const statuses = computed(() => getPlayStatusOptions([...customStatuses.value, playStatus.value]));
 const runnerOptions = computed(() => protonVersion.value && !availableRunners.value.some((runner) => runner.path === protonVersion.value)
-  ? [...availableRunners.value, { path: protonVersion.value, name: `${protonVersion.value} (custom)` }]
+  ? [...availableRunners.value, { path: protonVersion.value, name: t("game.compatibility.runner_custom", { path: protonVersion.value }) }]
   : availableRunners.value);
 const isRm2kGame = computed(() => autoLaunchRuntime.value?.engine === "rm2k");
 const easyrpgReasonNote = computed(() =>
@@ -1829,9 +1837,9 @@ const showCheatEngineRow = computed(
 // Help for the selected runtime mode only; the warnings below the select stay as they are.
 const runtimeModeHint = computed(() => {
   if (platformCapabilities.value.platform === "windows")
-    return launchMode.value === "auto" ? "Auto detect launches Windows games directly without Wine or Proton." : "";
-  if (launchMode.value === "native") return "Linux native runs the selected file directly.";
-  if (launchMode.value === "rpgmaker_linux") return "RPG Maker Linux runner plays the game with the runner set in Settings.";
+    return launchMode.value === "auto" ? t("game.compatibility.auto_detect_launches_windows_games") : "";
+  if (launchMode.value === "native") return t("game.compatibility.linux_native_runs_the_selected");
+  if (launchMode.value === "rpgmaker_linux") return t("game.compatibility.rpgmaker_linux_runner_plays");
   return "";
 });
 // Launch > Advanced is collapsed by default. It lists the options in it that
@@ -1846,15 +1854,15 @@ const advancedActive = computed<string[]>(() => {
       if (value !== "default") items.push(`${performanceToolName(tool)} ${value}`);
     }
     if (gamescopeOn.value && (gamescopeResolution.value.trim() || gamescopeScaler.value || gamescopeFilter.value || gamescopeArgs.value.trim()))
-      items.push("Gamescope options");
+      items.push(t("game.compatibility.gamescope_options"));
   }
-  if (caps.japanese_locale && runJapaneseLocale.value) items.push("Japanese locale");
+  if (caps.japanese_locale && runJapaneseLocale.value) items.push(t("game.compatibility.japanese_locale"));
   if (caps.wayland) {
     const displayChip = displayServerChip(displayServer.value, globalDisplayServer.value);
     if (displayChip && !displayServerNote.value) items.push(displayChip);
-    if (runWayland.value) items.push("Xwayland fixes");
+    if (runWayland.value) items.push(t("game.compatibility.xwayland_fixes"));
   }
-  if (showCheatEngineRow.value && autoInjectCe.value) items.push("Cheat Engine");
+  if (showCheatEngineRow.value && autoInjectCe.value) items.push(t("game.compatibility.cheat_engine"));
   return items;
 });
 const hasAdvancedLaunchOptions = computed(() => {
@@ -2024,9 +2032,9 @@ const toggleSkippedVersion = async () => {
   savingSkip.value = true;
   try {
     const result = await api.updateGame(gameId, { skipped_version: next });
-    if (!result.success) throw new Error(result.error || "Could not change skipped version");
+    if (!result.success) throw new Error(result.error || t("game.header.could_not_change_skipped_version"));
     if (props.game?.id === gameId) skippedVersion.value = next;
-    notify(next ? `Skipping version ${next}.` : "Stopped skipping this version.", "success", "", undefined, { key: `skip-version:${gameId}` });
+    notify(next ? t("game.header.skipping_version", { next }) : t("game.header.stopped_skipping_this_version"), "success", "", undefined, { key: `skip-version:${gameId}` });
   } catch (error) {
     notifyError(String(error));
   } finally {
@@ -2064,7 +2072,7 @@ const loadJournal = async () => {
   try {
     const result = await api.getGamePlaySessions(gameId);
     if (requestId !== journalRequestId || props.game?.id !== gameId) return;
-    if (!result.success) throw new Error(result.error || "Could not load play sessions");
+    if (!result.success) throw new Error(result.error || t("game.could_not_load_play_sessions"));
     sessions.value = result.sessions || [];
     versionEvents.value = result.events || [];
   } catch (error) {
@@ -2148,13 +2156,13 @@ const isCurrentGame = (gameId: number): boolean => {
 const normalizeEngine = (value: string | null | undefined): EngineOption => {
   const normalized = String(value || "").trim().toLowerCase();
   if (!normalized || normalized === "unknown" || normalized === "null") {
-    return "Others";
+    return "Others"; // i18n-ignore: a saved value
   }
 
   const match = ENGINE_OPTIONS.find(
     (option) => option.toLowerCase() === normalized,
   );
-  return match || "Others";
+  return match || "Others"; // i18n-ignore: a saved value
 };
 
 const getEngineBadgeStyle = (value: EngineOption): string => {
@@ -2198,7 +2206,7 @@ const sourceBenefitText = (source: { site: string; externalId: string; canAttach
 // which shows it on the cards then, so it is not repeated here.
 const ratingNote = computed(() => {
   const count = gameRating.value.ratingCount;
-  return count ? `${count.toLocaleString("en-US")} ${count === 1 ? "review" : "reviews"}` : "";
+  return count ? tCount("game.overview.reviews", count, { count: formatNumber(count, undefined, "en-US") }) : "";
 });
 
 // Overview shows the game's description read-only, four lines at first.
@@ -2226,10 +2234,10 @@ watch(synopsisText, () => {
 });
 
 const ratingCategories = [
-  { label: "Graphics", field: "rating_graphics", rating: ratingGraphics, icon: IconPaletteFilled },
-  { label: "Story", field: "rating_story", rating: ratingStory, icon: IconBookFilled },
-  { label: "Fappability", field: "rating_fappability", rating: ratingFappability, icon: IconFlameFilled },
-  { label: "Gameplay", field: "rating_gameplay", rating: ratingGameplay, icon: IconDeviceGamepad2Filled },
+  { label: t("game.overview.graphics"), field: "rating_graphics", rating: ratingGraphics, icon: IconPaletteFilled },
+  { label: t("game.overview.story"), field: "rating_story", rating: ratingStory, icon: IconBookFilled },
+  { label: t("game.overview.fappability"), field: "rating_fappability", rating: ratingFappability, icon: IconFlameFilled },
+  { label: t("game.overview.gameplay"), field: "rating_gameplay", rating: ratingGameplay, icon: IconDeviceGamepad2Filled },
 ] as const;
 
 const personalRatingSummary = computed(() =>
@@ -2265,15 +2273,15 @@ const facts = computed<DetailFact[]>(() => {
       note: displayedDevStatus.value?.attribution ?? "",
     },
     exeModified: executableModifiedAt.value ? executableModifiedDisplay.value : "",
-    threadUpdated: threadMainPostEditedDisplay.value === "Unknown" ? "" : threadMainPostEditedDisplay.value,
+    threadUpdated: threadMainPostEditedKnown.value ? threadMainPostEditedDisplay.value : "",
   });
 });
 const otherTitlesState = computed(() => {
   const count = aliasesText.value.split("\n").filter((line) => line.trim()).length;
   return [
     originalTitle.value.trim(),
-    count ? `${count} ${count === 1 ? "alias" : "aliases"}` : "",
-  ].filter(Boolean).join(" · ") || "Not set";
+    count ? tCountPlain("game.info.aliases_count", count) : "",
+  ].filter(Boolean).join(" · ") || t("game.overview.not_set");
 });
 
 // Every field saves on its own: text fields on blur or Enter, switches,
@@ -2384,7 +2392,7 @@ const setSteamMark = async (event: Event) => {
   const wanted = input.checked;
   try {
     const result = await api.setGameSteamShortcut(props.game.id, wanted);
-    if (!result.success) throw new Error(result.error || "Could not update Steam mark");
+    if (!result.success) throw new Error(result.error || t("game.compatibility.could_not_update_steam_mark"));
   } catch (error) {
     // The bound value did not change, so Vue will not reset the switch itself.
     input.checked = !wanted;
@@ -2413,7 +2421,7 @@ const parseGameTags = (raw: GameRecord["tags"]): string[] => {
 };
 
 const detailLinks = computed(() => parseLinkLines(linksText.value));
-const languageTags = computed(() => languageNames(language.value).map((name) => LANGUAGE_TAG_PREFIX + name));
+const languageTags = computed(() => languageNames(language.value).map((name) => tagFilterLabel(LANGUAGE_TAG_PREFIX + name)));
 
 
 // What a game record holds for each form field, keyed like formFields().
@@ -2542,7 +2550,7 @@ const threadOwner = ref<{ field: "f95_url" | "lc_url"; gameId: number; title: st
 const persistField = async (gameId: number, key: PendingField, value: unknown): Promise<UpdateGameResponse | undefined> => {
   if (key === "collections") {
     const result = await api.setGameCollections(gameId, value as string[]);
-    if (!result || result.success === false) throw new FieldSaveError(result?.error || "Could not save the collections");
+    if (!result || result.success === false) throw new FieldSaveError(result?.error || t("game.info.could_not_save_the_collections"));
     return undefined;
   }
   const fields: Record<string, unknown> =
@@ -2563,10 +2571,10 @@ const persistField = async (gameId: number, key: PendingField, value: unknown): 
   if (key === "f95_url" || key === "lc_url") {
     // Another library game has this thread: this file can become a part of it.
     threadOwner.value = result?.success === false && result.same_thread && typeof result.existing_game_id === "number" && exePath.value.trim() && isCurrentGame(gameId)
-      ? { field: key, gameId: result.existing_game_id, title: result.existing_title || "that game" }
+      ? { field: key, gameId: result.existing_game_id, title: result.existing_title || t("game.links_tab.that_game") }
       : null;
   }
-  if (!result || result.success === false) throw new FieldSaveError(result?.error || "Could not save");
+  if (!result || result.success === false) throw new FieldSaveError(result?.error || t("game.info.could_not_save"));
   if (autoOwnFromWish && isCurrentGame(gameId)) {
     ownership.value = "owned";
     savedQuickFields.value.ownership = "owned";
@@ -2586,7 +2594,7 @@ type TextRule = {
 };
 const trimmed = (value: string) => value.trim();
 const TEXT_RULES: Record<TextField, TextRule> = {
-  title: { value: title, normalize: trimmed, validate: (v) => (v.trim() ? "" : "Enter a title.") },
+  title: { value: title, normalize: trimmed, validate: (v) => (v.trim() ? "" : t("game.info.enter_a_title")) },
   // Clearing the executable marks the game as Not installed while keeping its ownership.
   exe_path: { value: exePath, normalize: trimmed },
   command_line_args: { value: commandLineArgs },
@@ -2616,7 +2624,7 @@ const TEXT_RULES: Record<TextField, TextRule> = {
   lc_url: {
     value: lcUrl,
     normalize: (v) => (v.trim() ? normalizeLcThreadUrl(v) : ""),
-    validate: (v) => (v.trim() && !normalizeLcThreadUrl(v) ? "Enter a LewdCorner thread URL." : ""),
+    validate: (v) => (v.trim() && !normalizeLcThreadUrl(v) ? t("game.info.enter_a_lewdcorner_thread_url") : ""),
   },
   cover_image: { value: coverImage },
   progress: { value: notes },
@@ -2630,7 +2638,7 @@ const makeTextSaver = (key: TextField) => {
     enabled: () => isOpen.value && typeof props.game?.id === "number",
     save: async (raw) => {
       const gameId = props.game?.id;
-      if (typeof gameId !== "number") throw new FieldSaveError("Game was not found");
+      if (typeof gameId !== "number") throw new FieldSaveError(t("game.info.game_was_not_found"));
       const next = rule.normalize ? rule.normalize(raw) : raw;
       await persistField(gameId, key, next);
       if (isCurrentGame(gameId)) {
@@ -2666,7 +2674,7 @@ const addToThreadOwner = async () => {
     TEXT_RULES[owner.field].value.value = String(savedFields[owner.field] ?? "");
     commitText(owner.field);
   }
-  notify(`${name} is now a part of ${owner.title}. You can now remove “${ownTitle}” from the library; its files stay in use.`, "success");
+  notify(t("game.info.is_now_a_part", { name, title: owner.title, own_title: ownTitle }), "success");
 };
 
 const LIST_FIELDS: ReadonlySet<InstantField> = new Set(["links", "personal_bookmarks", "collections", "note_links"]);
@@ -2834,7 +2842,7 @@ watch(
         runnerScripts.value = normalizeRunnerScripts(g.runner_scripts);
         nwjsVersion.value = normalizeNwjsVersion(g.nwjs_version);
         useCustomPrefix.value = !!g.custom_prefix;
-        activeTab.value = props.initialTab === "Launch commands" ? "Launch" : props.initialTab ?? "Overview";
+        activeTab.value = props.initialTab === "Launch commands" ? "Launch" : props.initialTab ?? "Overview"; // i18n-ignore: ids of tabs
         integrationsOpen.value = props.initialTab === "Launch commands" || launchCommandsUnderReview.value;
         companionToolsShown.value = null;
         if (props.initialTab === "Launch commands") {
@@ -2943,7 +2951,7 @@ watch(
           path: "",
           source: "",
           configured_path: "",
-          error: "RPG Maker Linux runner is unavailable on this platform.",
+          error: t("game.window.rpgmaker_linux_runner_is_unavailable"),
         });
       }
     } else {
@@ -3139,7 +3147,7 @@ watch(
 const openGameFolder = async (path: string) => {
   try {
     const result = await api.openFolder(path);
-    if (!result.success) notifyError(result.error || "Could not open the game folder.");
+    if (!result.success) notifyError(result.error || t("game.window.could_not_open_the_game"));
   } catch (error) {
     notifyError(String(error));
   }
@@ -3148,16 +3156,16 @@ const openGameFolder = async (path: string) => {
 const openSandboxFolder = async () => {
   if (!props.game) return;
   const result = await api.openGameSandboxFolder(props.game.id);
-  if (!result.success) notifyError(result.error || "Could not open sandbox folder.");
+  if (!result.success) notifyError(result.error || t("game.window.could_not_open_sandbox_folder"));
 };
 
 const openWebPlayerExportsFolder = async () => {
   if (!props.game) return;
   try {
     const result = await api.openWebPlayerExportsFolder(props.game.id);
-    if (!result.success) notifyError(result.error || "Could not open exports folder.");
+    if (!result.success) notifyError(result.error || t("game.window.could_not_open_exports_folder"));
   } catch {
-    notifyError("Could not open exports folder.");
+    notifyError(t("game.window.could_not_open_exports_folder"));
   }
 };
 
@@ -3197,10 +3205,10 @@ const settleFields = async (): Promise<boolean> => {
   const unsaved = await saveOpenFields();
   if (!unsaved.length) return true;
   return confirmAction({
-    title: "Close without saving?",
+    title: t("game.window.settle_fields.title"),
     message: closePromptMessage(unsaved),
-    confirmLabel: "Close without saving",
-    cancelLabel: "Keep editing",
+    confirmLabel: t("game.window.settle_fields.confirm_button"),
+    cancelLabel: t("game.window.settle_fields.cancel_button"),
     danger: true,
   });
 };
@@ -3223,7 +3231,7 @@ const onDialogKeydown = (event: KeyboardEvent) => {
   void saveOpenFields()
     .then((unsaved) => {
       if (unsaved.length) notifyError(unsavedFieldsMessage(unsaved));
-      else notify("All changes are saved.", "success");
+      else notify(t("game.window.all_changes_are_saved"), "success");
     })
     .finally(() => { savingNow = false; });
 };
@@ -3303,12 +3311,12 @@ const detailControllerHandlers: ControllerHandlers = {
   prevTab: () => cycleControllerTab(-1),
   nextTab: () => cycleControllerTab(1),
   hints: () => [
-    { button: "A", label: "Select" },
-    { button: "B", label: "Back" },
+    { button: "A", label: t("frame.controller.select") },
+    { button: "B", label: t("frame.controller.back") },
     { button: "X", label: footerMain.value.label },
-    { button: "Y", label: updateReady.value ? "Update and more" : "More" },
-    { button: "LB/RB", label: "Tabs" },
-    ...(document.activeElement?.closest("[data-filter-link]") ? [{ button: "Menu", label: "Options" }] : []),
+    { button: "Y", label: updateReady.value ? t("frame.controller.update_and_more") : t("frame.controller.more") },
+    { button: "LB/RB", label: t("frame.controller.tabs") },
+    ...(document.activeElement?.closest("[data-filter-link]") ? [{ button: t("game.window.menu"), label: t("frame.controller.options") }] : []),
   ],
 };
 useControllerActions(modalRef, detailControllerHandlers);
@@ -3349,7 +3357,7 @@ const developerTarget = computed<FilterTarget>(() => ({ kind: "developer", value
 // The stored engine: the picker shows an engine it does not list as "Others".
 const engineTarget = computed<FilterTarget>(() => ({ kind: "engine", value: (props.game?.engine ?? "").trim() }));
 const tagTarget = (tag: string): FilterTarget => ({ kind: "tag", value: tag });
-const TAG_MENU_ITEMS = [{ id: "set-color", label: "Set color…" }];
+const TAG_MENU_ITEMS = [{ id: "set-color", label: t("game.window.set_color") }];
 const followTarget = (target: FilterTarget) => emit("filter", { page: "library", target, values: [target.value] });
 /** While the tags are edited, a click on a name does nothing. */
 const followTag = (tag: string) => { if (!tagsEditing.value) followTarget(tagTarget(tag)); };
@@ -3482,7 +3490,7 @@ const saveQuickFields = async (
   try {
     const res = await api.updateGame(gameId, fields);
     if (res && res.success === false) {
-      notifyError("Failed to save: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_save", { reason: res.error || t("frame.unknown_error") }));
       return res;
     }
     if (isCurrentGame(gameId)) {
@@ -3494,7 +3502,7 @@ const saveQuickFields = async (
     return res;
   } catch (e) {
     console.error("Failed to save game", e);
-    notifyError("Error saving: " + String(e));
+    notifyError(t("game.error.error_saving", { reason: String(e) }));
   }
 };
 
@@ -3512,7 +3520,7 @@ const saveQuickWithStatus = async (status: ReturnType<typeof useSaveStatus>, fie
   const { tags_user_edited: _mark, ...baselineFields } = fields;
   const ok = await status.run(async () => {
     const res = await api.updateGame(gameId, fields);
-    if (!res || res.success === false) throw new FieldSaveError(res?.error || "Could not save");
+    if (!res || res.success === false) throw new FieldSaveError(res?.error || t("game.header.could_not_save"));
   }, () => {
     if (!isCurrentGame(gameId)) return false;
     for (const [key, value] of Object.entries(baselineFields)) quickSetters[key]?.(value);
@@ -3560,8 +3568,8 @@ const setPlayStatus = (value: PlayStatus) => {
 };
 
 const creditLine = computed(() => [
-  developerTarget.value.value ? `by ${developerTarget.value.value}` : "",
-  publisher.value ? `Published by ${publisher.value}` : "",
+  developerTarget.value.value ? t("game.header.by", { name: developerTarget.value.value }) : "",
+  publisher.value ? t("game.header.published", { publisher: publisher.value }) : "",
 ].filter(Boolean).join(" · "));
 
 // Header play status menu: canonical statuses, then custom ones, each with its icon.
@@ -3585,7 +3593,7 @@ const getModFromThread = () => {
 };
 // Why "Download update" is off; "" when it is on. The footer says it in the same words.
 const downloadBlockedReason = computed(() =>
-  hasUnfinishedDownload.value ? downloadStatusText.value : props.isRunning ? "Stop the game to update" : "");
+  hasUnfinishedDownload.value ? downloadStatusText.value : props.isRunning ? t("game.header.stop_the_game_to_update") : "");
 // A finished download that waits for the install. A torrent can still wait for
 // the answer about seeding, which the Downloads page asks.
 const needsSeedAnswer = computed(() => !!updateJob.value && awaitsSeedAnswer(updateJob.value));
@@ -3609,18 +3617,18 @@ const updateHint = computed(() => {
 const updateMainTitle = computed(() => {
   if (updateBlockedReason.value) return updateBlockedReason.value;
   const action = {
-    download: `Download version ${latestVersion.value} and install it over this one.`,
-    "install-ready": `Install the downloaded version ${latestVersion.value} over this one.`,
-    install: "Install the new version from a downloaded archive.",
+    download: t("game.header.download_version_and_install", { latest_version: latestVersion.value }),
+    "install-ready": t("game.header.install_the_downloaded_version_over", { latest_version: latestVersion.value }),
+    install: t("game.header.install_the_new_version"),
   }[updateAction.value];
   return [action, updateModsNote(enabledMods.value), "(Alt+U)"].filter(Boolean).join(" ");
 });
 const gameChangelogTarget = computed(() => (props.game ? changelogTarget(props.game) : null));
 const updateMenuItems = computed<MenuButtonItem[]>(() => [
-  ...(gameChangelogTarget.value ? [{ id: "changelog", label: "Changelog", icon: IconFileText }] : []),
-  ...(updateAction.value === "install-ready" && canDownloadUpdate.value ? [{ id: "download", label: "Download again", icon: IconDownload }] : []),
+  ...(gameChangelogTarget.value ? [{ id: "changelog", label: t("game.header.changelog"), icon: IconFileText }] : []),
+  ...(updateAction.value === "install-ready" && canDownloadUpdate.value ? [{ id: "download", label: t("game.header.download_again"), icon: IconDownload }] : []),
   ...(updateAction.value === "install" ? [] : [{ id: "install", label: INSTALL_UPDATE_LABEL, icon: IconFileZip }]),
-  { id: "skip", label: `Skip version ${latestVersion.value}`, disabled: savingSkip.value },
+  { id: "skip", label: t("game.header.skip_version", { latest_version: latestVersion.value }), disabled: savingSkip.value },
 ]);
 const runUpdateMain = () => {
   if (!props.game) return;
@@ -3660,7 +3668,9 @@ const setRating = (category: (typeof ratingCategories)[number], star: number) =>
 // Each category is a radio group: screen readers hear the current value,
 // and arrow keys, Home and End change it (no wrap past 1 or 5 stars).
 const ratingGroupLabel = (category: (typeof ratingCategories)[number]) =>
-  `${category.label} rating, ${category.rating.value ? `${category.rating.value} of 5` : "not rated"}`;
+  category.rating.value
+    ? t(`game.rating.${category.field}.value`, { value: category.rating.value })
+    : t(`game.rating.${category.field}.none`);
 const onRatingKeydown = (event: KeyboardEvent, category: (typeof ratingCategories)[number]) => {
   const current = category.rating.value;
   const steps: Record<string, number> = { ArrowRight: current + 1, ArrowUp: current + 1, ArrowLeft: current - 1, ArrowDown: current - 1, Home: 1, End: 5 };
@@ -3684,7 +3694,7 @@ const browseExe = async () => {
     }
   } catch (e) {
     console.error("Failed to browse file", e);
-    notifyError("Error browsing file: " + String(e));
+    notifyError(t("game.error.error_browsing_file", { reason: String(e) }));
   }
 };
 
@@ -3701,7 +3711,7 @@ const loadRpgmakerLinuxRunnerStatus = async () => {
   } catch (e) {
     console.error("Failed to load RPG Maker Linux runner status", e);
     rpgmakerLinuxRunnerAvailable.value = false;
-    rpgmakerLinuxRunnerError.value = "Failed to check RPG Maker Linux runner status.";
+    rpgmakerLinuxRunnerError.value = t("game.launch_tab.failed_to_check_rpgmaker_linux");
     rpgmakerLinuxRunnerLoaded.value = true;
   }
 };
@@ -3747,7 +3757,7 @@ const browseNewTargetPath = async () => {
     if (p && isCurrentGame(gameId)) newTargetPath.value = p;
   } catch (e) {
     console.error("Failed to browse launch target", e);
-    notifyError("Error browsing file: " + String(e));
+    notifyError(t("game.error.error_browsing_file", { reason: String(e) }));
   }
 };
 
@@ -3759,7 +3769,7 @@ const browseEditTargetPath = async () => {
     if (p && isCurrentGame(gameId)) editTargetPath.value = p;
   } catch (e) {
     console.error("Failed to browse launch target", e);
-    notifyError("Error browsing file: " + String(e));
+    notifyError(t("game.error.error_browsing_file", { reason: String(e) }));
   }
 };
 
@@ -3790,7 +3800,7 @@ const saveDefaultTarget = async () => {
       ...(ownModesSupported.value ? { default_launch_mode: mode } : {}),
     });
     if (res && res.success === false) {
-      notifyError("Failed to save the default target: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_save_the_default_target", { reason: res.error || t("frame.unknown_error") }));
       return;
     }
     if (isCurrentGame(gameId)) {
@@ -3801,7 +3811,7 @@ const saveDefaultTarget = async () => {
     emit("targets-changed");
   } catch (e) {
     console.error("Failed to save the default target", e);
-    notifyError("Error saving the default target: " + String(e));
+    notifyError(t("game.error.error_saving_the_default_target", { reason: String(e) }));
   } finally {
     savingDefaultLabel.value = false;
   }
@@ -3910,7 +3920,7 @@ const addLaunchTarget = async () => {
   const label = newTargetLabel.value.trim() || (targetVersion ? formatVersionTargetLabel(targetVersion) : "");
   const path = newTargetPath.value.trim();
   if (!label || !path) {
-    notifyError("Launch target label and executable path are required.");
+    notifyError(t("game.launch_tab.launch_target_label_and_executable"));
     return;
   }
 
@@ -3924,7 +3934,7 @@ const addLaunchTarget = async () => {
       targetVersion,
     );
     if (res && res.success === false) {
-      notifyError("Failed to add launch target: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_add_launch_target", { reason: res.error || t("frame.unknown_error") }));
       return;
     }
     if (res.target && isCurrentGame(gameId)) {
@@ -3934,7 +3944,7 @@ const addLaunchTarget = async () => {
     emit("targets-changed");
   } catch (e) {
     console.error("Failed to add launch target", e);
-    notifyError("Error adding launch target: " + String(e));
+    notifyError(t("game.error.error_adding_launch_target", { reason: String(e) }));
   } finally {
     addingLaunchTarget.value = false;
   }
@@ -3950,7 +3960,7 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
     (!isPartLaunchTarget(target) && (targetVersion || isVersionLaunchTarget(target)) ? formatVersionTargetLabel(targetVersion) : "");
   const path = editTargetPath.value.trim();
   if (!label || !path) {
-    notifyError("Launch target label and executable path are required.");
+    notifyError(t("game.launch_tab.launch_target_label_and_executable"));
     return;
   }
 
@@ -3964,7 +3974,7 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
       ...(ownModesSupported.value ? { launch_mode: editTargetLaunchMode.value } : {}),
     });
     if (res && res.success === false) {
-      notifyError("Failed to save launch target: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_save_launch_target", { reason: res.error || t("frame.unknown_error") }));
       return;
     }
     if (res.target && isCurrentGame(gameId)) {
@@ -3976,7 +3986,7 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
     emit("targets-changed");
   } catch (e) {
     console.error("Failed to save launch target", e);
-    notifyError("Error saving launch target: " + String(e));
+    notifyError(t("game.error.error_saving_launch_target", { reason: String(e) }));
   } finally {
     savingTargetId.value = null;
   }
@@ -3995,7 +4005,7 @@ const changeTargetKind = async (target: LaunchTarget, fields: Parameters<typeof 
   try {
     const res = await api.updateLaunchTarget(target.id, fields);
     if (res && res.success === false) {
-      notifyError("Failed to update launch target: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_update_launch_target", { reason: res.error || t("frame.unknown_error") }));
       return;
     }
     if (res.target && isCurrentGame(gameId)) {
@@ -4007,7 +4017,7 @@ const changeTargetKind = async (target: LaunchTarget, fields: Parameters<typeof 
     emit("targets-changed");
   } catch (e) {
     console.error("Failed to change the kind of a launch target", e);
-    notifyError("Error updating launch target: " + String(e));
+    notifyError(t("game.error.error_updating_launch_target", { reason: String(e) }));
   } finally {
     savingTargetId.value = null;
   }
@@ -4070,16 +4080,16 @@ const skipBrokenVersionAfterRollback = async (gameId: number, versionToSkip: str
   try {
     const res = await api.updateGame(gameId, { skipped_version: versionToSkip });
     if (res && res.success === false) {
-      notifyError(res.error || "Could not skip this version.");
+      notifyError(res.error || t("game.launch_tab.could_not_skip_this_version"));
       return;
     }
     gamesStore.patch(gameId, { skipped_version: versionToSkip });
     if (isCurrentGame(gameId)) {
       skippedVersion.value = versionToSkip;
     }
-    notify(`Skipping version ${versionToSkip}.`, "success", "", undefined, { key: `skip-version:${gameId}` });
+    notify(t("game.launch_tab.skipping_version", { version_to_skip: versionToSkip }), "success", "", undefined, { key: `skip-version:${gameId}` });
   } catch (error) {
-    notifyError("Could not skip this version: " + String(error));
+    notifyError(t("game.error.could_not_skip_this_version", { reason: String(error) }));
   }
 };
 
@@ -4094,7 +4104,7 @@ const rollbackTrialVersion = async () => {
     fromStore?.launch_targets?.find((item) => item.id === trial.target_id) ||
     currentGame.launch_targets?.find((item) => item.id === trial.target_id);
   if (!target) {
-    notifyError("Could not find the previous version target.");
+    notifyError(t("game.launch_tab.could_not_find_the_previous"));
     return;
   }
   const latestGame = fromStore ?? currentGame;
@@ -4130,12 +4140,12 @@ const keepBothTrialVersions = async () => {
   try {
     const res = await api.closeUpdateTrial(gameId, trial.target_id);
     if (!res?.success) {
-      notifyError(res?.error || "Could not keep both versions.");
+      notifyError(res?.error || t("game.launch_tab.could_not_keep_both_versions"));
       return;
     }
     gamesStore.patch(gameId, { update_trial: null });
   } catch (error) {
-    notifyError("Could not keep both versions: " + String(error));
+    notifyError(t("game.error.could_not_keep_both_versions", { reason: String(error) }));
   } finally {
     closingUpdateTrial.value = false;
     if (isCurrentGame(gameId)) focusAfterTrialAnswer("update-trial-keep-both");
@@ -4154,12 +4164,12 @@ const deleteLaunchTarget = async (target: LaunchTarget) => {
     fileFound: file?.ok === true,
     canUninstall: isVersionLaunchTarget(target) && !versionWarnings.value[target.id],
   });
-  if (!(await confirmAction({ ...text, confirmLabel: "Remove from list" }))) return;
+  if (!(await confirmAction({ ...text, confirmLabel: t("game.launch_tab.delete_launch_target.confirm_button") }))) return;
   deletingTargetId.value = target.id;
   try {
     const res = await api.deleteLaunchTarget(target.id);
     if (res && res.success === false) {
-      notifyError("Failed to remove launch target: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_remove_launch_target", { reason: res.error || t("frame.unknown_error") }));
       return;
     }
     if (isCurrentGame(gameId)) {
@@ -4172,7 +4182,7 @@ const deleteLaunchTarget = async (target: LaunchTarget) => {
     emit("targets-changed");
   } catch (e) {
     console.error("Failed to remove launch target", e);
-    notifyError("Error removing launch target: " + String(e));
+    notifyError(t("game.error.error_removing_launch_target", { reason: String(e) }));
   } finally {
     deletingTargetId.value = null;
     if (removed) focusAfterRemove("launch-targets", place, ".launch-target-add-button");
@@ -4203,7 +4213,7 @@ const moveOrdinaryLaunchTarget = async (ordinaryIndex: number, direction: -1 | 1
       fullOrder.map((item) => item.id),
     );
     if (res && res.success === false) {
-      notifyError("Failed to reorder launch targets: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_reorder_launch_targets", { reason: res.error || t("frame.unknown_error") }));
       if (isCurrentGame(gameId)) {
         await loadLaunchTargets();
       }
@@ -4215,7 +4225,7 @@ const moveOrdinaryLaunchTarget = async (ordinaryIndex: number, direction: -1 | 1
     emit("targets-changed");
   } catch (e) {
     console.error("Failed to reorder launch targets", e);
-    notifyError("Error reordering launch targets: " + String(e));
+    notifyError(t("game.error.error_reordering_launch_targets", { reason: String(e) }));
     if (isCurrentGame(gameId)) {
       await loadLaunchTargets();
     }
@@ -4236,7 +4246,7 @@ const browseCustomPrefix = async () => {
   } catch (e) {
     console.error("Failed to browse directory", e);
     if (isCurrentGame(gameId)) {
-      notifyError("Error browsing directory: " + String(e));
+      notifyError(t("game.error.error_browsing_directory", { reason: String(e) }));
     }
   }
 };
@@ -4244,17 +4254,17 @@ const browseCustomPrefix = async () => {
 const installRtpsToPrefix = async () => {
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
-  notify("The RPG Maker runtime files (RTP) are installing in the background. This can take several minutes.");
+  notify(t("game.launch_tab.rpgmaker_runtime_files_rtp"));
   try {
     const res = await api.installRpgmakerRtp(useCustomPrefix.value ? customPrefix.value : "", protonVersion.value, gameId);
     if (!isCurrentGame(gameId)) return;
     if (res && res.success === false) {
-      notifyError("Could not install the RPG Maker runtime files: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.could_not_install_the_rpg_maker_runtime_files", { reason: res.error || t("frame.unknown_error") }));
     }
   } catch (e) {
     console.error("Could not install the RPG Maker runtime files", e);
     if (isCurrentGame(gameId)) {
-      notifyError("Could not install the RPG Maker runtime files: " + String(e));
+      notifyError(t("game.error.could_not_install_the_rpg_maker_runtime_files", { reason: String(e) }));
     }
   }
 };
@@ -4282,7 +4292,7 @@ const createModalCollection = async () => {
   const requestId = ++collectionRequestId;
   const name = newCollectionName.value.trim();
   if (!name) {
-    collectionError.value = "Enter a collection name.";
+    collectionError.value = t("game.header.enter_a_collection_name");
     return;
   }
   collectionBusy.value = true;
@@ -4296,7 +4306,7 @@ const createModalCollection = async () => {
     // was reopened (on this or another game): never touch that form's membership.
     if (requestId !== collectionRequestId || !isCurrentGame(gameId)) return;
     if (!result.success) {
-      collectionError.value = result.error || "Could not create the collection.";
+      collectionError.value = result.error || t("game.header.could_not_create_the_collection");
       return;
     }
     newCollectionName.value = "";
@@ -4304,13 +4314,13 @@ const createModalCollection = async () => {
     if (!gameInCollection(name)) {
       collectionMembership.value = [...collectionMembership.value, name];
       if (!(await saveInstantField("collections")) && isCurrentGame(gameId)) {
-        collectionError.value = `Could not add this game to ${name}: ${instantStatus.collections.error.value}`;
+        collectionError.value = t("game.header.could_not_add_this_game", { name, reason: instantStatus.collections.error.value });
       }
     }
   } catch (e) {
     console.error("Failed to create collection", e);
     if (requestId === collectionRequestId && isCurrentGame(gameId)) {
-      collectionError.value = "Error creating collection: " + String(e);
+      collectionError.value = t("game.error.error_creating_collection", { reason: String(e) });
     }
   } finally {
     collectionBusy.value = false;
@@ -4483,10 +4493,10 @@ const saveTags = (): Promise<boolean> =>
   saveQuickWithStatus(tagsStatus, { tags: tags.value.join(", "), tags_user_edited: true });
 
 const addTag = () => {
-  const t = newTag.value.trim();
+  const tag = newTag.value.trim();
   newTag.value = "";
-  if (t && !tags.value.includes(t)) {
-    tags.value.push(t);
+  if (tag && !tags.value.includes(tag)) {
+    tags.value.push(tag);
     void saveTags();
   }
 };
@@ -4514,16 +4524,16 @@ const undoTagRemoval = async (gameId: number) => {
   if (!last) return;
   if (isOpen.value && isCurrentGame(gameId)) {
     tags.value = restoreTag(tags.value, last);
-    if (!(await saveTags())) throw new Error(tagsStatus.error.value || "Could not save the tags");
+    if (!(await saveTags())) throw new Error(tagsStatus.error.value || t("game.overview.could_not_save_the_tags"));
   } else {
     // The dialog closed or shows another game: change that game's own tags.
     const stored = gamesStore.games.value.find((game) => game.id === gameId);
-    if (!stored) throw new Error("The game is not in the library");
+    if (!stored) throw new Error(t("game.overview.game_not_in_library"));
     const result = await api.updateGame(gameId, {
       tags: restoreTag(parseGameTags(stored.tags), last).join(", "),
       tags_user_edited: true,
     });
-    if (!result.success) throw new Error(result.error || "Could not save the tags");
+    if (!result.success) throw new Error(result.error || t("game.overview.could_not_save_the_tags"));
   }
   removedTags.get(gameId)?.removed.pop();
   offerTagUndo(gameId);
@@ -4593,29 +4603,30 @@ const loadExecutableModifiedTime = async () => {
 };
 
 const executableModifiedDisplay = computed(() => {
-  if (loadingExecutableModifiedAt.value) return "Loading…";
-  if (!executableModifiedKnown.value) return "Unknown";
-  if (!executableModifiedAt.value) return "Unavailable";
+  if (loadingExecutableModifiedAt.value) return t("game.overview.loading");
+  if (!executableModifiedKnown.value) return t("game.overview.unknown");
+  if (!executableModifiedAt.value) return t("game.overview.unavailable");
   return dayTimeText(executableModifiedAt.value);
 });
 
+const threadMainPostEditedKnown = computed(() => !!(props.game?.thread_main_post_last_edit_at || props.game?.thread_main_post_checked_at));
 const threadMainPostEditedDisplay = computed(() => {
   const lastEditAt = props.game?.thread_main_post_last_edit_at || null;
   const checkedAt = props.game?.thread_main_post_checked_at || null;
 
   if (lastEditAt) return dayTimeText(lastEditAt);
-  if (checkedAt) return "Not edited";
-  return "Unknown";
+  if (checkedAt) return t("game.overview.not_edited");
+  return t("game.overview.unknown");
 });
 
 // The Overview footnote shows only the times that are known.
 const overviewTimestamps = computed(() => {
   const parts: string[] = [];
   if (!loadingExecutableModifiedAt.value && executableModifiedKnown.value && executableModifiedAt.value) {
-    parts.push(`Exe modified: ${executableModifiedDisplay.value}`);
+    parts.push(t("game.overview.exe_modified", { executable_modified_display: executableModifiedDisplay.value }));
   }
-  if (threadMainPostEditedDisplay.value !== "Unknown") {
-    parts.push(`Thread updated: ${threadMainPostEditedDisplay.value}`);
+  if (threadMainPostEditedKnown.value) {
+    parts.push(t("game.overview.thread_updated", { thread_main_post_edited_display: threadMainPostEditedDisplay.value }));
   }
   return parts;
 });
@@ -4625,11 +4636,11 @@ const openInBrowser = async (url: string) => {
     try {
       const res = await api.openInBrowser(url);
       if (res && res.success === false) {
-        notifyError("Failed to open browser: " + (res.error || "Unknown error"));
+        notifyError(t("game.error.failed_to_open_browser", { reason: res.error || t("frame.unknown_error") }));
       }
     } catch (e) {
       console.error("Failed to open browser", e);
-      notifyError("Error opening browser: " + String(e));
+      notifyError(t("game.error.error_opening_browser", { reason: String(e) }));
     }
   }
 };
@@ -4650,22 +4661,22 @@ const onNotesLinkClick = async (event: MouseEvent) => {
   try {
     const res = await api.openInBrowser(safeUrl);
     if (res && res.success === false) {
-      notifyError("Failed to open browser: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_open_browser", { reason: res.error || t("frame.unknown_error") }));
     }
   } catch (e) {
     console.error("Failed to open notes link", e);
-    notifyError("Error opening browser: " + String(e));
+    notifyError(t("game.error.error_opening_browser", { reason: String(e) }));
   }
 };
 
 const addNoteLink = () => {
   const url = noteLinkUrl(newNoteLinkUrl.value);
   if (!url) {
-    noteLinkError.value = "Only http and https links can be added (up to 2048 characters).";
+    noteLinkError.value = t("game.notes.only_http_and_https_links");
     return;
   }
   if (hasNoteLink(noteLinks.value, url)) {
-    noteLinkError.value = "This link is already listed.";
+    noteLinkError.value = t("game.notes.this_link_is_already_listed");
     return;
   }
   const label = newNoteLinkLabel.value.trim().slice(0, 200);
@@ -4683,31 +4694,31 @@ const addNoteLink = () => {
 
 const removeNoteLink = (index: number) => {
   noteLinks.value = noteLinks.value.filter((_, position) => position !== index);
-  focusAfterRemove("guides", index, "[aria-label='Guide URL']");
+  focusAfterRemove("guides", index, "[data-guide-url]");
   void saveInstantField("note_links");
 };
 
 const openNoteLink = async (url: string) => {
   try {
     const result = await api.openInBrowser(url);
-    if (result?.success === false) notifyError("Failed to open browser: " + (result.error || "Unknown error"));
+    if (result?.success === false) notifyError(t("game.error.failed_to_open_browser", { reason: result.error || t("frame.unknown_error") }));
   } catch (error) {
-    notifyError("Error opening browser: " + String(error));
+    notifyError(t("game.error.error_opening_browser", { reason: String(error) }));
   }
 };
 
 const formatAttachmentSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB"];
+  if (bytes < 1024) return t("common.units.b", { number: formatFixed(bytes) });
+  const units = ["kb", "mb", "gb"] as const;
   let value = bytes / 1024;
-  let unit = units[0]!;
+  let unit: (typeof units)[number] = units[0];
   for (const next of units) {
     unit = next;
-    if (value < 1024 || next === "GB") break;
+    if (value < 1024 || next === "gb") break;
     value /= 1024;
   }
-  return `${value >= 100 ? Math.round(value) : value.toFixed(1)} ${unit}`;
+  return t(`common.units.${unit}`, { number: formatFixed(value >= 100 ? Math.round(value) : value, value >= 100 ? 0 : 1) });
 };
 
 const loadAttachments = async () => {
@@ -4719,7 +4730,7 @@ const loadAttachments = async () => {
     const res = await api.listGameAttachments(gameId);
     if (requestId !== attachmentsRequestId || !isCurrentGame(gameId)) return;
     if (res && res.success === false) {
-      notifyError("Failed to load attachments: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_load_attachments", { reason: res.error || t("frame.unknown_error") }));
       attachments.value = [];
     } else {
       attachments.value = res?.attachments || [];
@@ -4747,7 +4758,7 @@ const attachFile = async () => {
     const res = await api.addGameAttachment(gameId, picked);
     if (!isCurrentGame(gameId)) return;
     if (res && res.success === false) {
-      notifyError("Failed to attach file: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_attach_file", { reason: res.error || t("frame.unknown_error") }));
       if ((res as { error_code?: string }).error_code === "attachment_missing") {
         await loadAttachments();
       }
@@ -4760,7 +4771,7 @@ const attachFile = async () => {
   } catch (e) {
     console.error("Failed to attach file", e);
     if (isCurrentGame(gameId)) {
-      notifyError("Error attaching file: " + String(e));
+      notifyError(t("game.error.error_attaching_file", { reason: String(e) }));
     }
   } finally {
     attachingFile.value = false;
@@ -4774,7 +4785,7 @@ const openAttachment = async (name: string) => {
     const res = await api.openGameAttachment(gameId, name);
     if (!isCurrentGame(gameId)) return;
     if (res && res.success === false) {
-      notifyError("Failed to open attachment: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_open_attachment", { reason: res.error || t("frame.unknown_error") }));
       if ((res as { error_code?: string }).error_code === "attachment_missing") {
         await loadAttachments();
       }
@@ -4782,7 +4793,7 @@ const openAttachment = async (name: string) => {
   } catch (e) {
     console.error("Failed to open attachment", e);
     if (isCurrentGame(gameId)) {
-      notifyError("Error opening attachment: " + String(e));
+      notifyError(t("game.error.error_opening_attachment", { reason: String(e) }));
     }
   }
 };
@@ -4791,13 +4802,13 @@ const removeAttachment = async (name: string) => {
   if (removingAttachment.value !== null || !props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
   const place = attachments.value.findIndex((item) => item.name === name);
-  if (!(await confirmAction({ title: "Remove attachment", message: `Remove ${name}? The attached copy will be deleted.`, confirmLabel: "Remove", danger: true }))) return;
+  if (!(await confirmAction({ title: t("game.notes.remove_attachment.title"), message: t("game.notes.remove_attachment.message", { name }), confirmLabel: t("common.button.remove"), danger: true }))) return;
   removingAttachment.value = name;
   try {
     const res = await api.removeGameAttachment(gameId, name);
     if (!isCurrentGame(gameId)) return;
     if (res && res.success === false) {
-      notifyError("Failed to remove attachment: " + (res.error || "Unknown error"));
+      notifyError(t("game.error.failed_to_remove_attachment", { reason: res.error || t("frame.unknown_error") }));
       if ((res as { error_code?: string }).error_code === "attachment_missing") {
         await loadAttachments();
       }
@@ -4807,7 +4818,7 @@ const removeAttachment = async (name: string) => {
   } catch (e) {
     console.error("Failed to remove attachment", e);
     if (isCurrentGame(gameId)) {
-      notifyError("Error removing attachment: " + String(e));
+      notifyError(t("game.error.error_removing_attachment", { reason: String(e) }));
     }
   } finally {
     removingAttachment.value = null;
@@ -4844,16 +4855,16 @@ const removeAttachment = async (name: string) => {
           type="button"
           class="modal-toolbar-action favorite-toggle"
           :class="{ 'favorite-toggle--on': isFavorite }"
-          aria-label="Favorite"
-          :title="isFavorite ? 'Remove from favorites' : 'Mark as favorite'"
+          :aria-label="t('game.header.favorite')"
+          :title="isFavorite ? t('game.header.remove_from_favorites') : t('game.header.mark_as_favorite')"
           :aria-pressed="isFavorite"
           @click="toggleFavorite"
         >
           <IconHeartFilled class="ui-action-icon" aria-hidden="true" />
         </button>
         <div ref="actionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'actions')">
-          <button ref="actionsButton" type="button" class="modal-toolbar-action" aria-label="More actions" title="More actions" aria-haspopup="menu" :aria-expanded="actionsOpen" @click="togglePopover('actions')"><IconDots class="ui-action-icon" /></button>
-          <div v-if="actionsOpen" role="menu" aria-label="Game actions" tabindex="-1" class="header-popover actions-popover" :class="{ 'header-popover--up': popoverUp }" :style="popoverStyle">
+          <button ref="actionsButton" type="button" class="modal-toolbar-action" :aria-label="t('game.header.more_actions')" :title="t('game.header.more_actions')" aria-haspopup="menu" :aria-expanded="actionsOpen" @click="togglePopover('actions')"><IconDots class="ui-action-icon" /></button>
+          <div v-if="actionsOpen" role="menu" :aria-label="t('game.header.game_actions')" tabindex="-1" class="header-popover actions-popover" :class="{ 'header-popover--up': popoverUp }" :style="popoverStyle">
             <template v-for="item in moreItems" :key="item.id">
               <div v-if="item.separatorBefore" role="separator" class="popover-separator"></div>
               <!-- A blocked item stays focusable (aria-disabled), so arrow keys and the
@@ -4873,8 +4884,8 @@ const removeAttachment = async (name: string) => {
         </div>
         <button
           @click="requestClose()"
-          aria-label="Close"
-          title="Close (Esc)"
+          :aria-label="t('common.button.close')"
+          :title="t('game.header.close_esc')"
           class="modal-close-btn transition-colors"
         >
           <IconX class="ui-action-icon" />
@@ -4884,12 +4895,12 @@ const removeAttachment = async (name: string) => {
       <div ref="scrollBody" class="modal-scroll-body detail-scroller min-h-0 flex-1 overflow-y-auto" :class="{ 'detail-scroller--over': collectionsOpen && popoverUp }" data-controller-scroll @scroll.passive="onDetailScroll" @pointerdown="scrollPointerHeld = true">
       <!-- Compact header: shows when the tab content scrolls down. The full header scrolls under it. -->
       <div ref="compactBar" class="detail-compact-bar" :class="{ 'is-visible': headerCompact }" :inert="!headerCompact" data-testid="game-detail-compact-bar">
-        <button type="button" class="compact-identity" :aria-label="`Show the full header of ${title || game.title || 'this game'}`" title="Back to top" @click="scrollDetailToTop">
+        <button type="button" class="compact-identity" :aria-label="title || game.title ? t('game.header.show_full', { title: title || game.title }) : t('game.header.show_full_unnamed')" :title="t('game.header.back_to_top')" @click="scrollDetailToTop">
           <span class="compact-cover" aria-hidden="true">
             <img v-if="hasCoverImage" :src="displayedCover" alt="" :style="{ objectFit: coverFit }" />
             <CoverPlaceholder v-else :title="game.title" class="h-full w-full" />
           </span>
-          <span class="compact-title">{{ title || game.title || 'Untitled game' }}</span>
+          <span class="compact-title">{{ title || game.title || t("game.header.untitled_game") }}</span>
         </button>
         <MenuButton
           v-if="headerCompact"
@@ -4897,9 +4908,9 @@ const removeAttachment = async (name: string) => {
           class="play-status-menu compact-status-menu"
           :class="currentStatusOption.toneClass"
           :items="statusMenuItems"
-          menu-label="Play status"
-          :button-label="`Play status: ${currentStatusOption.label}`"
-          button-title="Play status"
+          :menu-label="t('game.header.play_status')"
+          :button-label="t('game.header.play_status_now', { current_status_option: currentStatusOption.label })"
+          :button-title="t('game.header.play_status')"
           @select="setPlayStatus"
         >
           <component :is="currentStatusOption.icon" class="ui-status-icon" aria-hidden="true" />
@@ -4911,30 +4922,30 @@ const removeAttachment = async (name: string) => {
         <CoverBackdrop :cover="backdropCover" />
         <div class="game-header">
           <div v-if="droppedCover" class="game-cover game-cover--dropped" data-testid="detail-dropped-cover">
-            <img :src="droppedCover.previewUrl" :alt="`New cover for ${title || game.title}`" :style="{ objectFit: coverFit }" @load="onCoverLoad" />
+            <img :src="droppedCover.previewUrl" :alt="t('game.header.new_cover', { title: title || game.title })" :style="{ objectFit: coverFit }" @load="onCoverLoad" />
           </div>
           <button
             v-else-if="hasCoverImage && hasGallery"
             type="button"
             class="game-cover game-cover-button"
-            aria-label="View cover and screenshots"
+            :aria-label="t('game.header.view_cover_and_screenshots')"
             @click="openLightboxAt(0)"
           >
-            <img :src="displayedCover" :alt="`${title || game.title} cover`" :style="{ objectFit: coverFit }" @load="onCoverLoad" @error="onCoverError" />
+            <img :src="displayedCover" :alt="t('game.header.cover', { title: title || game.title })" :style="{ objectFit: coverFit }" @load="onCoverLoad" @error="onCoverError" />
           </button>
           <div v-else class="game-cover">
-            <img v-if="hasCoverImage" :src="displayedCover" :alt="`${title || game.title} cover`" :style="{ objectFit: coverFit }" @load="onCoverLoad" @error="onCoverError" />
+            <img v-if="hasCoverImage" :src="displayedCover" :alt="t('game.header.cover', { title: title || game.title })" :style="{ objectFit: coverFit }" @load="onCoverLoad" @error="onCoverError" />
             <CoverPlaceholder v-else :title="game.title" class="h-full w-full" />
           </div>
           <div class="game-info">
             <div class="game-identity">
               <div class="game-title-row">
-                <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || 'Untitled game' }}</h2>
+                <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || t("game.header.untitled_game") }}</h2>
               </div>
               <!-- One line at every size; the title has it all. -->
               <p v-if="creditLine" class="game-developer" :title="creditLine">
                 <template v-if="developerTarget.value">
-                  <span class="credit-text">by&nbsp;</span>
+                  <span class="credit-text">{{ t("game.header.by_before_name") }}&nbsp;</span>
                   <button
                     type="button"
                     class="credit-link"
@@ -4946,11 +4957,11 @@ const removeAttachment = async (name: string) => {
                   >{{ developerTarget.value }}</button>
                   <span v-if="publisher" class="credit-text">&nbsp;·&nbsp;</span>
                 </template>
-                <span v-if="publisher" class="credit-publisher">Published by {{ publisher }}</span>
+                <span v-if="publisher" class="credit-publisher">{{ t("game.header.published", { publisher }) }}</span>
               </p>
             </div>
-            <div v-if="droppedCover" class="dropped-cover-bar" role="group" aria-label="Dropped image" data-testid="detail-dropped-cover-bar">
-              <span class="min-w-0 truncate">Dropped image: {{ droppedCover.name }}</span>
+            <div v-if="droppedCover" class="dropped-cover-bar" role="group" :aria-label="t('game.header.dropped_image')" data-testid="detail-dropped-cover-bar">
+              <span class="min-w-0 truncate">{{ t("game.header.dropped_image_name", { dropped_cover: droppedCover.name }) }}</span>
               <button
                 ref="droppedCoverUse"
                 type="button"
@@ -4958,9 +4969,9 @@ const removeAttachment = async (name: string) => {
                 data-testid="detail-dropped-cover-use"
                 :disabled="coverBusy"
                 @click="applyDroppedCover"
-              >Use this cover</button>
-              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-screenshot" :disabled="coverBusy || screenshotsBusy" @click="addDroppedToScreenshots">Add to screenshots</button>
-              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
+              >{{ t("game.header.use_this_cover") }}</button>
+              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-screenshot" :disabled="coverBusy || screenshotsBusy" @click="addDroppedToScreenshots">{{ t("game.header.add_to_screenshots") }}</button>
+              <button type="button" class="ui-card-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">{{ t("common.button.cancel") }}</button>
             </div>
             <p v-else-if="droppedCoverError" role="alert" class="dropped-cover-bar" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
             <div class="game-badges">
@@ -4975,28 +4986,28 @@ const removeAttachment = async (name: string) => {
                 @click="followTarget(engineTarget)"
                 @contextmenu="openLinkMenu($event, engineTarget)"
                 @keydown="onLinkKeydown($event, engineTarget)"
-              >{{ engine }}</button>
-              <span v-else class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
+              >{{ engineLabel(engine) }}</button>
+              <span v-else class="identity-badge" :style="selectedEngineStyle">{{ engineLabel(engine) }}</span>
               <!-- Plain text, not a chip: it is no button. The button is in the footer. -->
               <span v-if="hasUpdate" class="version-change" data-testid="detail-version-change" :title="version ? `${version} → ${latestVersion}` : latestVersion">
-                <span class="sr-only">Update available: {{ version ? `version ${version} is installed, version ${latestVersion} is new` : `version ${latestVersion} is new, the installed version is not known` }}</span>
+                <span class="sr-only">{{ version ? t("game.header.update_available_version_is_installed", { version, latest_version: latestVersion }) : t("game.header.update_available_version_is_new", { latest_version: latestVersion }) }}</span>
                 <template v-if="version">
                   <span class="version-change-value" aria-hidden="true">{{ version }}</span>
                   <span class="version-change-arrow" aria-hidden="true">→</span>
                 </template>
-                <span v-else aria-hidden="true">New version</span>
+                <span v-else aria-hidden="true">{{ t("game.header.new_version") }}</span>
                 <span class="version-change-value version-change-new" aria-hidden="true">{{ latestVersion }}</span>
                 <span v-if="latestSiteLabel(game)" class="version-change-site">{{ latestSiteLabel(game) }}</span>
               </span>
               <span v-else-if="version" class="identity-badge version-badge font-mono">{{ version }}</span>
               <span v-if="checkLine" class="check-line" data-testid="detail-check-line" :data-state="updateCheckState.running ? 'checking' : checkLine.state">
-                <span :title="updateCheckState.running ? undefined : checkLine.title">{{ updateCheckState.running ? "Checking for updates…" : checkLine.text }}</span>
+                <span :title="updateCheckState.running ? undefined : checkLine.title">{{ updateCheckState.running ? t("game.header.checking_for_updates") : checkLine.text }}</span>
                 <button
                   ref="checkNowButton"
                   type="button"
                   class="check-now"
-                  aria-label="Check for updates now"
-                  title="Check for updates now"
+                  :aria-label="t('game.header.check_for_updates_now')"
+                  :title="t('game.header.check_for_updates_now')"
                   :aria-disabled="updateCheckState.running || undefined"
                   @click="requestUpdateCheck"
                 >
@@ -5012,9 +5023,9 @@ const removeAttachment = async (name: string) => {
                 :title="displayedDevStatus.attribution"
               >
                 {{ displayedDevStatus.label }}
-                <span class="dev-status-attribution">{{ displayedDevStatus.origin === "manual" ? "Personal" : "Source" }}</span>
+                <span class="dev-status-attribution">{{ displayedDevStatus.origin === "manual" ? t("game.header.personal") : t("game.header.source") }}</span>
               </span>
-              <span v-if="game.series" class="identity-badge version-badge series-badge" data-testid="game-series-chip" :title="`Series: ${game.series}`">
+              <span v-if="game.series" class="identity-badge version-badge series-badge" data-testid="game-series-chip" :title="t('game.header.series', { series: game.series })">
                 <span class="truncate">{{ game.series }}</span>
                 <span v-if="game.series_order" style="color: var(--text-muted)">#{{ game.series_order }}</span>
               </span>
@@ -5026,9 +5037,9 @@ const removeAttachment = async (name: string) => {
                 class="play-status-menu"
                 :class="currentStatusOption.toneClass"
                 :items="statusMenuItems"
-                menu-label="Play status"
-                :button-label="`Play status: ${currentStatusOption.label}`"
-                button-title="Play status"
+                :menu-label="t('game.header.play_status')"
+                :button-label="t('game.header.play_status_now', { current_status_option: currentStatusOption.label })"
+                :button-title="t('game.header.play_status')"
                 @select="setPlayStatus"
               >
                 <component :is="currentStatusOption.icon" class="ui-status-icon" aria-hidden="true" />
@@ -5038,28 +5049,28 @@ const removeAttachment = async (name: string) => {
                 radio
                 class="ownership-menu"
                 :items="ownershipMenuItems"
-                menu-label="Ownership"
-                :button-label="`Ownership: ${OWNERSHIP_LABELS[ownership]}`"
-                button-title="Ownership"
+                :menu-label="t('library.ownership')"
+                :button-label="t('game.header.ownership', { ownership: OWNERSHIP_LABELS[ownership] })"
+                :button-title="t('library.ownership')"
                 @select="setOwnership"
               >
                 <span>{{ OWNERSHIP_LABELS[ownership] }}</span>
               </MenuButton>
               <div ref="collectionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'collections')">
-                <button ref="collectionsButton" type="button" class="collection-chip" aria-haspopup="menu" :aria-expanded="collectionsOpen" :title="collectionMembership.length ? `In ${collectionMembership.join(', ')}` : 'Add this game to a collection'" @click="togglePopover('collections')">
-                  <span :class="{ 'collection-label-roomy': collectionMembership.length }">+ Collection</span>
+                <button ref="collectionsButton" type="button" class="collection-chip" aria-haspopup="menu" :aria-expanded="collectionsOpen" :title="collectionMembership.length ? t('game.header.in_collections', { names: collectionMembership.join(t('common.list_separator')) }) : t('game.header.add_this_game')" @click="togglePopover('collections')">
+                  <span :class="{ 'collection-label-roomy': collectionMembership.length }">{{ t("game.header.collection") }}</span>
                   <!-- A low dialog has no room for the collection chips: the button counts them. -->
-                  <span v-if="collectionMembership.length" class="collection-label-dense">Collections ({{ collectionMembership.length }})</span>
+                  <span v-if="collectionMembership.length" class="collection-label-dense">{{ t("game.header.collections", { number: formatFixed(collectionMembership.length) }) }}</span>
                 </button>
-                <div v-if="collectionsOpen" role="menu" aria-label="Collections" class="header-popover collection-popover" :class="{ 'header-popover--up': popoverUp }" :style="popoverStyle">
-                  <p v-if="!collectionOptions.length" class="text-xs" style="color: var(--text-muted)">No collections yet.</p>
+                <div v-if="collectionsOpen" role="menu" :aria-label="t('game.header.collections_label')" class="header-popover collection-popover" :class="{ 'header-popover--up': popoverUp }" :style="popoverStyle">
+                  <p v-if="!collectionOptions.length" class="text-xs" style="color: var(--text-muted)">{{ t("game.header.no_collections_yet") }}</p>
                   <div v-else class="collection-popover-list" role="none">
                     <button v-for="name in collectionOptions" :key="name" type="button" role="menuitemcheckbox" :aria-checked="gameInCollection(name)" class="popover-item" @click="toggleModalCollection(name)">{{ gameInCollection(name) ? '✓ ' : '' }}{{ name }}</button>
                   </div>
                   <!-- Stays in view while a long list scrolls. -->
                   <div class="flex shrink-0 gap-2 mt-2">
-                    <input v-model="newCollectionName" aria-label="New collection name" type="text" placeholder="New collection" class="settings-input flex-1 min-w-0 !py-1.5 !text-xs" @keydown.enter.prevent="createModalCollection" />
-                    <button class="ui-card-btn" :disabled="collectionBusy" @click="createModalCollection">Add</button>
+                    <input v-model="newCollectionName" :aria-label="t('game.header.new_collection_name')" type="text" :placeholder="t('game.header.new_collection')" class="settings-input flex-1 min-w-0 !py-1.5 !text-xs" @keydown.enter.prevent="createModalCollection" />
+                    <button class="ui-card-btn" :disabled="collectionBusy" @click="createModalCollection">{{ t("common.button.add") }}</button>
                   </div>
                   <p v-if="collectionError" role="alert" class="text-xs mt-2" style="color: var(--danger-text)">{{ collectionError }}</p>
                   <FieldSaveFeedback v-else-if="hasError('collections')" v-bind="feedbackOf('collections')" class="mt-2" />
@@ -5067,15 +5078,15 @@ const removeAttachment = async (name: string) => {
               </div>
               <!-- The buttons that get, update and start the game are in the footer. -->
               <template v-if="game?.update_checks_off">
-                <span class="text-sm" style="color: var(--text-secondary)">Update checks off</span>
-                <button type="button" class="modal-toolbar-action ui-action-btn" @click="resumeChecks">Resume update checks</button>
+                <span class="text-sm" style="color: var(--text-secondary)">{{ t("game.header.update_checks_off") }}</span>
+                <button type="button" class="modal-toolbar-action ui-action-btn" @click="resumeChecks">{{ t("game.header.resume_update_checks") }}</button>
               </template>
               <template v-else-if="updateSkipped && !hasUpdate && !needsSetup">
-                <span class="text-sm" style="color: var(--text-secondary)">Version <span class="font-mono">{{ skippedVersion }}</span> skipped</span>
+                <span class="text-sm" style="color: var(--text-secondary)"><TText name="game.header.version_skipped" :values="{ version: skippedVersion }"><template #version="{ text }"><span class="font-mono">{{ text }}</span></template></TText></span>
                 <button ref="stopSkippingButton" type="button" @click="toggleSkippedVersion"
                   :disabled="savingSkip" class="modal-toolbar-action ui-action-btn"
                   style="color: var(--text-primary)">
-                  <span>Stop skipping <span class="font-mono">{{ skippedVersion }}</span></span>
+                  <span><TText name="game.header.stop_skipping" :values="{ version: skippedVersion }"><template #version="{ text }"><span class="font-mono">{{ text }}</span></template></TText></span>
                 </button>
               </template>
               <!-- The primary thread opens from here. Copy link, other thread pages and
@@ -5088,7 +5099,7 @@ const removeAttachment = async (name: string) => {
                 style="color: var(--text-primary)"
               >
                 <IconExternalLinkFilled class="ui-action-icon" />
-                Open {{ primaryPage.label }}
+                {{ openPageText(primaryPage) }}
               </button>
               <!-- Always in the page, so screen readers read each new result. -->
               <p
@@ -5098,7 +5109,7 @@ const removeAttachment = async (name: string) => {
                 data-testid="update-check-status"
               >
                 <IconRefresh v-if="updateCheckState.running" class="update-check-status-icon animate-spin" aria-hidden="true" />
-                {{ updateCheckState.running ? "Checking for updates…" : updateCheckState.message }}
+                {{ updateCheckState.running ? t("game.header.checking_for_updates") : updateCheckState.message }}
               </p>
             </div>
           </div>
@@ -5109,7 +5120,7 @@ const removeAttachment = async (name: string) => {
            as the room under the compact bar, so a short panel keeps the header
            collapsed. At the top it takes only the room its content needs. -->
       <div class="detail-body" :class="{ 'detail-body--compact': headerCompact }">
-      <div class="detail-tabs px-6" role="tablist" aria-label="Game details">
+      <div class="detail-tabs px-6" role="tablist" :aria-label="t('game.header.game_details')">
         <button
           v-for="(tab, index) in detailTabs"
           :key="tab"
@@ -5121,7 +5132,7 @@ const removeAttachment = async (name: string) => {
           class="ui-tab detail-tab"
           @click="selectTab(tab)"
           @keydown="onTabKeydown($event, index)"
-        >{{ tabLabel(tab) }}<span v-if="tab === 'Mods' && modsBadge" class="detail-tab-dot detail-tab-dot--mods" data-mods-badge aria-label="Mods were turned off by an update"></span></button>
+        >{{ tabLabel(tab) }}<span v-if="tab === 'Mods' && modsBadge" class="detail-tab-dot detail-tab-dot--mods" data-mods-badge :aria-label="t('game.header.mods_were_turned_off')"></span></button>
       </div>
 
       <div class="detail-panels p-6">
@@ -5176,7 +5187,7 @@ const removeAttachment = async (name: string) => {
           </dl>
 
           <section v-if="synopsisText" class="detail-synopsis" aria-labelledby="detail-synopsis-heading" data-testid="detail-synopsis">
-            <h3 id="detail-synopsis-heading" class="detail-group-heading mb-2">Description</h3>
+            <h3 id="detail-synopsis-heading" class="detail-group-heading mb-2">{{ t("game.overview.description") }}</h3>
             <p
               id="detail-synopsis-text"
               ref="synopsisEl"
@@ -5191,7 +5202,7 @@ const removeAttachment = async (name: string) => {
               :aria-expanded="synopsisExpanded"
               data-testid="detail-synopsis-toggle"
               @click="synopsisExpanded = !synopsisExpanded"
-            >{{ synopsisExpanded ? "Show less" : "Show more" }}</button>
+            >{{ synopsisExpanded ? t("game.overview.show_less") : t("game.overview.show_more") }}</button>
           </section>
 
           <!-- Every game can hold own screenshots; only thread games can load some. -->
@@ -5208,17 +5219,17 @@ const removeAttachment = async (name: string) => {
               <FieldLockMark field="screenshots" :state="lockStateOf('screenshots')" data-info-path="locks" @show="showLocks" />
             </template>
             <template #link>
-              <button type="button" class="overview-heading-link" data-info-path="gallery" @click="openInfoPath('gallery', $event)">Where screenshots come from</button>
+              <button type="button" class="overview-heading-link" data-info-path="gallery" @click="openInfoPath('gallery', $event)">{{ t("game.overview.where_screenshots_come") }}</button>
             </template>
             <template #empty>
               <div v-if="game.f95_url || optionalGalleryMissing" class="screenshot-empty">
                 <p v-if="galleryResponse?.restricted" class="text-xs" style="color: var(--text-muted)" data-gallery-restricted>
-                  The screenshots of this game are hidden by the artwork content settings of this device (Settings → Sources).
+                  {{ t("game.overview.screenshots_of_this_game") }}
                 </p>
                 <p v-else-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
-                  Store screenshots (itch.io, Steam, DLsite, VNDB) come with optional catalog data. Turn it on in Settings, Game catalog.
+                  {{ t("game.overview.store_screenshots_itch_io_steam") }}
                 </p>
-                <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
+                <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? t("game.overview.this_thread_has_no_screenshots") : t("game.overview.screenshots_load_from_the_f95") }}</p>
                 <button
                   v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
                   type="button"
@@ -5226,7 +5237,7 @@ const removeAttachment = async (name: string) => {
                   :disabled="updateCheckState.running"
                   @click="requestUpdateCheck"
                 >
-                  {{ updateCheckState.running ? "Checking…" : "Check thread now" }}
+                  {{ updateCheckState.running ? t("game.overview.checking") : t("game.overview.check_thread_now") }}
                 </button>
               </div>
             </template>
@@ -5234,19 +5245,19 @@ const removeAttachment = async (name: string) => {
 
           <div class="lock-scope" :class="{ 'lock-scope--editing': tagsEditing }" data-testid="overview-tags">
             <div class="overview-heading">
-              <h3 class="detail-group-heading">Tags ({{ tags.length }})</h3>
+              <h3 class="detail-group-heading">{{ t("game.overview.tags", { number: formatFixed(tags.length) }) }}</h3>
               <FieldLockMark field="tags" :state="lockStateOf('tags')" data-info-path="locks" @show="showLocks" />
               <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" :retry="tagsStatus.retry.value" data-testid="tags-save-status" />
               <span class="overview-heading-end">
-                <button type="button" class="overview-heading-link" data-info-path="tags" @click="openInfoPath('tags', $event)">Where tags come from</button>
+                <button type="button" class="overview-heading-link" data-info-path="tags" @click="openInfoPath('tags', $event)">{{ t("game.overview.where_tags_come") }}</button>
                 <button type="button" class="source-action-btn" :aria-expanded="tagsEditing" aria-controls="detail-tag-editor" data-testid="tags-edit-toggle" @click="toggleTagsEditing">
-                  {{ tagsEditing ? "Done" : tags.length ? "Edit tags" : "Add tags" }}
+                  {{ tagsEditing ? t("common.button.done") : tags.length ? t("game.overview.edit_tags") : t("game.overview.add_tags") }}
                 </button>
               </span>
             </div>
-            <p v-if="!tags.length" class="text-xs" style="color: var(--text-muted)">No tags yet.</p>
+            <p v-if="!tags.length" class="text-xs" style="color: var(--text-muted)">{{ t("game.overview.no_tags_yet") }}</p>
             <!-- One Tab stop: the arrow keys move inside the list. -->
-            <div v-else ref="tagList" role="toolbar" aria-label="Tags" class="flex flex-wrap gap-1.5" @focusin="onTagFocus" @keydown="onTagKeydown">
+            <div v-else ref="tagList" role="toolbar" :aria-label="t('game.overview.tags_label')" class="flex flex-wrap gap-1.5" @focusin="onTagFocus" @keydown="onTagKeydown">
               <span
                 v-for="tag in tags"
                 :key="tag"
@@ -5274,7 +5285,7 @@ const removeAttachment = async (name: string) => {
                   class="tag-remove-button"
                   :data-tag-key="`remove:${tag}`"
                   :tabindex="tagTabIndex(`remove:${tag}`)"
-                  :aria-label="`Remove tag ${tag}`"
+                  :aria-label="t('game.overview.remove_tag', { tag })"
                   @click="removeTag(tag)"
                 >
                   <IconX class="tag-remove-icon" aria-hidden="true" />
@@ -5285,21 +5296,21 @@ const removeAttachment = async (name: string) => {
               <input
                 ref="tagInput"
                 v-model="newTag"
-                aria-label="New tag"
+                :aria-label="t('game.overview.new_tag')"
                 :aria-describedby="lockNoteId('tags')"
                 type="text"
-                placeholder="Add a tag…"
+                :placeholder="t('game.overview.add_a_tag')"
                 class="settings-input flex-1 !py-1.5 !text-xs"
                 @keydown.enter.prevent="addTag"
               />
-              <button type="button" class="ui-card-btn" @click="addTag">Add tag</button>
+              <button type="button" class="ui-card-btn" @click="addTag">{{ t("game.overview.add_tag") }}</button>
             </div>
           </div>
 
           <div>
             <div class="instant-save-heading mb-3">
               <h3 class="detail-group-heading">
-                Your ratings
+                {{ t("game.overview.your_ratings") }}
                 <span v-if="personalRatingSummary" class="ml-2 text-xs font-mono font-normal" style="color: var(--text-muted)" data-testid="personal-rating-average">
                   {{ personalRatingSummary.average }}
                 </span>
@@ -5327,7 +5338,7 @@ const removeAttachment = async (name: string) => {
                     :tabindex="star === (cat.rating.value || 1) ? 0 : -1"
                     @click="setRating(cat, star)"
                     @keydown="onRatingKeydown($event, cat)"
-                    :aria-label="`Rate ${cat.label} ${star} of 5`"
+                    :aria-label="t('game.overview.rate', { cat: cat.label, star })"
                     class="rating-star"
                   >
                     <IconStarFilled
@@ -5349,7 +5360,7 @@ const removeAttachment = async (name: string) => {
           <GameSeriesList v-if="game.series" :game="game" :games="libraryGames" @open="openSeriesGame" />
 
           <div v-if="personalBookmarks.length" data-testid="overview-personal-bookmarks">
-            <h3 class="detail-group-heading mb-2">Personal bookmarks</h3>
+            <h3 class="detail-group-heading mb-2">{{ t("game.overview.personal_bookmarks") }}</h3>
             <div class="flex flex-wrap gap-2">
               <button
                 v-for="bm in personalBookmarks"
@@ -5380,34 +5391,33 @@ const removeAttachment = async (name: string) => {
                 data-testid="sources-manage-toggle"
                 @click="sourcesOpen ? closeSources() : openSources()"
               >
-                <span class="source-disclosure-title">Sources</span>
+                <span class="source-disclosure-title">{{ t("game.sources_tab.sources") }}</span>
                 <span class="sources-line-text" data-testid="sources-line">{{ sourcesLine }}</span>
-                <span class="sources-line-action">{{ sourcesOpen ? "Close" : "Manage" }}</span>
+                <span class="sources-line-action">{{ sourcesOpen ? t("common.button.close") : t("game.sources_tab.manage") }}</span>
                 <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
               </button>
             </h3>
             <p v-if="sourceLoadFailed" role="alert" class="detail-help-text">
-              Could not load sources.
-              <button type="button" class="source-action-btn" @click="loadGameSources()">Retry loading sources</button>
+              <TText name="game.sources_tab.could_not_load_sources_retry"><template #button="{ text }"><button type="button" class="source-action-btn" @click="loadGameSources()">{{ text }}</button></template></TText>
             </p>
             <div v-if="migrateInNotice" class="source-notice" data-testid="source-needed">
-              <p class="detail-help-text">{{ sourceGone ? "A source page of this game was removed from its site." : "This game has no source page. wLib cannot check for updates or fill in details." }}</p>
+              <p class="detail-help-text">{{ sourceGone ? t("game.sources_tab.source_page_of_this_game") : t("game.sources_tab.this_game_has_no_source") }}</p>
               <button
                 type="button"
                 class="source-action-btn"
                 data-testid="migrate-source-btn"
                 :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
                 :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
-                :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find another source, or replace or unlink the thread of this game')"
+                :title="migrateDisabledReason || (gameIsUnlinked ? t('game.sources_tab.search_the_game_catalog') : t('game.sources_tab.find_another_source_or_replace'))"
                 @click="openSingleMigrate"
               >
-                {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Change source…" }}
+                {{ migrateBusy ? t("game.sources_tab.matching") : gameIsUnlinked ? t("game.sources_tab.find_sources") : t("game.sources_tab.change_source") }}
               </button>
               <span v-if="migrateDisabledReason" id="detail-migrate-reason" class="text-xs" style="color: var(--text-secondary)" data-testid="migrate-disabled-reason">{{ migrateDisabledReason }}</span>
             </div>
             <div v-if="sourceSiteOff" class="source-notice" data-testid="source-site-off">
-              <p class="detail-help-text">The site of this game is turned off in Settings, so wLib does not check for updates.</p>
-              <button type="button" class="source-action-btn" @click="closeAndNavigate('/settings#source-sites')">Open Settings</button>
+              <p class="detail-help-text">{{ t("game.sources_tab.site_of_this_game") }}</p>
+              <button type="button" class="source-action-btn" @click="closeAndNavigate('/settings#source-sites')">{{ t("game.sources_tab.open_settings") }}</button>
             </div>
             <div
               v-for="item in suggestedRows"
@@ -5424,10 +5434,10 @@ const removeAttachment = async (name: string) => {
                 type="button"
                 class="source-action-btn"
                 :disabled="sourcesBusy"
-                :aria-label="`Save ${item.displayName} ${item.externalId} to game`"
+                :aria-label="t('game.sources_tab.save_to_game', { display_name: item.displayName, external_id: item.externalId })"
                 data-source-attach
                 @click="attachSource(item)"
-              >Save to game</button>
+              >{{ t("game.sources_tab.save_to_game_button") }}</button>
             </div>
             <div
               v-for="item in additionalSuggestions"
@@ -5444,9 +5454,9 @@ const removeAttachment = async (name: string) => {
                 type="button"
                 class="source-action-btn"
                 :disabled="sourcesBusy"
-                :aria-label="`Save ${item.displayName} ${item.externalId} to game`"
+                :aria-label="t('game.sources_tab.save_to_game', { display_name: item.displayName, external_id: item.externalId })"
                 @click="attachSource(item)"
-              >Save to game</button>
+              >{{ t("game.sources_tab.save_to_game_button") }}</button>
             </div>
             <p
               v-for="fallback in summaryFallbacks"
@@ -5463,12 +5473,12 @@ const removeAttachment = async (name: string) => {
                 style="color: var(--brand-text)"
                 @click="closeAndNavigate('/settings#source-sites')"
               >
-                Open Settings
+                {{ t("game.sources_tab.open_settings") }}
               </button>
             </p>
             <div v-for="group in listingNotes" :key="`note:${group.site}`" class="source-notice" data-testid="source-listing-note">
               <p class="detail-help-text" role="note">{{ group.note }}</p>
-              <button type="button" class="source-action-btn" @click="openListings($event)">Show listings</button>
+              <button type="button" class="source-action-btn" @click="openListings($event)">{{ t("game.sources_tab.show_listings") }}</button>
             </div>
             <div
               v-if="sourcesOpen"
@@ -5477,21 +5487,19 @@ const removeAttachment = async (name: string) => {
               class="space-y-3"
               tabindex="-1"
               role="region"
-              aria-label="Source controls"
+              :aria-label="t('game.sources_tab.source_controls')"
               data-testid="sources-manage"
             >
               <div class="source-notice">
                 <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
-                  wLib reads details and the rating from the primary source first.
-                  "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
-                  Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
+                  {{ t("game.sources_tab.wlib_reads_details") }}
                 </p>
-                <SettingsHelpLink page="Sources-and-Metadata" anchor="sources-of-a-game" topic="Sources" />
+                <SettingsHelpLink page="Sources-and-Metadata" anchor="sources-of-a-game" :topic="t('game.sources_tab.sources')" />
               </div>
               <p v-if="summaryCatalogMissing && sourceRows.length" class="detail-help-text" role="note" data-testid="sources-catalog-missing">
-                The game catalog is not available. Only this game's own links show.
+                {{ t("game.sources_tab.game_catalog_is_not_available") }}
               </p>
-              <div v-if="sourceRows.length" class="sources-list" role="group" aria-label="Sources and their roles" data-testid="sources-summary">
+              <div v-if="sourceRows.length" class="sources-list" role="group" :aria-label="t('game.sources_tab.sources_and_their_roles')" data-testid="sources-summary">
                 <div
                   v-for="source in sourceRows"
                   :key="`${source.site}:${source.externalId}`"
@@ -5505,7 +5513,7 @@ const removeAttachment = async (name: string) => {
                       type="button"
                       class="source-link-btn"
                       :title="source.url"
-                      :aria-label="`Open ${source.displayName} page ${source.externalId}`"
+                      :aria-label="t('game.sources_tab.open_page', { display_name: source.displayName, external_id: source.externalId })"
                       @click="api.openInBrowser(source.url)"
                     >
                       <span class="truncate">{{ source.externalId }}</span>
@@ -5516,15 +5524,15 @@ const removeAttachment = async (name: string) => {
                       {{ source.rating }}
                     </span>
                     <span v-if="source.statusLabel" class="source-catalog-badge">{{ source.statusLabel }}</span>
-                    <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
+                    <span v-if="source.fromCatalog" class="source-catalog-badge">{{ t("game.sources_tab.from_catalog") }}</span>
                     <span v-if="sourceBenefitText(source)" class="source-catalog-badge" data-summary-benefits>
                       {{ sourceBenefitText(source) }}
                     </span>
                   </div>
                   <div class="source-row-actions">
-                    <span v-if="source.siteOff" class="source-catalog-badge">Turned off in Settings</span>
-                    <span v-else-if="source.turnedOff" class="source-catalog-badge">Turned off</span>
-                    <span v-else-if="source.primary" class="source-primary-badge">Primary</span>
+                    <span v-if="source.siteOff" class="source-catalog-badge">{{ t("game.sources_tab.turned_off_in_settings") }}</span>
+                    <span v-else-if="source.turnedOff" class="source-catalog-badge">{{ t("game.sources_tab.turned_off") }}</span>
+                    <span v-else-if="source.primary" class="source-primary-badge">{{ t("game.sources_tab.primary") }}</span>
                     <button
                       v-else-if="source.canMakePrimary"
                       type="button"
@@ -5533,7 +5541,7 @@ const removeAttachment = async (name: string) => {
                       :disabled="sourcesBusy"
                       @click="makePrimarySource(source)"
                     >
-                      Make primary
+                      {{ t("game.sources_tab.make_primary") }}
                     </button>
                     <button
                       v-if="source.canTurnOff"
@@ -5543,7 +5551,7 @@ const removeAttachment = async (name: string) => {
                       :disabled="sourcesBusy"
                       @click="toggleIgnoreSource(source, !source.turnedOff)"
                     >
-                      {{ source.turnedOff ? "Turn on" : "Turn off" }}
+                      {{ source.turnedOff ? t("game.sources_tab.turn") : t("game.sources_tab.turn_off") }}
                     </button>
                     <button
                       v-if="source.canAttach"
@@ -5554,7 +5562,7 @@ const removeAttachment = async (name: string) => {
                       data-source-attach
                       @click="attachSource(source)"
                     >
-                      Save to game
+                      {{ t("game.sources_tab.save_to_game_button") }}
                     </button>
                     <button
                       v-if="source.canIgnore"
@@ -5564,7 +5572,7 @@ const removeAttachment = async (name: string) => {
                       :disabled="sourcesBusy"
                       @click="toggleIgnoreSource(source, true)"
                     >
-                      Ignore
+                      {{ t("game.sources_tab.ignore") }}
                     </button>
                   </div>
                   <div v-if="sourceSummaryRow(source)" class="source-roles-line">
@@ -5592,7 +5600,7 @@ const removeAttachment = async (name: string) => {
 
               <details v-if="ignoredSourceRows.length" class="ignored-sources-disclosure">
                 <summary class="ignored-sources-summary" tabindex="0">
-                  Ignored from catalog ({{ ignoredSourceRows.length }})
+                  {{ t("game.sources_tab.ignored_from_catalog", { number: formatFixed(ignoredSourceRows.length) }) }}
                 </summary>
                 <div class="sources-list mt-2">
                   <div
@@ -5611,7 +5619,7 @@ const removeAttachment = async (name: string) => {
                         <span class="truncate">{{ source.externalId }}</span>
                         <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       </button>
-                      <span class="source-catalog-badge">From catalog</span>
+                      <span class="source-catalog-badge">{{ t("game.sources_tab.from_catalog") }}</span>
                     </div>
                     <div class="source-row-actions">
                       <button
@@ -5620,7 +5628,7 @@ const removeAttachment = async (name: string) => {
                         :disabled="sourcesBusy"
                         @click="toggleIgnoreSource(source, false)"
                       >
-                        Stop ignoring
+                        {{ t("game.sources_tab.stop_ignoring") }}
                       </button>
                     </div>
                   </div>
@@ -5634,10 +5642,9 @@ const removeAttachment = async (name: string) => {
                 :open="sourceListingsOpen"
                 @toggle="sourceListingsOpen = ($event.target as HTMLDetailsElement).open"
               >
-                <summary class="ignored-sources-summary" tabindex="0">All other listings<span v-if="otherListings"> ({{ otherListings }})</span></summary>
+                <summary class="ignored-sources-summary" tabindex="0">{{ otherListings ? t("game.sources_tab.other_listings_count", { count_shown: otherListings }) : t("game.sources_tab.other_listings") }}</summary>
                 <p id="detail-listings-help" class="detail-help-text mt-2">
-                  Some sites have more than one page for this game, such as a translation.
-                  Use picks the page wLib reads details from. It does not add a link or change your threads.
+                  {{ t("game.sources_tab.some_sites_have_more") }}
                 </p>
                 <div
                   v-for="group in listingGroups"
@@ -5655,7 +5662,7 @@ const removeAttachment = async (name: string) => {
                       data-listing-reset
                       @click="chooseListing(group, '')"
                     >
-                      Use automatic
+                      {{ t("game.sources_tab.use_automatic") }}
                     </button>
                   </div>
                   <p v-if="group.note" class="detail-help-text" role="status">{{ group.note }}</p>
@@ -5678,54 +5685,54 @@ const removeAttachment = async (name: string) => {
                           <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                         </button>
                         <span class="source-catalog-badge">{{ row.label }}</span>
-                        <span v-if="row.isChosen" class="source-catalog-badge">Your choice</span>
+                        <span v-if="row.isChosen" class="source-catalog-badge">{{ t("game.sources_tab.your_choice") }}</span>
                       </div>
                       <div class="source-row-actions">
-                        <span v-if="row.isDefault" class="source-primary-badge">In use</span>
+                        <span v-if="row.isDefault" class="source-primary-badge">{{ t("game.sources_tab.in_use") }}</span>
                         <button
                           v-else-if="row.canUse"
                           type="button"
                           class="source-action-btn"
                           aria-describedby="detail-listings-help"
-                          :aria-label="`Use ${group.displayName} listing ${row.externalId}`"
+                          :aria-label="t('game.sources_tab.use_listing', { display_name: group.displayName, external_id: row.externalId })"
                           :disabled="sourcesBusy"
                           data-listing-use
                           @click="chooseListing(group, row.externalId)"
                         >
-                          Use
+                          {{ t("game.sources_tab.use") }}
                         </button>
                         <button
                           v-if="row.canReplace"
                           type="button"
                           class="source-action-btn"
-                          :aria-label="`Replace the ${group.displayName} thread with ${row.externalId}`"
+                          :aria-label="t('game.sources_tab.replace_the_thread', { display_name: group.displayName, external_id: row.externalId })"
                           :disabled="sourcesBusy || migrateBusy"
                           data-listing-replace
                           @click="replaceThread(group, row)"
                         >
-                          Replace thread…
+                          {{ t("game.sources_tab.replace_thread") }}
                         </button>
                         <button
                           v-if="row.canIgnore"
                           type="button"
                           class="source-action-btn source-action-subtle"
-                          :aria-label="`${row.own ? 'Turn off' : 'Ignore'} ${group.displayName} listing ${row.externalId}`"
+                          :aria-label="(row.own ? t('game.sources_tab.turn_off_listing', { display_name: group.displayName, external_id: row.externalId }) : t('game.sources_tab.ignore_listing', { display_name: group.displayName, external_id: row.externalId }))"
                           :disabled="sourcesBusy"
                           data-listing-ignore
                           @click="toggleListing(group, row, true)"
                         >
-                          {{ row.own ? "Turn off" : "Ignore" }}
+                          {{ row.own ? t("game.sources_tab.turn_off") : t("game.sources_tab.ignore") }}
                         </button>
                         <button
                           v-if="row.canRestore"
                           type="button"
                           class="source-action-btn"
-                          :aria-label="`${row.own ? 'Turn on' : 'Stop ignoring'} ${group.displayName} listing ${row.externalId}`"
+                          :aria-label="(row.own ? t('game.sources_tab.turn_on_listing', { display_name: group.displayName, external_id: row.externalId }) : t('game.sources_tab.stop_ignoring_listing', { display_name: group.displayName, external_id: row.externalId }))"
                           :disabled="sourcesBusy"
                           data-listing-restore
                           @click="toggleListing(group, row, false)"
                         >
-                          {{ row.own ? "Turn on" : "Stop ignoring" }}
+                          {{ row.own ? t("game.sources_tab.turn") : t("game.sources_tab.stop_ignoring") }}
                         </button>
                       </div>
                       <div
@@ -5759,7 +5766,7 @@ const removeAttachment = async (name: string) => {
 
               <div v-if="showCatalogMatchChoices" class="space-y-1" data-testid="catalog-match-choices">
                 <label class="flex items-center justify-between gap-3 text-sm">
-                  <span>Keep local only</span>
+                  <span>{{ t("game.sources_tab.keep_local_only") }}</span>
                   <input
                     type="checkbox"
                     role="switch"
@@ -5772,17 +5779,17 @@ const removeAttachment = async (name: string) => {
                   />
                 </label>
                 <p id="detail-match-excluded-note" class="detail-help-text">
-                  Turn this on to stop automatic suggestions for this game. You can still use Find sources.
+                  {{ t("game.sources_tab.turn_this_on_to_stop") }}
                 </p>
                 <div v-if="matchRejectionCount" class="flex items-center gap-2" data-testid="match-rejections">
                   <details class="detail-help-text min-w-0">
                     <summary class="cursor-pointer" tabindex="0">
-                      {{ matchRejectionCount === 1 ? "1 rejected match" : `${matchRejectionCount} rejected matches` }}
+                      {{ tCountPlain("game.sources_tab.rejected_matches", matchRejectionCount) }}
                     </summary>
                     <ul class="mt-1 max-h-40 overflow-y-auto break-words">
                       <li v-for="id in rejectedIds" :key="id">{{ id }}</li>
                     </ul>
-                    <p v-if="rejectedIds.length < matchRejectionCount">Matches from sites that are turned off do not show here.</p>
+                    <p v-if="rejectedIds.length < matchRejectionCount">{{ t("game.sources_tab.matches_from_sites") }}</p>
                   </details>
                   <button
                     type="button"
@@ -5791,7 +5798,7 @@ const removeAttachment = async (name: string) => {
                     data-testid="match-rejections-reset"
                     @click="resetMatchRejections"
                   >
-                    Reset
+                    {{ t("common.button.reset") }}
                   </button>
                 </div>
                 <p v-if="matchChoiceError" class="text-xs" style="color: var(--danger-text, var(--text-primary))" role="alert">
@@ -5807,18 +5814,18 @@ const removeAttachment = async (name: string) => {
                     data-testid="migrate-source-btn"
                     :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
                     :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
-                    :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find another source, or replace or unlink the thread of this game')"
+                    :title="migrateDisabledReason || (gameIsUnlinked ? t('game.sources_tab.search_the_game_catalog') : t('game.sources_tab.find_another_source_or_replace'))"
                     @click="openSingleMigrate"
                   >
-                    {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Change source…" }}
+                    {{ migrateBusy ? t("game.sources_tab.matching") : gameIsUnlinked ? t("game.sources_tab.find_sources") : t("game.sources_tab.change_source") }}
                   </button>
                   <span v-if="migrateDisabledReason" id="detail-migrate-reason" class="text-xs" style="color: var(--text-secondary)" data-testid="migrate-disabled-reason">{{ migrateDisabledReason }}</span>
                 </template>
                 <button type="button" class="source-action-btn source-action-subtle" data-info-path="data" @click="openInfoPath('data', $event)">
-                  Choose sources for fields, updates and downloads
+                  {{ t("game.sources_tab.choose_sources_for_fields_updates") }}
                 </button>
                 <button type="button" class="source-action-btn source-action-subtle ml-auto" data-testid="sources-manage-done" @click="closeSources">
-                  Done
+                  {{ t("common.button.done") }}
                 </button>
               </div>
             </div>
@@ -5828,12 +5835,12 @@ const removeAttachment = async (name: string) => {
         <section v-show="activeTab === 'Launch'" id="game-detail-panel-Launch" role="tabpanel" aria-labelledby="game-detail-tab-Launch" tabindex="0" class="launch-panel">
           <section class="launch-group space-y-4" aria-labelledby="launch-group-exe">
             <div class="detail-heading-row">
-              <h3 id="launch-group-exe" class="detail-group-heading">Executable and launch targets</h3>
-              <SettingsHelpLink page="Launching-Games" anchor="executables" topic="Executable and launch targets" />
+              <h3 id="launch-group-exe" class="detail-group-heading">{{ t("game.launch_tab.executable_and_launch_targets") }}</h3>
+              <SettingsHelpLink page="Launching-Games" anchor="executables" :topic="t('game.launch_tab.executable_and_launch_targets')" />
             </div>
             <div>
               <div class="field-label-row">
-                <label for="detail-exe" class="settings-field-label">Executable path</label>
+                <label for="detail-exe" class="settings-field-label">{{ t("game.launch_tab.executable_path") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('exe_path')" />
               </div>
               <div class="flex gap-2">
@@ -5850,46 +5857,46 @@ const removeAttachment = async (name: string) => {
                 />
                 <button @click="browseExe" class="ui-card-btn" :disabled="moving">
                   <IconFolderOpenFilled class="ui-action-icon" />
-                  Browse
+                  {{ t("common.button.browse") }}
                 </button>
               </div>
               <FieldSaveFeedback v-if="hasError('exe_path')" v-bind="feedbackOf('exe_path')" class="mt-1" />
               <PathStatus :path="exePath" kind="file" />
-              <p v-if="moving" id="detail-moving-note" class="text-xs mt-1" style="color: var(--text-muted)">This game is being {{ copying ? "copied" : "moved" }}. Its file paths change when the {{ copying ? "copy" : "move" }} ends.</p>
+              <p v-if="moving" id="detail-moving-note" class="text-xs mt-1" style="color: var(--text-muted)">{{ copying ? t("game.launch_tab.being_copied") : t("game.launch_tab.being_moved") }}</p>
             </div>
 
             <div>
-              <h4 class="settings-field-label mb-1">Launch targets</h4>
+              <h4 class="settings-field-label mb-1">{{ t("game.launch_tab.launch_targets") }}</h4>
               <div class="launch-target-panel">
                 <div class="launch-target-row launch-target-card">
                   <div class="launch-target-main">
                     <div v-if="editingDefaultLabel" class="launch-target-form">
                       <label class="launch-target-field">
-                        <span class="launch-target-field-label">Label</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.label") }}</span>
                         <input
                           ref="defaultLabelInput"
                           v-model="defaultLabelDraft"
                           type="text"
                           class="settings-input w-full"
-                          placeholder="Default"
+                          :placeholder="t('game.launch_tab.default')"
                           @keydown.enter.prevent="saveDefaultTarget"
                           @keydown.esc.stop.prevent="cancelEditDefaultTarget"
                         />
                       </label>
                       <label v-if="ownModesSupported" class="launch-target-field">
-                        <span class="launch-target-field-label">Runtime mode</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.runtime_mode") }}</span>
                         <select v-model="defaultLaunchModeDraft" class="settings-input w-full" data-testid="default-target-mode" @keydown.esc.stop.prevent="cancelEditDefaultTarget">
                           <option v-for="option in targetModeOptions(defaultLaunchMode)" :key="option.value" :value="option.value">{{ option.label }}</option>
                         </select>
                       </label>
                       <div class="launch-target-form-actions">
-                        <button @click="cancelEditDefaultTarget" class="ui-card-btn">Cancel</button>
+                        <button @click="cancelEditDefaultTarget" class="ui-card-btn">{{ t("common.button.cancel") }}</button>
                         <button
                           @click="saveDefaultTarget"
                           :disabled="savingDefaultLabel"
                           class="ui-card-btn"
                         >
-                          {{ savingDefaultLabel ? "Saving…" : "Save target" }}
+                          {{ savingDefaultLabel ? t("game.launch_tab.saving") : t("game.launch_tab.save_target") }}
                         </button>
                       </div>
                     </div>
@@ -5897,24 +5904,24 @@ const removeAttachment = async (name: string) => {
                       <div class="launch-target-name" data-testid="default-target-label"><VersionText :text="defaultTargetDisplayLabel" :versions="[formatVersionTargetLabel(defaultTargetVersion)]" />
                       <span v-if="defaultPartVersion" class="launch-target-version-badge ml-2" data-testid="default-part-version">{{ defaultPartVersion }}</span>
                       </div>
-                      <span v-if="ownModeBadge(defaultLaunchMode)" class="launch-target-version-badge launch-target-mode-badge" title="Runtime mode of this target" data-testid="target-mode-badge">{{ ownModeBadge(defaultLaunchMode) }}</span>
+                      <span v-if="ownModeBadge(defaultLaunchMode)" class="launch-target-version-badge launch-target-mode-badge" :title="t('game.launch_tab.runtime_mode_of_this_target')" data-testid="target-mode-badge">{{ ownModeBadge(defaultLaunchMode) }}</span>
                     </div>
                     <div class="launch-target-path" :title="exePath">
-                      {{ exePath || "No executable selected" }}
+                      {{ exePath || t("game.launch_tab.no_executable_selected") }}
                     </div>
                   </div>
                   <button v-if="!isRunning && game && exePath.trim()" :disabled="!!backingUpSaves" @click="launchGame" class="launch-target-action ui-play-btn ui-action-btn">
                     <IconLoader2 v-if="backingUpSaves" class="ui-action-icon animate-spin" aria-hidden="true" />
                     <IconPlayerPlayFilled v-else class="ui-action-icon" />
-                    {{ backingUpSaves ? "Backing up saves…" : "Play" }}
+                    {{ backingUpSaves ? t("game.launch_tab.backing_up_saves") : t("common.button.play") }}
                   </button>
-                  <button v-if="game && !editingDefaultLabel" @click="startEditDefaultTarget" class="launch-target-action" aria-label="Edit default target" data-testid="edit-default-target">
-                    Edit
+                  <button v-if="game && !editingDefaultLabel" @click="startEditDefaultTarget" class="launch-target-action" :aria-label="t('game.launch_tab.edit_default_target')" data-testid="edit-default-target">
+                    {{ t("common.button.edit") }}
                   </button>
                 </div>
 
                 <div v-if="loadingLaunchTargets" class="launch-target-empty">
-                  Loading launch targets…
+                  {{ t("game.launch_tab.loading_launch_targets") }}
                 </div>
 
                 <template
@@ -5936,31 +5943,31 @@ const removeAttachment = async (name: string) => {
                   >
                     <div v-if="editingTargetId === target.id" class="launch-target-form">
                       <label class="launch-target-field">
-                        <span class="launch-target-field-label">Label</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.label") }}</span>
                         <input
                           v-model="editTargetLabel"
                           type="text"
                           class="settings-input w-full"
-                          :placeholder="editTargetVersion.trim() && !isPartLaunchTarget(target) ? formatVersionTargetLabel(editTargetVersion) : 'Part 2'"
+                          :placeholder="editTargetVersion.trim() && !isPartLaunchTarget(target) ? formatVersionTargetLabel(editTargetVersion) : t('game.launch_tab.part')"
                         />
                       </label>
                       <div class="launch-target-field launch-target-field-path">
-                        <span class="launch-target-field-label">Path</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.path") }}</span>
                         <div class="launch-target-path-input">
                           <input
                             v-model="editTargetPath"
                             type="text"
                             class="settings-input flex-1 min-w-0 font-mono"
-                            placeholder="/path/to/part2.exe"
+                            :placeholder="t('game.launch_tab.path_to_part2_exe')"
                           />
                           <button @click="browseEditTargetPath" class="ui-card-btn">
-                            Browse
+                            {{ t("common.button.browse") }}
                           </button>
                         </div>
                         <PathStatus :path="editTargetPath" kind="file" />
                       </div>
                       <label class="launch-target-field">
-                        <span class="launch-target-field-label">Version (optional)</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.version_optional") }}</span>
                         <input
                           v-model="editTargetVersion"
                           type="text"
@@ -5970,7 +5977,7 @@ const removeAttachment = async (name: string) => {
                         />
                       </label>
                       <label v-if="ownModesSupported" class="launch-target-field">
-                        <span class="launch-target-field-label">Runtime mode</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.runtime_mode") }}</span>
                         <select v-model="editTargetLaunchMode" class="settings-input w-full" data-testid="edit-target-mode">
                           <option v-for="option in targetModeOptions(target.launch_mode)" :key="option.value" :value="option.value">{{ option.label }}</option>
                         </select>
@@ -5980,7 +5987,7 @@ const removeAttachment = async (name: string) => {
                         class="launch-target-field launch-target-detected-root"
                         data-testid="edit-target-detected-root"
                       >
-                        <span class="launch-target-field-label">Install folder</span>
+                        <span class="launch-target-field-label">{{ t("game.launch_tab.install_folder") }}</span>
                         <div class="launch-target-path" :title="editTargetDetectedRoot">
                           {{ editTargetDetectedRoot }}
                         </div>
@@ -5994,7 +6001,7 @@ const removeAttachment = async (name: string) => {
                           class="ui-card-btn mr-auto"
                           data-testid="not-a-version-btn"
                         >
-                          {{ isPartLaunchTarget(target) ? "Not a part" : "Not a version" }}
+                          {{ isPartLaunchTarget(target) ? t("game.launch_tab.not_a_part") : t("game.launch_tab.not_a_version") }}
                         </button>
                         <button
                           v-if="!isPartLaunchTarget(target)"
@@ -6003,20 +6010,20 @@ const removeAttachment = async (name: string) => {
                           :disabled="savingTargetId === target.id"
                           class="ui-card-btn"
                           :class="{ 'mr-auto': !isVersionLaunchTarget(target) }"
-                          title="A season, episode or chapter of this game with its own folder"
+                          :title="t('game.launch_tab.season_episode_or_chapter')"
                           data-testid="mark-part-btn"
                         >
-                          Mark as part
+                          {{ t("game.launch_tab.mark_as_part") }}
                         </button>
                         <button @click="cancelEditLaunchTarget" class="ui-card-btn">
-                          Cancel
+                          {{ t("common.button.cancel") }}
                         </button>
                         <button
                           @click="saveLaunchTarget(target)"
                           :disabled="savingTargetId === target.id"
                           class="ui-card-btn"
                         >
-                          {{ savingTargetId === target.id ? "Saving…" : "Save target" }}
+                          {{ savingTargetId === target.id ? t("game.launch_tab.saving") : t("game.launch_tab.save_target") }}
                         </button>
                       </div>
                     </div>
@@ -6026,7 +6033,7 @@ const removeAttachment = async (name: string) => {
                         <div class="launch-target-name-row">
                           <span class="launch-target-name"><VersionText :text="launchTargetDisplayLabel(target)" :versions="[target.version, formatVersionTargetLabel(target.version)]" /></span>
                           <span v-if="launchTargetVersionBadge(target)" class="launch-target-version-badge">{{ launchTargetVersionBadge(target) }}</span>
-                          <span v-if="ownModeBadge(target.launch_mode)" class="launch-target-version-badge launch-target-mode-badge" title="Runtime mode of this target" data-testid="target-mode-badge">{{ ownModeBadge(target.launch_mode) }}</span>
+                          <span v-if="ownModeBadge(target.launch_mode)" class="launch-target-version-badge launch-target-mode-badge" :title="t('game.launch_tab.runtime_mode_of_this_target')" data-testid="target-mode-badge">{{ ownModeBadge(target.launch_mode) }}</span>
                         </div>
                         <div class="launch-target-path" :title="target.exe_path">
                           {{ target.exe_path }}
@@ -6041,8 +6048,8 @@ const removeAttachment = async (name: string) => {
                             @click="moveOrdinaryLaunchTarget(index - installedLaunchTargets.length, -1)"
                             :disabled="index === installedLaunchTargets.length || reorderingLaunchTargets"
                             class="launch-target-order-btn"
-                            :aria-label="`Move ${target.label} up`"
-                            title="Move up"
+                            :aria-label="t('game.launch_tab.move_up', { target: target.label })"
+                            :title="t('common.button.move_up')"
                           >
                             <IconChevronUp class="ui-action-icon" />
                           </button>
@@ -6050,15 +6057,15 @@ const removeAttachment = async (name: string) => {
                             @click="moveOrdinaryLaunchTarget(index - installedLaunchTargets.length, 1)"
                             :disabled="index === orderedLaunchTargets.length - 1 || reorderingLaunchTargets"
                             class="launch-target-order-btn"
-                            :aria-label="`Move ${target.label} down`"
-                            title="Move down"
+                            :aria-label="t('game.launch_tab.move_down', { target: target.label })"
+                            :title="t('common.button.move_down')"
                           >
                             <IconChevronDown class="ui-action-icon" />
                           </button>
                         </div>
                         <button v-if="!isRunning && game && target.exe_path.trim()" :disabled="!!backingUpSaves" @click="launchTarget(target)" class="launch-target-action ui-play-btn ui-action-btn">
                           <IconPlayerPlayFilled class="ui-action-icon" />
-                          Play
+                          {{ t("common.button.play") }}
                         </button>
                         <button
                           v-if="isVersionLaunchTarget(target)"
@@ -6068,10 +6075,10 @@ const removeAttachment = async (name: string) => {
                           class="launch-target-action"
                           data-testid="make-default-btn"
                         >
-                          {{ makingDefaultTargetId === target.id ? "Switching…" : "Make default" }}
+                          {{ makingDefaultTargetId === target.id ? t("game.launch_tab.switching") : t("game.launch_tab.make_default") }}
                         </button>
                         <button @click="startEditLaunchTarget(target)" class="launch-target-action">
-                          Edit
+                          {{ t("common.button.edit") }}
                         </button>
                         <!-- Neutral: it forgets the entry and deletes no file. -->
                         <button
@@ -6080,11 +6087,11 @@ const removeAttachment = async (name: string) => {
                           :disabled="deletingTargetId === target.id"
                           class="launch-target-action"
                         >
-                          {{ deletingTargetId === target.id ? "Removing…" : "Remove from list" }}
+                          {{ deletingTargetId === target.id ? t("game.launch_tab.removing") : t("game.launch_tab.remove_from_list") }}
                         </button>
                         <template v-if="isVersionLaunchTarget(target)">
                           <span v-if="versionWarnings[target.id]" class="text-xs">{{ versionWarnings[target.id] }}</span>
-                          <button v-else class="launch-target-action launch-target-action--danger" @click="fileAction('uninstall', target.id)">Uninstall this {{ isPartLaunchTarget(target) ? "part" : "version" }}…</button>
+                          <button v-else class="launch-target-action launch-target-action--danger" @click="fileAction('uninstall', target.id)">{{ isPartLaunchTarget(target) ? t("game.launch_tab.uninstall_this_part") : t("game.launch_tab.uninstall_this_version") }}</button>
                         </template>
                       </div>
                     </div>
@@ -6094,31 +6101,31 @@ const removeAttachment = async (name: string) => {
                 <div v-if="showAddLaunchTarget" class="launch-target-card">
                   <div class="launch-target-form">
                     <label class="launch-target-field">
-                      <span class="launch-target-field-label">Label</span>
+                      <span class="launch-target-field-label">{{ t("game.launch_tab.label") }}</span>
                       <input
                         v-model="newTargetLabel"
                         type="text"
                         class="settings-input w-full"
-                        :placeholder="newTargetVersion.trim() ? formatVersionTargetLabel(newTargetVersion) : 'Part 2'"
+                        :placeholder="newTargetVersion.trim() ? formatVersionTargetLabel(newTargetVersion) : t('game.launch_tab.part')"
                       />
                     </label>
                     <div class="launch-target-field launch-target-field-path">
-                      <span class="launch-target-field-label">Path</span>
+                      <span class="launch-target-field-label">{{ t("game.launch_tab.path") }}</span>
                       <div class="launch-target-path-input">
                         <input
                           v-model="newTargetPath"
                           type="text"
                           class="settings-input flex-1 min-w-0 font-mono"
-                          placeholder="/path/to/part2.exe"
+                          :placeholder="t('game.launch_tab.path_to_part2_exe')"
                         />
                         <button @click="browseNewTargetPath" class="ui-card-btn">
-                          Browse
+                          {{ t("common.button.browse") }}
                         </button>
                       </div>
                       <PathStatus :path="newTargetPath" kind="file" />
                     </div>
                     <label class="launch-target-field">
-                      <span class="launch-target-field-label">Version (optional)</span>
+                      <span class="launch-target-field-label">{{ t("game.launch_tab.version_optional") }}</span>
                       <input
                         v-model="newTargetVersion"
                         type="text"
@@ -6132,21 +6139,21 @@ const removeAttachment = async (name: string) => {
                       class="launch-target-field launch-target-detected-root"
                       data-testid="new-target-detected-root"
                     >
-                      <span class="launch-target-field-label">Install folder</span>
+                      <span class="launch-target-field-label">{{ t("game.launch_tab.install_folder") }}</span>
                       <div class="launch-target-path" :title="newTargetDetectedRoot">
                         {{ newTargetDetectedRoot }}
                       </div>
                     </div>
                     <div class="launch-target-form-actions">
                       <button @click="cancelAddLaunchTarget" class="ui-card-btn">
-                        Cancel
+                        {{ t("common.button.cancel") }}
                       </button>
                       <button
                         @click="addLaunchTarget"
                         :disabled="addingLaunchTarget"
                         class="ui-card-btn"
                       >
-                        {{ addingLaunchTarget ? "Adding…" : "Add target" }}
+                        {{ addingLaunchTarget ? t("game.launch_tab.adding") : t("game.launch_tab.add_target") }}
                       </button>
                     </div>
                   </div>
@@ -6157,7 +6164,7 @@ const removeAttachment = async (name: string) => {
                   @click="startAddLaunchTarget"
                   class="launch-target-add-button"
                 >
-                  + Add launch target
+                  {{ t("game.launch_tab.add_launch_target") }}
                 </button>
                 <button
                   v-if="props.game && isInstalled(props.game)"
@@ -6165,46 +6172,46 @@ const removeAttachment = async (name: string) => {
                   :disabled="isRunning || moving"
                   @click="openInstallArchive({ gameId: props.game.id, anotherVersion: true })"
                 >
-                  Install another version…
+                  {{ t("game.launch_tab.install_another_version") }}
                 </button>
               </div>
             </div>
 
             <div>
               <div class="field-label-row">
-                <label for="detail-command" class="settings-field-label">{{ launchMode === 'custom' ? 'Command' : 'Command-line arguments' }}</label>
+                <label for="detail-command" class="settings-field-label">{{ launchMode === 'custom' ? t("game.launch_tab.command") : t("game.launch_tab.command_line_arguments") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('command_line_args')" />
               </div>
               <input
                 v-model="commandLineArgs"
                 id="detail-command"
                 type="text"
-                placeholder="e.g. gamemoderun %command% --fullscreen"
+                :placeholder="t('game.launch_tab.e_g_gamemoderun_command_fullscreen')"
                 class="settings-input w-full font-mono"
                 :aria-invalid="invalidAttr('command_line_args')"
                 @blur="commitText('command_line_args')"
                 @keydown.enter.prevent="commitText('command_line_args')"
               />
               <FieldSaveFeedback v-if="hasError('command_line_args')" v-bind="feedbackOf('command_line_args')" class="mt-1" />
-              <p v-if="launchMode === 'custom'" class="text-xs mt-2" style="color: var(--text-muted)">Use %command% for the target path, or run a command as written in the game folder.</p>
+              <p v-if="launchMode === 'custom'" class="text-xs mt-2" style="color: var(--text-muted)">{{ t("game.launch_tab.use_command_for_the_target") }}</p>
             </div>
 
             <div v-if="htmlTarget">
               <div class="field-label-row">
-                <label for="detail-html-player" class="settings-field-label">Opens in</label>
+                <label for="detail-html-player" class="settings-field-label">{{ t("game.launch_tab.opens") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('html_player')" />
               </div>
               <select id="detail-html-player" v-model="htmlPlayer" class="settings-input w-full" @change="saveInstantField('html_player')">
-                <option v-for="option in HTML_PLAYER_OPTIONS" :key="option.value" :value="option.value">{{ option.value === '' ? `Use Settings default (${htmlBuiltinDefault ? 'Built-in player' : 'System browser'})` : option.label }}</option>
+                <option v-for="option in HTML_PLAYER_OPTIONS" :key="option.value" :value="option.value">{{ option.value === '' ? (htmlBuiltinDefault ? t("game.launch_tab.use_settings_default_built") : t("game.launch_tab.use_settings_default_system_browser")) : option.label }}</option>
               </select>
               <FieldSaveFeedback v-if="hasError('html_player')" v-bind="feedbackOf('html_player')" class="mt-1" />
-              <p class="text-xs mt-2" style="color:var(--text-secondary)">{{ resolvedHtmlPlayer === 'builtin' ? "The built-in player runs the game in a wLib window with playtime, Stop, sandbox and No internet. Its saves are kept by wLib." : resolvedHtmlPlayer === 'browser' ? "Opens your default browser. Playtime, Stop, sandbox and No internet do not apply, and saves stay in that browser." : "This launch mode runs the file as a program, not in a player." }}</p>
+              <p class="text-xs mt-2" style="color:var(--text-secondary)">{{ resolvedHtmlPlayer === 'builtin' ? t("game.launch_tab.built_in_player_runs") : resolvedHtmlPlayer === 'browser' ? t("game.launch_tab.opens_your_default_browser_playtime") : t("game.launch_tab.this_launch_mode_runs") }}</p>
               <div v-if="webPlayerExportCount > 0" class="flex flex-wrap gap-2 mt-2">
-                <button class="ui-card-btn" @click="openWebPlayerExportsFolder">Open exports folder</button>
+                <button class="ui-card-btn" @click="openWebPlayerExportsFolder">{{ t("game.launch_tab.open_exports_folder") }}</button>
               </div>
             </div>
             <div v-else-if="webPlayerExportCount > 0" class="flex flex-wrap gap-2">
-              <button class="ui-card-btn" @click="openWebPlayerExportsFolder">Open exports folder</button>
+              <button class="ui-card-btn" @click="openWebPlayerExportsFolder">{{ t("game.launch_tab.open_exports_folder") }}</button>
             </div>
           </section>
 
@@ -6217,7 +6224,7 @@ const removeAttachment = async (name: string) => {
             <!-- tabindex: controller moves only visit elements in FOCUSABLE. -->
             <summary class="launch-advanced-summary" tabindex="0">
               <IconChevronDown class="launch-advanced-chevron" aria-hidden="true" />
-              <span class="detail-group-heading">Integrations</span>
+              <span class="detail-group-heading">{{ t("game.launch_tab.integrations") }}</span>
               <span class="launch-advanced-state" data-testid="launch-integrations-state">{{ integrationsSummaryText }}</span>
             </summary>
             <div class="space-y-5 pt-4">
@@ -6226,26 +6233,26 @@ const removeAttachment = async (name: string) => {
                   <h4 id="launch-group-steam" class="integration-heading">Steam</h4>
                   <SettingsHelpLink page="Steam-and-Steam-Deck" topic="Steam" />
                 </div>
-                <label class="flex items-center justify-between text-sm"><span>Show in Steam</span>
+                <label class="flex items-center justify-between text-sm"><span>{{ t("game.launch_tab.show_in_steam") }}</span>
                   <input :checked="steamState.marked" :disabled="!steamState.eligible" type="checkbox" role="switch" class="sandbox-switch" aria-describedby="detail-steam-note" @change="setSteamMark" />
                 </label>
                 <p v-if="!steamState.eligible" id="detail-steam-note" class="text-xs" style="color:var(--text-secondary)">{{ steamIneligibleNote(steamState.reason) }}</p>
                 <p v-else id="detail-steam-note" class="text-xs" style="color:var(--text-secondary)">{{ steamStateLabel(steamState.state) }}</p>
-                <p v-if="steamState.eligible && steamState.mode === 'all-installed'" class="text-xs" style="color:var(--text-secondary)">Settings puts all installed games in Steam. This switch counts only when you choose "Only marked games" there.</p>
+                <p v-if="steamState.eligible && steamState.mode === 'all-installed'" class="text-xs" style="color:var(--text-secondary)">{{ t("game.launch_tab.settings_puts_all_installed_games") }}</p>
               </section>
 
               <section v-if="isOpen && game && platformCapabilities.companion_tools" class="integration-group space-y-2">
                 <div class="detail-heading-row">
-                  <h4 id="game-custom-tools-heading" class="integration-heading">Custom tools</h4>
-                  <SettingsHelpLink page="Launching-Games" anchor="custom-tools" topic="Custom tools" />
+                  <h4 id="game-custom-tools-heading" class="integration-heading">{{ t("game.launch_tab.custom_tools") }}</h4>
+                  <SettingsHelpLink page="Launching-Games" anchor="custom-tools" :topic="t('game.launch_tab.custom_tools')" />
                 </div>
                 <GameCompanionTools :key="game.id" :game-id="game.id" @settings="closeAndNavigate('/settings#custom-tools')" @summary="companionToolsShown = $event" />
               </section>
 
               <section v-if="isOpen && game" class="integration-group space-y-2" aria-labelledby="launch-group-commands">
                 <div class="detail-heading-row">
-                  <h4 id="launch-group-commands" class="integration-heading">Launch commands</h4>
-                  <SettingsHelpLink page="Launching-Games" anchor="launch-commands" topic="Launch commands" />
+                  <h4 id="launch-group-commands" class="integration-heading">{{ t("game.launch_tab.launch_commands") }}</h4>
+                  <SettingsHelpLink page="Launching-Games" anchor="launch-commands" :topic="t('game.launch_tab.launch_commands')" />
                 </div>
                 <GameLaunchCommands :key="game.id" :game="libraryGame || game" :windows="platformCapabilities.platform === 'windows'" @settings="closeAndNavigate('/settings#launch-commands')" />
               </section>
@@ -6256,12 +6263,12 @@ const removeAttachment = async (name: string) => {
         <section v-show="activeTab === 'Compatibility'" id="game-detail-panel-Compatibility" role="tabpanel" aria-labelledby="game-detail-tab-Compatibility" tabindex="0" class="launch-panel">
           <section class="launch-group space-y-4" aria-labelledby="launch-group-runtime">
             <div class="detail-heading-row">
-              <h3 id="launch-group-runtime" class="detail-group-heading">Runtime</h3>
-              <SettingsHelpLink page="Launching-Games" :anchor="platformCapabilities.platform === 'windows' ? 'windows' : 'launch-modes-linux'" topic="Runtime" />
+              <h3 id="launch-group-runtime" class="detail-group-heading">{{ t("game.compatibility.runtime") }}</h3>
+              <SettingsHelpLink page="Launching-Games" :anchor="platformCapabilities.platform === 'windows' ? 'windows' : 'launch-modes-linux'" :topic="t('game.compatibility.runtime')" />
             </div>
             <div>
               <div class="field-label-row">
-                <label for="detail-runtime" class="settings-field-label">Runtime mode</label>
+                <label for="detail-runtime" class="settings-field-label">{{ t("game.compatibility.runtime_mode") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('launch_mode')" />
               </div>
               <select v-model="launchMode" id="detail-runtime" class="settings-input w-full" @change="saveInstantField('launch_mode')">
@@ -6280,7 +6287,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2 font-medium"
                 style="color: var(--success-text)"
               >
-                Auto detect → RPG Maker Linux runner
+                {{ t("game.compatibility.auto_detect_rpgmaker_linux_runner") }}
               </p>
               <p
                 v-else-if="launchMode === 'auto' && autoLaunchRuntime?.runtime === 'easyrpg'"
@@ -6288,7 +6295,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2 font-medium"
                 style="color: var(--success-text)"
               >
-                Auto detect → EasyRPG Player
+                {{ t("game.compatibility.auto_detect_easy_rpg_player") }}
               </p>
               <p
                 v-else-if="launchMode === 'auto' && easyrpgReasonNote"
@@ -6296,8 +6303,8 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--text-secondary)"
               >
-                Auto detect → Wine / Proton ({{ easyrpgReasonNote }})
-                <button v-if="autoLaunchRuntime?.reason === 'easyrpg_missing'" type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#easyrpg')">Install</button>
+                {{ t("game.compatibility.auto_wine_because", { reason: easyrpgReasonNote }) }}
+                <button v-if="autoLaunchRuntime?.reason === 'easyrpg_missing'" type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#easyrpg')">{{ t("common.button.install") }}</button>
               </p>
               <p
                 v-else-if="launchMode === 'auto' && autoLaunchRuntime?.reason === 'wine_settings'"
@@ -6305,10 +6312,10 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--text-secondary)"
               >
-                Auto detect → Wine / Proton (Wine/Proton settings are active on this game).
+                {{ t("game.compatibility.auto_detect_wine_proton_wine") }}
               </p>
               <p v-if="ownModeBadge(defaultLaunchMode)" data-testid="default-target-mode-note" class="text-xs mt-2" style="color: var(--text-secondary)">
-                Play uses {{ ownModeBadge(defaultLaunchMode) }}. It is set on the default target in Launch.
+                {{ t("game.compatibility.play_uses_it_is_set", { own_mode_badge: ownModeBadge(defaultLaunchMode) }) }}
               </p>
               <p v-if="runtimeModeHint" class="text-xs mt-2" style="color: var(--text-muted)">{{ runtimeModeHint }}</p>
               <p
@@ -6316,57 +6323,53 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--warning-text)"
               >
-                This mode does not work on {{ platformCapabilities.platform === "windows" ? "Windows" : "Linux" }}. Choose Auto detect to
-                start the game here. wLib keeps the old choice until you choose another mode.
+                {{ t("game.compatibility.mode_not_here", { system: platformCapabilities.platform === "windows" ? "Windows" : "Linux" }) }}
               </p>
               <p
                 v-if="rpgmakerLinuxModeUnavailable"
                 class="text-xs mt-2"
                 style="color: var(--warning-text)"
               >
-                This game is set to the RPG Maker Linux runner, but wLib cannot find the runner.
-                Install it or set the runner path in Settings before launching.
-                {{ rpgmakerLinuxRunnerError }}
+                {{ t("game.compatibility.this_game_is_set", { rpgmaker_linux_runner_error: rpgmakerLinuxRunnerError }) }}
               </p>
             </div>
 
             <div v-if="isRm2kGame" data-testid="easyrpg-choice">
               <template v-if="platformCapabilities.platform === 'windows'">
                 <label class="flex items-center justify-between gap-2 text-sm">
-                  <span>Play with EasyRPG</span>
+                  <span>{{ t("game.compatibility.play_with_easy_rpg") }}</span>
                   <FieldSaveFeedback v-bind="statusOf('easyrpg_mode')" class="ml-auto" />
                   <input type="checkbox" role="switch" class="sandbox-switch" :checked="easyrpgMode === 'on'"
                     data-testid="easyrpg-windows-switch" @change="easyrpgMode = ($event.target as HTMLInputElement).checked ? 'on' : ''; saveInstantField('easyrpg_mode')" />
                 </label>
-                <p class="text-xs mt-1" style="color: var(--text-secondary)">Runs this RPG Maker 2000/2003 game with EasyRPG Player in place of RPG_RT.exe.</p>
+                <p class="text-xs mt-1" style="color: var(--text-secondary)">{{ t("game.compatibility.runs_this_rpgmaker_2000_2003") }}</p>
               </template>
               <template v-else>
                 <div class="field-label-row">
-                  <label for="detail-easyrpg" class="settings-field-label">EasyRPG Player</label>
+                  <label for="detail-easyrpg" class="settings-field-label">{{ t("game.compatibility.easy_rpg_player") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('easyrpg_mode')" />
                 </div>
                 <select id="detail-easyrpg" v-model="easyrpgMode" class="settings-input w-full" data-testid="easyrpg-select" @change="saveInstantField('easyrpg_mode')">
-                  <option value="">Default (on when installed)</option>
-                  <option value="on">On</option>
-                  <option value="off">Off (use Wine / Proton)</option>
+                  <option value="">{{ t("game.compatibility.default_on_when_installed") }}</option>
+                  <option value="on">{{ t("game.compatibility.on") }}</option>
+                  <option value="off">{{ t("game.compatibility.off_use_wine_proton") }}</option>
                 </select>
-                <p class="text-xs mt-1" style="color: var(--text-secondary)">Used by Auto detect for this RPG Maker 2000/2003 game.</p>
+                <p class="text-xs mt-1" style="color: var(--text-secondary)">{{ t("game.compatibility.used_by_auto_detect") }}</p>
               </template>
               <FieldSaveFeedback v-if="hasError('easyrpg_mode')" v-bind="feedbackOf('easyrpg_mode')" class="mt-1" />
               <p v-if="easyrpgStatus && !easyrpgStatus.available && easyrpgMode !== 'off'" class="text-xs mt-1" style="color: var(--warning-text)">
-                EasyRPG Player is not installed.
-                <button type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#easyrpg')">Install in Settings</button>
+                <TText name="game.compatibility.easy_rpg_player_is_not_installed"><template #button="{ text }"><button type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#easyrpg')">{{ text }}</button></template></TText>
               </p>
             </div>
 
             <template v-if="showWineProtonControls && !hideWineControlsForAuto">
               <div>
                 <div class="field-label-row">
-                  <label for="game-runner" class="settings-field-label">Runner (Wine / Proton)</label>
+                  <label for="game-runner" class="settings-field-label">{{ t("game.compatibility.runner_wine_proton") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('proton_version')" />
                 </div>
                 <select id="game-runner" v-model="protonVersion" class="settings-input w-full" @focus="loadAvailableRunners" @change="saveInstantField('proton_version')">
-                  <option value="">{{ loadingRunners ? 'Loading runners…' : 'Use global default' }}</option>
+                  <option value="">{{ loadingRunners ? t("game.compatibility.loading_runners") : t("game.compatibility.use_global_default") }}</option>
                   <option v-for="runner in runnerOptions" :key="runner.path" :value="runner.path">{{ runner.name }}</option>
                 </select>
                 <FieldSaveFeedback v-if="hasError('proton_version')" v-bind="feedbackOf('proton_version')" class="mt-1" />
@@ -6374,13 +6377,13 @@ const removeAttachment = async (name: string) => {
 
               <div>
                 <div class="flex items-center gap-2">
-                  <span class="text-sm font-medium" style="color: var(--text-primary)">Use custom Wine prefix</span>
+                  <span class="text-sm font-medium" style="color: var(--text-primary)">{{ t("game.compatibility.use_custom_wine_prefix") }}</span>
                   <FieldSaveFeedback v-bind="statusOf('custom_prefix')" class="ml-auto" />
                   <label class="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
                       v-model="useCustomPrefix"
-                      aria-label="Use custom Wine prefix"
+                      :aria-label="t('game.compatibility.use_custom_wine_prefix')"
                       class="sr-only peer"
                       @change="onCustomPrefixToggle"
                     />
@@ -6388,17 +6391,17 @@ const removeAttachment = async (name: string) => {
                   </label>
                 </div>
                 <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  A Wine prefix is the folder where Wine keeps the saves, settings and runtime files of its games. With a custom one, this game keeps them apart from your other games.
+                  {{ t("game.compatibility.wine_prefix_is_the_folder") }}
                 </p>
                 <FieldSaveFeedback v-if="hasError('custom_prefix') && !useCustomPrefix" v-bind="feedbackOf('custom_prefix')" class="mt-1" />
                 <div v-if="useCustomPrefix" class="mt-3 p-4 rounded-lg space-y-4" style="background: var(--bg-inset); border: 1px dashed var(--border);">
                   <div>
-                    <label for="detail-prefix" class="settings-field-label mb-1">Custom prefix path</label>
+                    <label for="detail-prefix" class="settings-field-label mb-1">{{ t("game.compatibility.custom_prefix_path") }}</label>
                     <div class="flex gap-2">
                       <input
                         v-model="customPrefix" id="detail-prefix"
                         type="text"
-                        placeholder="/home/user/games/my_game_prefix"
+                        :placeholder="t('game.compatibility.home_user_games_my_game')"
                         class="settings-input flex-1 font-mono text-xs"
                         :readonly="moving"
                         :aria-invalid="invalidAttr('custom_prefix')"
@@ -6407,14 +6410,14 @@ const removeAttachment = async (name: string) => {
                       />
                       <button @click="browseCustomPrefix" class="ui-card-btn" :disabled="moving">
                         <IconFolderOpenFilled class="ui-action-icon" />
-                        Browse
+                        {{ t("common.button.browse") }}
                       </button>
                     </div>
                     <FieldSaveFeedback v-if="hasError('custom_prefix')" v-bind="feedbackOf('custom_prefix')" class="mt-1" />
                     <PathStatus :path="customPrefix" kind="dir" />
                   </div>
 
-                  <div class="flex gap-2"><button class="ui-card-btn" @click="openPrefixTool('winecfg')">Winecfg</button><button class="ui-card-btn" @click="openPrefixTool('winetricks')">Winetricks</button></div>
+                  <div class="flex gap-2"><button class="ui-card-btn" @click="openPrefixTool('winecfg')">{{ t("game.compatibility.winecfg") }}</button><button class="ui-card-btn" @click="openPrefixTool('winetricks')">{{ t("game.compatibility.winetricks") }}</button></div>
                   <div v-if="wineControlsVisibility.showRtpInstaller" class="pt-3 border-t border-[var(--border)] space-y-1" data-testid="rtp-installer">
                     <button
                       type="button"
@@ -6422,10 +6425,10 @@ const removeAttachment = async (name: string) => {
                       aria-describedby="detail-rtp-help"
                       @click="installRtpsToPrefix"
                     >
-                      Install RPG Maker runtime files (RTP)
+                      {{ t("game.compatibility.install_rpgmaker_runtime_files_rtp") }}
                     </button>
                     <p id="detail-rtp-help" class="detail-help-text">
-                      Older RPG Maker games (2000 to VX Ace) need these files to start in Wine. They go into this game's prefix.
+                      {{ t("game.compatibility.older_rpgmaker_games_2000") }}
                     </p>
                   </div>
                 </div>
@@ -6440,23 +6443,23 @@ const removeAttachment = async (name: string) => {
 
           <section class="launch-group space-y-4" aria-labelledby="launch-group-isolation">
             <div class="detail-heading-row">
-              <h3 id="launch-group-isolation" class="detail-group-heading">Isolation</h3>
-              <SettingsHelpLink page="Launching-Games" anchor="sandbox" topic="Isolation" />
+              <h3 id="launch-group-isolation" class="detail-group-heading">{{ t("game.compatibility.isolation") }}</h3>
+              <SettingsHelpLink page="Launching-Games" anchor="sandbox" :topic="t('game.compatibility.isolation')" />
             </div>
             <div class="space-y-2">
               <label class="flex items-center justify-between gap-2 text-sm">
-                <span>Run in sandbox</span>
+                <span>{{ t("game.compatibility.run_in_sandbox") }}</span>
                 <FieldSaveFeedback v-bind="statusOf('sandbox_enabled')" class="ml-auto" />
                 <input v-model="sandboxEnabled" type="checkbox" role="switch" class="sandbox-switch" aria-describedby="detail-sandbox-note" :disabled="sandboxSwitchState(resolvedPlayer, sandboxStatus).disabled" @change="saveInstantField('sandbox_enabled')" />
               </label>
               <FieldSaveFeedback v-if="hasError('sandbox_enabled')" v-bind="feedbackOf('sandbox_enabled')" />
-              <p id="detail-sandbox-note" class="text-xs" style="color:var(--text-secondary)">{{ sandboxSwitchState(resolvedPlayer, sandboxStatus).note }} <button v-if="sandboxSwitchState(resolvedPlayer, sandboxStatus).needsSettings" class="underline" style="color:var(--brand-text)" @click="closeAndNavigate('/settings#sandbox')">Set up</button></p>
-              <p v-if="sandboxEnabled && showWineProtonControls" class="text-xs" style="color:var(--text-secondary)">In the sandbox, a Wine or Proton game uses its own Wine prefix unless you set a custom one. A Proton game also makes a temporary copy of its runtime at each start, and Cheat Engine does not start with it.</p>
-              <button v-if="sandboxStatus?.status === 'ready'" type="button" class="ui-card-btn" @click="openSandboxFolder">Open sandbox folder</button>
+              <p id="detail-sandbox-note" class="text-xs" style="color:var(--text-secondary)">{{ sandboxSwitchState(resolvedPlayer, sandboxStatus).note }} <button v-if="sandboxSwitchState(resolvedPlayer, sandboxStatus).needsSettings" class="underline" style="color:var(--brand-text)" @click="closeAndNavigate('/settings#sandbox')">{{ t("game.compatibility.set_up") }}</button></p>
+              <p v-if="sandboxEnabled && showWineProtonControls" class="text-xs" style="color:var(--text-secondary)">{{ t("game.compatibility.in_the_sandbox_a_wine") }}</p>
+              <button v-if="sandboxStatus?.status === 'ready'" type="button" class="ui-card-btn" @click="openSandboxFolder">{{ t("game.compatibility.open_sandbox_folder") }}</button>
             </div>
             <div class="space-y-2">
               <label class="flex items-center justify-between gap-2 text-sm">
-                <span>No internet</span>
+                <span>{{ t("game.compatibility.no_internet") }}</span>
                 <FieldSaveFeedback v-bind="statusOf('block_network')" class="ml-auto" />
                 <input v-model="blockNetwork" type="checkbox" role="switch" class="sandbox-switch" aria-describedby="detail-network-note" :disabled="networkSwitchState(resolvedPlayer, platformCapabilities.platform, sandboxEnabled, blockNetwork).disabled" @change="saveInstantField('block_network')" />
               </label>
@@ -6474,14 +6477,14 @@ const removeAttachment = async (name: string) => {
           >
             <summary class="launch-advanced-summary" tabindex="0">
               <IconChevronDown class="launch-advanced-chevron" aria-hidden="true" />
-              <span class="detail-group-heading">Advanced</span>
-              <span class="launch-advanced-state" data-testid="launch-advanced-state">{{ advancedActive.length ? `${advancedActive.length} changed: ${advancedActive.join(", ")}` : "All at default" }}</span>
+              <span class="detail-group-heading">{{ t("game.compatibility.advanced") }}</span>
+              <span class="launch-advanced-state" data-testid="launch-advanced-state">{{ advancedActive.length ? t("game.compatibility.advanced_changed", { number: advancedActive.length, names: advancedActive.join(t("common.list_separator")) }) : t("game.compatibility.all_at_default") }}</span>
             </summary>
             <div class="space-y-4 pt-4" @change="advancedTouched = true" @input="advancedTouched = true">
               <!-- A link inside <summary> would toggle the group, so the Advanced help link opens its body. -->
               <div class="detail-heading-row">
-                <p class="detail-help-text">Options most games do not need. Change one only when a game does not run well.</p>
-                <SettingsHelpLink page="Launching-Games" :anchor="platformCapabilities.platform === 'windows' ? 'windows' : 'gamemode-mangohud-and-gamescope-linux'" topic="Advanced" />
+                <p class="detail-help-text">{{ t("game.compatibility.options_most_games_do") }}</p>
+                <SettingsHelpLink page="Launching-Games" :anchor="platformCapabilities.platform === 'windows' ? 'windows' : 'gamemode-mangohud-and-gamescope-linux'" :topic="t('game.compatibility.advanced')" />
               </div>
               <div v-if="platformCapabilities.platform === 'linux'" class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div v-for="tool in (['gamemode', 'mangohud', 'gamescope'] as const)" :key="tool">
@@ -6490,51 +6493,51 @@ const removeAttachment = async (name: string) => {
                     <FieldSaveFeedback v-bind="statusOf(tool)" />
                   </div>
                   <select :id="`detail-${tool}`" :value="toolOverrides[tool].value" @change="toolOverrides[tool].value = ($event.target as HTMLSelectElement).value as 'default' | 'on' | 'off'; saveInstantField(tool)" class="settings-input w-full" :aria-describedby="`detail-${tool}-note`" :disabled="performanceToolState(tool, performanceTools[tool], sandboxEnabled, launchMode).disabled">
-                    <option value="default">Default ({{ performanceDefaults[tool] ? 'On' : 'Off' }})</option><option value="on">On</option><option value="off">Off</option>
+                    <option value="default">{{ performanceDefaults[tool] ? t("game.compatibility.default") : t("game.compatibility.default_off") }}</option><option value="on">{{ t("game.compatibility.on") }}</option><option value="off">{{ t("game.compatibility.off") }}</option>
                   </select>
                   <FieldSaveFeedback v-if="hasError(tool)" v-bind="feedbackOf(tool)" class="mt-1" />
                   <p :id="`detail-${tool}-note`" class="text-xs" style="color:var(--text-secondary)">{{ performanceToolState(tool, performanceTools[tool], sandboxEnabled, launchMode).note }}</p>
                 </div>
               </div>
               <div v-if="platformCapabilities.platform === 'linux' && gamescopeOn" class="grid grid-cols-2 gap-4" data-testid="gamescope-overrides">
-                <p class="col-span-2 text-xs" style="color:var(--text-secondary)">Gamescope options for this game. Empty fields use the Settings values.</p>
+                <p class="col-span-2 text-xs" style="color:var(--text-secondary)">{{ t("game.compatibility.gamescope_options_for_this_game") }}</p>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-resolution" class="settings-field-label">Game resolution</label>
+                    <label for="detail-gamescope-resolution" class="settings-field-label">{{ t("game.compatibility.game_resolution") }}</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_resolution')" />
                   </div>
-                  <input id="detail-gamescope-resolution" v-model="gamescopeResolution" type="text" class="settings-input w-full" placeholder="Settings value (for example 816x624)" :aria-invalid="invalidAttr('gamescope_resolution')"
+                  <input id="detail-gamescope-resolution" v-model="gamescopeResolution" type="text" class="settings-input w-full" :placeholder="t('game.compatibility.settings_value_for_example_816x624')" :aria-invalid="invalidAttr('gamescope_resolution')"
                     @blur="commitText('gamescope_resolution')" @keydown.enter.prevent="commitText('gamescope_resolution')" />
                   <FieldSaveFeedback v-if="hasError('gamescope_resolution')" v-bind="feedbackOf('gamescope_resolution')" class="mt-1" />
                 </div>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-scaler" class="settings-field-label">Scaler</label>
+                    <label for="detail-gamescope-scaler" class="settings-field-label">{{ t("game.compatibility.scaler") }}</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_scaler')" />
                   </div>
                   <select id="detail-gamescope-scaler" v-model="gamescopeScaler" class="settings-input w-full" @change="saveInstantField('gamescope_scaler')">
-                    <option value="">Settings value</option>
+                    <option value="">{{ t("game.compatibility.settings_value") }}</option>
                     <option v-for="option in SCALER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                   </select>
                   <FieldSaveFeedback v-if="hasError('gamescope_scaler')" v-bind="feedbackOf('gamescope_scaler')" class="mt-1" />
                 </div>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-filter" class="settings-field-label">Filter</label>
+                    <label for="detail-gamescope-filter" class="settings-field-label">{{ t("game.compatibility.filter") }}</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_filter')" />
                   </div>
                   <select id="detail-gamescope-filter" v-model="gamescopeFilter" class="settings-input w-full" @change="saveInstantField('gamescope_filter')">
-                    <option value="">Settings value</option>
+                    <option value="">{{ t("game.compatibility.settings_value") }}</option>
                     <option v-for="option in FILTER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
                   </select>
                   <FieldSaveFeedback v-if="hasError('gamescope_filter')" v-bind="feedbackOf('gamescope_filter')" class="mt-1" />
                 </div>
                 <div>
                   <div class="field-label-row">
-                    <label for="detail-gamescope-args" class="settings-field-label">Extra arguments</label>
+                    <label for="detail-gamescope-args" class="settings-field-label">{{ t("game.compatibility.extra_arguments") }}</label>
                     <FieldSaveFeedback v-bind="statusOf('gamescope_args')" />
                   </div>
-                  <input id="detail-gamescope-args" v-model="gamescopeArgs" type="text" class="settings-input w-full font-mono" placeholder="Added after the Settings arguments" :aria-invalid="invalidAttr('gamescope_args')"
+                  <input id="detail-gamescope-args" v-model="gamescopeArgs" type="text" class="settings-input w-full font-mono" :placeholder="t('game.compatibility.added_after_the_settings_arguments')" :aria-invalid="invalidAttr('gamescope_args')"
                     @blur="commitText('gamescope_args')" @keydown.enter.prevent="commitText('gamescope_args')" />
                   <FieldSaveFeedback v-if="hasError('gamescope_args')" v-bind="feedbackOf('gamescope_args')" class="mt-1" />
                 </div>
@@ -6560,7 +6563,7 @@ const removeAttachment = async (name: string) => {
                   </label>
                 </div>
                 <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Turn this on if the game shows unreadable text or crashes because Japanese fonts are missing.
+                  {{ t("game.compatibility.turn") }}
                 </p>
                 <FieldSaveFeedback v-if="hasError('run_japanese_locale')" v-bind="feedbackOf('run_japanese_locale')" class="mt-1" />
                 <p
@@ -6571,15 +6574,15 @@ const removeAttachment = async (name: string) => {
                   data-testid="japanese-locale-note"
                 >
                   {{ japaneseLocale.note }}
-                  <button v-if="japaneseLocale.needsSettings" type="button" aria-label="Set up Locale Emulator" class="underline" style="color:var(--brand-text)" @click="closeAndNavigate(WINDOWS_TOOLS_ROUTE)">Set up</button>
+                  <button v-if="japaneseLocale.needsSettings" type="button" :aria-label="t('game.compatibility.set_up_locale_emulator')" class="underline" style="color:var(--brand-text)" @click="closeAndNavigate(WINDOWS_TOOLS_ROUTE)">{{ t("game.compatibility.set_up") }}</button>
                 </p>
               </div>
 
               <div v-if="platformCapabilities.wayland">
                 <div class="field-label-row">
-                  <label for="detail-display-server" class="settings-field-label">Display server</label>
+                  <label for="detail-display-server" class="settings-field-label">{{ t("game.compatibility.display_server") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('display_server')" class="ml-auto" />
-                  <SettingsHelpLink page="Launching-Games" anchor="display-server-linux" topic="Display server" />
+                  <SettingsHelpLink page="Launching-Games" anchor="display-server-linux" :topic="t('game.compatibility.display_server')" />
                 </div>
                 <select id="detail-display-server" v-model="displayServer" class="settings-input w-full" @change="saveInstantField('display_server')"
                   :aria-describedby="displayServerNote ? 'detail-display-help detail-display-note' : 'detail-display-help'">
@@ -6587,7 +6590,7 @@ const removeAttachment = async (name: string) => {
                 </select>
                 <FieldSaveFeedback v-if="hasError('display_server')" v-bind="feedbackOf('display_server')" class="mt-1" />
                 <p id="detail-display-help" class="text-xs mt-1" style="color: var(--text-secondary)">
-                  How the game window connects to your desktop. Choose X11 when a tool, such as an upscaler, needs X11 windows. Wayland uses native Wayland when the game supports it, else X11.
+                  {{ t("game.compatibility.how_the_game_window_connects") }}
                 </p>
                 <p v-if="displayServerNote" id="detail-display-note" class="text-xs mt-1" style="color: var(--text-secondary)">
                   {{ displayServerNote }}
@@ -6597,14 +6600,14 @@ const removeAttachment = async (name: string) => {
               <div v-if="platformCapabilities.wayland">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-medium" style="color: var(--text-primary)">
-                    Xwayland fixes
+                    {{ t("game.compatibility.xwayland_fixes") }}
                   </span>
                   <FieldSaveFeedback v-bind="statusOf('run_wayland')" class="ml-auto" />
                   <label class="relative inline-flex items-center cursor-pointer">
                     <input
                       type="checkbox"
                       v-model="runWayland"
-                      aria-label="Xwayland fixes"
+                      :aria-label="t('game.compatibility.xwayland_fixes')"
                       class="sr-only peer"
                       @change="saveInstantField('run_wayland')"
                     />
@@ -6612,7 +6615,7 @@ const removeAttachment = async (name: string) => {
                   </label>
                 </div>
                 <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Xwayland runs X11 games on a Wayland desktop. Turn this on if the game crashes, freezes or stutters there.
+                  {{ t("game.compatibility.xwayland_runs_x11_games") }}
                 </p>
                 <FieldSaveFeedback v-if="hasError('run_wayland')" v-bind="feedbackOf('run_wayland')" class="mt-1" />
               </div>
@@ -6620,7 +6623,7 @@ const removeAttachment = async (name: string) => {
               <div v-if="showCheatEngineRow">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-medium" style="color: var(--text-primary)">
-                    Start Cheat Engine with the game
+                    {{ t("game.compatibility.start_cheat_engine") }}
                   </span>
                   <span
                     v-if="!ceInstalled"
@@ -6628,7 +6631,7 @@ const removeAttachment = async (name: string) => {
                     class="text-xs px-1.5 py-0.5 rounded-sm font-semibold"
                     style="background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border)"
                   >
-                    Not installed
+                    {{ t("game.compatibility.not_installed") }}
                   </span>
                   <FieldSaveFeedback v-bind="statusOf('auto_inject_ce')" class="ml-auto" />
                   <label
@@ -6638,7 +6641,7 @@ const removeAttachment = async (name: string) => {
                     <input
                       type="checkbox"
                       v-model="autoInjectCe"
-                      aria-label="Start Cheat Engine with the game"
+                      :aria-label="t('game.compatibility.start_cheat_engine')"
                       :aria-describedby="ceInstalled ? 'detail-ce-help' : 'detail-ce-missing detail-ce-help'"
                       :disabled="!ceInstalled"
                       class="sr-only peer"
@@ -6648,8 +6651,8 @@ const removeAttachment = async (name: string) => {
                   </label>
                 </div>
                 <p id="detail-ce-help" class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Cheat Engine changes values in a running game, such as money or health. It opens right after the game and connects to it.
-                  <button v-if="!ceInstalled" type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#tools')">Install in Settings</button>
+                  {{ t("game.compatibility.cheat_engine_help") }}
+                  <button v-if="!ceInstalled" type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#tools')">{{ t("game.compatibility.install_in_settings") }}</button>
                 </p>
                 <FieldSaveFeedback v-if="hasError('auto_inject_ce')" v-bind="feedbackOf('auto_inject_ce')" class="mt-1" />
               </div>
@@ -6658,17 +6661,17 @@ const removeAttachment = async (name: string) => {
         </section>
 
         <section v-show="activeTab === 'Journal'" id="game-detail-panel-Journal" role="tabpanel" aria-labelledby="game-detail-tab-Journal" tabindex="0" class="journal-panel space-y-6">
-          <p v-if="loadingJournal && !sessions.length && !versionEvents.length" role="status">Loading play sessions…</p>
+          <p v-if="loadingJournal && !sessions.length && !versionEvents.length" role="status">{{ t("game.journal.loading_play_sessions") }}</p>
           <div v-else-if="journalError" role="alert">
-            <p>Could not load play sessions: {{ journalError }}</p>
-            <button class="ui-card-btn mt-3 min-h-11" @click="loadJournal">Retry</button>
+            <p>{{ t("game.journal.could_not_load_play_sessions", { journal_error: journalError }) }}</p>
+            <button class="ui-card-btn mt-3 min-h-11" @click="loadJournal">{{ t("common.button.retry") }}</button>
           </div>
           <template v-else>
             <div v-if="!sessions.length && !versionEvents.length" class="journal-empty">
               <IconHistory class="journal-empty-icon" aria-hidden="true" />
-              <p class="font-semibold">No sessions have been recorded yet.</p>
+              <p class="font-semibold">{{ t("game.journal.no_sessions_have_been_recorded") }}</p>
               <p class="journal-empty-text">
-                Each time you play this game from wLib, the journal records when you started, how long you played and which version it was. Sessions are grouped by version.
+                {{ t("game.journal.each_time_you_play") }}
               </p>
               <button
                 v-if="!isRunning && !needsSetup"
@@ -6676,25 +6679,25 @@ const removeAttachment = async (name: string) => {
                 class="ui-card-btn mt-1"
                 @click="launchGame"
               >
-                <IconPlayerPlayFilled class="ui-action-icon" aria-hidden="true" />Play now
+                <IconPlayerPlayFilled class="ui-action-icon" aria-hidden="true" />{{ t("game.journal.play_now") }}
               </button>
             </div>
             <div v-if="beforeJournal > 0" class="journal-before">
-              <span>Played before wLib tracked sessions</span><span>{{ journalDuration(beforeJournal) }}</span>
+              <span>{{ t("game.journal.played_before_wlib_tracked_sessions") }}</span><span>{{ journalDuration(beforeJournal) }}</span>
             </div>
             <div v-for="group in journalGroups" :key="group.key" class="journal-version" :data-journal-version="group.key || 'unknown'">
               <div class="journal-version-head">
-                <h3 class="font-semibold break-words" :class="{ 'font-mono': group.key }">{{ group.key ? group.version : 'Unknown version' }}</h3>
-                <span v-if="group.isDefault" class="journal-badge journal-badge--default" data-testid="journal-state-badge">Default</span>
-                <span v-else-if="group.isOnDisk" class="journal-badge journal-badge--disk" data-testid="journal-state-badge">On disk</span>
+                <h3 class="font-semibold break-words" :class="{ 'font-mono': group.key }">{{ group.key ? group.version : t("game.journal.unknown_version") }}</h3>
+                <span v-if="group.isDefault" class="journal-badge journal-badge--default" data-testid="journal-state-badge">{{ t("game.journal.default") }}</span>
+                <span v-else-if="group.isOnDisk" class="journal-badge journal-badge--disk" data-testid="journal-state-badge">{{ t("game.journal.on_disk") }}</span>
               </div>
               <p class="text-sm mt-1 mb-3" style="color: var(--text-secondary)">
-                <template v-if="group.notPlayed">Not played</template>
+                <template v-if="group.notPlayed">{{ t("game.journal.not_played") }}</template>
                 <template v-else>
-                  {{ journalDuration(group.duration) }} · {{ group.sessions.length }} {{ group.sessions.length === 1 ? 'session' : 'sessions' }} · Last played {{ dayText(group.lastPlayed) || "never" }}
+                  {{ journalDuration(group.duration) }} · {{ tCountPlain("common.count.sessions", group.sessions.length) }} · {{ dayText(group.lastPlayed) ? t("game.journal.last_played", { date: dayText(group.lastPlayed) }) : t("game.journal.last_played_never") }}
                 </template>
               </p>
-              <ul v-if="group.events.length" class="journal-events" aria-label="Version history">
+              <ul v-if="group.events.length" class="journal-events" :aria-label="t('game.journal.version_history')">
                 <li v-for="event in group.events" :key="event.id" class="journal-event">
                   <span class="journal-event-kind">{{ versionEventLabel(event.kind) }}</span>
                   <time :datetime="event.at" :title="dayTimeText(event.at)" class="journal-event-date">{{ dayText(event.at) }}</time>
@@ -6703,7 +6706,7 @@ const removeAttachment = async (name: string) => {
               <ul v-if="group.sessions.length" class="journal-sessions">
                 <li v-for="session in group.sessions" :key="session.id" class="journal-session">
                   <time :datetime="session.started_at">{{ dayTimeText(session.started_at) }}</time>
-                  <span v-if="isRunning && !session.ended_at && session.id === newestSessionId" class="text-sm">In progress</span>
+                  <span v-if="isRunning && !session.ended_at && session.id === newestSessionId" class="text-sm">{{ t("game.journal.in_progress") }}</span>
                   <span class="journal-duration">{{ journalDuration(session.duration_seconds) }}</span>
                 </li>
               </ul>
@@ -6713,17 +6716,17 @@ const removeAttachment = async (name: string) => {
 
         <section v-show="activeTab === 'Info'" id="game-detail-panel-Info" role="tabpanel" aria-labelledby="game-detail-tab-Info" tabindex="0" class="launch-panel">
           <section class="launch-group space-y-4" aria-labelledby="info-main-heading">
-            <h3 id="info-main-heading" class="detail-group-heading">Main details</h3>
+            <h3 id="info-main-heading" class="detail-group-heading">{{ t("game.info.main_details") }}</h3>
             <div class="info-grid">
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-version" class="settings-field-label">Version</label>
+                  <label for="detail-version" class="settings-field-label">{{ t("game.info.version") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('version')" />
                 </div>
                 <input
                   v-model="version" id="detail-version"
                   type="text"
-                  placeholder="v1.0"
+                  :placeholder="t('game.info.v1')"
                   class="settings-input w-full font-mono"
                   style="color: var(--brand-text)"
                   :aria-invalid="invalidAttr('version')"
@@ -6735,13 +6738,13 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-finished-version" class="settings-field-label">Finished version</label>
+                  <label for="detail-finished-version" class="settings-field-label">{{ t("game.info.finished_version") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('finished_version')" />
                 </div>
                 <input
                   v-model="finishedVersion" id="detail-finished-version"
                   type="text"
-                  placeholder="Not finished"
+                  :placeholder="t('game.info.not_finished')"
                   class="settings-input w-full font-mono"
                   style="color: var(--brand-text)"
                   :aria-invalid="invalidAttr('finished_version')"
@@ -6753,7 +6756,7 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-third lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-engine" class="settings-field-label">Engine</label>
+                  <label for="detail-engine" class="settings-field-label">{{ t("game.info.engine") }}</label>
                   <FieldLockMark field="engine" :state="lockStateOf('engine')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('engine')" class="ml-auto" />
                   <button
@@ -6769,19 +6772,19 @@ const removeAttachment = async (name: string) => {
                     @click="resetFieldToSource('engine')"
                   >
                     <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{{ t("common.button.reset") }}</span>
                   </button>
                 </div>
                 <p id="detail-lock-desc-engine" class="sr-only">{{ resetGuardReason('engine') || fieldLockDescription('engine', lockStateOf('engine')) }}</p>
                 <select id="detail-engine" v-model="engine" class="settings-input w-full" :aria-describedby="lockNoteId('engine')" :aria-invalid="invalidAttr('engine')" @change="saveInstantField('engine')">
-                  <option v-for="option in ENGINE_OPTIONS" :key="option" :value="option">{{ option }}</option>
+                  <option v-for="option in ENGINE_OPTIONS" :key="option" :value="option">{{ engineLabel(option) }}</option>
                 </select>
                 <FieldSaveFeedback v-if="hasError('engine')" v-bind="feedbackOf('engine')" class="mt-1" />
               </div>
 
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-title" class="settings-field-label">Title</label>
+                  <label for="detail-title" class="settings-field-label">{{ t("game.info.title") }}</label>
                   <FieldLockMark field="title" :state="lockStateOf('title')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('title')" class="ml-auto" />
                   <button
@@ -6797,7 +6800,7 @@ const removeAttachment = async (name: string) => {
                     @click="resetFieldToSource('title')"
                   >
                     <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{{ t("common.button.reset") }}</span>
                   </button>
                 </div>
                 <p id="detail-lock-desc-title" class="sr-only">{{ resetGuardReason('title') || fieldLockDescription('title', lockStateOf('title')) }}</p>
@@ -6807,7 +6810,7 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-half lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-developer" class="settings-field-label">Developer</label>
+                  <label for="detail-developer" class="settings-field-label">{{ t("game.info.developer") }}</label>
                   <FieldLockMark field="developer" :state="lockStateOf('developer')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('developer')" class="ml-auto" />
                   <button
@@ -6823,31 +6826,31 @@ const removeAttachment = async (name: string) => {
                     @click="resetFieldToSource('developer')"
                   >
                     <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{{ t("common.button.reset") }}</span>
                   </button>
                 </div>
                 <p id="detail-lock-desc-developer" class="sr-only">{{ resetGuardReason('developer') || fieldLockDescription('developer', lockStateOf('developer')) }}</p>
-                <input v-model="developer" id="detail-developer" :aria-describedby="lockNoteId('developer')" type="text" placeholder="Creator or studio" class="settings-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
+                <input v-model="developer" id="detail-developer" :aria-describedby="lockNoteId('developer')" type="text" :placeholder="t('game.info.creator_or_studio')" class="settings-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
                 <FieldSaveFeedback v-if="hasError('developer')" v-bind="feedbackOf('developer')" class="mt-1" />
               </div>
 
               <div class="info-half">
                 <div class="field-label-row">
-                  <label for="detail-publisher" class="settings-field-label">Publisher</label>
+                  <label for="detail-publisher" class="settings-field-label">{{ t("game.info.publisher") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('publisher')" class="ml-auto" />
                 </div>
-                <input v-model="publisher" id="detail-publisher" type="text" placeholder="Publisher or distributor" class="settings-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
+                <input v-model="publisher" id="detail-publisher" type="text" :placeholder="t('game.info.publisher_or_distributor')" class="settings-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
                 <FieldSaveFeedback v-if="hasError('publisher')" v-bind="feedbackOf('publisher')" class="mt-1" />
               </div>
             </div>
           </section>
 
           <section class="launch-group space-y-4" aria-labelledby="info-more-heading">
-            <h3 id="info-more-heading" class="detail-group-heading">More details</h3>
+            <h3 id="info-more-heading" class="detail-group-heading">{{ t("game.info.more_details") }}</h3>
             <div class="info-grid">
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-overview" class="settings-field-label">Description</label>
+                  <label for="detail-overview" class="settings-field-label">{{ t("game.info.description") }}</label>
                   <FieldLockMark field="overview" :state="lockStateOf('overview')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('overview')" class="ml-auto" />
                   <button
@@ -6863,17 +6866,17 @@ const removeAttachment = async (name: string) => {
                     @click="resetFieldToSource('overview')"
                   >
                     <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{{ t("common.button.reset") }}</span>
                   </button>
                 </div>
                 <p id="detail-lock-desc-overview" class="sr-only">{{ resetGuardReason('overview') || fieldLockDescription('overview', lockStateOf('overview')) }}</p>
-                <textarea v-model="overview" id="detail-overview" :aria-describedby="lockNoteId('overview')" rows="6" placeholder="What the game is about" class="settings-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
+                <textarea v-model="overview" id="detail-overview" :aria-describedby="lockNoteId('overview')" rows="6" :placeholder="t('game.info.what_the_game_is_about')" class="settings-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
                 <FieldSaveFeedback v-if="hasError('overview')" v-bind="feedbackOf('overview')" class="mt-1" />
               </div>
 
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-language" class="settings-field-label">Languages</label>
+                  <label for="detail-language" class="settings-field-label">{{ t("game.info.languages") }}</label>
                   <FieldLockMark field="language" :state="lockStateOf('language')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('language')" class="ml-auto" />
                   <button
@@ -6889,33 +6892,33 @@ const removeAttachment = async (name: string) => {
                     @click="resetFieldToSource('language')"
                   >
                     <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{{ t("common.button.reset") }}</span>
                   </button>
                 </div>
                 <p id="detail-lock-desc-language" class="sr-only">{{ resetGuardReason('language') || fieldLockDescription('language', lockStateOf('language')) }}</p>
-                <input v-model="language" id="detail-language" :aria-describedby="lockNoteId('language')" type="text" placeholder="English, Japanese" class="settings-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
+                <input v-model="language" id="detail-language" :aria-describedby="lockNoteId('language')" type="text" :placeholder="t('game.info.english_japanese')" class="settings-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
                 <FieldSaveFeedback v-if="hasError('language')" v-bind="feedbackOf('language')" class="mt-1" />
                 <p v-if="languageTags.length" class="text-xs mt-1" style="color: var(--text-muted)">
-                  Filter tags: {{ languageTags.join(", ") }}
+                  {{ t("game.info.filter_tags", { tags: languageTags.join(t("common.list_separator")) }) }}
                 </p>
               </div>
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-release-date" class="settings-field-label">Release date</label>
+                  <label for="detail-release-date" class="settings-field-label">{{ t("game.info.release_date") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('release_date')" class="ml-auto" />
                 </div>
-                <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
+                <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" :placeholder="t('game.info.yyyy_mm_dd')" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
                 <FieldSaveFeedback v-if="hasError('release_date')" v-bind="feedbackOf('release_date')" class="mt-1" />
               </div>
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-development-status" class="settings-field-label">Development status</label>
+                  <label for="detail-development-status" class="settings-field-label">{{ t("game.info.development_status") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('development_status')" class="ml-auto" />
                 </div>
                 <select v-model="developmentStatus" id="detail-development-status" class="settings-input w-full" :aria-invalid="invalidAttr('development_status')" @change="saveInstantField('development_status')">
-                  <option value="">Not set (use source status)</option>
+                  <option value="">{{ t("game.info.not_set_use_source_status") }}</option>
                   <option v-for="option in developmentStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
                 <FieldSaveFeedback v-if="hasError('development_status')" v-bind="feedbackOf('development_status')" class="mt-1" />
@@ -6923,11 +6926,11 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-third">
                 <div class="field-label-row">
-                  <label for="detail-translation-status" class="settings-field-label">Translation status</label>
+                  <label for="detail-translation-status" class="settings-field-label">{{ t("game.info.translation_status") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('translation_status')" class="ml-auto" />
                 </div>
                 <select v-model="translationStatus" id="detail-translation-status" class="settings-input w-full" :aria-invalid="invalidAttr('translation_status')" @change="saveInstantField('translation_status')">
-                  <option value="">Not set</option>
+                  <option value="">{{ t("game.info.not_set") }}</option>
                   <option v-for="option in translationStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
                 </select>
                 <FieldSaveFeedback v-if="hasError('translation_status')" v-bind="feedbackOf('translation_status')" class="mt-1" />
@@ -6940,13 +6943,13 @@ const removeAttachment = async (name: string) => {
             <details class="launch-advanced" data-testid="info-other-titles" :open="otherTitlesOpen || hasError('original_title') || hasError('aliases')" @toggle="otherTitlesOpen = ($event.target as HTMLDetailsElement).open">
               <summary class="launch-advanced-summary" tabindex="0">
                 <IconChevronDown class="launch-advanced-chevron" aria-hidden="true" />
-                <span class="detail-group-heading">Other titles</span>
+                <span class="detail-group-heading">{{ t("game.info.other_titles") }}</span>
                 <span class="launch-advanced-state">{{ otherTitlesState }}</span>
               </summary>
               <div class="info-grid mt-3">
                 <div class="info-full lock-scope">
                   <div class="field-label-row">
-                    <label for="detail-original-title" class="settings-field-label">Original title</label>
+                    <label for="detail-original-title" class="settings-field-label">{{ t("game.info.original_title") }}</label>
                     <FieldLockMark field="original_title" :state="lockStateOf('original_title')" @show="showLocks" />
                     <FieldSaveFeedback v-bind="statusOf('original_title')" class="ml-auto" />
                     <button
@@ -6962,22 +6965,22 @@ const removeAttachment = async (name: string) => {
                       @click="resetFieldToSource('original_title')"
                     >
                       <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Reset</span>
+                      <span>{{ t("common.button.reset") }}</span>
                     </button>
                   </div>
                   <p id="detail-lock-desc-original_title" class="sr-only">{{ resetGuardReason('original_title') || fieldLockDescription('original_title', lockStateOf('original_title')) }}</p>
-                  <input v-model="originalTitle" id="detail-original-title" :aria-describedby="lockNoteId('original_title')" type="text" placeholder="Title in the original language" class="settings-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
+                  <input v-model="originalTitle" id="detail-original-title" :aria-describedby="lockNoteId('original_title')" type="text" :placeholder="t('game.info.title_in_the_original_language')" class="settings-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
                   <FieldSaveFeedback v-if="hasError('original_title')" v-bind="feedbackOf('original_title')" class="mt-1" />
                 </div>
 
                 <div class="info-full lock-scope">
                   <div class="field-label-row">
-                    <label for="detail-aliases" class="settings-field-label">Aliases</label>
+                    <label for="detail-aliases" class="settings-field-label">{{ t("game.info.aliases") }}</label>
                     <FieldLockMark field="aliases" :state="lockStateOf('aliases')" @show="showLocks" />
                     <FieldSaveFeedback v-bind="statusOf('aliases')" class="ml-auto" />
                   </div>
                   <p id="detail-lock-desc-aliases" class="sr-only">{{ fieldLockDescription('aliases', lockStateOf('aliases')) }}</p>
-                  <textarea v-model="aliasesText" id="detail-aliases" :aria-describedby="lockNoteId('aliases')" rows="2" placeholder="Other titles, one per line" class="settings-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
+                  <textarea v-model="aliasesText" id="detail-aliases" :aria-describedby="lockNoteId('aliases')" rows="2" :placeholder="t('game.info.other_titles_one_per_line')" class="settings-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
                   <FieldSaveFeedback v-if="hasError('aliases')" v-bind="feedbackOf('aliases')" class="mt-1" />
                 </div>
               </div>
@@ -6985,11 +6988,11 @@ const removeAttachment = async (name: string) => {
           </section>
 
           <section class="launch-group space-y-4" aria-labelledby="info-artwork-heading">
-            <h3 id="info-artwork-heading" class="detail-group-heading">Artwork</h3>
+            <h3 id="info-artwork-heading" class="detail-group-heading">{{ t("game.info.artwork") }}</h3>
             <div class="info-grid">
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-cover" class="settings-field-label">Cover image URL</label>
+                  <label for="detail-cover" class="settings-field-label">{{ t("game.info.cover_image_url") }}</label>
                   <FieldLockMark field="cover_image_path" :state="lockStateOf('cover_image_path')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('cover_image')" class="ml-auto" />
                   <button
@@ -7005,14 +7008,14 @@ const removeAttachment = async (name: string) => {
                     @click="resetFieldToSource('cover_image_path')"
                   >
                     <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{{ t("common.button.reset") }}</span>
                   </button>
                 </div>
                 <p id="detail-lock-desc-cover_image_path" class="sr-only">{{ resetGuardReason('cover_image_path') || fieldLockDescription('cover_image_path', lockStateOf('cover_image_path')) }}</p>
                 <input
                   v-model="coverImage" id="detail-cover" :aria-describedby="lockNoteId('cover_image_path')"
                   type="text"
-                  placeholder="https://..."
+                  :placeholder="t('game.info.https')"
                   class="settings-input w-full"
                   :readonly="moving"
                   :aria-invalid="invalidAttr('cover_image')"
@@ -7021,8 +7024,8 @@ const removeAttachment = async (name: string) => {
                 />
                 <FieldSaveFeedback v-if="hasError('cover_image')" v-bind="feedbackOf('cover_image')" class="mt-1" />
                 <div class="flex flex-wrap gap-2 mt-2">
-                  <button type="button" class="ui-card-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
-                  <button v-if="localCoverName" type="button" class="ui-card-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
+                  <button type="button" class="ui-card-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">{{ t("game.info.choose_image_file") }}</button>
+                  <button v-if="localCoverName" type="button" class="ui-card-btn" :disabled="coverBusy" @click="changeLocalCover(true)">{{ t("game.info.remove_local_cover") }}</button>
                 </div>
                 <GameCoverPicker
                   v-if="game && typeof game.id === 'number'"
@@ -7036,27 +7039,27 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-full">
                 <div class="field-label-row">
-                  <label for="detail-user-screenshots" class="settings-field-label">Screenshot URLs</label>
+                  <label for="detail-user-screenshots" class="settings-field-label">{{ t("game.info.screenshot_urls") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('user_screenshots')" class="ml-auto" />
                 </div>
-                <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" placeholder="One http:// or https:// image URL per line" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
-                <p class="text-xs mt-1" style="color: var(--text-muted)">Your screenshot links stay separate from source screenshots and respect site settings.</p>
+                <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" :placeholder="t('game.info.one_http_or_https_image')" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
+                <p class="text-xs mt-1" style="color: var(--text-muted)">{{ t("game.info.your_screenshot_links_stay_separate") }}</p>
                 <FieldSaveFeedback v-if="hasError('user_screenshots')" v-bind="feedbackOf('user_screenshots')" class="mt-1" />
               </div>
             </div>
           </section>
 
           <section class="launch-group space-y-4" aria-labelledby="info-links-heading" data-testid="info-links">
-            <h3 id="info-links-heading" class="detail-group-heading">Links</h3>
+            <h3 id="info-links-heading" class="detail-group-heading">{{ t("game.info.links") }}</h3>
             <div>
               <div class="field-label-row">
-                <label for="detail-url" class="settings-field-label">F95Zone thread URL</label>
+                <label for="detail-url" class="settings-field-label">{{ t("game.links_tab.f95zone_thread_url") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('f95_url')" />
               </div>
               <input
                 v-model="f95Url" id="detail-url"
                 type="text"
-                placeholder="https://f95zone.to/threads/..."
+                :placeholder="t('game.links_tab.https_f95zone_to_threads')"
                 class="settings-input w-full"
                 style="color: var(--brand-text)"
                 :aria-invalid="invalidAttr('f95_url')"
@@ -7064,20 +7067,20 @@ const removeAttachment = async (name: string) => {
                 @keydown.enter.prevent="commitText('f95_url')"
               />
               <FieldSaveFeedback v-if="hasError('f95_url')" v-bind="feedbackOf('f95_url')" class="mt-1" />
-              <button v-if="hasError('f95_url') && threadOwner?.field === 'f95_url'" type="button" class="ui-card-btn mt-2" data-testid="offer-part" @click="addToThreadOwner">Add this game's file to {{ threadOwner.title }} as a part…</button>
+              <button v-if="hasError('f95_url') && threadOwner?.field === 'f95_url'" type="button" class="ui-card-btn mt-2" data-testid="offer-part" @click="addToThreadOwner">{{ t("game.links_tab.add_this_games_file", { title: threadOwner.title }) }}</button>
             </div>
 
             <template v-if="showLc">
               <div>
                 <div class="field-label-row">
-                  <label for="detail-lc-url" class="settings-field-label">LewdCorner thread URL</label>
+                  <label for="detail-lc-url" class="settings-field-label">{{ t("game.links_tab.lewdcorner_thread_url") }}</label>
                   <FieldSaveFeedback v-bind="statusOf('lc_url')" />
                 </div>
                 <input
                   id="detail-lc-url"
                   v-model="lcUrl"
                   type="text"
-                  placeholder="https://lewdcorner.com/threads/..."
+                  :placeholder="t('game.links_tab.https_lewdcorner_com_threads')"
                   class="settings-input w-full"
                   style="color: var(--brand-text)"
                   :aria-invalid="invalidAttr('lc_url')"
@@ -7085,54 +7088,54 @@ const removeAttachment = async (name: string) => {
                   @keydown.enter.prevent="commitText('lc_url')"
                 />
                 <FieldSaveFeedback v-if="hasError('lc_url')" v-bind="feedbackOf('lc_url')" class="mt-1" />
-              <button v-if="hasError('lc_url') && threadOwner?.field === 'lc_url'" type="button" class="ui-card-btn mt-2" data-testid="offer-part" @click="addToThreadOwner">Add this game's file to {{ threadOwner.title }} as a part…</button>
+              <button v-if="hasError('lc_url') && threadOwner?.field === 'lc_url'" type="button" class="ui-card-btn mt-2" data-testid="offer-part" @click="addToThreadOwner">{{ t("game.links_tab.add_this_games_file", { title: threadOwner.title }) }}</button>
               </div>
             </template>
 
             <div>
               <div class="field-label-row">
-                <label for="detail-site-url" class="settings-field-label">Other site pages</label>
+                <label for="detail-site-url" class="settings-field-label">{{ t("game.links_tab.other_site_pages") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('links')" />
               </div>
-              <p class="text-xs mb-2" style="color: var(--text-muted)">DLsite, VNDB and other known game pages. They add sources for details and update checks.</p>
+              <p class="text-xs mb-2" style="color: var(--text-muted)">{{ t("game.links_tab.dlsite_vndb_and_other_known") }}</p>
               <ul v-if="siteLinks.length" class="space-y-2 mb-2">
                 <li v-for="(link, index) in siteLinks" :key="typeof link === 'string' ? link : link.url" class="flex items-center gap-2 min-w-0 text-sm">
                   <span class="min-w-0 truncate" :title="typeof link === 'string' ? link : link.url">
                     {{ typeof link === "string" ? link : `${storeLabel(link.source)} · ${link.url}` }}
                   </span>
                   <button type="button" class="ui-card-btn !py-1 !text-xs"
-                    :aria-label="`Remove ${typeof link === 'string' ? link : storeLabel(link.source)} link`"
-                    data-remove="site-links" @click="removeSitePage(index)">Remove</button>
+                    :aria-label="t('game.links_tab.remove_link', { name: typeof link === 'string' ? link : storeLabel(link.source) })"
+                    data-remove="site-links" @click="removeSitePage(index)">{{ t("common.button.remove") }}</button>
                 </li>
               </ul>
               <div class="flex items-center gap-2">
                 <input id="detail-site-url" ref="sitePageInput" v-model="newSitePage" class="settings-input min-w-0 flex-1"
-                  type="url" placeholder="https://…" @keydown.enter.prevent="addSitePage"
+                  type="url" :placeholder="t('game.links_tab.https')" @keydown.enter.prevent="addSitePage"
                   :aria-invalid="invalidAttr('links') || !!siteLinkClientError" />
-                <button type="button" class="ui-card-btn" :disabled="!newSitePage.trim()" @click="addSitePage">Add link</button>
+                <button type="button" class="ui-card-btn" :disabled="!newSitePage.trim()" @click="addSitePage">{{ t("game.links_tab.add_link") }}</button>
               </div>
               <div
                 v-if="pendingBookmarkCandidate"
                 class="mt-2 rounded-lg p-3 space-y-2"
                 style="background: var(--bg-raised); border: 1px solid var(--border)"
                 role="region"
-                aria-label="Confirm personal bookmark"
+                :aria-label="t('game.links_tab.confirm_personal_bookmark')"
                 data-testid="detail-bookmark-confirm"
               >
                 <p class="text-xs" style="color: var(--text-secondary)">
-                  wLib does not know this site. Save <span class="font-mono" style="color: var(--text-primary)">{{ pendingBookmarkCandidate.url }}</span> as a personal bookmark?
+                  <TText name="game.links_tab.unknown_site" :values="{ url: pendingBookmarkCandidate.url }"><template #url="{ text }"><span class="font-mono" style="color: var(--text-primary)">{{ text }}</span></template></TText>
                 </p>
                 <p class="text-xs" style="color: var(--text-muted)">
-                  Bookmarks are personal references only and travel with your library, including query strings.
+                  {{ t("game.links_tab.bookmarks_are_personal_references_only") }}
                 </p>
                 <div>
-                  <label for="detail-bookmark-confirm-label" class="settings-field-label mb-1">Label (optional)</label>
+                  <label for="detail-bookmark-confirm-label" class="settings-field-label mb-1">{{ t("game.links_tab.label_optional") }}</label>
                   <input
                     id="detail-bookmark-confirm-label"
                     ref="detailBookmarkConfirmLabel"
                     v-model="pendingBookmarkLabel"
                     type="text"
-                    placeholder="Creator page, devlog…"
+                    :placeholder="t('game.links_tab.creator_page_devlog')"
                     class="settings-input w-full"
                     @keydown.enter.prevent="confirmPendingBookmark"
                     @keydown.esc.stop.prevent="cancelPendingBookmark"
@@ -7140,8 +7143,8 @@ const removeAttachment = async (name: string) => {
                   <p v-if="pendingBookmarkError" class="text-xs mt-1" style="color: var(--danger-text)" role="alert">{{ pendingBookmarkError }}</p>
                 </div>
                 <div class="flex items-center gap-2">
-                  <button type="button" class="ui-card-btn" data-testid="detail-bookmark-confirm-save" @click="confirmPendingBookmark">Save as bookmark</button>
-                  <button type="button" class="ui-card-btn" data-testid="detail-bookmark-confirm-cancel" @click="cancelPendingBookmark">Cancel</button>
+                  <button type="button" class="ui-card-btn" data-testid="detail-bookmark-confirm-save" @click="confirmPendingBookmark">{{ t("game.links_tab.save_as_bookmark") }}</button>
+                  <button type="button" class="ui-card-btn" data-testid="detail-bookmark-confirm-cancel" @click="cancelPendingBookmark">{{ t("common.button.cancel") }}</button>
                 </div>
               </div>
               <p v-else-if="siteLinkClientError" class="text-xs mt-2" style="color: var(--danger-text)" role="alert" data-testid="site-link-error">{{ siteLinkClientError }}</p>
@@ -7150,11 +7153,11 @@ const removeAttachment = async (name: string) => {
 
             <div data-testid="detail-personal-bookmarks">
               <div class="field-label-row">
-                <label for="detail-bookmark-url" class="settings-field-label">Personal bookmarks</label>
+                <label for="detail-bookmark-url" class="settings-field-label">{{ t("game.links_tab.personal_bookmarks") }}</label>
                 <FieldSaveFeedback v-bind="statusOf('personal_bookmarks')" />
               </div>
               <p class="text-xs mb-2" style="color: var(--text-muted)">
-                Personal web references. Bookmarks never match games, check for updates or load pages automatically. Saved URLs travel with your library, including query strings — avoid signed download links.
+                {{ t("game.links_tab.personal_web_references_bookmarks_never") }}
               </p>
               <ul v-if="personalBookmarks.length" class="space-y-2 mb-2">
                 <li
@@ -7169,8 +7172,8 @@ const removeAttachment = async (name: string) => {
                         ref="detailEditBookmarkLabel"
                         v-model="editBookmarkLabel"
                         type="text"
-                        placeholder="Label (optional)"
-                        aria-label="Edit bookmark label"
+                        :placeholder="t('game.links_tab.label_optional')"
+                        :aria-label="t('game.links_tab.edit_bookmark_label')"
                         class="settings-input w-full"
                         @keydown.enter.prevent="saveEditBookmark"
                         @keydown.esc.stop.prevent="cancelEditBookmark"
@@ -7178,16 +7181,16 @@ const removeAttachment = async (name: string) => {
                       <input
                         v-model="editBookmarkUrl"
                         type="url"
-                        placeholder="https://…"
-                        aria-label="Edit bookmark URL"
+                        :placeholder="t('game.links_tab.https')"
+                        :aria-label="t('game.links_tab.edit_bookmark_url')"
                         class="settings-input w-full font-mono"
                         @keydown.enter.prevent="saveEditBookmark"
                         @keydown.esc.stop.prevent="cancelEditBookmark"
                       />
                       <p v-if="editBookmarkError" class="text-xs" style="color: var(--danger-text)" role="alert" data-testid="bookmark-edit-error">{{ editBookmarkError }}</p>
                       <div class="flex items-center gap-2">
-                        <button type="button" class="ui-card-btn !py-1 !text-xs" data-testid="bookmark-edit-save" @click="saveEditBookmark">Save</button>
-                        <button type="button" class="ui-card-btn !py-1 !text-xs" data-testid="bookmark-edit-cancel" @click="cancelEditBookmark">Cancel</button>
+                        <button type="button" class="ui-card-btn !py-1 !text-xs" data-testid="bookmark-edit-save" @click="saveEditBookmark">{{ t("common.button.save") }}</button>
+                        <button type="button" class="ui-card-btn !py-1 !text-xs" data-testid="bookmark-edit-cancel" @click="cancelEditBookmark">{{ t("common.button.cancel") }}</button>
                       </div>
                     </div>
                   </template>
@@ -7197,9 +7200,9 @@ const removeAttachment = async (name: string) => {
                         <span class="block truncate text-sm" style="color: var(--text-primary)">{{ bookmarkDisplayLabel(bm) }}</span>
                         <span class="block truncate text-xs font-mono" style="color: var(--text-muted)">{{ bookmarkDisplayHost(bm.url) }}</span>
                       </button>
-                      <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="`Open bookmark ${bookmarkDisplayLabel(bm)}`" @click="openBookmark(bm.url)">Open</button>
-                      <button type="button" class="ui-card-btn !py-1 !text-xs" :data-bookmark-edit="index" :aria-label="`Edit bookmark ${bookmarkDisplayLabel(bm)}`" @click="startEditBookmark(index)">Edit</button>
-                      <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="`Remove bookmark ${bookmarkDisplayLabel(bm)}`" data-remove="bookmarks" @click="removePersonalBookmarkEntry(index)">Remove</button>
+                      <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="t('game.links_tab.open_bookmark', { bookmark_display: bookmarkDisplayLabel(bm) })" @click="openBookmark(bm.url)">{{ t("common.button.open") }}</button>
+                      <button type="button" class="ui-card-btn !py-1 !text-xs" :data-bookmark-edit="index" :aria-label="t('game.links_tab.edit_bookmark', { bookmark_display: bookmarkDisplayLabel(bm) })" @click="startEditBookmark(index)">{{ t("common.button.edit") }}</button>
+                      <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="t('game.links_tab.remove_bookmark', { bookmark_display: bookmarkDisplayLabel(bm) })" data-remove="bookmarks" @click="removePersonalBookmarkEntry(index)">{{ t("common.button.remove") }}</button>
                     </div>
                   </template>
                 </li>
@@ -7210,8 +7213,8 @@ const removeAttachment = async (name: string) => {
                   ref="detailNewBookmarkUrlInput"
                   v-model="newBookmarkUrl"
                   type="url"
-                  placeholder="https://example.com/page"
-                  aria-label="Personal bookmark URL"
+                  :placeholder="t('game.links_tab.https_example_com_page')"
+                  :aria-label="t('game.links_tab.personal_bookmark_url')"
                   class="settings-input w-full font-mono"
                   :aria-invalid="!!newBookmarkError || invalidAttr('personal_bookmarks')"
                   @keydown.enter.prevent="addPersonalBookmarkEntry"
@@ -7221,12 +7224,12 @@ const removeAttachment = async (name: string) => {
                     id="detail-bookmark-label"
                     v-model="newBookmarkLabel"
                     type="text"
-                    placeholder="Label (optional)"
-                    aria-label="Personal bookmark label"
+                    :placeholder="t('game.links_tab.label_optional')"
+                    :aria-label="t('game.links_tab.personal_bookmark_label')"
                     class="settings-input min-w-0 flex-1"
                     @keydown.enter.prevent="addPersonalBookmarkEntry"
                   />
-                  <button type="button" class="ui-card-btn" :disabled="!newBookmarkUrl.trim()" @click="addPersonalBookmarkEntry">Add bookmark</button>
+                  <button type="button" class="ui-card-btn" :disabled="!newBookmarkUrl.trim()" @click="addPersonalBookmarkEntry">{{ t("game.links_tab.add_bookmark") }}</button>
                 </div>
               </div>
               <p v-if="newBookmarkError" class="text-xs mt-1" style="color: var(--danger-text)" role="alert" data-testid="bookmark-add-error">{{ newBookmarkError }}</p>
@@ -7235,12 +7238,12 @@ const removeAttachment = async (name: string) => {
 
             <div class="lock-scope">
               <div class="field-label-row">
-                <label for="detail-links" class="settings-field-label">Developer links</label>
+                <label for="detail-links" class="settings-field-label">{{ t("game.links_tab.developer_links") }}</label>
                 <FieldLockMark field="external_links" :state="lockStateOf('external_links')" @show="showLocks" />
                 <FieldSaveFeedback v-bind="statusOf('external_links')" class="ml-auto" />
               </div>
               <p id="detail-lock-desc-external_links" class="sr-only">{{ fieldLockDescription('external_links', lockStateOf('external_links')) }}</p>
-              <textarea v-model="linksText" id="detail-links" :aria-describedby="lockNoteId('external_links')" rows="3" placeholder="One URL per line: Patreon, itch.io, Discord…" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
+              <textarea v-model="linksText" id="detail-links" :aria-describedby="lockNoteId('external_links')" rows="3" :placeholder="t('game.links_tab.one_url_per_line_patreon')" class="settings-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
               <FieldSaveFeedback v-if="hasError('external_links')" v-bind="feedbackOf('external_links')" class="mt-1" />
               <div v-if="detailLinks.length" class="flex flex-wrap gap-2 mt-2">
                 <button v-for="url in detailLinks" :key="url" type="button" class="modal-toolbar-action ui-action-btn" :title="url" @click="api.openInBrowser(url)">
@@ -7254,7 +7257,7 @@ const removeAttachment = async (name: string) => {
             <div v-if="infoReturn?.path === 'data'" class="source-return-bar">
               <button type="button" class="source-action-btn" data-testid="info-return" @click="returnFromInfo">{{ infoReturnLabel }}</button>
             </div>
-            <h3 id="info-data-heading" class="detail-group-heading">Where data comes from</h3>
+            <h3 id="info-data-heading" class="detail-group-heading">{{ t("game.links_tab.where_data_comes") }}</h3>
             <GameFieldSources
               :game-id="game.id"
               :revision="sourcesRevision"
@@ -7309,7 +7312,7 @@ const removeAttachment = async (name: string) => {
         <section v-show="activeTab === 'Notes'" id="game-detail-panel-Notes" role="tabpanel" aria-labelledby="game-detail-tab-Notes" tabindex="0" class="space-y-6">
           <div>
             <div class="flex items-center justify-between mb-3">
-              <h3 class="detail-group-heading">Notes</h3>
+              <h3 class="detail-group-heading">{{ t("game.notes.notes") }}</h3>
               <FieldSaveFeedback v-bind="statusOf('progress')" class="ml-auto mr-3" />
               <!-- With no notes, the empty state's "Start writing" is the only way in. -->
               <button
@@ -7318,7 +7321,7 @@ const removeAttachment = async (name: string) => {
                 class="ui-card-btn"
                 @click="notesEditing = true"
               >
-                Edit
+                {{ t("common.button.edit") }}
               </button>
               <button
                 v-else-if="notesEditing"
@@ -7326,7 +7329,7 @@ const removeAttachment = async (name: string) => {
                 class="ui-card-btn"
                 @click="notesEditing = false"
               >
-                Preview
+                {{ t("game.notes.preview") }}
               </button>
             </div>
             <FieldSaveFeedback v-if="hasError('progress')" v-bind="feedbackOf('progress')" class="mb-2" />
@@ -7342,55 +7345,55 @@ const removeAttachment = async (name: string) => {
                 class="rounded-lg p-4 text-sm"
                 style="background: var(--bg-raised); border: 1px solid var(--border); color: var(--text-muted)"
               >
-                <p class="mb-3">No notes yet. Track routes, choices, or progress for this game.</p>
+                <p class="mb-3">{{ t("game.notes.no_notes_yet_track_routes") }}</p>
                 <button type="button" class="ui-card-btn" @click="notesEditing = true">
-                  Start writing
+                  {{ t("game.notes.start_writing") }}
                 </button>
               </div>
             </div>
             <div v-else>
               <textarea
                 v-model="notes"
-                aria-label="Game notes"
+                :aria-label="t('game.notes.game_notes')"
                 rows="10"
-                placeholder="# Notes&#10;&#10;Track routes, choices, and progress here. Markdown is supported."
+                :placeholder="t('game.notes.notes_track_routes_choices')"
                 class="settings-input w-full font-mono notes-editor"
                 :aria-invalid="invalidAttr('progress')"
                 @blur="commitText('progress')"
               ></textarea>
               <p class="text-xs mt-2" style="color: var(--text-muted)">
-                Markdown is supported.
+                {{ t("game.notes.markdown_is_supported") }}
               </p>
             </div>
           </div>
 
           <div class="min-w-0">
             <div class="field-label-row">
-              <h3 class="detail-group-heading">Guides</h3>
+              <h3 class="detail-group-heading">{{ t("game.notes.guides") }}</h3>
               <FieldSaveFeedback v-bind="statusOf('note_links')" />
             </div>
             <form class="flex flex-wrap gap-2 mb-2" @submit.prevent="addNoteLink">
-              <input v-model="newNoteLinkUrl" aria-label="Guide URL" @input="noteLinkError = ''" placeholder="https://example.com/walkthrough" class="settings-input flex-1 min-w-0" />
-              <input v-model="newNoteLinkLabel" aria-label="Guide label" placeholder="Label (optional)" maxlength="200" class="settings-input flex-1 min-w-0" />
-              <button type="submit" class="ui-card-btn">Add guide</button>
+              <input v-model="newNoteLinkUrl" data-guide-url :aria-label="t('game.notes.guide_url')" @input="noteLinkError = ''" :placeholder="t('game.notes.https_example_com_walkthrough')" class="settings-input flex-1 min-w-0" />
+              <input v-model="newNoteLinkLabel" :aria-label="t('game.notes.guide_label')" :placeholder="t('game.notes.label_optional')" maxlength="200" class="settings-input flex-1 min-w-0" />
+              <button type="submit" class="ui-card-btn">{{ t("game.notes.add_guide") }}</button>
             </form>
             <p v-if="noteLinkError" class="text-xs mb-2" role="alert" style="color: var(--danger-text)">{{ noteLinkError }}</p>
             <FieldSaveFeedback v-if="hasError('note_links')" v-bind="feedbackOf('note_links')" class="mb-2" />
-            <p v-if="!noteLinks.length" class="text-xs" style="color: var(--text-muted)">No guides yet. Add walkthroughs, maps or other help pages for this game.</p>
+            <p v-if="!noteLinks.length" class="text-xs" style="color: var(--text-muted)">{{ t("game.notes.no_guides_yet_add_walkthroughs") }}</p>
             <ul v-else class="space-y-2 min-w-0">
               <li v-for="(link, index) in noteLinks" :key="link.url" class="flex items-center gap-2 min-w-0 rounded-lg p-2" style="background: var(--bg-raised); border: 1px solid var(--border)">
                 <button type="button" class="flex-1 min-w-0 text-left" :title="link.url" @click="openNoteLink(link.url)">
                   <span class="block truncate text-sm" style="color: var(--text-primary)">{{ noteLinkLabel(link) }}</span>
                   <span class="block truncate text-xs" style="color: var(--text-muted)">{{ noteLinkHost(link) }}</span>
                 </button>
-                <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="`Remove guide ${noteLinkLabel(link)}`" data-remove="guides" @click="removeNoteLink(index)">Remove</button>
+                <button type="button" class="ui-card-btn !py-1 !text-xs" :aria-label="t('game.notes.remove_guide', { note_link: noteLinkLabel(link) })" data-remove="guides" @click="removeNoteLink(index)">{{ t("common.button.remove") }}</button>
               </li>
             </ul>
           </div>
 
           <div>
             <div class="flex items-center justify-between mb-3">
-              <h3 class="detail-group-heading">Attachments</h3>
+              <h3 class="detail-group-heading">{{ t("game.notes.attachments") }}</h3>
               <button
                 type="button"
                 class="ui-card-btn"
@@ -7398,7 +7401,7 @@ const removeAttachment = async (name: string) => {
                 data-testid="attach-file"
                 @click="attachFile"
               >
-                {{ attachingFile ? "Attaching…" : "Attach file" }}
+                {{ attachingFile ? t("game.notes.attaching") : t("game.notes.attach_file") }}
               </button>
             </div>
             <div
@@ -7406,14 +7409,14 @@ const removeAttachment = async (name: string) => {
               class="text-xs"
               style="color: var(--text-muted)"
             >
-              Loading attachments…
+              {{ t("game.notes.loading_attachments") }}
             </div>
             <p
               v-else-if="!attachments.length"
               class="text-xs"
               style="color: var(--text-muted)"
             >
-              No files attached.
+              {{ t("game.notes.no_files_attached") }}
             </p>
             <ul v-else class="space-y-2">
               <li
@@ -7425,7 +7428,7 @@ const removeAttachment = async (name: string) => {
                 <button
                   type="button"
                   class="flex-1 min-w-0 text-left"
-                  :title="`Open ${item.name}`"
+                  :title="t('game.notes.open', { item: item.name })"
                   @click="openAttachment(item.name)"
                 >
                   <span class="block truncate text-sm" style="color: var(--text-primary)">{{ item.name }}</span>
@@ -7436,10 +7439,10 @@ const removeAttachment = async (name: string) => {
                   class="ui-card-btn !py-1 !text-xs"
                   :disabled="removingAttachment === item.name"
                   data-remove="attachments"
-                  :aria-label="removingAttachment === item.name ? undefined : `Remove ${item.name}`"
+                  :aria-label="removingAttachment === item.name ? undefined : t('game.notes.remove', { item: item.name })"
                   @click="removeAttachment(item.name)"
                 >
-                  {{ removingAttachment === item.name ? "Removing…" : "Remove" }}
+                  {{ removingAttachment === item.name ? t("game.notes.removing") : t("common.button.remove") }}
                 </button>
               </li>
             </ul>
@@ -7501,8 +7504,8 @@ const removeAttachment = async (name: string) => {
                 v-if="footerDownloadStatus"
                 type="button"
                 class="modal-toolbar-action ui-action-btn footer-download-status"
-                :aria-label="`${footerDownloadStatus}. Open Downloads`"
-                :title="`${footerDownloadStatus}. Open Downloads`"
+                :aria-label="t('game.footer.open_downloads', { footer_download_status: footerDownloadStatus })"
+                :title="t('game.footer.open_downloads', { footer_download_status: footerDownloadStatus })"
                 data-testid="game-download-status"
                 @click="closeAndNavigate('/downloads')"
               >{{ footerDownloadStatus }}</button>
@@ -7515,8 +7518,8 @@ const removeAttachment = async (name: string) => {
                 class="update-menu update-menu--primary"
                 data-testid="game-detail-update"
                 :items="updateMenuItems"
-                menu-label="More update actions"
-                button-label="More update actions"
+                :menu-label="t('game.footer.more_update_actions')"
+                :button-label="t('game.footer.more_update_actions')"
                 :main-describedby="updateHint && !updateBlockedReason ? 'game-detail-update-hint' : undefined"
                 :main-disabled="!!updateBlockedReason"
                 :main-disabled-reason="updateBlockedReason"
@@ -7527,10 +7530,13 @@ const removeAttachment = async (name: string) => {
               >
                 <template #main>
                   <component :is="UPDATE_ICONS[updateAction]" class="ui-action-icon" aria-hidden="true" />
-                  <template v-if="updateAction === 'download'">Download update</template>
-                  <template v-else-if="updateAction === 'install-ready'">Install update</template>
+                  <template v-if="updateAction === 'download'">{{ t("game.footer.download_update") }}</template>
+                  <template v-else-if="updateAction === 'install-ready'">{{ t("game.footer.install_update") }}</template>
                   <!-- A narrow footer shows "Install update…", so Play stays on the same line. -->
-                  <span v-else>Install update<span class="footer-wide-text"> from archive</span>…</span>
+                  <template v-else>
+                    <span class="footer-wide-text">{{ INSTALL_UPDATE_LABEL }}</span>
+                    <span class="footer-narrow-text">{{ t("game.footer.install_update_short") }}</span>
+                  </template>
                 </template>
               </MenuButton>
             </div>
@@ -7542,8 +7548,8 @@ const removeAttachment = async (name: string) => {
               :class="footerMain.id === 'exe' ? 'footer-menu' : 'footer-menu update-menu--primary'"
               data-testid="game-detail-main"
               :items="footerMenuItems"
-              menu-label="More ways to install"
-              button-label="More ways to install"
+              :menu-label="t('game.footer.more_ways_to_install')"
+              :button-label="t('game.footer.more_ways_to_install')"
               :main-describedby="footerMain.hint ? 'game-detail-main-hint' : undefined"
               :main-disabled="!!footerMain.blockedReason"
               :main-disabled-reason="footerMain.blockedReason"
@@ -7595,8 +7601,8 @@ const removeAttachment = async (name: string) => {
     <FindLinksReviewDialog
       v-model="migrateReviewOpen"
       :entries="migrateReviewEntries"
-      :title="gameIsUnlinked ? 'Find sources' : 'Change source'"
-      submit-label="Apply"
+      :title="gameIsUnlinked ? t('game.footer.find_sources') : t('game.footer.change_source')"
+      :submit-label="t('common.button.apply')"
       @apply="applySingleMigrate"
     />
     <ChangelogDialog
@@ -8340,6 +8346,7 @@ p.dropped-cover-bar {
   justify-content: center;
   min-width: 6.5rem;
 }
+.footer-narrow-text { display: none; }
 .footer-launch-btn.ui-setup-btn {
   color: var(--text-primary);
 }
@@ -8350,6 +8357,7 @@ p.dropped-cover-bar {
 
 @container game-detail (max-width: 36rem) {
   .footer-wide-text { display: none; }
+  .footer-narrow-text { display: inline; }
 }
 
 /* The tab list sticks under the compact bar while the panel scrolls. */
@@ -8928,6 +8936,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .launch-target-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -8935,9 +8944,10 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   padding: 0.55rem 0.6rem;
 }
 
+/* Long buttons, as in other languages, go below the name. */
 .launch-target-main {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 8rem;
 }
 
 .launch-target-form {
@@ -9034,9 +9044,9 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .launch-target-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-  flex-shrink: 0;
 }
 
 .launch-target-action,
@@ -9111,8 +9121,11 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 @media (max-width: 768px) {
   .launch-target-row {
-    flex-direction: column;
+    flex-flow: column;
     align-items: stretch;
+  }
+  .launch-target-main {
+    flex-basis: auto;
   }
 
   .launch-target-form {
@@ -9121,7 +9134,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
   .launch-target-actions {
     justify-content: flex-start;
-    flex-wrap: wrap;
   }
 
   .launch-target-form-actions {

@@ -15,6 +15,7 @@ import {
   IconPlayerStopFilled,
   IconPointFilled,
 } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
@@ -84,7 +85,11 @@ const lastPlayedText = computed(() => (props.game.last_played ? formatLastPlayed
 const quietPlay = computed(() => !props.running && !props.backingUpSaves && installed.value);
 const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running || !!props.backingUpSaves));
 const effectiveTargets = computed(() => (additionalTargets.value ? getEffectiveLaunchTargets(props.game) : []));
-const playLabel = computed(() => (props.backingUpSaves ? `Backing up saves for ${props.game.title}` : `${!installed.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`));
+const playLabel = computed(() => (props.backingUpSaves
+  ? t("library.card.backing_up_saves_of", { title: props.game.title })
+  : !installed.value ? t("library.card.set_up_game", { title: props.game.title })
+    : props.running ? t("library.card.stop_game", { title: props.game.title })
+      : t("library.card.play_game", { title: props.game.title })));
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
   canDownload: props.canDownloadUpdate,
@@ -144,32 +149,32 @@ const onUpdateClick = (event: MouseEvent) => {
             class="w-3.5 h-3.5 shrink-0"
             style="color: var(--favorite)"
             role="img"
-            aria-label="Favorite"
+            :aria-label="t('library.card.favorite')"
           />
           <span
             v-if="running"
             class="running-label shrink-0"
-            ><IconPointFilled class="w-2.5 h-2.5" aria-hidden="true" />Running</span
+            ><IconPointFilled class="w-2.5 h-2.5" aria-hidden="true" />{{ t("library.card.running") }}</span
           >
           <span
             v-else-if="backingUpSaves"
             class="running-label shrink-0"
             role="status"
-            ><IconLoader2 class="w-3 h-3 animate-spin" aria-hidden="true" />Backing up saves…</span
+            ><IconLoader2 class="w-3 h-3 animate-spin" aria-hidden="true" />{{ t("library.card.backing_up_saves") }}</span
           >
           <IconLoader2
             v-if="game.metadata_pending"
             class="w-3.5 h-3.5 shrink-0 animate-spin"
             style="color: var(--text-muted)"
             role="img"
-            aria-label="Fetching F95 info"
+            :aria-label="t('library.card.fetching_f95_info_label')"
           />
         </div>
       </td>
       <td class="col-version">
-        <span v-if="updateAvailable" :id="`versions-${game.id}`" hidden>Installed {{ game.version || "Unknown" }}. Update {{ game.latest_version }}.</span>
+        <span v-if="updateAvailable" :id="`versions-${game.id}`" hidden>{{ t("library.card.installed_and_update", { installed: game.version || t("library.card.unknown"), latest: game.latest_version ?? "" }) }}</span>
         <div class="row-versions flex items-center gap-1">
-          <span class="row-version-text font-mono text-xs" dir="rtl" :title="game.version || 'Unknown'"><bdi dir="ltr">{{ game.version || "Unknown" }}</bdi></span>
+          <span class="row-version-text font-mono text-xs" dir="rtl" :title="game.version || t('library.card.unknown')"><bdi dir="ltr">{{ game.version || t("library.card.unknown") }}</bdi></span>
           <component
             v-if="updateAvailable"
             :is="selectionMode ? 'span' : 'button'"
@@ -191,8 +196,8 @@ const onUpdateClick = (event: MouseEvent) => {
               class="update-marker-icon"
               aria-hidden="true"
             /><span v-if="updateTag.showStatus" class="update-marker-status">{{ updateTag.statusText }}</span
-            ><template v-else><span>Update</span><span class="update-marker-version" dir="rtl"><bdi dir="ltr">{{ game.latest_version }}</bdi></span></template></span></component>
-          <span v-if="unplayed" class="unplayed-label">Unplayed</span>
+            ><template v-else><span>{{ t("library.card.update") }}</span><span class="update-marker-version" dir="rtl"><bdi dir="ltr">{{ game.latest_version }}</bdi></span></template></span></component>
+          <span v-if="unplayed" class="unplayed-label">{{ t("library.card.unplayed") }}</span>
         </div>
       </td>
       <td class="col-status library-table-clip" :title="playStatus.label">
@@ -213,7 +218,7 @@ const onUpdateClick = (event: MouseEvent) => {
       </td>
       <td class="col-state">
         <div v-if="hasStatePills" class="flex items-center gap-1">
-          <span v-if="wishlisted" class="wishlist-pill shrink-0">Wishlist</span>
+          <span v-if="wishlisted" class="wishlist-pill shrink-0">{{ t("library.card.wishlist") }}</span>
           <span
             v-if="manualStatus"
             class="shrink-0"
@@ -221,36 +226,36 @@ const onUpdateClick = (event: MouseEvent) => {
             :title="manualStatus.attribution"
           >{{ manualStatus.label }}</span>
           <template v-else>
-            <span v-if="game.thread_completed" class="finished-pill shrink-0" title="Observed from source">Completed</span>
-            <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0" title="Observed from source">On hold</span>
-            <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0" title="Observed from source">Abandoned</span>
+            <span v-if="game.thread_completed" class="finished-pill shrink-0" :title="t('library.card.observed_from_source')">{{ t("library.card.completed") }}</span>
+            <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0" :title="t('library.card.observed_from_source')">{{ t("library.card.on_hold") }}</span>
+            <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0" :title="t('library.card.observed_from_source')">{{ t("library.card.abandoned") }}</span>
           </template>
         </div>
-        <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">None</span></span>
+        <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">{{ t("library.card.none") }}</span></span>
       </td>
       <td
         class="col-engine library-table-clip text-xs"
-        :title="game.engine || 'Unknown'"
+        :title="game.engine || t('library.card.unknown')"
       >
-        {{ game.engine || "Unknown" }}
+        {{ game.engine || t("library.card.unknown") }}
       </td>
       <td class="col-playtime row-tabular text-xs">
         <template v-if="playtimeText">{{ playtimeText }}</template>
-        <span v-else class="row-empty" title="Not played yet"><span aria-hidden="true">—</span><span class="sr-only">Not played yet</span></span>
+        <span v-else class="row-empty" :title="t('library.card.not_played_yet')"><span aria-hidden="true">—</span><span class="sr-only">{{ t("library.card.not_played_yet") }}</span></span>
       </td>
       <td
         class="col-last-played row-tabular text-xs"
-        :title="game.last_played || 'Not played yet'"
+        :title="game.last_played || t('library.card.not_played_yet')"
       >
         <template v-if="lastPlayedText">{{ lastPlayedText }}</template>
-        <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">Not played yet</span></span>
+        <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">{{ t("library.card.not_played_yet") }}</span></span>
       </td>
       <td class="col-actions">
         <div class="flex items-center justify-end gap-1">
           <button
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState || !!backingUpSaves"
-            :title="moveState ? queuedGameNote(!!moveCopy) : backingUpSaves ? 'Backing up saves…' : playLabel"
+            :title="moveState ? queuedGameNote(!!moveCopy) : backingUpSaves ? t('library.card.backing_up_saves') : playLabel"
             class="play-btn rounded-md"
             :class="[
               !installed ? 'ui-setup-btn row-setup-btn' : running ? 'ui-stop-btn row-play-icon-btn' : 'ui-play-btn row-play-icon-btn',
@@ -270,14 +275,14 @@ const onUpdateClick = (event: MouseEvent) => {
             />
             <template v-else-if="!installed">
               <IconFolderPlus class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Set up</span>
+              <span>{{ t("library.card.set_up") }}</span>
             </template>
             <IconPlayerPlayFilled v-else class="w-4 h-4" aria-hidden="true" />
           </button>
           <select
             v-if="additionalTargets"
-            :aria-label="`Choose launch target for ${game.title}`"
-            :title="`Choose launch target for ${game.title}`"
+            :aria-label="t('library.card.choose_launch_target', { title: game.title })"
+            :title="t('library.card.choose_launch_target', { title: game.title })"
             class="table-target-select"
             data-page-kept
             @click.stop

@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which actions the Discover game preview offers, and when a game that
 // Discover added only for a download is removed again.
+import { formatFixed, formatNumber, t, tCountPlain } from "../i18n/index.ts";
 import type { DiscoverGameDetails, GameRecord } from "../services/api";
 import { hasAvailableUpdate, updatesMuted, isInstalled } from "./libraryGames.ts";
 import { compareVersions, normalizeVersion, sameVersion } from "./versionOrder.ts";
 
 /** The words for a game's library state on Discover cards and previews. */
 export const DISCOVER_LIBRARY_LABELS: Record<string, string> = {
-  installed: "In library",
-  in_library: "In library",
-  wishlisted: "Wishlisted",
+  installed: t("discover.library.in_library"),
+  in_library: t("discover.library.in_library"),
+  wishlisted: t("discover.library.wishlisted"),
 };
 
-/** The backend's reason for a disabled Download, in plain words. */
+/** python-text: the backend's reason for a disabled Download, in plain words. */
 const DOWNLOAD_REASONS: Record<string, string> = {
-  "Needs LC Plus":
-    "Needs LC Plus, LewdCorner's paid membership: this thread is for Plus members only. If you have it, set LC Plus to Yes in Settings.",
+  "Needs LC Plus": // i18n-ignore: the reason of core/api_mixins/discover.py
+    t("discover.download.needs_lc_plus"),
 };
 
 /** The library row fields that say which version is installed and which is newer. */
@@ -113,9 +114,9 @@ export const discoverActions = (
       shown,
       enabled: available,
       kind,
-      label: kind === "first" ? "Download game" : kind === "update" ? "Download update" : "Download again",
+      label: kind === "first" ? t("discover.download.game") : kind === "update" ? t("discover.download.update") : t("discover.download.again"),
       // A new game is added on Download and removed again when no download starts.
-      note: available && !game.library ? "Adds the game to your library once the download starts." : "",
+      note: available && !game.library ? t("discover.download.adds_the_game") : "",
       reason: available ? "" : (DOWNLOAD_REASONS[game.download.reason] ?? game.download.reason),
     },
     openInLibrary: !!game.library,
@@ -138,15 +139,17 @@ export const discoverLoadError = (result: { error?: string; error_code?: string 
   const error = (result.error ?? "").trim().replace(/\.$/, "");
   switch (result.error_code) {
     case "unknown_game":
-      return { title: "This game is no longer in the catalog.", detail: "The catalog was updated. Close this window and search again." };
+      return { title: t("discover.load_error.unknown_game.title"), detail: t("discover.load_error.unknown_game.detail") };
     case "not_ready":
-      return { title: "The game catalog is still loading.", detail: "Wait a moment, then try again." };
+      return { title: t("discover.load_error.not_ready.title"), detail: t("discover.load_error.not_ready.detail") };
     case "catalog_off":
-      return { title: "The game catalog is turned off.", detail: "Turn on the catalog in Settings to use Discover." };
+      return { title: t("discover.load_error.catalog_off.title"), detail: t("discover.load_error.catalog_off.detail") };
   }
-  if (!error || error === "Could not read the catalog")
-    return { title: "Could not load this game.", detail: "wLib could not read the game catalog." };
-  return { title: "Could not load this game.", detail: `wLib could not read the game catalog: ${error}.` };
+  const title = t("discover.load_error.other.title");
+  // python-text: core/api_mixins/discover.py says no more than "Could not read the catalog".
+  if (!error || error === "Could not read the catalog") // i18n-ignore: the text of the backend
+    return { title, detail: t("discover.load_error.other.detail") };
+  return { title, detail: t("discover.load_error.other.reason", { error }) };
 };
 
 /**
@@ -167,10 +170,9 @@ export const discardAfterPickerClose = (
 export const discoverRatingNote = (game: Pick<DiscoverGameDetails, "wrating" | "rating" | "rating_count">): string => {
   if (game.wrating !== null && game.rating !== null && game.rating_count !== null) {
     const count = game.rating_count;
-    const reviews = `${count.toLocaleString("en-US")} ${count === 1 ? "review" : "reviews"}`;
-    return `F95, adjusted for ${reviews} (thread: ${game.rating.toFixed(1)})`;
+    return tCountPlain("discover.rating.note", count, { number: formatNumber(count, undefined, "en-US"), rating: formatFixed(game.rating, 1) });
   }
-  return "F95, review count not known yet";
+  return t("discover.rating.note_no_count");
 };
 
 /**
@@ -187,8 +189,8 @@ export const discoverDate = (seconds: number): string =>
   seconds > 0 ? new Date(seconds * 1000).toISOString().slice(0, 10) : "";
 
 export const DISCOVER_STATUS_LABELS: Record<string, string> = {
-  ongoing: "Ongoing",
-  completed: "Completed",
-  onhold: "On hold",
-  abandoned: "Abandoned",
+  ongoing: t("common.thread_state.ongoing"),
+  completed: t("common.thread_state.completed"),
+  onhold: t("common.thread_state.on_hold"),
+  abandoned: t("common.thread_state.abandoned"),
 };

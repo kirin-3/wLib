@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { formatFixed, formatNumber, t, tCountPlain } from "../i18n/index.ts";
 import type {
   PlatformCapabilities,
   StorageCleanupAction,
@@ -23,11 +24,11 @@ export interface StoragePartItem {
   bytes: number;
 }
 
-const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+const UNITS = ["b", "kb", "mb", "gb", "tb"] as const;
 
 export function formatStorageBytes(bytes: number): string {
   const safe = Number.isFinite(bytes) ? Math.max(0, bytes) : 0;
-  if (safe < 1024) return `${Math.round(safe)} B`;
+  if (safe < 1024) return t("common.units.b", { number: formatFixed(Math.round(safe)) });
   let value = safe;
   let unitIndex = 0;
   while (value >= 1024 && unitIndex < UNITS.length - 1) {
@@ -35,21 +36,21 @@ export function formatStorageBytes(bytes: number): string {
     unitIndex += 1;
   }
   const decimals = value >= 100 ? 0 : 1;
-  return `${value.toFixed(decimals)} ${UNITS[unitIndex]}`;
+  return t(`common.units.${UNITS[unitIndex]!}`, { number: formatFixed(value, decimals) });
 }
 
 export function formatRelativeAge(epochSeconds: number, nowMs = Date.now()): string {
-  if (!Number.isFinite(epochSeconds) || epochSeconds <= 0) return "recently";
+  if (!Number.isFinite(epochSeconds) || epochSeconds <= 0) return t("common.age.recently");
   const diffSec = Math.max(0, Math.floor(nowMs / 1000 - epochSeconds));
-  if (diffSec < 45) return "just now";
+  if (diffSec < 45) return t("common.age.just_now");
   const mins = Math.round(diffSec / 60);
-  if (mins < 60) return mins === 1 ? "1 minute ago" : `${mins} minutes ago`;
+  if (mins < 60) return tCountPlain("common.age.minutes", mins);
   const hours = Math.round(diffSec / 3600);
-  if (hours < 24) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  if (hours < 24) return tCountPlain("common.age.hours", hours);
   const days = Math.round(diffSec / 86400);
-  if (days < 30) return days === 1 ? "1 day ago" : `${days} days ago`;
+  if (days < 30) return tCountPlain("common.age.days", days);
   const months = Math.round(days / 30);
-  return months === 1 ? "1 month ago" : `${months} months ago`;
+  return tCountPlain("common.age.months", months);
 }
 
 /** Report parts that only exist where Wine and Proton run (Linux). */
@@ -167,21 +168,21 @@ export function splitLargestGames(
 export function gameRowFlags(row: StorageGameRow): StorageFlag[] {
   const flags: StorageFlag[] = [];
   if (row.unsafe) {
-    flags.push({ kind: "unsafe", label: "folder not counted", tone: "danger" });
+    flags.push({ kind: "unsafe", label: t("storage.flag.unsafe"), tone: "danger" });
   }
   if (row.uncertain) {
-    flags.push({ kind: "uncertain", label: "may be incomplete", tone: "warn" });
+    flags.push({ kind: "uncertain", label: t("storage.flag.uncertain"), tone: "warn" });
   }
   if (row.unavailable) {
-    flags.push({ kind: "unavailable", label: "folder not found", tone: "warn" });
+    flags.push({ kind: "unavailable", label: t("storage.flag.unavailable"), tone: "warn" });
   }
   if (row.changed) {
-    flags.push({ kind: "changed", label: "changed since the scan", tone: "info" });
+    flags.push({ kind: "changed", label: t("storage.flag.changed"), tone: "info" });
   }
   if (row.shared_with.length > 0) {
     flags.push({
       kind: "shared",
-      label: `shared with ${row.shared_with.join(", ")}`,
+      label: t("storage.flag.shared", { names: row.shared_with.join(t("common.list_separator")) }),
       tone: "info",
     });
   }
@@ -194,24 +195,24 @@ export function gameRowFlags(row: StorageGameRow): StorageFlag[] {
  */
 export function gameRowHint(row: StorageGameRow): string {
   if (row.unsafe) {
-    const reason = row.unsafe_reason || "wLib could not find a safe game folder.";
-    return `${reason} Use Pick folder to choose the game's own folder.`;
+    const reason = row.unsafe_reason || t("storage.hint.unsafe_reason");
+    return `${reason} ${t("storage.hint.unsafe")}`;
   }
   if (row.unavailable) {
-    return "The game folder is missing or on a drive that is not connected.";
+    return t("storage.hint.unavailable");
   }
   if (row.uncertain) {
-    return "Only the folder with the game's executable was counted. If the game folder is higher up, use Pick folder.";
+    return t("storage.hint.uncertain");
   }
   return "";
 }
 
 const PART_LABELS: readonly [keyof StorageGameRow["parts"], string][] = [
-  ["game", "Game"],
-  ["saves", "Save backups"],
-  ["player", "Built-in player"],
-  ["sandbox", "Sandbox"],
-  ["prefix", "Wine prefix"],
+  ["game", t("storage.part.game")],
+  ["saves", t("storage.part.saves")],
+  ["player", t("storage.part.player")],
+  ["sandbox", t("storage.part.sandbox")],
+  ["prefix", t("storage.part.prefix")],
 ];
 
 export const otherVersionBytes = (row: StorageGameRow): number =>
@@ -243,19 +244,17 @@ export function stoppedScanNote(reason: "" | "user" | "game", hasPreviousReport:
   if (!reason) return "";
   if (reason === "game") {
     return hasPreviousReport
-      ? "The scan stopped because a game started. Showing the previous report."
-      : "The scan stopped because a game started.";
+      ? t("storage.stopped.game_previous")
+      : t("storage.stopped.game");
   }
   return hasPreviousReport
-    ? "The scan stopped. Showing the previous report."
-    : "The scan stopped.";
+    ? t("storage.stopped.user_previous")
+    : t("storage.stopped.user");
 }
 
 export function skippedEntriesNote(skipped: number): string {
   if (skipped <= 0) return "";
-  return skipped === 1
-    ? "1 file or folder could not be read and was not counted."
-    : `${skipped.toLocaleString()} files or folders could not be read and were not counted.`;
+  return tCountPlain("storage.skipped_entries", skipped, { number: formatNumber(skipped) });
 }
 
 export function isCleanupActionAvailable(action: StorageCleanupAction): boolean {
@@ -263,11 +262,11 @@ export function isCleanupActionAvailable(action: StorageCleanupAction): boolean 
   return action.count > 0 || action.bytes > 0;
 }
 
-/** Words that keep their capital letter inside a sentence. */
+/** python-text: names in the labels of core/storage_usage.py that keep their capital letter inside a sentence. */
 const PROPER_WORDS = new Set(["Proton", "Wine", "Steam", "BepInEx", "RPG"]);
 
 /**
- * A label as it reads inside a sentence: "Data of removed games" becomes
+ * A label of the backend as it reads inside a sentence: "Data of removed games" becomes
  * "data of removed games"; names such as "BepInEx" keep their case.
  */
 export function labelInSentence(label: string): string {
@@ -302,7 +301,7 @@ export function cleanupActionScopeNote(
   const actionText = formatStorageBytes(action.bytes);
   const categoryText = formatStorageBytes(category.bytes);
   if (category.bytes <= action.bytes || actionText === categoryText) return "";
-  return `Frees ${actionText} of the ${categoryText} in ${labelInSentence(category.label)}.`;
+  return t("storage.cleanup.frees_part", { size: actionText, total: categoryText, label: labelInSentence(category.label) });
 }
 
 /**
@@ -314,29 +313,29 @@ export function previewItemLines(
 ): string {
   const items = preview.items ?? [];
   if (items.length === 0) return "";
-  const lines = items.map((item) => `• ${item.label} (${formatStorageBytes(item.bytes)})`);
+  const lines = items.map((item) => t("storage.confirm.item", { label: item.label, size: formatStorageBytes(item.bytes) }));
   const more = Math.max(0, preview.more_items ?? 0);
-  if (more > 0) lines.push(more === 1 ? "• and 1 more item" : `• and ${more.toLocaleString()} more items`);
+  if (more > 0) lines.push(tCountPlain("storage.confirm.more_items", more, { number: formatNumber(more) }));
   return lines.join("\n");
 }
 
 export function buildCleanupConfirmOptions(preview: StorageCleanupPreviewResponse): ConfirmOptions {
   const sizeText = formatStorageBytes(preview.bytes ?? 0);
   const count = preview.count ?? 0;
-  const itemText = count === 1 ? "1 item" : `${count.toLocaleString()} items`;
+  const values = { number: formatNumber(count), size: sizeText };
   const itemLines = previewItemLines(preview);
   const lines = [
     itemLines
-      ? `This will permanently delete ${itemText} (${sizeText}):\n${itemLines}`
-      : `This will permanently delete ${itemText} (${sizeText}).`,
+      ? `${tCountPlain("storage.confirm.delete_these", count, values)}\n${itemLines}`
+      : tCountPlain("storage.confirm.delete", count, values),
   ];
   if (preview.warning) lines.push(preview.warning);
   if (preview.what_stays) lines.push(preview.what_stays);
-  lines.push("Deleted files cannot be restored.");
+  lines.push(t("storage.confirm.no_undo"));
   return {
-    title: `Clean ${preview.label ? labelInSentence(preview.label) : "storage"}?`,
+    title: preview.label ? t("storage.confirm.title", { label: labelInSentence(preview.label) }) : t("storage.confirm.title_storage"),
     message: lines.join("\n\n"),
-    confirmLabel: `Delete ${sizeText}`,
+    confirmLabel: t("storage.confirm.button", { size: sizeText }),
     // Safe items come back by themselves; anything else is gone for good.
     danger: cleanupActionTier({ tier: preview.tier ?? "risky" }) !== "safe",
   };
@@ -348,7 +347,7 @@ export const CLEANUP_PREVIEW_TTL_MS = 15 * 60 * 1000;
 const PREVIEW_EXPIRY_MARGIN_MS = 30 * 1000;
 
 export const PREVIEW_EXPIRED_MESSAGE =
-  "Nothing was deleted. The check is more than 15 minutes old, so the files may have changed. Choose Clean again to check them again.";
+  t("storage.cleanup.preview_expired");
 
 /** True when a preview made at `previewedAtMs` may have expired by `nowMs`. */
 export function cleanupPreviewExpired(previewedAtMs: number, nowMs = Date.now()): boolean {
@@ -358,7 +357,7 @@ export function cleanupPreviewExpired(previewedAtMs: number, nowMs = Date.now())
 /** The error to show for a failed cleanup run. */
 export function cleanupRunError(result: Pick<StorageCleanupRunResponse, "code" | "error">): string {
   if (result.code === "preview_expired") return PREVIEW_EXPIRED_MESSAGE;
-  return result.error || "Cleanup failed.";
+  return result.error || t("storage.cleanup.failed");
 }
 
 /**
@@ -370,7 +369,7 @@ export function cleanupActionBlockedReason(
   busy: StorageCleanupBusy,
 ): string {
   if (busy) {
-    return busy === action.id ? "This cleanup is running." : "Wait for the running cleanup to finish.";
+    return busy === action.id ? t("storage.cleanup.is_running") : t("storage.cleanup.wait");
   }
   if (action.blocked_reason) return action.blocked_reason;
   if (!isCleanupActionAvailable(action)) return NOTHING_TO_FREE;
@@ -392,19 +391,15 @@ export function formatCleanupResult(result: StorageCleanupRunResponse): string {
   const freed = formatStorageBytes(result.freed_bytes ?? 0);
   const failed = result.failed ?? 0;
   const skipped = result.skipped ?? 0;
-  const parts = [`Freed ${freed}.`];
+  const parts = [t("storage.result.freed", { size: freed })];
   if (failed > 0) {
     parts.push(
-      failed === 1
-        ? "1 item could not be removed."
-        : `${failed.toLocaleString()} items could not be removed.`,
+      tCountPlain("storage.result.failed", failed, { number: formatNumber(failed) }),
     );
   }
   if (skipped > 0) {
     parts.push(
-      skipped === 1
-        ? "1 item was skipped because it is now in use."
-        : `${skipped.toLocaleString()} items were skipped because they are now in use.`,
+      tCountPlain("storage.result.in_use", skipped, { number: formatNumber(skipped) }),
     );
   }
   return parts.join(" ");
@@ -415,7 +410,7 @@ export function formatCleanupResult(result: StorageCleanupRunResponse): string {
 /** The cleanup that runs now: one action, "safe" for all Safe actions, or "" for none. */
 export type StorageCleanupBusy = StorageCleanupActionId | "safe" | "";
 
-export const NOTHING_TO_FREE = "Nothing to free.";
+export const NOTHING_TO_FREE = t("storage.cleanup.nothing_to_free");
 
 export interface StorageCleanupTierInfo {
   tier: StorageCleanupTier;
@@ -427,18 +422,18 @@ export interface StorageCleanupTierInfo {
 export const CLEANUP_TIERS: readonly StorageCleanupTierInfo[] = [
   {
     tier: "safe",
-    label: "Safe",
-    description: "Caches and temporary files. wLib makes or downloads them again when it needs them.",
+    label: t("storage.tier.safe.label"),
+    description: t("storage.tier.safe.description"),
   },
   {
     tier: "review",
-    label: "Review",
-    description: "No saves. To get these back, you must download them again.",
+    label: t("storage.tier.review.label"),
+    description: t("storage.tier.review.description"),
   },
   {
     tier: "risky",
-    label: "Risky",
-    description: "Save backups, and files that can hold game saves. Check them before you delete.",
+    label: t("storage.tier.risky.label"),
+    description: t("storage.tier.risky.description"),
   },
 ];
 
@@ -524,7 +519,7 @@ export function planSafeCleanup(actions: readonly StorageCleanupAction[]): SafeC
 }
 
 function itemCountText(count: number): string {
-  return count === 1 ? "1 item" : `${count.toLocaleString()} items`;
+  return tCountPlain("storage.confirm.items", count, { number: formatNumber(count) });
 }
 
 /** One confirmation for every previewed Safe action, with each size and the skipped actions. */
@@ -535,9 +530,9 @@ export function buildSafeCleanupConfirmOptions(
   const totalBytes = previews.reduce((sum, preview) => sum + Math.max(0, preview.bytes ?? 0), 0);
   const totalCount = previews.reduce((sum, preview) => sum + Math.max(0, preview.count ?? 0), 0);
   const sizeText = formatStorageBytes(totalBytes);
-  const blocks = [`This will permanently delete ${itemCountText(totalCount)} (${sizeText}):`];
+  const blocks = [tCountPlain("storage.confirm.delete_these", totalCount, { number: formatNumber(totalCount), size: sizeText })];
   const rows = previews.map((preview) => {
-    const line = `${preview.label || "Storage"}: ${formatStorageBytes(preview.bytes ?? 0)}, ${itemCountText(preview.count ?? 0)}.`;
+    const line = t("storage.confirm.safe_line", { label: preview.label || t("storage.confirm.storage"), size: formatStorageBytes(preview.bytes ?? 0), items: itemCountText(preview.count ?? 0) });
     const notes = [preview.warning, preview.what_stays].filter(Boolean).join(" ");
     return notes ? `${line} ${notes}` : line;
   });
@@ -547,14 +542,14 @@ export function buildSafeCleanupConfirmOptions(
   const notRun = skipped.filter((item) => item.reason !== NOTHING_TO_FREE);
   if (notRun.length > 0) {
     blocks.push(
-      `Skipped:\n${notRun.map((item) => `${item.label}: ${item.reason}`).join("\n")}`,
+      `${t("storage.confirm.skipped")}\n${notRun.map((item) => `${item.label}: ${item.reason}`).join("\n")}`,
     );
   }
-  blocks.push("Deleted files cannot be restored.");
+  blocks.push(t("storage.confirm.no_undo"));
   return {
-    title: "Clean all safe items?",
+    title: t("storage.confirm.title_safe"),
     message: blocks.join("\n\n"),
-    confirmLabel: `Delete ${sizeText}`,
+    confirmLabel: t("storage.confirm.button", { size: sizeText }),
     // Safe items come back by themselves: no danger style.
     danger: false,
   };
@@ -579,7 +574,7 @@ export function formatSafeCleanupResult(
   const errors: string[] = [];
   for (const { label, result } of runs) {
     if (!result.success) {
-      errors.push(`${label}: ${result.error || "Cleanup failed."}`);
+      errors.push(`${label}: ${result.error || t("storage.cleanup.failed")}`);
       continue;
     }
     freed += Math.max(0, result.freed_bytes ?? 0);
@@ -592,7 +587,7 @@ export function formatSafeCleanupResult(
     message = formatCleanupResult({ success: true, freed_bytes: freed, failed, skipped: inUse });
     const notRun = skipped.filter((item) => item.reason !== NOTHING_TO_FREE);
     if (notRun.length > 0) {
-      message += ` Skipped: ${notRun.map((item) => item.label).join(", ")}.`;
+      message += ` ${t("storage.result.skipped", { names: notRun.map((item) => item.label).join(t("common.list_separator")) })}`;
     }
   }
   return { message, error: errors.join(" ") };

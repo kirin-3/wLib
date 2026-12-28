@@ -13,7 +13,7 @@ type Name = keyof typeof en;
 export type CountName = Name extends infer Each ? (Each extends `${infer Base}_other` ? Base : never) : never;
 export type TextName = Exclude<Name, `${CountName}_one` | `${CountName}_other`>;
 export type Texts = Readonly<Record<string, string>>;
-export type Values = Readonly<Record<string, string | number>>;
+export type Values = Readonly<Record<string, string | number | null | undefined>>;
 
 const ENGLISH = "en";
 const english: Texts = en;
@@ -59,12 +59,12 @@ const unknown = (message: string): void => {
   console.error(message);
 };
 
-/** Puts the values in, in one pass: braces inside a value stay. */
+/** Puts the values in, in one pass: braces inside a value stay. As in a template, null shows nothing. */
 export const fillText = (name: string, text: string, values: Values): string =>
   text.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (written, key: string) => {
-    const value = Object.hasOwn(values, key) ? values[key] : undefined;
+    const value = Object.hasOwn(values, key) ? values[key] ?? "" : undefined;
     if (value !== undefined) return String(value);
-    unknown(`The text "${name}" got no value for "${key}".`);
+    unknown(`The text "${name}" got no value for "${key}".`); // i18n-ignore: for developers
     return written;
   });
 
@@ -73,7 +73,7 @@ const read = (from: Texts, name: string): string => (Object.hasOwn(from, name) ?
 /** The text without its values, for TText.vue. */
 export const rawText = (name: TextName): string => {
   const text = read(texts, name) || read(english, name);
-  if (!text) unknown(`locales/en.json has no text "${name}".`);
+  if (!text) unknown(`locales/en.json has no text "${name}".`); // i18n-ignore: for developers
   return text || name;
 };
 
@@ -83,13 +83,65 @@ export const t = (name: TextName, values: Values = {}): string => fillText(name,
 export const tCount = (name: CountName, count: number, values: Values = {}): string => {
   const text = read(texts, `${name}_${forms.select(count)}`) || read(english, `${name}_${englishForms.select(count)}`);
   if (!text) {
-    unknown(`locales/en.json has no text "${name}" with plural forms.`);
+    unknown(`locales/en.json has no text "${name}" with plural forms.`); // i18n-ignore: for developers
     return name;
   }
   return fillText(name, text, { count: formatNumber(count), ...values });
 };
 
-// --- numbers and dates ------------------------------------------------------
+/** `tCount()` for a number that the page shows without a mark between thousands in English ("1234 games"). */
+export const tCountPlain = (name: CountName, count: number, values: Values = {}): string =>
+  tCount(name, count, { count: formatFixed(count), ...values });
 
-export const formatNumber = (value: number, options?: Intl.NumberFormatOptions): string => value.toLocaleString(locale, options);
-export const formatDate = (date: Date, options: Intl.DateTimeFormatOptions, wanted = locale): string => date.toLocaleDateString(wanted, options);
+// --- numbers, dates and lists -----------------------------------------------
+//
+// In English each of these gives exactly what the plain call in its comment gives.
+
+// Making a formatter costs more than using it, and a library draws thousands of numbers.
+const numberFormats = new Map<string, Intl.NumberFormat>();
+const numberFormat = (wanted: string | undefined, options: Intl.NumberFormatOptions | undefined): Intl.NumberFormat => {
+  const key = `${wanted ?? ""}|${options ? JSON.stringify(options) : ""}`;
+  let format = numberFormats.get(key);
+  if (!format) numberFormats.set(key, format = new Intl.NumberFormat(wanted, options));
+  return format;
+};
+
+/** `value.toLocaleString(english, options)`. `english` is the locale for English; without it that is the computer's. */
+export const formatNumber = (value: number, options?: Intl.NumberFormatOptions, english?: string): string => numberFormat(locale ?? english, options).format(value);
+/** `value.toFixed(digits)`; another language gets its own marks. Not for CSS and SVG. */
+export const formatFixed = (value: number, digits = 0): string =>
+  locale === undefined ? value.toFixed(digits) : numberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+
+/** `date.toLocaleDateString(undefined, options)` */
+export const formatDate = (date: Date, options?: Intl.DateTimeFormatOptions, wanted = locale): string => date.toLocaleDateString(wanted, options);
+/** `date.toLocaleTimeString(undefined, options)` */
+export const formatTime = (date: Date, options?: Intl.DateTimeFormatOptions): string => date.toLocaleTimeString(locale, options);
+/** `date.toLocaleString(undefined, options)` */
+export const formatDateTime = (date: Date, options?: Intl.DateTimeFormatOptions): string => date.toLocaleString(locale, options);
+
+/** "A, B and C". `english` is "en" for a comma before the last "and", as the text had it before. */
+export const formatList = (items: readonly string[], type: "conjunction" | "disjunction" = "conjunction", english = "en-GB"): string =>
+  new Intl.ListFormat(locale ?? english, { type }).format(items);
+
+// --- search in Settings -----------------------------------------------------
+
+/**
+ * The search words of a row: its keywords, and in another language also the English
+ * ones and the English titles (the row's label, or the title of a group), so that
+ * English words still find it. The titles of the chosen language are on the page.
+ */
+export const searchWords = (keywords: TextName | "", ...titles: TextName[]): string => {
+  const own = keywords ? t(keywords) : "";
+  if (code === ENGLISH) return own;
+  return [own, ...[keywords, ...titles].map((name) => (name ? read(english, name) : ""))].filter(Boolean).join(" ");
+};
+
+/** The English text of a name, for what is recognized in every language. */
+export const tEnglish = (name: TextName): string => read(english, name);
+
+/** A label inside an English sentence is in lower case. Other languages have rules of their own (German nouns), so there it stays. */
+export const lowerInEnglish = (label: string): string => (code === ENGLISH ? label.toLowerCase() : label);
+
+/** Lower case, without accents, and with the Turkish "ı" as "i", to compare what a user typed. */
+export const foldForSearch = (text: string): string =>
+  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").normalize("NFC");

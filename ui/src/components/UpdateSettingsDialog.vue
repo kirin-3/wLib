@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { useTemplateRef } from "vue";
 import { IconX } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import type { AutoCheckFrequency } from "../services/api";
 import { autoCheckHint, catalogOnlyDisabled, catalogOnlyNote } from "../utils/updateCheck";
@@ -22,12 +23,12 @@ const emit = defineEmits<{
 }>();
 
 const frequencyOptions: { key: AutoCheckFrequency; label: string }[] = [
-  { key: "start", label: "Every start" },
-  { key: "daily", label: "Daily" },
-  { key: "weekly", label: "Weekly" },
-  { key: "monthly", label: "Monthly" },
-  { key: "catalog", label: "Catalog only" },
-  { key: "off", label: "Off" },
+  { key: "start", label: t("updates.settings.every_start") },
+  { key: "daily", label: t("updates.settings.daily") },
+  { key: "weekly", label: t("updates.settings.weekly") },
+  { key: "monthly", label: t("updates.settings.monthly") },
+  { key: "catalog", label: t("updates.settings.catalog_only") },
+  { key: "off", label: t("updates.settings.off") },
 ];
 
 const dialog = useTemplateRef<HTMLElement>("dialog");
@@ -43,16 +44,16 @@ useModalKeyboard(dialog, () => isOpen.value, close);
         <div class="px-6 pt-5 pb-5 overflow-y-auto min-h-0 space-y-5">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3 id="update-settings-title" class="ui-dialog-title" style="color: var(--text-primary)">Update settings</h3>
-              <p class="mt-0.5 text-xs" style="color: var(--text-muted)">Changes save automatically.</p>
+              <h3 id="update-settings-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ t("updates.settings.update_settings") }}</h3>
+              <p class="mt-0.5 text-xs" style="color: var(--text-muted)">{{ t("updates.settings.changes_save_automatically") }}</p>
             </div>
-            <button type="button" class="dialog-close ui-icon-btn p-1.5 rounded-lg" aria-label="Close" title="Close" @click="close">
+            <button type="button" class="dialog-close ui-icon-btn p-1.5 rounded-lg" :aria-label="t('common.button.close')" :title="t('common.button.close')" @click="close">
               <IconX class="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
 
           <div role="group" aria-labelledby="update-frequency-label" aria-describedby="update-frequency-hint update-frequency-catalog">
-            <p id="update-frequency-label" class="dialog-label">Automatic checks</p>
+            <p id="update-frequency-label" class="dialog-label">{{ t("updates.settings.automatic_checks") }}</p>
             <div class="inline-flex flex-wrap max-w-full items-center rounded-lg overflow-hidden" style="border: 1px solid var(--border)">
               <button
                 v-for="opt in frequencyOptions"
@@ -78,21 +79,21 @@ useModalKeyboard(dialog, () => isOpen.value, close);
                 :disabled="notificationsSaving || !notificationsLoaded"
                 @change="emit('set-notifications', $event)" />
               <span>
-                Desktop notifications
+                {{ t("updates.settings.desktop_notifications") }}
                 <span v-if="notificationsLoaded && !notificationsError" class="block mt-0.5 text-xs" style="color: var(--text-secondary)">
-                  Notify about updates from automatic checks and the game catalog, and from manual checks that finish while you are away from wLib.
+                  {{ t("updates.settings.notify_about_updates_from_automatic") }}
                 </span>
               </span>
             </label>
             <p v-if="notificationsError" role="alert" class="pl-7">
               {{ notificationsError }}
-              <button type="button" class="underline min-h-11" @click="emit('retry-notifications')">Retry</button>
+              <button type="button" class="underline min-h-11" @click="emit('retry-notifications')">{{ t("common.button.retry") }}</button>
             </p>
-            <p v-else-if="!notificationsLoaded" role="status" class="pl-7 text-xs" style="color: var(--text-muted)">Loading notification setting...</p>
+            <p v-else-if="!notificationsLoaded" role="status" class="pl-7 text-xs" style="color: var(--text-muted)">{{ t("updates.settings.loading_notification_setting") }}</p>
           </div>
         </div>
         <div class="px-6 py-3 flex items-center" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <button type="button" class="dialog-done ml-auto px-5 py-2 rounded-lg text-sm font-semibold" @click="close">Done</button>
+          <button type="button" class="dialog-done ml-auto px-5 py-2 rounded-lg text-sm font-semibold" @click="close">{{ t("common.button.done") }}</button>
         </div>
       </section>
     </div>

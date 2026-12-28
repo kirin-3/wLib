@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref, shallowRef } from "vue";
+import { t } from "../i18n/index.ts";
 import type {
   ApiBasicResponse,
   CatalogStatusResponse,
@@ -21,9 +22,9 @@ export interface OnboardingStepMeta {
 // The ids are the ones the six-step setup (wLib 1.1 to 1.3) used for the
 // nearest step, so an older wLib resumes there.
 export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
-  { id: "welcome", label: "Welcome" },
-  { id: "catalog", label: "Information sources" },
-  { id: "import", label: "Build your library" },
+  { id: "welcome", label: t("setup.step.welcome") },
+  { id: "catalog", label: t("setup.step.sources") },
+  { id: "import", label: t("setup.step.library") },
 ] as const;
 
 // Every step id ever saved, mapped to its step now.
@@ -67,7 +68,7 @@ export function prevStep(step: OnboardingStepId): OnboardingStepId | null {
 }
 
 export function stepAnnouncement(step: OnboardingStepId): string {
-  return `Step ${stepNumber(step)} of ${ONBOARDING_STEPS.length}, ${stepMeta(step).label}`;
+  return t("setup.step.announcement", { number: stepNumber(step), total: ONBOARDING_STEPS.length, step: stepMeta(step).label });
 }
 
 export type OnboardingRailState = "done" | "current" | "upcoming";
@@ -85,8 +86,9 @@ export function railStepStates(current: OnboardingStepId): OnboardingRailItem[] 
   return ONBOARDING_STEPS.map((meta, idx) => {
     const state: OnboardingRailState = idx === currentIdx ? "current" : idx < currentIdx ? "done" : "upcoming";
     // The current step needs no suffix: aria-current already names it.
-    const suffix = state === "done" ? ", done" : state === "upcoming" ? ", not started" : "";
-    return { id: meta.id, label: meta.label, state, srLabel: `${meta.label}${suffix}` };
+    const srLabel = state === "done" ? t("setup.step.done", { step: meta.label })
+      : state === "upcoming" ? t("setup.step.not_started", { step: meta.label }) : meta.label;
+    return { id: meta.id, label: meta.label, state, srLabel };
   });
 }
 
@@ -120,9 +122,9 @@ export function lcThreadsState(lcSiteOn: boolean, catalogEnabled: boolean): LcTh
   return {
     disabled: !lcSiteOn,
     help: lcSiteOn
-      ? "Find LewdCorner threads for your games and show the LewdCorner thread field. Games that already have an LC thread use it either way."
-      : "Turn on LewdCorner to use this.",
-    catalogNote: catalogEnabled ? "" : "With the catalog off, wLib does not suggest LewdCorner threads from it.",
+      ? t("setup.sources.lc_threads.help")
+      : t("setup.sources.lc_threads.needs_lewdcorner"),
+    catalogNote: catalogEnabled ? "" : t("setup.sources.lc_threads.catalog_off"),
   };
 }
 
@@ -136,23 +138,23 @@ export interface CatalogStepCopy {
 }
 
 const CATALOG_ON_ITEMS = [
-  "Browse and search games in Discover",
-  "Filled-in game details, covers, tags and ratings",
-  "Matching LewdCorner threads when Find LewdCorner threads is on",
-  "Linked DLsite, VNDB, Steam and Ryuugames pages",
+  t("setup.catalog.on.discover"),
+  t("setup.catalog.on.details"),
+  t("setup.catalog.on.lc_threads"),
+  t("setup.catalog.on.pages"),
 ] as const;
 
 const CATALOG_OFF_ITEMS = [
-  "No games to browse in Discover",
-  "No catalog details, covers, tags or ratings",
-  "No automatic LewdCorner thread matching",
-  "No automatic DLsite, VNDB, Steam or Ryuugames links",
+  t("setup.catalog.off.discover"),
+  t("setup.catalog.off.details"),
+  t("setup.catalog.off.lc_threads"),
+  t("setup.catalog.off.pages"),
 ] as const;
 
 export const CATALOG_SENDS = [
-  "Only requests for the shared catalog files",
-  "No library list, game titles or play history",
-  "No account data and no user identifier",
+  t("setup.catalog.sends.files"),
+  t("setup.catalog.sends.no_library"),
+  t("setup.catalog.sends.no_account"),
 ] as const;
 
 /**
@@ -161,10 +163,11 @@ export const CATALOG_SENDS = [
  * exists (a new install holds the download until the user leaves the step).
  */
 export function catalogStepCopy(enabled: boolean, installed: boolean): CatalogStepCopy {
-  const off = installed ? "When off, wLib deletes its local catalog copy." : "When off, wLib does not download it.";
   return {
-    help: `When on, wLib checks for a new catalog at most every 6 hours. ${off}`,
-    heading: enabled ? "What you get" : "Without the catalog",
+    help: installed
+      ? t("setup.catalog.help_installed")
+      : t("setup.catalog.help"),
+    heading: enabled ? t("setup.catalog.what_you_get") : t("setup.catalog.without"),
     tone: enabled ? "brand" : "muted",
     items: enabled ? CATALOG_ON_ITEMS : CATALOG_OFF_ITEMS,
   };
@@ -203,8 +206,8 @@ export function libraryActions(input: { catalogEnabled: boolean }): LibraryActio
   return [
     {
       id: "scan",
-      label: "Scan a folder",
-      detail: "Find the games in a folder on this computer.",
+      label: t("setup.action.scan.label"),
+      detail: t("setup.action.scan.detail"),
       available: true,
       note: "",
       target: { path: "/", query: { action: "scan" } },
@@ -212,8 +215,8 @@ export function libraryActions(input: { catalogEnabled: boolean }): LibraryActio
     },
     {
       id: "add",
-      label: "Add a game",
-      detail: "Enter a title, an executable or a thread link.",
+      label: t("setup.action.add.label"),
+      detail: t("setup.action.add.detail"),
       available: true,
       note: "",
       target: { path: "/", query: { action: "add" } },
@@ -221,8 +224,8 @@ export function libraryActions(input: { catalogEnabled: boolean }): LibraryActio
     },
     {
       id: "external",
-      label: "Import from another app",
-      detail: "F95Checker, Atlas, Playnite and more. You see a preview first.",
+      label: t("setup.action.external.label"),
+      detail: t("setup.action.external.detail"),
       available: true,
       note: "",
       target: { path: "/import-export", query: { from: "setup" }, hash: "#external" },
@@ -230,17 +233,17 @@ export function libraryActions(input: { catalogEnabled: boolean }): LibraryActio
     },
     {
       id: "discover",
-      label: "Browse the catalog",
-      detail: "Find games in Discover and add them.",
+      label: t("setup.action.discover.label"),
+      detail: t("setup.action.discover.detail"),
       available: input.catalogEnabled,
-      note: input.catalogEnabled ? "" : "Turn on the game catalog to browse it.",
+      note: input.catalogEnabled ? "" : t("setup.action.discover.catalog_off"),
       target: { path: "/discover" },
       release: "route",
     },
     {
       id: "empty",
-      label: "Start with an empty library",
-      detail: "Add games later from the Library.",
+      label: t("setup.action.empty.label"),
+      detail: t("setup.action.empty.detail"),
       available: true,
       note: "",
       target: { path: "/" },
@@ -400,7 +403,9 @@ export function createOnboardingController(client: OnboardingApiClient) {
   };
 
   const savesFailedMessage = (): string =>
-    `${failedSave.value?.label ?? "A choice"} was not saved. Retry, or change it again.`;
+    failedSave.value
+      ? t("setup.error.not_saved", { label: failedSave.value.label })
+      : t("setup.error.choice_not_saved");
 
   const start = async (initialState?: OnboardingStateResponse): Promise<boolean> => {
     let state = initialState;
@@ -456,7 +461,7 @@ export function createOnboardingController(client: OnboardingApiClient) {
     busy.value = true;
     try {
       if (!(await settleSaves())) return block({ kind }, savesFailedMessage());
-      if (!(await saveStep(target))) return block({ kind }, "Setup progress could not be saved. Retry.");
+      if (!(await saveStep(target))) return block({ kind }, t("setup.error.progress"));
       if (target === "import" && mode.value === "first-run" && setupHeld.value) {
         let released = false;
         try {
@@ -466,7 +471,7 @@ export function createOnboardingController(client: OnboardingApiClient) {
         }
         if (!released) {
           await saveStep(current);
-          return block({ kind }, "wLib could not continue. Retry.");
+          return block({ kind }, t("setup.error.could_not_continue"));
         }
         setupHeld.value = false;
       }
@@ -496,7 +501,7 @@ export function createOnboardingController(client: OnboardingApiClient) {
       } catch (error) {
         console.error("Could not finish onboarding", error);
       }
-      if (!saved) return block(blocked, "Setup could not be saved. Retry.");
+      if (!saved) return block(blocked, t("setup.error.setup"));
     }
     clearBlock();
     introVisible.value = false;
@@ -565,7 +570,7 @@ export function createOnboardingController(client: OnboardingApiClient) {
     } catch (error) {
       console.error("Could not save the introduction state", error);
     }
-    introError.value = "Could not save your choice. Try dismissing this message again.";
+    introError.value = t("setup.error.dismiss");
     return false;
   };
 

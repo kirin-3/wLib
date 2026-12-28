@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logic for install recipes in the Mods tab (components/GameRecipes.vue,
 // components/RecipeApplyDialog.vue, components/ModPreviewDialog.vue).
+import { t, tCountPlain } from "../i18n/index.ts";
 import type {
   GameMod,
   InstallRecipe,
@@ -40,15 +41,16 @@ export function needsCheckAgain(
 
 /** "2 pieces · for 1.0, 1.0.1" */
 export function recipeSummary(recipe: Pick<InstallRecipe, "pieces" | "game">): string {
-  const count = recipe.pieces.length === 1 ? "1 piece" : `${recipe.pieces.length} pieces`;
-  const versions = recipe.game.versions.length ? ` · for ${recipe.game.versions.join(", ")}` : "";
-  return `${count}${versions}`;
+  const pieces = recipe.pieces.length;
+  const versions = recipe.game.versions.join(t("common.list_separator"));
+  return versions ? tCountPlain("tools.recipes.pieces_for", pieces, { versions })
+    : tCountPlain("tools.recipes.pieces", pieces);
 }
 
 export function requirementText(item: RecipeRequirementResult): string {
-  if (item.status === "missing") return `${item.path}: not in the game folder`;
-  if (item.status === "different") return `${item.path}: different from the recipe's file`;
-  return `${item.path}: OK`;
+  if (item.status === "missing") return t("tools.recipes.file_missing", { path: item.path });
+  if (item.status === "different") return t("tools.recipes.file_different", { path: item.path });
+  return t("tools.recipes.file_ok", { path: item.path });
 }
 
 export function pieceFileText(piece: Pick<RecipeCheckPiece, "file_name" | "size">): string {
@@ -74,12 +76,13 @@ export function allPiecesChosen(files: string[]): boolean {
 
 export function launchOptionText(option: RecipeLaunchOption): string {
   if (option.key === "run_japanese_locale") {
-    return option.value ? "Run with the Japanese locale" : "Run without the Japanese locale";
+    return option.value ? t("tools.recipes.with_locale") : t("tools.recipes.without_locale");
   }
-  const text = `Default executable: ${option.value}`;
-  if (!option.exists) return `${text} (not in the game folder, so it is not changed)`;
+  const path = option.value;
+  if (!option.exists) return t("tools.recipes.executable_missing", { path });
   const folder = option.value.split("/").slice(0, -1).join("/");
-  return folder ? `${text} (the Mods tab then shows the mods of ${folder}, and no longer these)` : text;
+  return folder ? t("tools.recipes.executable_other_folder", { path, folder })
+    : t("tools.recipes.executable", { path });
 }
 
 /** Launch options a user can tick; a missing executable cannot be. */
@@ -100,8 +103,6 @@ export function fileName(path: string): string {
 /** The note after "Make a recipe" when some mods have no recorded file hash. */
 export function unhashedNote(names: string[]): string {
   if (!names.length) return "";
-  const list = names.join(", ");
-  return names.length === 1
-    ? `${list} was added before wLib recorded file hashes, so the recipe cannot check its file.`
-    : `${list} were added before wLib recorded file hashes, so the recipe cannot check their files.`;
+  return tCountPlain("tools.recipes.no_hash",
+    names.length, { names: names.join(t("common.list_separator")) });
 }

@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import { IconChartBar, IconChevronDown, IconFolderOpen } from "@tabler/icons-vue";
+import { formatFixed, t } from "../../i18n";
 import type { StorageCategoryReport } from "../../services/api";
 import { formatStorageBytes, groupStorageCategories } from "../../utils/storage";
 
@@ -76,7 +77,7 @@ const barSegments = computed<BarSegment[]>(() => {
   if (grouped.value.otherBytes > 0) {
     segments.push({
       id: OTHER_ID,
-      label: "Other",
+      label: t("storage.breakdown.other"),
       bytes: grouped.value.otherBytes,
       percent: grouped.value.otherPercent,
     });
@@ -142,7 +143,7 @@ const barColor = (id: string): string => {
   <section class="storage-card rounded-xl" aria-labelledby="storage-categories-heading">
     <h3 id="storage-categories-heading" class="ui-section-heading text-base font-semibold mb-4">
       <IconChartBar class="ui-section-icon" />
-      <span>Where the space goes</span>
+      <span>{{ t("storage.breakdown.where_the_space_goes") }}</span>
     </h3>
 
     <div v-if="totalBytes > 0" class="relative mb-4">
@@ -159,7 +160,7 @@ const barColor = (id: string): string => {
         ></span>
         <span style="color: var(--text-primary)">{{ hoveredSegment.label }}</span>
         <span style="color: var(--text-secondary)">
-          · {{ formatStorageBytes(hoveredSegment.bytes) }} ({{ hoveredSegment.percent.toFixed(1) }}%)
+          · {{ formatStorageBytes(hoveredSegment.bytes) }} ({{ t("common.percent", { number: formatFixed(hoveredSegment.percent, 1) }) }})
         </span>
       </div>
       <div
@@ -187,12 +188,12 @@ const barColor = (id: string): string => {
     </div>
 
     <p v-for="cat in unavailable" :key="cat.id" class="text-xs mb-3" style="color: var(--warning-text)" data-category-unavailable>
-      {{ cat.label }}: the folder was not available during the scan, so its size is not known. Connect its drive and scan again.
+      {{ t("storage.breakdown.folder_was_not_available_during", { cat: cat.label }) }}
     </p>
 
     <!-- A report where nothing was counted has no parts worth listing. -->
     <p v-if="totalBytes <= 0" class="text-sm" style="color: var(--text-muted)" data-categories-empty>
-      The scan found no files to count. Check that your library folders are connected, then scan again.
+      {{ t("storage.breakdown.scan_found_no_files") }}
     </p>
 
     <ul v-else class="storage-category-list text-sm">
@@ -218,18 +219,18 @@ const barColor = (id: string): string => {
             {{ cat.label }}
           </span>
           <span class="storage-percent tabular-nums text-xs">
-            {{ cat.unavailable ? "" : `${cat.percent.toFixed(1)}%` }}
+            {{ cat.unavailable ? "" : t("common.percent", { number: formatFixed(cat.percent, 1) }) }}
           </span>
           <span class="storage-size tabular-nums font-semibold text-right shrink-0">
-            {{ cat.unavailable ? "Not available" : formatStorageBytes(cat.bytes) }}
+            {{ cat.unavailable ? t("storage.breakdown.not_available") : formatStorageBytes(cat.bytes) }}
           </span>
         </span>
         <button
           v-if="OPENABLE_CATEGORIES.has(cat.id) && cat.bytes > 0"
           type="button"
           class="storage-icon-btn"
-          :aria-label="`Open ${cat.label} folder`"
-          :title="`Open ${cat.label} folder`"
+          :aria-label="t('storage.breakdown.open_folder', { cat: cat.label })"
+          :title="t('storage.breakdown.open_folder', { cat: cat.label })"
           @click="emit('open-location', cat.id)"
         >
           <IconFolderOpen class="w-4 h-4" />
@@ -257,10 +258,10 @@ const barColor = (id: string): string => {
           <span class="storage-dot" :style="{ '--dot-color': barColor(OTHER_ID) }" aria-hidden="true"></span>
           <span class="storage-category-name">
             <span class="storage-category-label truncate font-medium" style="color: var(--text-primary)">
-              Other ({{ grouped.other.length }})
+              {{ t("storage.breakdown.other_button", { number: formatFixed(grouped.other.length) }) }}
             </span>
             <span class="storage-percent tabular-nums text-xs">
-              {{ grouped.otherPercent.toFixed(1) }}%
+              {{ t("common.percent", { number: formatFixed(grouped.otherPercent, 1) }) }}
             </span>
             <span class="storage-size tabular-nums font-semibold text-right shrink-0">
               {{ formatStorageBytes(grouped.otherBytes) }}
@@ -270,7 +271,7 @@ const barColor = (id: string): string => {
             <IconChevronDown class="storage-chevron w-4 h-4" :class="{ 'storage-chevron--open': otherOpen }" />
           </span>
         </button>
-        <ul v-show="otherOpen" :id="otherListId" class="storage-other-list" :aria-label="`Other categories`">
+        <ul v-show="otherOpen" :id="otherListId" class="storage-other-list" :aria-label="t('storage.breakdown.other_categories')">
           <li
             v-for="cat in grouped.other"
             :key="cat.id"
@@ -288,18 +289,18 @@ const barColor = (id: string): string => {
                 {{ cat.label }}
               </span>
               <span class="storage-percent tabular-nums text-xs">
-                {{ cat.unavailable ? "" : `${cat.percent.toFixed(1)}%` }}
+                {{ cat.unavailable ? "" : t("common.percent", { number: formatFixed(cat.percent, 1) }) }}
               </span>
               <span class="storage-size tabular-nums text-right shrink-0" style="font-weight: 500">
-                {{ cat.unavailable ? "Not available" : formatStorageBytes(cat.bytes) }}
+                {{ cat.unavailable ? t("storage.breakdown.not_available") : formatStorageBytes(cat.bytes) }}
               </span>
             </span>
             <button
               v-if="OPENABLE_CATEGORIES.has(cat.id) && cat.bytes > 0"
               type="button"
               class="storage-icon-btn"
-              :aria-label="`Open ${cat.label} folder`"
-              :title="`Open ${cat.label} folder`"
+              :aria-label="t('storage.breakdown.open_folder', { cat: cat.label })"
+              :title="t('storage.breakdown.open_folder', { cat: cat.label })"
               @click="emit('open-location', cat.id)"
             >
               <IconFolderOpen class="w-4 h-4" />

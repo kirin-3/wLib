@@ -20,7 +20,6 @@ import {
   collectionsDraftValue,
   collectionsSummary,
   displayVersion,
-  joinNames,
   keepKnownCollections,
   launchOptionsChanged,
   launchOptionsSummary,
@@ -206,11 +205,7 @@ test("addGameSaveBlock allows title-only saves and names optional input errors",
   assert.deepEqual(addGameSaveBlock({ ...ready, lcError: "x" }), { reason: "Fix the LewdCorner thread link.", field: "lc" });
 });
 
-test("joinNames and displayVersion read as plain text", () => {
-  assert.equal(joinNames([]), "");
-  assert.equal(joinNames(["title"]), "title");
-  assert.equal(joinNames(["title", "cover"]), "title and cover");
-  assert.equal(joinNames(["title", "developer", "tags", "cover"]), "title, developer, tags and cover");
+test("displayVersion reads as plain text", () => {
   assert.equal(displayVersion("1.07"), "v1.07");
   assert.equal(displayVersion("v1.07"), "v1.07");
   assert.equal(displayVersion("Final"), "Final");

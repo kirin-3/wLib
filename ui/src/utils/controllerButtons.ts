@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { computed, ref } from "vue";
+import { t } from "../i18n/index.ts";
 
 type Style = "xbox" | "playstation";
 type Preference = Style | "auto";
@@ -41,14 +42,14 @@ export function noteController(id?: string): void {
 }
 
 type Part = string | { symbol: "Cross" | "Circle" | "Square" | "Triangle" | "Options" };
-const playstation = new Map<string, Part>([
+const playstation = new Map<string, Part>([ // i18n-ignore: ids of the symbols that are drawn
   ["A", { symbol: "Cross" }], ["B", { symbol: "Circle" }],
   ["X", { symbol: "Square" }], ["Y", { symbol: "Triangle" }],
   ["LB", "L1"], ["RB", "R1"], ["LT", "L2"], ["RT", "R2"],
-  ["RS", "Right stick"], ["Menu", { symbol: "Options" }],
+  ["Menu", { symbol: "Options" }],
 ]);
 
 export function buttonParts(button: string, style: Style): Part[] {
   if (style === "xbox") return [button];
-  return button.split(/(\s*\/\s*)/).map(name => playstation.get(name) ?? name);
+  return button.split(/(\s*\/\s*)/).map(name => name === "RS" ? t("frame.controller.right_stick") : playstation.get(name) ?? name);
 }

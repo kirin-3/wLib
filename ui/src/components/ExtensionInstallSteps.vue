@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { IconFolderOpen } from "@tabler/icons-vue";
+import { t } from "../i18n";
+import TText from "./TText.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -25,37 +27,34 @@ const emit = defineEmits<{
     <div class="ext-install-grid">
       <div class="ext-install-card">
         <div class="ext-install-head">
-          <span class="ext-badge ext-badge--chromium">Chrome / Chromium / Edge</span>
+          <span class="ext-badge ext-badge--chromium">{{ t("extension.install.chrome_chromium_edge") }}</span>
         </div>
         <ol class="ext-install-list">
           <li>
-            Open <code class="ext-code">chrome://extensions</code> and turn on
-            <strong class="ext-strong">Developer mode</strong>.
+            <TText name="extension.install.open_chrome_extensions_and_turn"><template #code="{ text }"><code class="ext-code">{{ text }}</code></template><template #strong="{ text }"><strong class="ext-strong">{{ text }}</strong></template></TText>
           </li>
           <li>
-            Click <strong class="ext-strong">Load unpacked</strong> and pick
-            <code class="ext-code ext-code--path">{{ props.chromeDirectory }}</code>.
+            <TText name="extension.install.click_load_unpacked_and_pick" :values="{ chrome_directory: props.chromeDirectory }"><template #strong="{ text }"><strong class="ext-strong">{{ text }}</strong></template><template #code="{ text }"><code class="ext-code ext-code--path">{{ text }}</code></template></TText>
           </li>
           <li>
-            Open an F95Zone page and allow the pairing prompt in wLib.
+            {{ t("extension.install.open_an_f95zone_page") }}
           </li>
         </ol>
       </div>
 
       <div class="ext-install-card">
         <div class="ext-install-head">
-          <span class="ext-badge ext-badge--firefox">Firefox</span>
+          <span class="ext-badge ext-badge--firefox">{{ t("extension.install.firefox") }}</span>
         </div>
         <ol class="ext-install-list">
           <li>
-            Open <strong class="ext-strong">Add-ons and themes</strong> and click the gear icon.
+            <TText name="extension.install.open_add_ons_and_themes"><template #strong="{ text }"><strong class="ext-strong">{{ text }}</strong></template></TText>
           </li>
           <li>
-            Choose <strong class="ext-strong">Install Add-on From File…</strong> and pick
-            <code class="ext-code ext-code--path">{{ props.firefoxFile }}</code>.
+            <TText name="extension.install.choose_install_add" :values="{ firefox_file: props.firefoxFile }"><template #strong="{ text }"><strong class="ext-strong">{{ text }}</strong></template><template #code="{ text }"><code class="ext-code ext-code--path">{{ text }}</code></template></TText>
           </li>
           <li>
-            Confirm the install and allow the pairing prompt in wLib.
+            {{ t("extension.install.confirm_the_install_and_allow") }}
           </li>
         </ol>
       </div>
@@ -69,9 +68,9 @@ const emit = defineEmits<{
         @click="emit('openFolder')"
       >
         <IconFolderOpen class="w-4 h-4 shrink-0" aria-hidden="true" />
-        Open extension folder
+        {{ t("extension.install.open_extension_folder") }}
       </button>
-      <span class="ext-folder-hint">It has the files for both browsers.</span>
+      <span class="ext-folder-hint">{{ t("extension.install.it_has_the_files") }}</span>
     </div>
   </div>
 
@@ -84,7 +83,7 @@ const emit = defineEmits<{
       >
         <span
           class="bg-blue-600/20 text-blue-400 px-2 py-0.5 rounded-sm text-xs font-bold"
-          >Chrome / Chromium / Edge</span
+          >{{ t("extension.install.chrome_chromium_edge") }}</span
         >
       </h4>
       <ol
@@ -92,36 +91,21 @@ const emit = defineEmits<{
         style="color: var(--text-secondary)"
       >
         <li>
-          Open
-          <code class="ext-code text-blue-400">chrome://extensions</code> in
-          your browser
+          <TText name="extension.install.open_chrome_extensions"><template #code="{ text }"><code class="ext-code text-blue-400">{{ text }}</code></template></TText>
         </li>
         <li>
-          Enable
-          <span class="font-medium" style="color: var(--text-primary)"
-            >Developer mode</span
-          >
-          (toggle in the top-right corner)
+          <TText name="extension.install.enable_developer_mode"><template #strong="{ text }"><span class="font-medium" style="color: var(--text-primary)">{{ text }}</span></template></TText>
         </li>
         <li>
-          Click
-          <span class="font-medium" style="color: var(--text-primary)"
-            >Load unpacked</span
-          >
+          <TText name="extension.install.click_load_unpacked"><template #strong="{ text }"><span class="font-medium" style="color: var(--text-primary)">{{ text }}</span></template></TText>
         </li>
         <li>
-          Select the
-          <code class="ext-code text-blue-400">{{
-            props.chromeDirectory
-          }}</code>
-          folder
+          <TText name="extension.install.select_the_folder" :values="{ chrome_directory: props.chromeDirectory }"><template #code="{ text }"><code class="ext-code text-blue-400">{{ text }}</code></template></TText>
         </li>
-        <li>The wLib extension icon should appear in your toolbar</li>
+        <li>{{ t("extension.install.wlib_extension_icon_should_appear") }}</li>
       </ol>
       <p class="text-xs mt-3 italic" style="color: var(--text-muted)">
-        Note: the extension reloads itself on your next F95Zone page
-        after wLib syncs a new version. If you loaded it before
-        automatic updates existed, restart your Chromium browser once.
+        {{ t("extension.install.note_the_extension_reloads_itself") }}
       </p>
     </div>
 
@@ -133,7 +117,7 @@ const emit = defineEmits<{
       >
         <span
           class="bg-orange-600/20 text-orange-400 px-2 py-0.5 rounded-sm text-xs font-bold"
-          >Firefox</span
+          >{{ t("extension.install.firefox") }}</span
         >
       </h4>
       <ol
@@ -141,31 +125,18 @@ const emit = defineEmits<{
         style="color: var(--text-secondary)"
       >
         <li>
-          Open Firefox
-          <span class="font-medium" style="color: var(--text-primary)"
-            >Add-ons and themes</span
-          >
+          <TText name="extension.install.open_firefox_add_ons"><template #strong="{ text }"><span class="font-medium" style="color: var(--text-primary)">{{ text }}</span></template></TText>
         </li>
         <li>
-          Click the gear icon and choose
-          <span class="font-medium" style="color: var(--text-primary)"
-            >Install Add-on From File...</span
-          >
+          <TText name="extension.install.choose_install_from_file"><template #strong="{ text }"><span class="font-medium" style="color: var(--text-primary)">{{ text }}</span></template></TText>
         </li>
         <li>
-          Select
-          <code class="ext-code text-orange-400">{{
-            props.firefoxFile
-          }}</code>
-          directly
+          <TText name="extension.install.select_directly" :values="{ firefox_file: props.firefoxFile }"><template #code="{ text }"><code class="ext-code text-orange-400">{{ text }}</code></template></TText>
         </li>
-        <li>Confirm the installation when Firefox prompts you</li>
+        <li>{{ t("extension.install.confirm_the_installation_when_firefox") }}</li>
       </ol>
       <p class="text-xs mt-3 italic" style="color: var(--text-muted)">
-        Note: Firefox updates the add-on automatically after
-        installation. If you installed it before automatic updates
-        existed, install the XPI once more. Release builds include a
-        signed XPI for normal Firefox installation.
+        {{ t("extension.install.note_firefox_updates_the_add") }}
       </p>
     </div>
   </div>

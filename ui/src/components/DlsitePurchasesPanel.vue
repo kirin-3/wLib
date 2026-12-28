@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { IconFileImport, IconInfoCircle, IconLoader2, IconShoppingBag, IconX } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import {
   api,
   type DlsitePurchaseItem,
@@ -38,10 +39,10 @@ const groups = computed(() => {
   const value = preview.value;
   if (!value) return [];
   return [
-    { key: "new", title: "New to your library", items: value.groups.new, note: "Added as Owned with a DLsite link." },
-    { key: "link", title: "In your library, link will be added", items: value.groups.link, note: "Found through the game catalog." },
-    { key: "linked", title: "Already linked", items: value.groups.linked, note: "" },
-    { key: "ambiguous", title: "Matches more than one game", items: value.groups.ambiguous, note: "Link it by hand in the game's details." },
+    { key: "new", title: t("add.dlsite.new_to_your_library"), items: value.groups.new, note: t("add.dlsite.added_as_owned") },
+    { key: "link", title: t("add.dlsite.in_your_library_link"), items: value.groups.link, note: t("add.dlsite.found_through_the_game_catalog") },
+    { key: "linked", title: t("add.dlsite.already_linked"), items: value.groups.linked, note: "" },
+    { key: "ambiguous", title: t("add.dlsite.matches_more_than_one_game"), items: value.groups.ambiguous, note: t("add.dlsite.link_it_by_hand") },
   ].filter((group) => group.items.length > 0);
 });
 const canImport = computed(() => phase.value === "preview" && selected.value.length > 0);
@@ -83,7 +84,7 @@ const poll = async () => {
     return;
   }
   phase.value = "idle";
-  if (status.state !== "cancelled") error.value = status.error || "The DLsite read failed.";
+  if (status.state !== "cancelled") error.value = status.error || t("add.dlsite.dlsite_read_failed");
   void loadAccount();
 };
 
@@ -92,10 +93,10 @@ const read = async () => {
   result.value = "";
   preview.value = null;
   phase.value = "starting";
-  const started = await api.startDlsitePurchaseRead().catch(() => ({ success: false, error: "The DLsite read could not start.", read_id: "" }));
+  const started = await api.startDlsitePurchaseRead().catch(() => ({ success: false, error: t("add.dlsite.dlsite_read_could_not_start"), read_id: "" }));
   if (!started.success || !started.read_id) {
     phase.value = "idle";
-    error.value = started.error || "The DLsite read could not start.";
+    error.value = started.error || t("add.dlsite.dlsite_read_could_not_start");
     void loadAccount();
     return;
   }
@@ -118,16 +119,16 @@ const runImport = async () => {
   phase.value = "importing";
   error.value = "";
   const response = await api.importDlsitePurchases(readId.value, selected.value)
-    .catch(() => ({ success: false, error: "The import failed. The library was not changed." }));
+    .catch(() => ({ success: false, error: t("add.dlsite.import_failed_the_library") }));
   if (!response.success) {
     phase.value = "preview";
-    error.value = response.error || "The import failed. The library was not changed.";
+    error.value = response.error || t("add.dlsite.import_failed_the_library");
     return;
   }
   const added = "added" in response ? response.added ?? 0 : 0;
   const linked = "linked" in response ? response.linked ?? 0 : 0;
   result.value = importResultText(added, linked);
-  notify(`DLsite: ${result.value}`, "success", "", added ? { label: "Show in library", run: () => void router.push("/") } : undefined);
+  notify(t("add.dlsite.dlsite", { result: result.value }), "success", "", added ? { label: t("add.dlsite.show_in_library"), run: () => void router.push("/") } : undefined);
   // The backend keeps the read: show what is left to import.
   const status = await api.getDlsitePurchaseReadStatus().catch(() => null);
   if (status?.preview) {
@@ -160,25 +161,23 @@ onBeforeUnmount(stopPolling);
     <div class="dlsite-note">
       <IconInfoCircle aria-hidden="true" />
       <span>
-        wLib reads the games bought with the DLsite account you signed in to in Settings.
-        New games are marked Owned and linked to DLsite. Existing games keep their
-        ownership when linked. Voice works, manga and other works that are not games are left out.
+        {{ t("add.dlsite.wlib_reads_the_games_bought") }}
       </span>
     </div>
 
     <p v-if="account && !account.connected" class="dlsite-signin" data-testid="dlsite-signin-hint">
-      {{ account.expired ? "Your DLsite sign-in expired." : "No DLsite account is connected." }}
-      <router-link to="/settings#file-hosts-dlsite">{{ account.expired ? "Sign in again" : "Sign in to DLsite" }} in Settings</router-link>.
+      {{ account.expired ? t("add.dlsite.your_dlsite_sign_in_expired") : t("add.dlsite.no_dlsite_account_is_connected") }}
+      <router-link to="/settings#file-hosts-dlsite">{{ account.expired ? t("add.dlsite.sign_in_again_in_settings") : t("add.dlsite.sign_in_to_dlsite") }}</router-link>.
     </p>
 
     <div v-else-if="account" class="dlsite-actions">
       <button type="button" class="ui-card-btn" :disabled="phase === 'starting' || phase === 'reading' || phase === 'importing'" @click="read">
         <IconLoader2 v-if="phase === 'starting' || phase === 'reading'" class="dlsite-spinner" aria-hidden="true" />
         <IconShoppingBag v-else aria-hidden="true" />
-        Read my purchases
+        {{ t("add.dlsite.read_my_purchases") }}
       </button>
       <button v-if="phase === 'reading'" type="button" class="ui-card-btn" :disabled="cancelling" @click="cancel">
-        <IconX aria-hidden="true" />{{ cancelling ? "Cancelling…" : "Cancel" }}
+        <IconX aria-hidden="true" />{{ cancelling ? t("add.dlsite.cancelling") : t("common.button.cancel") }}
       </button>
     </div>
 
@@ -187,7 +186,7 @@ onBeforeUnmount(stopPolling);
     </p>
 
     <div v-if="preview && (phase === 'preview' || phase === 'importing')" class="dlsite-preview" data-testid="dlsite-preview">
-      <p v-if="!preview.total" class="dlsite-muted">No purchased games were found on this DLsite account.</p>
+      <p v-if="!preview.total" class="dlsite-muted">{{ t("add.dlsite.no_purchased_games_were_found") }}</p>
       <section v-for="group in groups" :key="group.key" class="dlsite-group" :data-dlsite-group="group.key">
         <h4 class="dlsite-group-title">{{ group.title }} <span class="dlsite-count">{{ group.items.length }}</span></h4>
         <p v-if="group.note" class="dlsite-muted">{{ group.note }}</p>
@@ -198,7 +197,7 @@ onBeforeUnmount(stopPolling);
                 type="checkbox"
                 :checked="selected.includes(entry.workno)"
                 :disabled="!selectable.has(entry.workno) || phase === 'importing'"
-                :aria-label="`Import ${entry.title || entry.workno}`"
+                :aria-label="t('add.dlsite.import', { workno: entry.title || entry.workno })"
                 @change="toggle(entry, $event)"
               />
               <span class="dlsite-row-text">
@@ -227,7 +226,7 @@ onBeforeUnmount(stopPolling);
       >
         <IconLoader2 v-if="phase === 'importing'" class="dlsite-spinner" aria-hidden="true" />
         <IconFileImport v-else aria-hidden="true" />
-        {{ phase === "importing" ? "Importing…" : "Import" }}
+        {{ phase === "importing" ? t("add.dlsite.importing") : t("common.button.import") }}
       </button>
     </footer>
   </section>

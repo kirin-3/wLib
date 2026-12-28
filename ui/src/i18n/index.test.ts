@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
-import { formatDate, formatLocale, formatLocaleFor, formatNumber, pageLanguage, t, tCount, useLanguage, type CountName, type TextName } from "./index.ts";
+import {
+  foldForSearch, formatDate, formatDateTime, formatFixed, formatList, formatLocale, formatLocaleFor, formatNumber, formatTime, pageLanguage, searchWords, t, tCount,
+  tCountPlain, useLanguage, type CountName, type TextName,
+} from "./index.ts";
 
 const json = (path: string) => JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8")) as Record<string, string>;
 const german = json("tests/fixtures/locales/de.json");
@@ -72,4 +75,61 @@ test("English keeps the format of the computer", () => {
   assert.equal(formatLocale(), undefined);
   assert.equal(formatNumber(1234.5), (1234.5).toLocaleString());
   assert.equal(formatLocaleFor("en-XA", ["de"]), undefined);
+});
+
+test("English on a German computer looks as before", () => {
+  // The tests run in the format of this computer, so a helper must give the same as the plain call, whatever it is.
+  useLanguage("en", {}, ["de-DE"]);
+  const day = new Date(2027, 2, 5, 16, 7, 9);
+  const short = { dateStyle: "medium", timeStyle: "short" } as const;
+  for (const n of [0, 1.25, 12.345, 1234.5, 1234567]) {
+    assert.equal(formatFixed(n, 1), n.toFixed(1));
+    assert.equal(formatFixed(n), n.toFixed(0));
+    assert.equal(formatNumber(n), n.toLocaleString());
+    assert.equal(formatNumber(n, undefined, "en-US"), n.toLocaleString("en-US"));
+  }
+  assert.equal(formatFixed(1234.5, 1), "1234.5");
+  assert.equal(formatNumber(1234.5, undefined, "de"), "1.234,5", "the third value is the locale for English");
+  assert.equal(formatTime(day), day.toLocaleTimeString());
+  assert.equal(formatDateTime(day), day.toLocaleString());
+  assert.equal(formatDateTime(day, short), day.toLocaleString(undefined, short));
+  assert.equal(formatDate(day), day.toLocaleDateString());
+  assert.equal(tCount("stats.games", 1234), `${(1234).toLocaleString()} games`);
+  assert.equal(tCountPlain("stats.games", 1234), "1234 games");
+});
+
+test("another language has its own marks", () => {
+  useLanguage("de", german, []);
+  assert.equal(formatFixed(12.5, 1), "12,5");
+  assert.equal(formatFixed(1234), "1.234");
+  assert.equal(formatNumber(1234.5, undefined, "en-US"), "1.234,5");
+  assert.equal(tCountPlain("stats.games", 1234), "1.234 games");
+  useLanguage("tr", {}, []);
+  assert.equal(formatFixed(1234.5, 1), "1.234,5");
+  assert.equal(formatNumber(0.5, { style: "percent" }), "%50");
+  assert.equal(formatTime(new Date(2027, 2, 5, 16, 7), { timeStyle: "short" }), "16:07");
+});
+
+test("a list in a sentence", () => {
+  const lists = [["A"], ["A", "B"], ["A", "B", "C"]];
+  assert.deepEqual(lists.map((items) => formatList(items)), ["A", "A and B", "A, B and C"]);
+  assert.deepEqual(lists.map((items) => formatList(items, "conjunction", "en")), ["A", "A and B", "A, B, and C"]);
+  assert.deepEqual(lists.map((items) => formatList(items, "disjunction")), ["A", "A or B", "A, B or C"]);
+  useLanguage("de", german, []);
+  assert.deepEqual(lists.map((items) => formatList(items)), ["A", "A und B", "A, B und C"]);
+});
+
+test("search words are there in the language and in English", () => {
+  const label = "settings.language.label", help = "settings.language.help";
+  assert.equal(searchWords(help, label), t(help), "English: the label is on the page");
+  assert.equal(searchWords("", label), "");
+  useLanguage("de", { [label]: "Sprache", [help]: "Wörter" }, []);
+  assert.equal(searchWords(help, label), "Wörter Text that is not translated yet shows in English. Language");
+  assert.equal(searchWords("", label), "Language");
+});
+
+test("letters are compared without case and accents", () => {
+  assert.deepEqual(["İndirme", "indirme", "INDIRME", "ındirme"].map(foldForSearch), Array(4).fill("indirme"));
+  assert.equal(foldForSearch("Größe Écran"), "große ecran");
+  assert.equal(foldForSearch("다운로드 下载"), "다운로드 下载");
 });

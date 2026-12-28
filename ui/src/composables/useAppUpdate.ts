@@ -2,6 +2,7 @@
 // The in-app wLib update, shared by the whole app: the status poll and the
 // automatic restart keep running after the user leaves the Updates page.
 import { ref } from "vue";
+import { t } from "../i18n/index.ts";
 import { api, type AppUpdateStatus } from "../services/api";
 import { confirmAction } from "../utils/confirm";
 import { errorReason, notifyUndo } from "../utils/toast";
@@ -34,12 +35,12 @@ const restart = async (force: boolean): Promise<boolean> => {
   try {
     const result = await api.restartAppForUpdate(force);
     if (!result?.success) {
-      if (result?.error_code !== "busy") actionError.value = errorReason(result?.error, "wLib could not restart.");
+      if (result?.error_code !== "busy") actionError.value = errorReason(result?.error, t("updates.app.wlib_could_not_restart"));
       await refresh();
       return false;
     }
   } catch (error) {
-    actionError.value = errorReason(error, "wLib could not restart.");
+    actionError.value = errorReason(error, t("updates.app.wlib_could_not_restart"));
     return false;
   }
   await refresh();
@@ -50,14 +51,14 @@ const showRestartToast = () => {
   if (restartToastOpen) return;
   restartToastOpen = true;
   notifyUndo(
-    "Restarting to finish the update…",
+    t("updates.app.restarting_to_finish_the_update"),
     async () => {
       restartToastOpen = false;
       later.value = true;
     },
     {
       timeoutMs: RESTART_TOAST_MS,
-      undoLabel: "Cancel",
+      undoLabel: t("updates.app.cancel"),
       onExpire: async () => {
         restartToastOpen = false;
         // The state can change in the 5 s: check again before the restart.
@@ -136,12 +137,12 @@ export function useAppUpdate() {
     refresh,
     start: () => {
       later.value = false;
-      return runAction(() => api.startAppUpdate(), "The update could not start.");
+      return runAction(() => api.startAppUpdate(), t("updates.app.update_could_not_start"));
     },
-    cancel: () => runAction(() => api.cancelAppUpdate(), "The update could not be canceled."),
-    recheck: () => runAction(() => api.recheckAppUpdateInstall(), "wLib could not check the installed version."),
-    openInstaller: () => runAction(() => api.openAppUpdateInstaller(), "The installer app could not open."),
-    reveal: () => runAction(() => api.revealAppUpdateFile(), "The folder could not open."),
+    cancel: () => runAction(() => api.cancelAppUpdate(), t("updates.app.update_could_not_be_canceled")),
+    recheck: () => runAction(() => api.recheckAppUpdateInstall(), t("updates.app.wlib_could_not_check")),
+    openInstaller: () => runAction(() => api.openAppUpdateInstaller(), t("updates.app.installer_app_could_not_open")),
+    reveal: () => runAction(() => api.revealAppUpdateFile(), t("updates.app.folder_could_not_open")),
     chooseLater: () => {
       later.value = true;
     },
@@ -149,9 +150,9 @@ export function useAppUpdate() {
     restartNow: async () => {
       if (status.value?.state === "waiting_idle" && status.value.busy_kind === "game") {
         const ok = await confirmAction({
-          title: "Restart wLib now?",
-          message: "A game is running. wLib does not record the play time of this session if it restarts now.",
-          confirmLabel: "Restart now",
+          title: t("updates.app.use_app_update.title"),
+          message: t("updates.app.use_app_update.message"),
+          confirmLabel: t("updates.app.use_app_update.confirm_button"),
           danger: true,
         });
         if (!ok) return;

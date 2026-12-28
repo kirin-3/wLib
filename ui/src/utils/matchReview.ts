@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The catalog match review: background suggestions for unlinked games.
+import { t, tCountPlain } from "../i18n/index.ts";
 import { MATCH_SITE_LABELS } from "./gameMatch.ts";
 import type {
   GameMatchEvidence,
@@ -10,10 +11,10 @@ import type {
 } from "../services/api.ts";
 
 export const MATCH_EVIDENCE_LABELS: Record<GameMatchEvidence, string> = {
-  id: "Same work ID",
-  group: "Linked in the catalog",
-  name: "Same name",
-  similar_name: "Similar name",
+  id: t("add.match_review.same_work_id"),
+  group: t("add.match_review.linked_in_the_catalog"),
+  name: t("add.match_review.same_name"),
+  similar_name: t("add.match_review.similar_name"),
 };
 
 /** Plain words for what found a candidate ("" when unknown). */
@@ -104,30 +105,27 @@ export function approveItems(picks: readonly ReviewPick[]): MatchReviewApproveIt
     .map((pick) => ({ game_id: pick.game.id, revision: pick.revision, key: pick.key, selected: [...pick.selected] }));
 }
 
-const plural = (count: number, one: string, many: string): string =>
-  `${count} ${count === 1 ? one : many}`;
-
 /** Toast text after an approval. */
 export function formatApproveOutcome(applied: number, failed: readonly MatchReviewFailure[]): string {
   const parts: string[] = [];
-  if (applied) parts.push(`Linked ${plural(applied, "game", "games")}`);
+  if (applied) parts.push(tCountPlain("add.match_review.linked", applied));
   if (failed.length) {
     const first = failed[0]?.error ?? "";
-    const tail = failed.length === 1 && first ? `: ${first}` : "";
-    parts.push(`${plural(failed.length, "suggestion", "suggestions")} not applied${tail}`);
+    parts.push(failed.length === 1 && first ? t("add.match_review.not_applied_reason", { reason: first })
+      : tCountPlain("add.match_review.not_applied", failed.length));
   }
-  return parts.length ? `${parts.join(". ")}.` : "Nothing was linked.";
+  return parts.join(" ") || t("add.match_review.nothing_linked");
 }
 
 /** Toast text after Undo. */
 export function formatUndoOutcome(restored: number, kept: readonly MatchReviewFailure[]): string {
   const parts: string[] = [];
-  if (restored) parts.push(`Unlinked ${plural(restored, "game", "games")}`);
-  if (kept.length) parts.push(`${plural(kept.length, "game", "games")} changed since and kept the newer links`);
-  return parts.length ? `${parts.join(". ")}.` : "Nothing to undo.";
+  if (restored) parts.push(tCountPlain("add.match_review.unlinked", restored));
+  if (kept.length) parts.push(tCountPlain("add.match_review.kept", kept.length));
+  return parts.join(" ") || t("add.match_review.nothing_to_undo");
 }
 
 /** Label of the library entry that opens the review. */
 export function reviewButtonLabel(count: number): string {
-  return count === 1 ? "1 suggested match" : `${count} suggested matches`;
+  return tCountPlain("add.match_review.suggested", count);
 }

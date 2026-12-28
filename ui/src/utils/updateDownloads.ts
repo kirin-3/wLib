@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { DownloadReview, DownloadSite, DownloadSiteOption, GameRecord, UpdateBuild, UpdateMirror } from "../services/api";
 import { isInstalled } from "./libraryGames.ts";
 
@@ -32,8 +33,8 @@ export const DOWNLOAD_SITE_NAMES: Record<DownloadSite, string> = {
 export const suitable = (build: UpdateBuild, host: HostPlatform): boolean =>
   (host === "linux" ? ["linux", "windows/linux", "windows", "all", "unknown"] : ["windows", "windows/linux", "all", "unknown"]).includes(build.platform);
 export function platformLabel(value: string): string {
-  if (value === "unknown") return "Any platform";
-  if (value === "all") return "All platforms";
+  if (value === "unknown") return t("downloads.picker.any_platform");
+  if (value === "all") return t("downloads.picker.all_platforms");
   if (value === "ios") return "iOS";
   return value.split("/").map(part => part.charAt(0).toUpperCase() + part.slice(1)).join(" / ");
 }
@@ -109,30 +110,31 @@ export function bulkDownloadDecision(
   links: { success?: boolean; error?: string; builds?: UpdateBuild[]; review?: DownloadReview | null | undefined },
   host: HostPlatform,
 ): BulkDownloadDecision {
-  if (!links.success) return { kind: "needs-choice", reason: `Links did not load: ${links.error || "unknown error"}` };
+  if (!links.success) return { kind: "needs-choice", reason: t("downloads.bulk.links_not_loaded", { reason: links.error || t("downloads.bulk.unknown_error") }) };
   // The same ranking as the picker chose this site; a build that is not a
   // verified match of the tracked version waits for the user's choice.
-  if (links.review) return { kind: "needs-choice", reason: `Needs review: ${links.review.message}` };
+  if (links.review) return { kind: "needs-choice", reason: t("downloads.bulk.needs_review", { reason: links.review.message }) };
   const builds = links.builds || [];
   const choice = preselect(builds, host);
   if (choice) return { kind: "start", ...choice };
   const ordered = orderBuilds(builds, host);
   const usable = ordered.suitable;
-  if (!builds.length) return { kind: "needs-choice", reason: "No builds were found in the thread" };
-  if (!usable.length && ordered.old.some(build => suitable(build, host))) return { kind: "needs-choice", reason: "Only older versions were found" };
-  if (!usable.length) return { kind: "needs-choice", reason: "No build for this platform was found" };
-  if (!usable.some(build => build.kind !== "patch")) return { kind: "needs-choice", reason: "Only patch builds were found" };
-  return { kind: "needs-choice", reason: "No full build has an in-app mirror" };
+  if (!builds.length) return { kind: "needs-choice", reason: t("downloads.picker.no_builds_were_found") };
+  if (!usable.length && ordered.old.some(build => suitable(build, host))) return { kind: "needs-choice", reason: t("downloads.picker.only_older_versions_were_found") };
+  if (!usable.length) return { kind: "needs-choice", reason: t("downloads.picker.no_build_for_this_platform") };
+  if (!usable.some(build => build.kind !== "patch")) return { kind: "needs-choice", reason: t("downloads.picker.only_patch_builds_were_found") };
+  return { kind: "needs-choice", reason: t("downloads.picker.no_full_build") };
 }
-const LC_DOWNLOAD_SWITCH_HINT = "Turn on LewdCorner downloads in the wLib extension settings";
-const BUZZHEAVIER_DOWNLOAD_SWITCH_HINT = "Turn on Buzzheavier downloads in the wLib extension settings.";
+const LC_DOWNLOAD_SWITCH_HINT = t("downloads.picker.turn_on_lewdcorner_downloads");
+const buzzheavierSwitchMessage = (error: string): string => t("downloads.error.buzzheavier_switch", { error });
 
+/** python-text: recognizes the backend's English errors (core/downloads/), for all sites and for LewdCorner. */
 export function lcDownloadFailureMessage(error: string, site?: DownloadSite): string | undefined {
   const lower = error.toLowerCase();
-  if (lower.includes("lewdcorner check") || (site === "lc" && lower.includes("timed out"))) return "Finish the LewdCorner check in your browser";
-  if (lower.includes("lc_login_required") || lower.includes("sign in to lewdcorner")) return "Sign in to LewdCorner in your browser";
+  if (lower.includes("lewdcorner check") || (site === "lc" && lower.includes("timed out"))) return t("downloads.picker.finish_the_lewdcorner_check");
+  if (lower.includes("lc_login_required") || lower.includes("sign in to lewdcorner")) return t("downloads.picker.sign_in_to_lewdcorner");
   if (lower.includes("lewdcorner downloads")) return LC_DOWNLOAD_SWITCH_HINT;
-  if (lower.includes("lc_plus_required") || lower.includes("lc plus thread")) return "This is an LC Plus thread. Use F95Zone or an LC Plus account.";
+  if (lower.includes("lc_plus_required") || lower.includes("lc plus thread")) return t("downloads.picker.this_is_an_lc_plus");
   if (lower.includes("lewdcorner switch")) return error;
 }
 
@@ -143,21 +145,21 @@ export function downloadFailureMessage(error: string, site?: DownloadSite): stri
   // Local only: the user cancelled the one-time prompt, or turned a site off. No hint about mirrors.
   if (lower.includes("local only") || lower.includes("turned off in settings")) return error;
   // Most specific first: several messages also mention the browser or extension.
-  if (lower.includes("disk space")) return `${error}. Free up space and retry.`;
-  if (lower.includes("could not save the download")) return `${error}. Check the wLib data folder and retry.`;
-  if (lower.includes("quota")) return `${error}. Wait for the host's quota to reset or try another mirror.`;
-  if (lower.includes("permission") || lower.includes("buzzheavier downloads")) return `${error}. ${BUZZHEAVIER_DOWNLOAD_SWITCH_HINT}`;
-  if (lower.includes("sign in") || lower.includes("login")) return `${error}. Sign in to F95Zone in your browser and retry.`;
+  if (lower.includes("disk space")) return t("downloads.error.disk_space", { error });
+  if (lower.includes("could not save the download")) return t("downloads.error.not_saved", { error });
+  if (lower.includes("quota")) return t("downloads.error.quota", { error });
+  if (lower.includes("permission") || lower.includes("buzzheavier downloads")) return buzzheavierSwitchMessage(error);
+  if (lower.includes("sign in") || lower.includes("login")) return t("downloads.error.f95_sign_in", { error });
   if (lower.includes("challenge") || lower.includes("timed out")) return `${error}.`;
-  if (lower.includes("unsupported") || lower.includes("open in browser") || lower.includes("split archive")) return `${error}. Use Open in browser for this mirror.`;
-  if (lower.includes("extension") || lower.includes("open a browser")) return `${error}. Open a browser with the wLib extension and retry.`;
-  return `${error}. Try another mirror or open this one in your browser.`;
+  if (lower.includes("unsupported") || lower.includes("open in browser") || lower.includes("split archive")) return t("downloads.error.open_in_browser", { error });
+  if (lower.includes("extension") || lower.includes("open a browser")) return t("downloads.error.extension", { error });
+  return t("downloads.error.other", { error });
 }
 
 export function needsExtensionSwitch(error: string, code?: string, site?: DownloadSite): boolean {
   if (code === "permission") return true;
   const message = downloadFailureMessage(error, site);
-  return message === LC_DOWNLOAD_SWITCH_HINT || message.endsWith(`. ${BUZZHEAVIER_DOWNLOAD_SWITCH_HINT}`);
+  return message === LC_DOWNLOAD_SWITCH_HINT || message === buzzheavierSwitchMessage(error);
 }
 
 /** What the build picker does once a download start answers. */
@@ -182,7 +184,7 @@ export async function settlePickerStart(
   try {
     const response = await request;
     // On a refusal the picker stays open and shows why.
-    if (!response.success) throw new Error(response.error || "Could not start download");
+    if (!response.success) throw new Error(response.error || t("downloads.picker.could_not_start_download"));
     effects.refresh();
     if (effects.stillOpen()) effects.close();
     effects.notify();
@@ -193,7 +195,7 @@ export async function settlePickerStart(
 
 /** The labelled version line under the picker title: "Installed 1.0 → 2.0", or "Version 2.0" for a first download. */
 export interface PickerVersionLine {
-  label: "Installed" | "Version";
+  label: string;
   /** The installed version; empty when the line names one version only. */
   from: string;
   to: string;
@@ -210,9 +212,9 @@ export function pickerVersionLine(
 ): PickerVersionLine | null {
   const target = threadVersion.trim() || pickerTargetVersion(game);
   const installed = !isInstalled(game) ? "" : game.version?.trim() || "";
-  if (!installed) return target ? { label: "Version", from: "", to: target } : null;
-  if (!target || target === installed) return { label: "Installed", from: "", to: installed };
-  return { label: "Installed", from: installed, to: target };
+  if (!installed) return target ? { label: t("downloads.picker.version"), from: "", to: target } : null;
+  if (!target || target === installed) return { label: t("downloads.picker.installed"), from: "", to: installed };
+  return { label: t("downloads.picker.installed"), from: installed, to: target };
 }
 
 /**
@@ -220,15 +222,19 @@ export function pickerVersionLine(
  * version line shows a newer version; otherwise it is a reinstall.
  */
 export function pickerTitle(mode: PickerMode, uninstalled: boolean, line: PickerVersionLine | null): string {
-  if (mode === "mod") return "Get mod from thread";
-  if (uninstalled) return "Download game";
-  return line?.from ? "Download update" : "Download again";
+  if (mode === "mod") return t("downloads.picker.get_mod_from_thread");
+  if (uninstalled) return t("downloads.picker.download_game");
+  return line?.from ? t("downloads.picker.download_update") : t("downloads.picker.download_again");
 }
+
+/** Whether wLib downloads this mirror of the build itself. */
+export const downloadsInApp = (mirror: UpdateMirror, build: UpdateBuild, host: HostPlatform): boolean =>
+  !mirror.split && suitable(build, host) && inAppMirror(mirror);
 
 /** The line under a mirror's name: whether wLib can download it or only the browser can. */
 export function mirrorSubtitle(mirror: UpdateMirror, build: UpdateBuild, host: HostPlatform): string {
-  if (mirror.split) return `Part ${mirror.part} · browser only`;
-  return suitable(build, host) && inAppMirror(mirror) ? "In-app download" : "Browser only";
+  if (mirror.split) return t("downloads.picker.mirror.part", { part: mirror.part });
+  return downloadsInApp(mirror, build, host) ? t("downloads.picker.in_app_download") : t("downloads.picker.browser_only");
 }
 
 /** "Get mod from thread": which builds the picker lists. */

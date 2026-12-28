@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { BepInExBuild, UnityToolsState } from "../services/api";
 
 export const unityActions = (state: UnityToolsState, selected: BepInExBuild | null, busy: boolean) => {
   let reason = "";
-  if (state.platform === "linux") reason = "BepInEx installation is not supported for Linux-native Unity games yet.";
-  else if (!state.build.backend) reason = "The scripting backend could not be detected.";
-  else if (!state.build.arch) reason = "The architecture could not be detected.";
-  else if (!selected) reason = "Choose a BepInEx version.";
+  if (state.platform === "linux") reason = t("tools.unity.not_on_linux");
+  else if (!state.build.backend) reason = t("tools.unity.no_backend");
+  else if (!state.build.arch) reason = t("tools.unity.no_architecture");
+  else if (!selected) reason = t("tools.unity.choose_version");
   return {
     install: { enabled: !busy && !reason, message: reason },
     // The card shows these two only when there is something to uninstall or restore.
@@ -17,17 +18,17 @@ export const unityActions = (state: UnityToolsState, selected: BepInExBuild | nu
 
 export const switchWarning = (state: UnityToolsState, selected: BepInExBuild | null): string =>
   state.installed && selected && (state.installed.major !== selected.major || state.installed.backend !== selected.backend)
-    ? "Changing BepInEx versions or backend may stop existing plugins from working. Continue?" : "";
+    ? t("tools.unity.switch_warning") : "";
 
 export const unityWarnings = (state: UnityToolsState): string[] => state.build.backend === "il2cpp"
-  ? ["The first IL2CPP launch can take several minutes.", ...(!state.unity_libs ? ["Unity base libraries are not installed; the first launch needs internet unless they are downloaded during installation. No internet or sandbox mode will prevent setup."] : [])]
+  ? [t("tools.unity.il2cpp_slow"), ...(!state.unity_libs ? [t("tools.unity.no_base_libraries")] : [])]
   : [];
 
 const BACKEND_LABELS: Record<string, string> = {
-  mono: "Mono (plain .NET game code)",
-  il2cpp: "IL2CPP (game code compiled to native code)",
+  mono: t("tools.unity.backend_mono"),
+  il2cpp: t("tools.unity.backend_il2cpp"),
 };
 
 /** The scripting backend with a short plain explanation; "Unknown" when not detected. */
 export const unityBackendLabel = (backend: string | null | undefined): string =>
-  backend ? BACKEND_LABELS[backend.toLowerCase()] ?? backend : "Unknown";
+  backend ? BACKEND_LABELS[backend.toLowerCase()] ?? backend : t("game.overview.unknown");

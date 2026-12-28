@@ -4,6 +4,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { IconChevronDown, IconInfoCircle, IconLoader2 } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import type { AddedGameFilesResponse, OldVersionChoice } from "../services/api";
 import { addedFilesLists, addedFilesOutcome, hasAddedFilesInfo, undetectedText } from "../utils/addedFiles";
 
@@ -24,7 +25,7 @@ const outcome = computed(() => addedFilesOutcome(keep.value, props.check?.count 
 <template>
   <p v-if="!check" class="flex items-center gap-2 text-sm" style="color: var(--text-secondary)" role="status" data-testid="added-files-checking">
     <IconLoader2 class="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
-    Looking for files you added…
+    {{ t("game.added_files.looking_for_files_you_added") }}
   </p>
   <div v-else-if="hasAddedFilesInfo(check)" class="added-files" data-testid="added-files">
     <p v-if="undetected" class="flex gap-2.5 text-sm" style="color: var(--text-secondary)" data-testid="added-files-undetected">
@@ -39,13 +40,13 @@ const outcome = computed(() => addedFilesOutcome(keep.value, props.check?.count 
         </summary>
         <ul class="added-paths font-mono text-xs break-all" tabindex="0" :aria-label="list.text">
           <li v-for="path in list.paths" :key="path">{{ path }}</li>
-          <li v-if="list.more" class="font-sans">…and {{ list.more }} more</li>
+          <li v-if="list.more" class="font-sans">{{ t("game.added_files.and_more", { more: list.more }) }}</li>
         </ul>
       </details>
       <label v-if="list.kind === 'added'" class="flex items-start gap-2 text-sm cursor-pointer" style="color: var(--text-primary)">
         <input v-model="keep" type="checkbox" class="mt-1" :disabled="disabled" aria-describedby="added-files-outcome" data-testid="keep-added-files" />
         <span>
-          Keep the added files
+          {{ t("game.added_files.keep") }}
           <span
             id="added-files-outcome"
             class="block text-xs"

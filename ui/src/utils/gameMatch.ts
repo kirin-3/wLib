@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type {
   GameGuess,
   GameMatchCandidate,
@@ -55,15 +56,15 @@ export function formatCandidateLabel(
 }
 
 export const MATCH_REASON_LABELS: Record<GameMatchReason, string> = {
-  tie: "Several games have this name",
-  close_score: "Another game is almost as close",
-  low_score: "No close name",
-  short_name: "Name too short to be sure",
-  conflict: "The links or names point to different games",
-  several_ids: "IDs point to different games",
-  truncated: "Too many similar names to be sure",
-  more_candidates: "More games match than shown",
-  edition: "Several editions of this game match",
+  tie: t("add.match.several_games_have_this_name"),
+  close_score: t("add.match.another_game_is_almost"),
+  low_score: t("add.match.no_close_name"),
+  short_name: t("add.match.name_too_short"),
+  conflict: t("add.match.links_or_names_point"),
+  several_ids: t("add.match.ids_point_to_different_games"),
+  truncated: t("add.match.too_many_similar_names"),
+  more_candidates: t("add.match.more_games_match_than_shown"),
+  edition: t("add.match.several_editions_of_this_game"),
 };
 
 /** Plain words for why an unsure match needs review. */

@@ -48,12 +48,14 @@ import {
   discoverRatingNote,
   pickerRecord,
 } from "../../utils/discoverActions";
-import { DISCOVER_SITES, discoverCoverUrl, discoverTagKey } from "../../utils/discoverView";
+import { DISCOVER_SITES, discoverCoverUrl, discoverLanguageLabel, discoverTagKey } from "../../utils/discoverView";
 import { discoverFactLine } from "../../utils/discoverFacts";
 import { discoverHideItems, hiddenReasonOf, hiddenReasonText } from "../../utils/discoverHidden";
 import { useDiscoverHidden } from "../../composables/useDiscoverHidden";
 import { useFilterLinkMenu } from "../../composables/useFilterLinkMenu";
+import { formatFixed, t } from "../../i18n";
 import { useControllerActions } from "../../utils/controllerActions";
+import { engineLabel } from "../../utils/engines";
 import { filterLinkHint, filterLinkName, type FilterLink, type FilterTarget } from "../../utils/filterLinks";
 import type { DiscoverHiddenKind } from "../../services/api";
 
@@ -73,9 +75,9 @@ const close = () => emit("close");
 useModalKeyboard(dialog, () => isOpen.value, close);
 useControllerActions(dialog, {
   hints: () => [
-    { button: "A", label: "Select" },
-    { button: "B", label: "Back" },
-    ...(document.activeElement?.closest("[data-filter-link]") ? [{ button: "Menu", label: "Options" }] : []),
+    { button: "A", label: t("frame.controller.select") },
+    { button: "B", label: t("frame.controller.back") },
+    ...(document.activeElement?.closest("[data-filter-link]") ? [{ button: "Menu", label: t("frame.controller.options") }] : []), // i18n-ignore: a button of the controller
   ],
 });
 
@@ -198,13 +200,13 @@ const facts = computed(() => {
   const value = game.value;
   if (!value) return [];
   const rows: { label: string; value: string; link?: FilterTarget["kind"] }[] = [];
-  if (value.developer) rows.push({ label: "Developer", value: value.developer, link: "developer" });
-  if (value.version) rows.push({ label: "Version", value: value.version_site ? `${value.version} (${siteName(value.version_site)})` : value.version });
-  if (value.status) rows.push({ label: "Status", value: DISCOVER_STATUS_LABELS[value.status] ?? value.status });
-  if (value.engine) rows.push({ label: "Engine", value: value.engine, link: "engine" });
-  if (value.released_at) rows.push({ label: "Released", value: value.released_at });
-  if (value.updated_ts) rows.push({ label: "Last update", value: discoverDate(value.updated_ts) });
-  if (value.languages?.length) rows.push({ label: "Languages", value: value.languages.join(", ") });
+  if (value.developer) rows.push({ label: t("discover.game.developer"), value: value.developer, link: "developer" });
+  if (value.version) rows.push({ label: t("discover.game.version"), value: value.version_site ? `${value.version} (${siteName(value.version_site)})` : value.version });
+  if (value.status) rows.push({ label: t("discover.game.status"), value: DISCOVER_STATUS_LABELS[value.status] ?? value.status });
+  if (value.engine) rows.push({ label: t("discover.game.engine"), value: value.engine, link: "engine" });
+  if (value.released_at) rows.push({ label: t("discover.game.released"), value: value.released_at });
+  if (value.updated_ts) rows.push({ label: t("discover.game.last_update"), value: discoverDate(value.updated_ts) });
+  if (value.languages?.length) rows.push({ label: t("discover.game.languages"), value: value.languages.map(discoverLanguageLabel).join(t("common.list_separator")) });
   return rows;
 });
 // The weighted rating says in words what changed it; there is no tooltip to read.
@@ -267,8 +269,8 @@ const openHideMenu = (event: MouseEvent) => {
 };
 const tagTarget = (tag: string): FilterTarget => ({ kind: "tag", value: tag });
 const tagMenuItems = (tag: string) => hiddenTag(tag)
-  ? [{ id: `unhide-tag:${tag}`, label: "Unhide tag" }]
-  : [{ id: "set-color", label: "Set color…" }, { id: `hide-tag:${tag}`, label: "Hide tag" }];
+  ? [{ id: `unhide-tag:${tag}`, label: t("discover.game.unhide_tag") }]
+  : [{ id: "set-color", label: t("discover.game.set_color") }, { id: `hide-tag:${tag}`, label: t("discover.game.hide_tag") }];
 const tagColorPicker = shallowRef<{ tag: string; anchor: HTMLElement } | null>(null);
 watch(() => props.gameKey, () => { tagColorPicker.value = null; });
 const followTarget = (target: FilterTarget) => emit("filter", { page: "discover", target, values: [target.value] });
@@ -338,7 +340,7 @@ async function afterUndo(key: string): Promise<void> {
   if (props.gameKey !== key) return;
   await load(key);
   if (props.gameKey !== key) return;
-  void announce("Removed from your wishlist.");
+  void announce(t("discover.game.removed_from_your_wishlist"));
   await nextTick();
   // Focus was on the toast's Undo button, outside this dialog, and that toast
   // is going away.
@@ -363,7 +365,7 @@ async function wishlist(): Promise<void> {
     if (props.gameKey !== key) return;
     await load(key);
     if (props.gameKey !== key) return;
-    void announce("Added to your wishlist.");
+    void announce(t("discover.game.added_to_your_wishlist"));
   } finally {
     busy.value = "";
   }
@@ -389,7 +391,7 @@ async function download(): Promise<void> {
     const result = await api.addDiscoverGame(value.key, value.download.identities);
     if (!result.success || typeof result.game_id !== "number") {
       busy.value = "";
-      if (shown()) actionError.value = result.error || "Could not add the game.";
+      if (shown()) actionError.value = result.error || t("discover.game.could_not_add_the_game");
       return;
     }
     gameId = result.game_id;
@@ -399,7 +401,7 @@ async function download(): Promise<void> {
   busy.value = "";
   const record: GameRecord | undefined = gamesStore.games.value.find((item) => item.id === gameId);
   if (!record) {
-    if (shown()) actionError.value = "wLib added the game, but could not read your library. Click Download again.";
+    if (shown()) actionError.value = t("discover.game.wlib_added_the_game");
     return;
   }
   window.dispatchEvent(new Event("wlib-refresh-library"));
@@ -427,7 +429,7 @@ function openInLibrary(): void {
 async function openSite(url: string): Promise<void> {
   if (!url) return;
   const result = await api.openInBrowser(url);
-  if (!result.success) notify(result.error || "Could not open the page.", "error");
+  if (!result.success) notify(result.error || t("discover.game.could_not_open_the_page"), "error");
 }
 
 const markShotFailed = (image: { full: string }) => {
@@ -466,8 +468,8 @@ const retryLoad = () => {
           <button
             type="button"
             class="discover-close modal-close-btn transition-colors"
-            aria-label="Close"
-            title="Close (Esc)"
+            :aria-label="t('common.button.close')"
+            :title="t('discover.game.close_esc')"
             @click="close"
           >
             <IconX class="ui-action-icon" aria-hidden="true" />
@@ -480,12 +482,12 @@ const retryLoad = () => {
             </div>
             <button type="button" class="modal-toolbar-action ui-action-btn mt-4" @click="retryLoad">
               <IconRefresh class="ui-action-icon" aria-hidden="true" />
-              Try again
+              {{ t("common.button.try_again") }}
             </button>
           </div>
           <div v-else-if="!game" class="discover-heading discover-loading flex items-center gap-3" role="status">
             <IconLoader2 class="w-5 h-5 animate-spin" aria-hidden="true" />
-            <span id="discover-game-title">Loading the game…</span>
+            <span id="discover-game-title">{{ t("discover.game.loading_the_game") }}</span>
           </div>
 
           <template v-else>
@@ -520,7 +522,7 @@ const retryLoad = () => {
               >
                 <IconLoader2 v-if="busy === 'wishlist'" class="ui-action-icon animate-spin" aria-hidden="true" />
                 <IconBookmarkPlus v-else class="ui-action-icon" aria-hidden="true" />
-                Add to wishlist
+                {{ t("discover.game.add_to_wishlist") }}
               </button>
               <button
                 v-if="actions?.download.shown"
@@ -543,7 +545,7 @@ const retryLoad = () => {
               </button>
               <button v-if="actions?.openInLibrary" type="button" class="modal-toolbar-action ui-action-btn" data-discover-action="openInLibrary" @click="openInLibrary">
                 <IconLibrary class="ui-action-icon" aria-hidden="true" />
-                Open in library
+                {{ t("discover.game.open_in_library") }}
               </button>
               <button
                 type="button"
@@ -554,7 +556,7 @@ const retryLoad = () => {
                 @click="openHideMenu"
               >
                 <IconEyeOff class="ui-action-icon" aria-hidden="true" />
-                {{ hiddenBy ? "Unhide…" : "Hide…" }}
+                {{ hiddenBy ? t("discover.game.unhide") : t("discover.game.hide") }}
               </button>
             </div>
             <!-- An installed game: the versions, as in the Updates list and the
@@ -562,25 +564,25 @@ const retryLoad = () => {
             <p v-if="versionLine" id="discover-version" class="discover-version text-xs" data-testid="discover-version">
               <template v-if="versionLine.state === 'update'">
                 <span class="discover-version-change">
-                  <span v-if="!versionLine.installed">New version </span>
+                  <span v-if="!versionLine.installed">{{ t("discover.game.new_version") }}{{ " " }}</span>
                   <span class="font-mono">
-                    <span v-if="versionLine.installed" class="whitespace-nowrap">{{ versionLine.installed }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only"> to </span></span>
+                    <span v-if="versionLine.installed" class="whitespace-nowrap">{{ versionLine.installed }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only">{{ " " }}{{ t("discover.game.to") }}{{ " " }}</span></span>
                     <span class="discover-version-new">{{ versionLine.latest }}</span>
                   </span>
                 </span>
                 <span class="sr-only">. </span>
-                <span>Saves are kept</span>
+                <span>{{ t("discover.game.saves_are_kept") }}</span>
               </template>
               <template v-else-if="versionLine.state === 'current'">
                 <span class="discover-version-state">
                   <IconCheck class="discover-version-icon" aria-hidden="true" />
-                  Up to date
+                  {{ t("discover.game.up_to_date") }}
                 </span>
                 <span class="sr-only">: </span>
                 <span class="discover-version-current font-mono">{{ versionLine.installed }}</span>
               </template>
               <template v-else>
-                <span>Installed</span>
+                <span>{{ t("discover.game.installed") }}</span>
                 <span class="sr-only">: </span>
                 <span class="discover-version-current font-mono">{{ versionLine.installed }}</span>
               </template>
@@ -623,28 +625,28 @@ const retryLoad = () => {
                 </span>
                 <span v-if="hiddenBy" class="discover-pill discover-hidden-pill" data-testid="discover-hidden">
                   <IconEyeOff class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  Hidden: {{ hiddenBy }}
+                  {{ t("discover.game.hidden", { hidden_by: hiddenBy }) }}
                 </span>
                 <span v-if="game.score !== null" class="discover-pill discover-rating-pill">
                   <IconStarFilled class="w-3.5 h-3.5" aria-hidden="true" />
-                  {{ game.score.toFixed(1) }} <span class="discover-rating-note">{{ ratingNote }}</span>
+                  {{ formatFixed(game.score, 1) }} <span class="discover-rating-note">{{ ratingNote }}</span>
                 </span>
               </div>
 
               <section v-if="shownShots.length" aria-labelledby="discover-shots-label">
-                <h3 id="discover-shots-label" class="discover-label">Screenshots</h3>
-                <div class="discover-strip" role="group" aria-label="Game screenshots">
+                <h3 id="discover-shots-label" class="discover-label">{{ t("discover.game.screenshots") }}</h3>
+                <div class="discover-strip" role="group" :aria-label="t('discover.game.game_screenshots')">
                   <button
                     v-for="(image, index) in shownShots"
                     :key="image.full"
                     type="button"
                     class="discover-thumb"
-                    :aria-label="`View screenshot ${index + 1}`"
+                    :aria-label="t('discover.game.view_screenshot', { value: index + 1 })"
                     @click="lightboxIndex = index"
                   >
                     <img
                       :src="image.thumb"
-                      :alt="`Screenshot ${index + 1}`"
+                      :alt="t('discover.game.screenshot', { value: index + 1 })"
                       loading="lazy"
                       referrerpolicy="no-referrer"
                       class="discover-fade"
@@ -659,8 +661,8 @@ const retryLoad = () => {
               <!-- One section: the thread tags, then DLsite's genres as a second
                    group that names its source. -->
               <section v-if="game.tags.length || game.dlsite_genres?.length" aria-labelledby="discover-tags-label">
-                <h3 id="discover-tags-label" class="discover-label">Tags</h3>
-                <ul v-if="game.tags.length" class="discover-chips" aria-label="Thread tags">
+                <h3 id="discover-tags-label" class="discover-label">{{ t("discover.game.tags") }}</h3>
+                <ul v-if="game.tags.length" class="discover-chips" :aria-label="t('discover.game.thread_tags')">
                   <!-- One Tab stop for the list (roving tabindex). -->
                   <li v-for="(tag, index) in game.tags" :key="tag">
                     <button
@@ -671,7 +673,7 @@ const retryLoad = () => {
                       data-filter-link="tag"
                       :data-tag-color="hiddenTag(tag) ? undefined : colorForTag(tag)"
                       :aria-haspopup="hiddenTag(tag) ? 'menu' : undefined"
-                      :aria-label="hiddenTag(tag) ? `${tag}, hidden` : filterLinkName(tagTarget(tag))"
+                      :aria-label="hiddenTag(tag) ? t('discover.game.hidden_label', { tag }) : filterLinkName(tagTarget(tag))"
                       :title="hiddenTag(tag) ? undefined : filterLinkHint('tag')"
                       :tabindex="index === activeTag ? 0 : -1"
                       @focus="activeTag = index"
@@ -682,7 +684,7 @@ const retryLoad = () => {
                   </li>
                 </ul>
                 <div v-if="game.dlsite_genres?.length" :class="{ 'discover-genres--after': game.tags.length }">
-                  <h4 id="discover-genres-label" class="discover-sublabel">DLsite genres</h4>
+                  <h4 id="discover-genres-label" class="discover-sublabel">{{ t("discover.game.dlsite_genres") }}</h4>
                   <ul class="discover-chips" aria-labelledby="discover-genres-label">
                     <li v-for="genre in game.dlsite_genres" :key="genre" class="discover-tag discover-tag--dlsite">{{ genre }}</li>
                   </ul>
@@ -690,7 +692,7 @@ const retryLoad = () => {
               </section>
 
               <section v-if="game.overview?.trim()" aria-labelledby="discover-overview-label">
-                <h3 id="discover-overview-label" class="discover-label">Description</h3>
+                <h3 id="discover-overview-label" class="discover-label">{{ t("discover.game.description") }}</h3>
                 <p
                   id="discover-overview-text"
                   ref="overview"
@@ -708,12 +710,12 @@ const retryLoad = () => {
                 >
                   <IconChevronUp v-if="overviewOpen" class="w-4 h-4" aria-hidden="true" />
                   <IconChevronDown v-else class="w-4 h-4" aria-hidden="true" />
-                  {{ overviewOpen ? "Show less" : "Show more" }}
+                  {{ overviewOpen ? t("discover.game.show_less") : t("discover.game.show_more") }}
                 </button>
               </section>
 
               <section v-if="facts.length" aria-labelledby="discover-facts-label">
-                <h3 id="discover-facts-label" class="discover-label">Details</h3>
+                <h3 id="discover-facts-label" class="discover-label">{{ t("discover.game.details") }}</h3>
                 <dl class="discover-facts">
                   <div v-for="fact in facts" :key="fact.label" class="discover-fact">
                     <dt>{{ fact.label }}</dt>
@@ -727,7 +729,7 @@ const retryLoad = () => {
                         @click="followTarget({ kind: fact.link, value: fact.value })"
                         @contextmenu="openLinkMenu($event, { kind: fact.link, value: fact.value })"
                         @keydown="onLinkKeydown($event, { kind: fact.link, value: fact.value })"
-                      >{{ fact.value }}</button>
+                      >{{ fact.link === "engine" ? engineLabel(fact.value) : fact.value }}</button>
                     </dd>
                     <dd v-else>{{ fact.value }}</dd>
                   </div>
@@ -735,22 +737,22 @@ const retryLoad = () => {
               </section>
 
               <section v-if="game.entries.length" aria-labelledby="discover-sites-label">
-                <h3 id="discover-sites-label" class="discover-label">Found on</h3>
+                <h3 id="discover-sites-label" class="discover-label">{{ t("discover.game.found") }}</h3>
                 <ul>
                   <!-- The site's own title shows only when it differs from the
                        dialog's title (a Japanese DLsite title, for example). -->
                   <li v-for="entry in game.entries" :key="`${entry.site}:${entry.id}`" class="discover-site">
                     <div class="discover-site-text">
                       <span class="discover-site-name">{{ entry.name }}</span>
-                      <span v-if="entry.site === 'lc' && entry.tier?.toLowerCase() === 'premium'" class="discover-plus">LC Plus members only</span>
+                      <span v-if="entry.site === 'lc' && entry.tier?.toLowerCase() === 'premium'" class="discover-plus">{{ t("discover.game.lc_plus_members_only") }}</span>
                       <span v-if="discoverEntryTitle(entry.title, game.title)" class="discover-site-title">{{ discoverEntryTitle(entry.title, game.title) }}</span>
                     </div>
                     <div v-if="entry.url" class="discover-site-links">
-                      <button type="button" class="modal-toolbar-action ui-action-btn" :aria-label="`Open the ${entry.name} page in your browser`" @click="openSite(entry.url)">
+                      <button type="button" class="modal-toolbar-action ui-action-btn" :aria-label="t('discover.game.open_the_page', { entry: entry.name })" @click="openSite(entry.url)">
                         <IconExternalLink class="ui-action-icon" aria-hidden="true" />
-                        Open
+                        {{ t("common.button.open") }}
                       </button>
-                      <button type="button" class="modal-toolbar-action ui-action-btn" :title="`Copy the ${entry.name} page link`" :aria-label="`Copy the ${entry.name} page link`" @click="copyLink(entry.url)">
+                      <button type="button" class="modal-toolbar-action ui-action-btn" :title="t('discover.game.copy_the_page_link', { entry: entry.name })" :aria-label="t('discover.game.copy_the_page_link', { entry: entry.name })" @click="copyLink(entry.url)">
                         <IconCopy class="ui-action-icon" aria-hidden="true" />
                       </button>
                     </div>
@@ -761,13 +763,13 @@ const retryLoad = () => {
                   class="discover-save-choice"
                   data-discover-save-choice
                 >
-                  <p class="discover-sublabel">Wishlist saves</p>
+                  <p class="discover-sublabel">{{ t("discover.game.wishlist_saves") }}</p>
                   <MatchIdentityPicker
                     :identities="game.identities ?? []"
                     :selected="wishlistSelection"
                     @toggle="toggleWishlistIdentity"
                   />
-                  <p class="discover-save-hint">Unselected sites stay linked through the catalog and are not saved.</p>
+                  <p class="discover-save-hint">{{ t("discover.game.unselected_sites_stay_linked_through") }}</p>
                 </div>
               </section>
             </div>
@@ -968,13 +970,16 @@ const retryLoad = () => {
   margin-left: -1rem;
 }
 .discover-factline-list > * {
+  position: relative;
   min-width: 0;
+  padding-left: 1rem;
   overflow-wrap: anywhere;
 }
 .discover-factline-list > *::before {
   content: "·";
   content: "·" / "";
-  display: inline-block;
+  position: absolute;
+  left: 0;
   width: 1rem;
   color: var(--text-muted);
   text-align: center;

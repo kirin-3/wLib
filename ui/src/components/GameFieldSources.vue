@@ -11,6 +11,7 @@
 <script setup lang="ts">
 import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
+import { formatFixed, t, tCountPlain } from "../i18n";
 import { api, type FieldCandidate, type FieldExplanation, type SourceActionResponse } from "../services/api";
 import {
   COPYABLE_FIELDS,
@@ -55,7 +56,7 @@ const load = async () => {
   try {
     const result = await api.getGameFieldExplanations(props.gameId);
     if (current !== request) return;
-    if (!result.success) throw new Error(result.error || "Could not read where fields come from");
+    if (!result.success) throw new Error(result.error || t("game.field_sources.could_not_read_where_fields"));
     rows.value = (result.fields ?? []).filter((row) => isOrderField(row.field));
     loadError.value = "";
   } catch (error) {
@@ -112,8 +113,8 @@ const coverFailed = (item: FieldCandidate) => {
 const fieldOf = (row: FieldExplanation): OrderField => row.field as OrderField;
 const label = (row: FieldExplanation) => FIELD_ORDER_LABELS[fieldOf(row)];
 const explanation = (row: FieldExplanation): string => {
-  if (row.personal) return "Your copied value. Sources do not change it.";
-  if (row.locked) return "Locked. Sources do not change it.";
+  if (row.personal) return t("game.field_sources.your_copied_value_sources_do");
+  if (row.locked) return t("game.field_sources.locked_sources_do_not_change");
   return reasonText(row.reason, row.display_name || row.site, fieldOf(row), row.dormant ?? "", !!row.dormant_policy);
 };
 const shortValue = (value: string): string => (value.length > 80 ? `${value.slice(0, 79)}…` : value);
@@ -121,15 +122,15 @@ const freshness = (item: FieldCandidate): string => {
   const how = item.path && item.path !== "unknown" ? item.path : "";
   const when = item.observed_at ? new Date(item.observed_at) : null;
   const date = when && !Number.isNaN(when.getTime()) ? dayText(item.observed_at) : "";
-  if (how && date) return `${how}, seen ${date}`;
-  return how || (date ? `seen ${date}` : "");
+  const seen = date ? t("game.field_sources.seen", { date }) : "";
+  return how && seen ? `${how}, ${seen}` : how || seen;
 };
 const isFollowed = (row: FieldExplanation, item: FieldCandidate) =>
   !!row.choice && choiceMatches(row.choice, item.site, item.external_id);
 const canCopy = (row: FieldExplanation) => (COPYABLE_FIELDS as readonly string[]).includes(row.field);
 const summaryText = computed(() => {
   const custom = rows.value.filter((row) => row.choice || row.dormant_policy || row.personal).length;
-  return custom ? `${custom} ${custom === 1 ? "field has" : "fields have"} a choice for this game` : "";
+  return custom ? tCountPlain("game.field_sources.fields_have_a_choice", custom) : "";
 });
 
 const showError = (field: string, message: string) => {
@@ -148,7 +149,7 @@ const runAction = async (
   try {
     const result = await action();
     if (!result.success) {
-      if (props.gameId === gameId) showError(field, result.error || "Could not change the field.");
+      if (props.gameId === gameId) showError(field, result.error || t("game.field_sources.could_not_change_the_field"));
       return;
     }
     if (props.gameId === gameId) {
@@ -159,7 +160,7 @@ const runAction = async (
     if (result.changed && previous) {
       notifyUndo(message, async () => {
         const undone = await api.updateGame(gameId, previous);
-        if (!undone.success) throw new Error(undone.error || "Could not undo the change");
+        if (!undone.success) throw new Error(undone.error || t("frame.undo_change_failed"));
         if (props.gameId === gameId) {
           emit("changed");
           await load();
@@ -178,7 +179,7 @@ const follow = (row: FieldExplanation, item: FieldCandidate) => {
   void runAction(
     field,
     () => api.setGameFieldChoice(props.gameId, field, item.choice),
-    `${label(row)} follows ${item.display_name} for this game.`,
+    t("game.field_sources.follows_for_this_game", { label: label(row), display_name: item.display_name }),
   );
 };
 const inherit = (row: FieldExplanation) => {
@@ -186,7 +187,7 @@ const inherit = (row: FieldExplanation) => {
   void runAction(
     field,
     () => api.setGameFieldChoice(props.gameId, field, ""),
-    `${label(row)} uses the source order again.`,
+    t("game.field_sources.uses_the_source_order_again", { label: label(row) }),
   );
 };
 const copy = (row: FieldExplanation, item: FieldCandidate) => {
@@ -194,7 +195,7 @@ const copy = (row: FieldExplanation, item: FieldCandidate) => {
   void runAction(
     field,
     () => api.copyGameFieldValue(props.gameId, field, item.site, item.external_id),
-    `${label(row)} copied from ${item.display_name} as your value.`,
+    t("game.field_sources.copied_from_as_your_value", { label: label(row), display_name: item.display_name }),
   );
 };
 const toggleCompare = (row: FieldExplanation) => {
@@ -208,15 +209,15 @@ const toggleCompare = (row: FieldExplanation) => {
       <button type="button" class="field-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="field-sources-body"
         data-testid="field-sources-toggle" @click="open = !open">
         <span class="source-disclosure-text">
-          <span class="source-disclosure-title">Where fields come from</span>
-          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+          <span class="source-disclosure-title">{{ t("game.field_sources.where_fields_come") }}</span>
+          <span class="source-disclosure-summary">{{ summaryText || t("game.field_sources.same_as_the_library_setting") }}</span>
         </span>
         <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="field-sources-body" class="space-y-2">
       <p class="text-xs" style="color: var(--text-muted)">
-        Follow makes one field use a listing for this game. Copy keeps that text as your own value. Settings → Sources → Field sources sets the order for every game.
+        {{ t("game.field_sources.follow_makes_one_field_use") }}
       </p>
       <p v-if="loadError" class="text-xs" role="alert" style="color: var(--danger-text)">{{ loadError }}</p>
       <ul class="field-sources-list">
@@ -236,42 +237,42 @@ const toggleCompare = (row: FieldExplanation) => {
               <button v-if="row.candidates?.length" type="button" class="ui-card-btn" :aria-expanded="comparing === row.field"
                 :aria-controls="`field-sources-compare-${row.field}`" :data-testid="`field-compare-${row.field}`"
                 :aria-describedby="`field-sources-reason-${row.field}`" @click="toggleCompare(row)">
-                {{ comparing === row.field ? "Hide" : `Compare (${row.candidates.length})` }}
+                {{ comparing === row.field ? t("common.button.hide") : t("game.field_sources.compare", { number: formatFixed(row.candidates.length) }) }}
               </button>
               <button v-if="row.choice || row.dormant_policy" type="button" class="ui-card-btn" :disabled="acting || busy"
-                :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">Stop following</button>
+                :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">{{ t("game.field_sources.stop_following") }}</button>
               <button v-if="row.user_set && !row.locked" type="button" class="ui-card-btn" :disabled="acting || busy"
-                :data-testid="`field-reset-${row.field}`" @click="emit('reset', fieldOf(row))">Reset</button>
+                :data-testid="`field-reset-${row.field}`" @click="emit('reset', fieldOf(row))">{{ t("common.button.reset") }}</button>
             </div>
           </div>
           <p v-if="rowError?.field === row.field" class="text-xs" role="alert" style="color: var(--danger-text)"
             :data-testid="`field-error-${row.field}`">{{ rowError.message }}</p>
           <ul v-if="comparing === row.field" :id="`field-sources-compare-${row.field}`" class="field-sources-candidates"
-            :aria-label="`${label(row)} from each listing`">
+            :aria-label="t('game.field_sources.from_each_listing', { label: label(row) })">
             <li v-for="item in row.candidates" :key="`${item.site}:${item.external_id}`" class="field-sources-candidate"
               :data-site="item.site">
               <div v-if="row.field === 'cover_image_path'" class="field-sources-thumb" :data-testid="`field-cover-thumb-${item.site}`">
-                <img v-if="coverImageOf(item)" :src="coverImageOf(item)" :alt="`${item.display_name} cover`" loading="lazy"
+                <img v-if="coverImageOf(item)" :src="coverImageOf(item)" :alt="t('game.field_sources.cover', { display_name: item.display_name })" loading="lazy"
                   decoding="async" @error="coverFailed(item)" />
-                <span v-else>No preview</span>
+                <span v-else>{{ t("game.field_sources.no_preview") }}</span>
               </div>
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-semibold" style="color: var(--text-primary)">
                   {{ item.display_name }}
-                  <span v-if="isFollowed(row, item)" class="field-sources-badge">Followed</span>
-                  <span v-else-if="item.site === row.site && item.external_id === row.external_id && !row.personal && !row.user_set && !row.locked" class="field-sources-badge">Shown</span>
+                  <span v-if="isFollowed(row, item)" class="field-sources-badge">{{ t("game.field_sources.followed") }}</span>
+                  <span v-else-if="item.site === row.site && item.external_id === row.external_id && !row.personal && !row.user_set && !row.locked" class="field-sources-badge">{{ t("game.field_sources.shown") }}</span>
                 </p>
-                <p class="field-sources-value" :title="item.value">{{ shortValue(item.value) }}<template v-if="item.rating_count"> ({{ item.rating_count }} votes)</template></p>
+                <p class="field-sources-value" :title="item.value">{{ shortValue(item.value) }}<template v-if="item.rating_count">{{ " " }}{{ t("game.field_sources.votes", { rating_count: formatFixed(item.rating_count) }) }}</template></p>
                 <p v-if="freshness(item)" class="text-xs" style="color: var(--text-muted)">{{ freshness(item) }}</p>
               </div>
               <div class="field-sources-actions">
                 <button type="button" class="ui-card-btn" :disabled="acting || busy || row.locked || isFollowed(row, item)"
-                  :title="row.locked ? 'Unlock this field first.' : undefined"
-                  :aria-label="`Follow ${item.display_name} for ${label(row)}`"
-                  :data-testid="`field-follow-${row.field}-${item.site}`" @click="follow(row, item)">Follow</button>
+                  :title="row.locked ? t('game.field_sources.unlock_this_field_first') : undefined"
+                  :aria-label="t('game.field_sources.follow', { display_name: item.display_name, label: label(row) })"
+                  :data-testid="`field-follow-${row.field}-${item.site}`" @click="follow(row, item)">{{ t("game.field_sources.follow_button") }}</button>
                 <button v-if="canCopy(row)" type="button" class="ui-card-btn" :disabled="acting || busy"
-                  :aria-label="`Copy the ${item.display_name} ${label(row).toLowerCase()} as your value`"
-                  :data-testid="`field-copy-${row.field}-${item.site}`" @click="copy(row, item)">Copy</button>
+                  :aria-label="t(`game.field_sources.copy_field.${row.field as 'title'}`, { site: item.display_name })"
+                  :data-testid="`field-copy-${row.field}-${item.site}`" @click="copy(row, item)">{{ t("common.button.copy") }}</button>
               </div>
             </li>
           </ul>

@@ -9,11 +9,13 @@
 // every card.
 import { computed, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { IconBookmarkFilled, IconCalendar, IconCalendarPlus, IconEyeOff, IconRefresh, IconStarFilled } from "@tabler/icons-vue";
+import { formatFixed, formatList, t, tCount, tCountPlain } from "../../i18n";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { DiscoverCard, DiscoverSort } from "../../services/api";
 import { discoverCoverUrl, discoverSiteNames, discoverSourceSummary, discoverStatusLabel } from "../../utils/discoverView";
 import { DISCOVER_LIBRARY_LABELS } from "../../utils/discoverActions";
 import { discoverCardDate } from "../../utils/discoverFacts";
+import { engineLabel } from "../../utils/engines";
 import { hiddenReasonText } from "../../utils/discoverHidden";
 import { reasonText } from "../../utils/discoverTaste";
 
@@ -54,7 +56,7 @@ const checkCached = (element: Element | ComponentPublicInstance | null) => {
 };
 const siteList = computed(() => {
   const names = discoverSiteNames(props.card.sites);
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
+  return formatList(names);
 });
 const sources = computed(() => discoverSourceSummary(props.card.sites));
 const status = computed(() => discoverStatusLabel(props.card.status));
@@ -64,16 +66,16 @@ const marker = computed(() => {
   const state = props.card.library?.state;
   return state ? (DISCOVER_LIBRARY_LABELS[state] ?? "") : "";
 });
-const markerSpoken = computed(() => (props.card.library?.state === "wishlisted" ? "On your wishlist" : marker.value));
+const markerSpoken = computed(() => (props.card.library?.state === "wishlisted" ? t("discover.card.on_your_wishlist") : marker.value));
 // The star: the weighted F95 rating, or the plain one while the review count is unknown.
 const rating = computed(() => {
   const { score, rating: thread, rating_count: count, wrating } = props.card;
   if (score === null) return { text: "", title: "" };
-  const text = `F95 rating ${score.toFixed(1)}`;
-  const how = wrating !== null && thread !== null
-    ? `, adjusted for ${count ?? 0} ${count === 1 ? "review" : "reviews"} (the thread shows ${thread.toFixed(1)})`
-    : ", review count not known yet";
-  return { text, title: text + how };
+  const shown = formatFixed(score, 1);
+  const title = wrating !== null && thread !== null
+    ? tCountPlain("discover.card.rating_adjusted", count ?? 0, { rating: shown, thread: formatFixed(thread, 1) })
+    : t("discover.card.rating_no_count", { rating: shown });
+  return { text: t("discover.card.rating", { rating: shown }), title };
 });
 // "Show hidden" is on: why the Hidden list leaves this game out.
 const hiddenBy = computed(() => (props.card.hidden?.length ? hiddenReasonText(props.card.hidden) : ""));
@@ -84,15 +86,15 @@ const reason = computed(() => (forYou.value ? reasonText(props.card.reason) : ""
 const label = computed(() =>
   [
     props.card.title,
-    hiddenBy.value && `Hidden: ${hiddenBy.value}`,
-    props.card.developer && `by ${props.card.developer}`,
+    hiddenBy.value && t("discover.card.hidden", { hidden_by: hiddenBy.value }),
+    props.card.developer && t("discover.card.by", { developer: props.card.developer }),
     reason.value,
     status.value,
     date.value?.spoken,
-    props.card.engine,
+    props.card.engine && engineLabel(props.card.engine),
     markerSpoken.value,
     rating.value.text,
-    siteList.value && `on ${siteList.value}`,
+    siteList.value && t("discover.card.on", { site_list: siteList.value }),
   ]
     .filter(Boolean)
     .join(". "),
@@ -143,11 +145,11 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
         :title="rating.title"
       >
         <IconStarFilled class="w-3 h-3" aria-hidden="true" />
-        {{ card.score.toFixed(1) }}
+        {{ formatFixed(card.score, 1) }}
       </span>
-      <span v-if="hiddenBy" class="discover-hidden-label absolute bottom-2 left-2" :title="`Hidden: ${hiddenBy}`">
+      <span v-if="hiddenBy" class="discover-hidden-label absolute bottom-2 left-2" :title="t('discover.card.hidden', { hidden_by: hiddenBy })">
         <IconEyeOff class="w-3 h-3 shrink-0" aria-hidden="true" />
-        <span class="truncate">Hidden: {{ hiddenBy }}</span>
+        <span class="truncate">{{ t("discover.card.hidden", { hidden_by: hiddenBy }) }}</span>
       </span>
     </div>
     <div class="ui-cover-card-text w-full flex flex-col min-w-0 flex-1">
@@ -155,7 +157,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
         <p class="text-sm font-semibold leading-snug line-clamp-2">{{ card.title }}</p>
         <p class="discover-card-meta text-xs">
           <span v-if="card.developer" class="discover-card-dev">{{ card.developer }}</span>
-          <span v-if="card.engine" class="shrink-0">{{ card.engine }}</span>
+          <span v-if="card.engine" class="shrink-0">{{ engineLabel(card.engine) }}</span>
           <span v-if="card.version" class="discover-card-version">{{ card.version }}</span>
         </p>
         <p v-if="forYou" class="discover-card-reason text-xs" :title="reason || undefined">{{ reason }}</p>
@@ -166,9 +168,9 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
           <IconCalendar v-if="date.kind === 'released'" class="discover-age-icon" aria-hidden="true" />
           <IconCalendarPlus v-else-if="date.kind === 'added'" class="discover-age-icon" aria-hidden="true" />
           <IconRefresh v-else class="discover-age-icon" aria-hidden="true" />
-          {{ date.value }}<span class="discover-age-suffix">{{ date.suffix }}</span>
+          <span class="discover-age-long">{{ date.long }}</span><span class="discover-age-short">{{ date.value }}</span>
         </span>
-        <span v-if="sources.lead" class="discover-sources" :title="`On ${siteList}`">
+        <span v-if="sources.lead" class="discover-sources" :title="t('discover.card.on_hint', { site_list: siteList })">
           <span class="discover-sources-lead">{{ sources.lead }}</span><span v-if="sources.more" class="discover-sources-more">+{{ sources.more }}</span>
         </span>
       </div>
@@ -329,16 +331,18 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* A flex item drops a leading space; "pre" keeps the one before "ago". */
-.discover-age-suffix {
-  white-space: pre;
+.discover-age-short {
+  display: none;
 }
 /* Narrow cards (17.5rem and less): "2mo ago" becomes "2mo", so the
    status, the age and the site name keep one line. The icon still names
    which date it is. */
 @container (max-width: 17.5rem) {
-  .discover-age-suffix {
+  .discover-age-long {
     display: none;
+  }
+  .discover-age-short {
+    display: inline;
   }
 }
 .discover-age-icon {

@@ -4,6 +4,7 @@
 // `revision` goes up after each change here, so the page knows that its order
 // is old.
 import { computed, ref, shallowRef } from "vue";
+import { t } from "../i18n/index.ts";
 import { api, type DiscoverTasteChoice, type DiscoverTasteChoices, type DiscoverTasteResponse, type DiscoverTasteTag } from "../services/api";
 import { EMPTY_TASTE, mergeTasteTags } from "../utils/discoverTaste";
 import { notifyError, notifyUndo } from "../utils/toast";
@@ -40,7 +41,7 @@ const load = (): Promise<void> =>
     saveError.value = "";
     const result = await api.getDiscoverTaste();
     loading.value = false;
-    loadError.value = result.success ? "" : result.error || "Could not read your taste";
+    loadError.value = result.success ? "" : result.error || t("discover.taste.could_not_read_your_taste");
     if (!result.success) return;
     apply(result);
     tags.value = result.tags ?? [];
@@ -70,19 +71,19 @@ async function change<T extends DiscoverTasteResponse>(run: () => Promise<T>, fa
 }
 
 const set = (tag: string, choice: DiscoverTasteChoice): Promise<boolean> =>
-  change(() => api.setDiscoverTaste(tag, choice), "Could not save the change").then((result) => result.success === true);
+  change(() => api.setDiscoverTaste(tag, choice), t("discover.taste.could_not_save_the_change")).then((result) => result.success === true);
 
 async function restore(removed: DiscoverTasteChoices): Promise<void> {
-  const result = await change(() => api.restoreDiscoverTaste(removed), "Could not put your choices back");
+  const result = await change(() => api.restoreDiscoverTaste(removed), t("discover.taste.could_not_put_your_choices"));
   // The window can be closed by now.
-  if (!result.success) notifyError(result.error || "Could not put your choices back.");
+  if (!result.success) notifyError(result.error || t("discover.taste.could_not_put_your_choices_back"));
 }
 
 /** All tags back to normal, with Undo. */
 async function reset(): Promise<void> {
-  const result = await change(() => api.resetDiscoverTaste(), "Could not reset your taste");
+  const result = await change(() => api.resetDiscoverTaste(), t("discover.taste.could_not_reset_your_taste"));
   const removed = result.removed;
-  if (result.success && removed) notifyUndo("All tags are back to normal.", () => restore(removed), { keepFocus: true });
+  if (result.success && removed) notifyUndo(t("discover.taste.all_tags_are_back"), () => restore(removed), { keepFocus: true });
 }
 
 /** A sync or an import can change the choices while the window is open. The page keeps its order until the next search. */

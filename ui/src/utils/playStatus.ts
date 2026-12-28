@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Component } from "vue";
+import { foldForSearch, pageLanguage, t, tEnglish, type TextName } from "../i18n/index.ts";
 import {
   IconArchive,
   IconCalendarTime,
@@ -11,7 +12,7 @@ import {
   IconTag,
 } from "@tabler/icons-vue";
 
-export const PLAY_STATUSES = [
+export const PLAY_STATUSES = [ // i18n-ignore: saved values
   "Not Started",
   "Plan to Play",
   "Playing",
@@ -40,7 +41,7 @@ const CANONICAL_PLAY_STATUS_MAP: Record<string, PlayStatus> = PLAY_STATUSES.redu
   {} as Record<string, PlayStatus>,
 );
 
-const LEGACY_PLAY_STATUS_MAP: Record<string, PlayStatus> = {
+const LEGACY_PLAY_STATUS_MAP: Record<string, PlayStatus> = { // i18n-ignore: saved values
   completed: "Completed",
   in_progress: "Playing",
   replaying: "Playing",
@@ -49,7 +50,7 @@ const LEGACY_PLAY_STATUS_MAP: Record<string, PlayStatus> = {
   abandoned: "Archived",
 };
 
-const LEGACY_RECOVERABLE_PLAY_STATUSES = new Set<string>([
+const LEGACY_RECOVERABLE_PLAY_STATUSES = new Set<string>([ // i18n-ignore: saved values
   "",
   DEFAULT_PLAY_STATUS.toLowerCase(),
   "on hold",
@@ -70,19 +71,22 @@ const PLAY_STATUS_ICON_MAP: Record<PlayStatus, Component> = {
 };
 
 // Stored values stay Title Case (database, backup, sync and smart-collection
-// rules use them). The UI shows these sentence-case labels. "Completed" is
+// rules use them). The UI shows these labels in its language. "Completed" is
 // shown as "Finished" on purpose: the user finished the game, while "Completed"
 // on screen is the thread state that the developer set (THREAD_STATE_FILTER_LABELS).
 // core/database.py has the same names for the browser extension.
-export const PLAY_STATUS_LABELS: Record<PlayStatus, string> = {
-  "Not Started": "Not started",
-  "Plan to Play": "Plan to play",
-  Playing: "Playing",
-  "Waiting For Update": "Waiting for update",
-  "On Hold": "On hold",
-  Completed: "Finished",
-  Archived: "Archived",
-};
+const PLAY_STATUS_TEXTS = {
+  "Not Started": "common.play_status.not_started",
+  "Plan to Play": "common.play_status.plan_to_play",
+  Playing: "common.play_status.playing",
+  "Waiting For Update": "common.play_status.waiting_for_update",
+  "On Hold": "common.play_status.on_hold",
+  Completed: "common.play_status.finished",
+  Archived: "common.play_status.archived",
+} as const satisfies Record<(typeof PLAY_STATUSES)[number], TextName>;
+
+export const PLAY_STATUS_LABELS: Record<PlayStatus, string> =
+  Object.fromEntries(PLAY_STATUSES.map((status) => [status, t(PLAY_STATUS_TEXTS[status])]));
 
 const PLAY_STATUS_TONE_CLASS_MAP: Record<PlayStatus, string> = {
   "Not Started": "ui-status-tone-not-started",
@@ -162,25 +166,29 @@ export const getPlayStatusOptions = (customStatuses: readonly string[]): PlaySta
   })];
 };
 
-const SHOWN_PLAY_STATUS_NAMES = new Set(Object.values(PLAY_STATUS_LABELS).map((label) => label.toLowerCase()));
+// The English names are taken in every language: another computer can show them.
+const ENGLISH_PLAY_STATUS_NAMES = new Set(PLAY_STATUSES.map((status) => tEnglish(PLAY_STATUS_TEXTS[status]).toLowerCase()));
+const SHOWN_PLAY_STATUS_NAMES = new Set(pageLanguage() === "en" ? [] : Object.values(PLAY_STATUS_LABELS).map(foldForSearch));
 
 /**
  * Checks the whole list of custom statuses. `stored` is the list saved now: a
- * custom status from before a built-in one got its shown name ("Finished") stays.
+ * custom status from before a built-in one got its shown name ("Finished"), or from
+ * before the language changed, stays.
  */
 export const validateCustomPlayStatuses = (statuses: readonly string[], stored: readonly string[] = []): string => {
   const canonical = new Set(PLAY_STATUSES.map((status) => status.toLowerCase()));
   const kept = new Set((Array.isArray(stored) ? stored : []).map((status) => String(status).trim().toLowerCase()));
-  const seen = new Set([...SHOWN_PLAY_STATUS_NAMES].filter((name) => canonical.has(name) || !kept.has(name)));
+  const seen = new Set([...ENGLISH_PLAY_STATUS_NAMES].filter((name) => canonical.has(name) || !kept.has(name)));
   const list = Array.isArray(statuses) ? statuses : [];
   for (const status of list) {
     const name = typeof status === "string" ? status.trim() : "";
-    if (!name || name.length > 40) return "Play status names must contain 1–40 characters.";
-    if (seen.has(name.toLowerCase())) return `Play status '${name}' already exists.`;
+    if (!name || name.length > 40) return t("common.play_status.wrong_length");
+    const isShown = SHOWN_PLAY_STATUS_NAMES.has(foldForSearch(name)) && !kept.has(name.toLowerCase());
+    if (seen.has(name.toLowerCase()) || isShown) return t("common.play_status.exists", { name });
     // No menu shows this name ("Completed" is shown as "Finished").
-    if (canonical.has(name.toLowerCase())) return `Play status '${name}' is reserved.`;
+    if (canonical.has(name.toLowerCase())) return t("common.play_status.reserved", { name });
     // Legacy aliases (e.g. "Replaying") would be rewritten to a built-in status on save.
-    if (normalizePlayStatus(name) !== name) return `Play status '${name}' is reserved.`;
+    if (normalizePlayStatus(name) !== name) return t("common.play_status.reserved", { name });
     seen.add(name.toLowerCase());
   }
   return "";

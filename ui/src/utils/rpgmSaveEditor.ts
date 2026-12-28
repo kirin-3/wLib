@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { formatList, formatNumber, t, tCount } from "../i18n/index.ts";
 import type { RgssRawNodeData, RpgmDatabaseEntry, RpgmPatch, RpgmSaveFormat, RpgmValueRow } from "../services/api";
 
 export const MAX_GOLD = 9_999_999;
@@ -29,7 +30,7 @@ export const formatLabel = (format: RpgmSaveFormat | undefined): string => {
     case "vx":
       return "VX";
     case "vxace":
-      return "VX Ace";
+      return "VX Ace"; // i18n-ignore: a name
     case "mv":
       return "MV";
     case "mz":
@@ -63,35 +64,35 @@ export const isDirty = (map: PatchMap): boolean => map.size > 0;
 
 const parseWhole = (text: string | number, low: number, high: number, label: string): Validated<number> => {
   const raw = typeof text === "number" ? String(text) : text.trim();
-  if (!/^-?\d+$/.test(raw)) return { ok: false, error: `${label} must be a whole number` };
+  if (!/^-?\d+$/.test(raw)) return { ok: false, error: t("tools.save_editor.must_be_whole", { field: label }) };
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < low || value > high) {
-    return { ok: false, error: `${label} must be from ${low.toLocaleString("en-US")} to ${high.toLocaleString("en-US")}` };
+    return { ok: false, error: t("tools.save_editor.must_be_from_to", { field: label, low: formatNumber(low, undefined, "en-US"), high: formatNumber(high, undefined, "en-US") }) };
   }
   return { ok: true, value };
 };
 
-export const validateGold = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_GOLD, "Gold");
-export const validateCount = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_COUNT, "Count");
-export const validateLevel = (text: string | number): Validated<number> => parseWhole(text, 1, MAX_LEVEL, "Level");
-export const validateExp = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_EXP, "Experience");
-export const validateStat = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_STAT, "Value");
-export const validateBonus = (text: string | number): Validated<number> => parseWhole(text, -MAX_BONUS, MAX_BONUS, "Bonus");
+export const validateGold = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_GOLD, t("tools.save_editor.field.gold"));
+export const validateCount = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_COUNT, t("tools.save_editor.field.count"));
+export const validateLevel = (text: string | number): Validated<number> => parseWhole(text, 1, MAX_LEVEL, t("tools.save_editor.field.level"));
+export const validateExp = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_EXP, t("tools.save_editor.field.experience"));
+export const validateStat = (text: string | number): Validated<number> => parseWhole(text, 0, MAX_STAT, t("tools.save_editor.field.value"));
+export const validateBonus = (text: string | number): Validated<number> => parseWhole(text, -MAX_BONUS, MAX_BONUS, t("tools.save_editor.field.bonus"));
 
 export const validateName = (text: string): Validated<string> => {
-  if (!text.trim()) return { ok: false, error: "The name cannot be empty" };
-  if (text.length > 200) return { ok: false, error: "The name is too long" };
+  if (!text.trim()) return { ok: false, error: t("tools.save_editor.name_empty") };
+  if (text.length > 200) return { ok: false, error: t("tools.save_editor.name_too_long") };
   return { ok: true, value: text };
 };
 
 // A variable is a number or text, matching the type it already holds.
 export const validateVariable = (text: string, type: RpgmValueRow["type"]): Validated<number | string> => {
   if (type === "string") return { ok: true, value: text };
-  if (type !== "number") return { ok: false, error: "This variable cannot be edited" };
+  if (type !== "number") return { ok: false, error: t("tools.save_editor.variable_not_editable") };
   const raw = text.trim();
-  if (raw === "" || !Number.isFinite(Number(raw))) return { ok: false, error: "Enter a number" };
+  if (raw === "" || !Number.isFinite(Number(raw))) return { ok: false, error: t("tools.save_editor.enter_number") };
   const value = Number(raw);
-  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { ok: false, error: "The number is too large" };
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { ok: false, error: t("tools.save_editor.number_too_large") };
   return { ok: true, value };
 };
 
@@ -111,7 +112,7 @@ export const filterRows = <T extends { id: number; name: string }>(rows: T[], qu
   return rows.filter((row) => String(row.id) === needle || String(row.id).startsWith(needle) || row.name.toLowerCase().includes(needle));
 };
 
-export const badgeForKind = (kind: RpgmDatabaseEntry["kind"]): string => (kind === "key" ? "Key item" : kind === "hidden" ? "Hidden" : "");
+export const badgeForKind = (kind: RpgmDatabaseEntry["kind"]): string => (kind === "key" ? t("tools.save_editor.key_item") : kind === "hidden" ? t("tools.save_editor.hidden") : "");
 
 // ---- Raw tree ----
 
@@ -166,13 +167,13 @@ export const parseRawInput = (original: RawScalar, text: string): Validated<RawS
     const lowered = text.trim().toLowerCase();
     if (lowered === "true") return { ok: true, value: true };
     if (lowered === "false") return { ok: true, value: false };
-    return { ok: false, error: "Enter true or false" };
+    return { ok: false, error: t("tools.save_editor.true_or_false") };
   }
   const raw = text.trim();
-  if (raw === "" || !Number.isFinite(Number(raw))) return { ok: false, error: "Enter a number" };
+  if (raw === "" || !Number.isFinite(Number(raw))) return { ok: false, error: t("tools.save_editor.enter_number") };
   const value = Number(raw);
-  if (Number.isInteger(original) && !Number.isInteger(value)) return { ok: false, error: "This value must be a whole number" };
-  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { ok: false, error: "The number is too large" };
+  if (Number.isInteger(original) && !Number.isInteger(value)) return { ok: false, error: t("tools.save_editor.value_must_be_whole") };
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { ok: false, error: t("tools.save_editor.number_too_large") };
   return { ok: true, value };
 };
 
@@ -186,18 +187,18 @@ export const parseRgssRawInput = (type: RgssScalarType, text: string): Validated
     const lowered = text.trim().toLowerCase();
     if (lowered === "true") return { ok: true, value: true };
     if (lowered === "false") return { ok: true, value: false };
-    return { ok: false, error: "Enter true or false" };
+    return { ok: false, error: t("tools.save_editor.true_or_false") };
   }
   const raw = text.trim();
   if (type === "int") {
-    if (!/^-?\d+$/.test(raw)) return { ok: false, error: "This value must be a whole number" };
+    if (!/^-?\d+$/.test(raw)) return { ok: false, error: t("tools.save_editor.value_must_be_whole") };
     const value = Number(raw);
-    if (!Number.isSafeInteger(value)) return { ok: false, error: "The number is too large" };
+    if (!Number.isSafeInteger(value)) return { ok: false, error: t("tools.save_editor.number_too_large") };
     return { ok: true, value };
   }
-  if (raw === "" || !Number.isFinite(Number(raw))) return { ok: false, error: "Enter a number" };
+  if (raw === "" || !Number.isFinite(Number(raw))) return { ok: false, error: t("tools.save_editor.enter_number") };
   const value = Number(raw);
-  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { ok: false, error: "The number is too large" };
+  if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return { ok: false, error: t("tools.save_editor.number_too_large") };
   return { ok: true, value };
 };
 
@@ -224,10 +225,10 @@ export interface PendingChange {
 }
 
 export const formatChangeValue = (value: unknown, kind?: ChangeMeta["kind"]): string => {
-  if (typeof value === "boolean") return kind === "switch" ? (value ? "ON" : "OFF") : String(value);
-  if (typeof value === "number") return Number.isInteger(value) ? value.toLocaleString("en-US") : String(value);
+  if (typeof value === "boolean") return kind === "switch" ? (value ? t("tools.save_editor.on") : t("tools.save_editor.off")) : String(value);
+  if (typeof value === "number") return Number.isInteger(value) ? formatNumber(value, undefined, "en-US") : String(value);
   if (typeof value === "string") return JSON.stringify(value);
-  if (value === null || value === undefined) return "(none)";
+  if (value === null || value === undefined) return t("tools.save_editor.none");
   return String(value);
 };
 
@@ -244,9 +245,9 @@ export const summarizeChanges = (patches: PatchMap, meta: ChangeMetaMap): Pendin
     };
   });
 
-export const countChanges = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "change" : "changes"}`;
+export const countChanges = (count: number): string => tCount("tools.save_editor.changes", count, { count: formatNumber(count, undefined, "en-US") });
 
-export const saveButtonLabel = (count: number): string => (count > 0 ? `Save ${countChanges(count)}` : "Save");
+export const saveButtonLabel = (count: number): string => (count > 0 ? tCount("tools.save_editor.save_changes", count, { count: formatNumber(count, undefined, "en-US") }) : t("common.button.save"));
 
 // ---- Field drafts ----
 
@@ -303,18 +304,16 @@ export const firstInvalidTab = (map: DraftMap, order: EditorTab[]): EditorTab | 
   return order.find((tab) => (counts[tab] ?? 0) > 0) ?? null;
 };
 
-const countFields = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "field" : "fields"}`;
-
 // Accessible text for the error marker on a sub-tab.
-export const tabErrorText = (count: number): string => `${countFields(count)} to fix`;
+export const tabErrorText = (count: number): string => tCount("tools.save_editor.fields_to_fix", count, { count: formatNumber(count, undefined, "en-US") });
 
 // "Fix 1 field on Party", "Fix 3 fields on Party and Raw".
 export const fixFieldsLabel = (map: DraftMap, order: { id: EditorTab; label: string }[]): string => {
   const counts = invalidByTab(map);
   const tabs = order.filter((entry) => (counts[entry.id] ?? 0) > 0).map((entry) => entry.label);
   if (tabs.length === 0) return "";
-  const where = tabs.length === 1 ? tabs[0] : `${tabs.slice(0, -1).join(", ")} and ${tabs[tabs.length - 1]}`;
-  return `Fix ${countFields(countInvalid(map))} on ${where}`;
+  const count = countInvalid(map);
+  return tCount("tools.save_editor.fix_fields", count, { count: formatNumber(count, undefined, "en-US"), places: formatList(tabs) });
 };
 
 // Field ids hold path text (quotes, brackets); DOM ids must stay plain.
@@ -381,5 +380,5 @@ export const rgssNodeLabel = (entries: { label: string; node: RgssRawNodeData }[
     const found = walk(entry.node, [entry.label]);
     if (found) return found.join(" › ");
   }
-  return `Node #${nodeId}`;
+  return t("tools.save_editor.node", { number: nodeId });
 };

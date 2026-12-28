@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { LibrarySyncStatus } from "../services/api";
 
 export interface SyncProblemUpdate {
@@ -24,9 +25,9 @@ export const trackSyncProblem = (previousKey: string, status: LibrarySyncStatus)
   const key = `${state}:${status.last_error || ""}`;
   if (key === previousKey) return { key, attention: true, close: false };
   const show = state === "needs_choice"
-    ? "Sync is waiting for you to choose which library to keep."
+    ? t("sync.problem.needs_choice")
     : state === "needs_passphrase"
-      ? "Sync needs the passphrase for the sync file."
-      : status.last_error || "Sync needs attention.";
+      ? t("sync.problem.needs_passphrase")
+      : status.last_error || t("sync.problem.needs_attention");
   return { key, attention: true, show, close: false };
 };

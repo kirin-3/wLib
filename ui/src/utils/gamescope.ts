@@ -1,30 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Field rules match core/gamescope.py; the backend checks again on save.
+import { t } from "../i18n/index.ts";
 import type { GamescopeFilter, GamescopeScaler, GamescopeWindowMode } from "../services/api";
 
 export const MAX_RESOLUTION_SIDE = 16384;
 export const MAX_FPS_LIMIT = 1000;
 
 export const WINDOW_MODE_OPTIONS: ReadonlyArray<{ value: GamescopeWindowMode; label: string }> = [
-  { value: "fullscreen", label: "Fullscreen" },
-  { value: "borderless", label: "Borderless" },
-  { value: "windowed", label: "Window" },
+  { value: "fullscreen", label: t("game.gamescope.fullscreen") },
+  { value: "borderless", label: t("game.gamescope.borderless") },
+  { value: "windowed", label: t("game.gamescope.window") },
 ];
 
 export const SCALER_OPTIONS: ReadonlyArray<{ value: GamescopeScaler; label: string }> = [
-  { value: "auto", label: "Auto" },
-  { value: "integer", label: "Integer" },
-  { value: "fit", label: "Fit" },
-  { value: "fill", label: "Fill" },
-  { value: "stretch", label: "Stretch" },
+  { value: "auto", label: t("game.gamescope.auto") },
+  { value: "integer", label: t("game.gamescope.integer") },
+  { value: "fit", label: t("game.gamescope.fit") },
+  { value: "fill", label: t("game.gamescope.fill") },
+  { value: "stretch", label: t("game.gamescope.stretch") },
 ];
 
 export const FILTER_OPTIONS: ReadonlyArray<{ value: GamescopeFilter; label: string }> = [
-  { value: "linear", label: "Linear" },
-  { value: "nearest", label: "Nearest" },
-  { value: "fsr", label: "FSR" },
-  { value: "nis", label: "NIS" },
-  { value: "pixel", label: "Pixel" },
+  { value: "linear", label: t("game.gamescope.linear") },
+  { value: "nearest", label: t("game.gamescope.nearest") },
+  { value: "fsr", label: t("game.gamescope.fsr") },
+  { value: "nis", label: t("game.gamescope.nis") },
+  { value: "pixel", label: t("game.gamescope.pixel") },
 ];
 
 const RESOLUTION_RE = /^\s*(\d+)\s*[xX×]\s*(\d+)\s*$/;
@@ -43,7 +44,7 @@ export function resolutionError(value: string): string {
   if (!value.trim()) return "";
   return parseResolution(value)
     ? ""
-    : `Enter the resolution as width x height, each a whole number from 1 to ${MAX_RESOLUTION_SIDE}.`;
+    : t("game.gamescope.enter_the_resolution_as_width", { max: MAX_RESOLUTION_SIDE });
 }
 
 export function normalizeResolution(value: string): string {
@@ -55,7 +56,7 @@ export function fpsLimitError(value: string | number): string {
   const text = String(value ?? "").trim();
   if (!text) return "";
   if (!/^\d+$/.test(text) || Number(text) < 1 || Number(text) > MAX_FPS_LIMIT) {
-    return `Enter the FPS limit as a whole number from 1 to ${MAX_FPS_LIMIT}.`;
+    return t("game.gamescope.enter_the_fps_limit", { max: MAX_FPS_LIMIT });
   }
   return "";
 }
@@ -80,7 +81,7 @@ export function splitArgs(value: string): string[] {
         index += 1;
         current += value.charAt(index);
       } else if (char === "\\" && index + 1 >= value.length) {
-        throw new Error("The quoting is not closed.");
+        throw new Error(t("game.gamescope.quoting_is_not_closed"));
       } else {
         current += char;
       }
@@ -90,7 +91,7 @@ export function splitArgs(value: string): string[] {
       quote = char;
       started = true;
     } else if (char === "\\") {
-      if (index + 1 >= value.length) throw new Error("The quoting is not closed.");
+      if (index + 1 >= value.length) throw new Error(t("game.gamescope.quoting_is_not_closed"));
       index += 1;
       current += value.charAt(index);
       started = true;
@@ -103,7 +104,7 @@ export function splitArgs(value: string): string[] {
       started = true;
     }
   }
-  if (quote) throw new Error("The quoting is not closed.");
+  if (quote) throw new Error(t("game.gamescope.quoting_is_not_closed"));
   if (started) parts.push(current);
   return parts;
 }
@@ -114,26 +115,26 @@ export function argsError(value: string): string {
   try {
     parts = splitArgs(value);
   } catch (error) {
-    return error instanceof Error ? error.message : "The quoting is not closed.";
+    return error instanceof Error ? error.message : t("game.gamescope.quoting_is_not_closed");
   }
-  return parts.includes("--") ? "`--` is not allowed; wLib adds it before the game command." : "";
+  return parts.includes("--") ? t("game.gamescope.dashes_not_allowed") : "";
 }
 
 export function windowModeLabel(value: string): string {
-  return WINDOW_MODE_OPTIONS.find((option) => option.value === value)?.label ?? "Fullscreen";
+  return WINDOW_MODE_OPTIONS.find((option) => option.value === value)?.label ?? t("game.gamescope.fullscreen");
 }
 
 export function scalerLabel(value: string): string {
-  return SCALER_OPTIONS.find((option) => option.value === value)?.label ?? "Auto";
+  return SCALER_OPTIONS.find((option) => option.value === value)?.label ?? t("game.gamescope.auto");
 }
 
 export function filterLabel(value: string): string {
-  return FILTER_OPTIONS.find((option) => option.value === value)?.label ?? "Linear";
+  return FILTER_OPTIONS.find((option) => option.value === value)?.label ?? t("game.gamescope.linear");
 }
 
 /** The per-game select label for Default, which names what Default means now. */
 export function defaultOverrideLabel(globalEnabled: boolean): string {
-  return `Default (${globalEnabled ? "On" : "Off"})`;
+  return globalEnabled ? t("game.gamescope.default") : t("game.gamescope.default_off");
 }
 
 /** Whether a launch of this game uses gamescope (before host skip rules). */

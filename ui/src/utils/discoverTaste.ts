@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The "For you" sort of Discover: the reason on a card, the text beside the
 // count, and the tag tiles of the "Your taste" window.
+import { t } from "../i18n/index.ts";
 import type { DiscoverReason, DiscoverTasteChoice, DiscoverTasteChoices, DiscoverTasteTag } from "../services/api";
 import { searchTags } from "./discoverHidden.ts";
 import { discoverCountLabel, discoverHiddenLabel, discoverTagKey } from "./discoverView.ts";
@@ -13,11 +14,11 @@ const capital = (text: string): string => text.charAt(0).toUpperCase() + text.sl
 export const reasonText = (reason: DiscoverReason | undefined): string => {
   switch (reason?.kind) {
     case "liked":
-      return `Because you liked ${reason.title}`;
+      return t("discover.reason.liked", { title: reason.title });
     case "played":
-      return `Because you played ${reason.title}`;
+      return t("discover.reason.played", { title: reason.title });
     case "developer":
-      return `By the developer of ${reason.title}`;
+      return t("discover.reason.developer", { title: reason.title });
     case "tags":
       return reason.tags.map(capital).join(" · ");
     default:
@@ -30,7 +31,7 @@ export const reasonText = (reason: DiscoverReason | undefined): string => {
  * `since` is the text for "New games". Only "For you" always leaves out the user's games.
  */
 export const discoverCountText = (total: number, hiddenTotal: number, forYou: boolean, since = ""): string =>
-  [discoverCountLabel(total), since, forYou ? "without your games" : "", discoverHiddenLabel(hiddenTotal)].filter(Boolean).join(" · ");
+  [discoverCountLabel(total), since, forYou ? t("discover.count.without_your_games") : "", discoverHiddenLabel(hiddenTotal)].filter(Boolean).join(" · ");
 
 export const tasteIsEmpty = (taste: DiscoverTasteChoices): boolean => !taste.boost.length && !taste.ignore.length;
 
@@ -69,7 +70,9 @@ export interface TasteTile {
   label: string;
 }
 
-const STATES: Record<DiscoverTasteChoice, string> = { boost: "Boosted", ignore: "Ignored", normal: "" };
+const STATES: Record<DiscoverTasteChoice, string> = { boost: t("discover.taste.boosted"), ignore: t("discover.taste.ignored"), normal: "" };
+/** The state inside the name of a tile, for screen readers. */
+const SPOKEN_STATES: Record<DiscoverTasteChoice, string> = { boost: t("discover.taste.spoken.boosted"), ignore: t("discover.taste.spoken.ignored"), normal: "" };
 
 /**
  * The tiles of the window: the tags of the taste, or with search text every
@@ -92,7 +95,7 @@ export const tasteTiles = (
       const strength = strengths.get(key);
       const percent = strength === undefined ? null : Math.round(Math.min(1, Math.max(0, strength)) * 100);
       const state = STATES[choice];
-      const label = [name, state.toLowerCase(), percent === null ? "" : `strength ${percent}%`].filter(Boolean).join(", ");
+      const label = [name, SPOKEN_STATES[choice], percent === null ? "" : t("discover.taste.spoken.strength", { percent })].filter(Boolean).join(t("common.list_separator"));
       return { key, name, choice, percent, state, label };
     });
 };

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { onBeforeUnmount, type Ref } from "vue";
+import { t } from "../i18n/index.ts";
 import type { ControllerAction, Direction } from "./controllerInput.ts";
 import { excludeFocusedPill, pillExcludeLabel } from "./filterPillController.ts";
 import { modalStack } from "./modalKeyboard.ts";
@@ -21,7 +22,7 @@ export function useControllerActions(scope: Readonly<Ref<HTMLElement | null>>, h
   onBeforeUnmount(() => { const i = scopes.indexOf(entry); if (i >= 0) scopes.splice(i, 1); });
 }
 export const handleScopedBack = (entry: ControllerScope | undefined): boolean => entry?.handlers.back?.() === true;
-export const defaultHints: ControllerHint[] = [{ button: "A", label: "Select" }, { button: "B", label: "Back" }];
+export const defaultHints: ControllerHint[] = [{ button: "A", label: t("frame.controller.select") }, { button: "B", label: t("frame.controller.back") }];
 export function resolveHints(entry: ControllerScope | undefined): ControllerHint[] { const hints = entry?.handlers.hints; return typeof hints === "function" ? hints() : hints ?? defaultHints; }
 // X on a focused excludable filter pill excludes it on every page, so its hint
 // takes the X place of the page's own hints, or comes after them.

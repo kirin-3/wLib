@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { IconAlertTriangle, IconFileCode, IconLoader2, IconPuzzle, IconTrash } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import {
   api,
   type RpgmPluginInspectResponse,
@@ -22,6 +23,7 @@ import {
   shelfReplaceMessage,
 } from "../utils/rpgmPlugins";
 import { notify, notifyError } from "../utils/toast";
+import TText from "./TText.vue";
 
 const props = defineProps<{
   open: boolean;
@@ -103,7 +105,7 @@ const runInspect = async (
     if (req !== inspectRequestId || !props.open) return null;
     if (result.success === false) {
       preview.value = null;
-      inspectError.value = result.error || "Could not read this plugin";
+      inspectError.value = result.error || t("tools.plugins.could_not_read_this_plugin");
       return null;
     }
     preview.value = result;
@@ -156,9 +158,9 @@ const onNameInput = (): void => {
 const deleteShelfItem = async (plugin: RpgmShelfPlugin): Promise<void> => {
   if (adding.value || deletingName.value) return;
   const confirmed = await confirmAction({
-    title: `Delete ${plugin.name} from shelf?`,
-    message: `Deletes ${plugin.name} from your plugin shelf. Games that already have this plugin keep it.`,
-    confirmLabel: "Delete",
+    title: t("tools.plugins.delete_shelf_item.title", { plugin: plugin.name }),
+    message: t("tools.plugins.delete_shelf_item.message", { plugin: plugin.name }),
+    confirmLabel: t("common.button.delete"),
     danger: true,
   });
   if (!confirmed || !props.open) return;
@@ -167,7 +169,7 @@ const deleteShelfItem = async (plugin: RpgmShelfPlugin): Promise<void> => {
     const res = await api.deleteShelfRpgmPlugin(plugin.name);
     if (!props.open) return;
     if (res.success === false) {
-      notifyError(res.error || "Could not delete plugin from shelf");
+      notifyError(res.error || t("tools.plugins.could_not_delete_plugin"));
       return;
     }
     if (res.shelf) emit("shelf-changed", res.shelf);
@@ -178,7 +180,7 @@ const deleteShelfItem = async (plugin: RpgmShelfPlugin): Promise<void> => {
       nameInput.value = "";
       inspectError.value = "";
     }
-    notify(`Deleted ${plugin.name} from the plugin shelf.`, "success");
+    notify(t("tools.plugins.deleted_from_the_plugin_shelf", { plugin: plugin.name }), "success");
   } catch (error) {
     notifyError(error instanceof Error ? error.message : String(error));
   } finally {
@@ -204,9 +206,9 @@ const submit = async (): Promise<void> => {
   let replaceShelf = false;
   if (currentPreview.shelf_conflict) {
     const ok = await confirmAction({
-      title: `Replace ${currentPreview.shelf_conflict.name} on shelf?`,
+      title: t("tools.plugins.submit.title", { shelf_conflict: currentPreview.shelf_conflict.name }),
       message: shelfReplaceMessage(currentPreview.shelf_conflict),
-      confirmLabel: "Replace and add",
+      confirmLabel: t("tools.plugins.submit.confirm_button"),
     });
     if (!ok || !props.open) return;
     replaceShelf = true;
@@ -226,13 +228,13 @@ const submit = async (): Promise<void> => {
     if (res.success === false && res.code === "shelf_conflict" && !replaceShelf) {
       adding.value = false;
       const ok = await confirmAction({
-        title: `Replace ${currentPreview.name ?? nameInput.value} on shelf?`,
+        title: t("tools.plugins.submit.replace_on_shelf", { name_input: currentPreview.name ?? nameInput.value }),
         message: shelfReplaceMessage({
           name: currentPreview.name ?? nameInput.value,
           sha256: "",
           size: 0,
         }),
-        confirmLabel: "Replace and add",
+        confirmLabel: t("tools.plugins.submit.confirm_button"),
       });
       if (!ok || !props.open || !source.value) return;
       adding.value = true;
@@ -245,7 +247,7 @@ const submit = async (): Promise<void> => {
       if (!props.open) return;
     }
     if (res.success === false) {
-      notifyError(res.error || "Could not add the plugin");
+      notifyError(res.error || t("tools.plugins.could_not_add_the_plugin"));
       if (res.code === "stale") {
         emit("stale");
         emit("close");
@@ -254,7 +256,7 @@ const submit = async (): Promise<void> => {
       }
       return;
     }
-    notify(`Added ${currentPreview.name ?? nameInput.value}.`, "success");
+    notify(t("tools.plugins.added", { name_input: currentPreview.name ?? nameInput.value }), "success");
     emit("added", res);
     emit("close");
   } catch (error) {
@@ -281,7 +283,7 @@ const submit = async (): Promise<void> => {
         <div class="px-6 pt-6 pb-5 overflow-y-auto min-h-0 space-y-4">
           <h3 id="rpgm-plugin-add-title" class="ui-dialog-title flex items-center gap-2" style="color: var(--text-primary)">
             <IconPuzzle class="w-5 h-5 shrink-0" aria-hidden="true" />
-            Add plugin
+            {{ t("tools.plugins.add_plugin") }}
           </h3>
 
           <div class="space-y-3">
@@ -294,7 +296,7 @@ const submit = async (): Promise<void> => {
                 @click="pickFile"
               >
                 <IconFileCode class="ui-action-icon" aria-hidden="true" />
-                Choose a .js file…
+                {{ t("tools.plugins.choose_a_js_file") }}
               </button>
               <span v-if="selectedPath" class="text-xs font-mono truncate max-w-full" style="color: var(--text-secondary)" :title="selectedPath">
                 {{ selectedPath.split(/[/\\]/).pop() }}
@@ -302,14 +304,14 @@ const submit = async (): Promise<void> => {
             </div>
 
             <div class="space-y-1.5">
-              <p class="text-xs font-medium" style="color: var(--text-secondary)">Plugin shelf</p>
+              <p class="text-xs font-medium" style="color: var(--text-secondary)">{{ t("tools.plugins.plugin_shelf") }}</p>
               <p v-if="!shelf.available" role="alert" class="text-xs plugin-box plugin-box--warn">
-                Plugin shelf unavailable: {{ shelf.reason || "The shelf file cannot be read." }}
+                {{ t("tools.plugins.shelf_unavailable_because", { reason: shelf.reason || t("tools.plugins.shelf_not_readable") }) }}
               </p>
               <p v-else-if="!shelf.plugins.length" class="text-xs" style="color: var(--text-muted)">
-                No plugins on your shelf yet. Plugins you add are kept here for other games.
+                {{ t("tools.plugins.no_plugins_on_your_shelf") }}
               </p>
-              <ul v-else class="shelf-list" aria-label="Plugin shelf">
+              <ul v-else class="shelf-list" :aria-label="t('tools.plugins.plugin_shelf')">
                 <li
                   v-for="item in shelf.plugins"
                   :key="item.name"
@@ -319,7 +321,7 @@ const submit = async (): Promise<void> => {
                   <button
                     type="button"
                     class="shelf-pick text-left flex-1 min-w-0"
-                    :aria-label="`Use ${item.name} from shelf`"
+                    :aria-label="t('tools.plugins.use_from_shelf', { item: item.name })"
                     :aria-pressed="selectedShelfName.toLowerCase() === item.name.toLowerCase()"
                     :disabled="adding"
                     @click="pickShelf(item)"
@@ -341,7 +343,7 @@ const submit = async (): Promise<void> => {
                   <button
                     type="button"
                     class="ui-card-btn shrink-0 inline-flex items-center justify-center"
-                    :aria-label="`Delete ${item.name} from shelf`"
+                    :aria-label="t('tools.plugins.delete_from_shelf', { item: item.name })"
                     :disabled="adding || deletingName === item.name"
                     @click="deleteShelfItem(item)"
                   >
@@ -354,7 +356,7 @@ const submit = async (): Promise<void> => {
 
           <p v-if="inspecting && !preview" role="status" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)">
             <IconLoader2 class="ui-action-icon animate-spin" aria-hidden="true" />
-            Reading plugin…
+            {{ t("tools.plugins.reading_plugin") }}
           </p>
           <p v-else-if="inspectError" role="alert" class="text-xs plugin-box plugin-box--danger">
             {{ inspectError }}
@@ -363,7 +365,7 @@ const submit = async (): Promise<void> => {
           <div v-if="preview" class="space-y-3 pt-2" style="border-top: 1px solid var(--border)" data-testid="plugin-preview">
             <div class="space-y-1">
               <label for="rpgm-plugin-name" class="block text-xs font-medium" style="color: var(--text-secondary)">
-                Plugin name
+                {{ t("tools.plugins.plugin_name") }}
               </label>
               <input
                 id="rpgm-plugin-name"
@@ -378,27 +380,27 @@ const submit = async (): Promise<void> => {
                 class="text-xs"
                 style="color: var(--text-secondary)"
               >
-                This plugin reads its settings as <code>{{ preview.suggested_name }}</code>, so wLib suggested that name instead of <code>{{ preview.file_stem }}</code>.
+                <TText name="tools.plugins.this_plugin_reads_its_settings" :values="{ suggested_name: preview.suggested_name, file_stem: preview.file_stem }"><template #code="{ text }"><code>{{ text }}</code></template><template #code2="{ text }"><code>{{ text }}</code></template></TText>
               </p>
             </div>
 
             <dl class="plugin-meta text-xs space-y-1">
               <div v-if="preview.description" class="flex gap-2">
-                <dt class="shrink-0" style="color: var(--text-muted)">Description</dt>
+                <dt class="shrink-0" style="color: var(--text-muted)">{{ t("tools.plugins.description") }}</dt>
                 <dd class="min-w-0 break-words" style="color: var(--text-primary)">{{ preview.description }}</dd>
               </div>
               <div class="flex gap-2">
-                <dt class="shrink-0" style="color: var(--text-muted)">Declared engine</dt>
+                <dt class="shrink-0" style="color: var(--text-muted)">{{ t("tools.plugins.declared_engine") }}</dt>
                 <dd style="color: var(--text-primary)">{{ previewTargetLabel(preview.targets ?? []) }}</dd>
               </div>
               <div class="flex gap-2">
-                <dt class="shrink-0" style="color: var(--text-muted)">Settings</dt>
+                <dt class="shrink-0" style="color: var(--text-muted)">{{ t("tools.plugins.settings_heading") }}</dt>
                 <dd style="color: var(--text-primary)">{{ previewSettingsText(preview.param_count ?? 0) }}</dd>
               </div>
             </dl>
 
             <p v-if="preview.existing_identical" class="text-xs" style="color: var(--text-secondary)">
-              An identical file is already in <code>js/plugins/</code>. wLib will reuse it and add only the list entry.
+              <TText name="tools.plugins.identical_file_is_already"><template #code="{ text }"><code>{{ text }}</code></template></TText>
             </p>
 
             <div v-if="preview.blockers?.length" role="alert" class="plugin-box plugin-box--danger space-y-1 text-xs">
@@ -433,7 +435,7 @@ const submit = async (): Promise<void> => {
           class="px-6 py-4 flex justify-end gap-3 flex-wrap"
           style="border-top: 1px solid var(--border); background: var(--bg-inset)"
         >
-          <button type="button" class="ui-card-btn" :disabled="adding" @click="close">Cancel</button>
+          <button type="button" class="ui-card-btn" :disabled="adding" @click="close">{{ t("common.button.cancel") }}</button>
           <button
             type="button"
             class="ui-card-btn ui-card-btn--primary inline-flex items-center gap-1.5"
@@ -442,7 +444,7 @@ const submit = async (): Promise<void> => {
             @click="submit"
           >
             <IconLoader2 v-if="adding" class="ui-action-icon animate-spin" aria-hidden="true" />
-            {{ adding ? "Adding…" : "Add plugin" }}
+            {{ adding ? t("tools.plugins.adding") : t("tools.plugins.add_plugin") }}
           </button>
         </div>
       </section>

@@ -28,6 +28,7 @@ import { api } from "../services/api";
 import ExternalImportPanel from "../components/ExternalImportPanel.vue";
 import DlsitePurchasesPanel from "../components/DlsitePurchasesPanel.vue";
 import PathStatus from "../components/PathStatus.vue";
+import { formatFixed, t, tCountPlain } from "../i18n";
 import {
   F95AccountImport, createF95AccountPolling, f95AccountPreviewNote, f95AccountProgressText, f95AccountResultText,
 } from "../utils/f95AccountImport";
@@ -50,50 +51,50 @@ interface SectionOption {
 const sectionOptions: SectionOption[] = [
   {
     id: "user_state",
-    label: "Statuses, ratings, notes, and playtime",
-    description: "Includes play status, favorites, ratings, progress notes, and play history.",
+    label: t("backup.page.statuses_ratings_notes_and_playtime"),
+    description: t("backup.page.includes_play_status_favorites_ratings"),
     icon: IconUserCheck,
   },
   {
     id: "launch_config",
-    label: "Launch options",
-    description: "Includes launch mode, arguments, locale flags, Wine/Proton overrides, and CE injection.",
+    label: t("backup.page.launch_options"),
+    description: t("backup.page.includes_launch_mode_arguments_locale"),
     icon: IconTerminal2,
   },
   {
     id: "executable_paths",
-    label: "Game executable paths",
-    description: "Useful for migration when games live in the same or similar folder layout.",
+    label: t("backup.page.game_executable_paths"),
+    description: t("backup.page.useful_for_migration_when_games"),
     icon: IconFolder,
   },
   {
     id: "launch_targets",
-    label: "Extra launch targets",
-    description: "Includes named additional executables for multi-part games.",
+    label: t("backup.page.extra_launch_targets"),
+    description: t("backup.page.includes_named_additional_executables"),
     icon: IconListDetails,
   },
   {
     id: "settings_general",
-    label: "General wLib settings",
-    description: "Includes portable app preferences such as logging and update-check cadence.",
+    label: t("backup.page.general_wlib_settings"),
+    description: t("backup.page.includes_portable_app_preferences_such"),
     icon: IconSettings,
   },
   {
     id: "settings_paths",
-    label: "Machine-specific settings paths",
-    description: "Includes Proton, Wine prefix, and RPG Maker runner paths.",
+    label: t("backup.page.machine_specific_settings_paths"),
+    description: t("backup.page.includes_proton_wine_prefix"),
     icon: IconFolderCog,
   },
 ];
 const metadataSectionOption: SectionOption = {
   id: "metadata",
-  label: "Game metadata",
+  label: t("backup.page.game_metadata"),
   description:
-    "Updates title, developer, engine, tags, F95 URL, versions, and cover reference.",
+    t("backup.page.updates_title_developer_engine_tags"),
   icon: IconDatabaseExport,
 };
 const coversSectionOption: SectionOption = {
-  id: "covers", label: "Covers", description: "Copies local cover images onto this device.", icon: IconFolder,
+  id: "covers", label: t("backup.page.covers"), description: t("backup.page.copies_local_cover_images_onto"), icon: IconFolder,
 };
 const importSectionOptions: SectionOption[] = [metadataSectionOption, ...sectionOptions, coversSectionOption];
 
@@ -186,7 +187,7 @@ const browseExportDestination = async () => {
     const selected = await api.browseDirectory(exportPath.value || "");
     if (selected) exportPath.value = selected;
   } catch (error) {
-    exportError.value = `Could not open destination picker: ${String(error)}`;
+    exportError.value = t("backup.page.could_not_open_destination_picker", { reason: String(error) });
   } finally {
     browsing.value = false;
   }
@@ -205,7 +206,7 @@ const browseImportFile = async () => {
       importError.value = "";
     }
   } catch (error) {
-    importError.value = `Could not open backup picker: ${String(error)}`;
+    importError.value = t("backup.page.could_not_open_backup_picker", { reason: String(error) });
   } finally {
     browsing.value = false;
   }
@@ -216,7 +217,7 @@ const runExport = async () => {
   exportMessage.value = "";
   exportError.value = "";
   if (encryptExport.value && (!exportPassphrase.value || exportPassphrase.value !== exportConfirmation.value)) {
-    exportError.value = "Enter a passphrase and a matching confirmation.";
+    exportError.value = t("backup.page.enter_a_passphrase");
     return;
   }
   exporting.value = true;
@@ -228,13 +229,15 @@ const runExport = async () => {
       encryptExport.value ? exportPassphrase.value : null,
     );
     if (!result || result.success === false) {
-      exportError.value = result?.error || "Export failed.";
+      exportError.value = result?.error || t("backup.page.export_failed");
       return;
     }
-    exportMessage.value = `Exported ${result.game_count ?? 0} games to ${result.path || "the selected file"}.`;
+    exportMessage.value = result.path
+      ? tCountPlain("backup.page.exported_to", result.game_count ?? 0, { path: result.path })
+      : tCountPlain("backup.page.exported", result.game_count ?? 0);
     exportPassphrase.value = exportConfirmation.value = "";
   } catch (error) {
-    exportError.value = `Export failed: ${String(error)}`;
+    exportError.value = t("backup.page.export_failed_reason", { reason: String(error) });
   } finally {
     exporting.value = false;
   }
@@ -253,7 +256,7 @@ const inspectImport = async () => {
     const result = await api.inspectLibraryBackup(path, importPassphrase.value || null);
     if (requestId !== importInspectRequest || importPath.value !== path) return;
     if (!result || result.success === false) {
-      importError.value = result?.error || "Could not inspect backup.";
+      importError.value = result?.error || t("backup.page.could_not_inspect_backup");
       if (result?.error_code === "passphrase_required") importNeedsPassphrase.value = true;
       return;
     }
@@ -264,7 +267,7 @@ const inspectImport = async () => {
     );
   } catch (error) {
     if (requestId !== importInspectRequest || importPath.value !== path) return;
-    importError.value = `Could not inspect backup: ${String(error)}`;
+    importError.value = t("backup.page.could_not_inspect_backup_reason", { reason: String(error) });
   } finally {
     if (requestId === importInspectRequest) inspecting.value = false;
   }
@@ -306,7 +309,7 @@ const runImport = async () => {
   importMessage.value = "";
   importError.value = "";
   if (importSections.value.length === 0) {
-    importError.value = "Select at least one section to import.";
+    importError.value = t("backup.page.select_at_least_one_section");
     return;
   }
   importing.value = true;
@@ -316,16 +319,16 @@ const runImport = async () => {
       sections: importSections.value,
     }, importPassphrase.value || null);
     if (!result || result.success === false) {
-      importError.value = result?.error || "Import failed.";
+      importError.value = result?.error || t("backup.page.import_failed");
       return;
     }
-    importMessage.value = `Imported backup. Created ${result.created ?? 0}, updated ${result.updated ?? 0}, skipped ${result.skipped ?? 0}. Custom tools: ${result.companion_tools_updated ?? 0} imported, ${result.companion_tools_skipped ?? 0} skipped.`;
+    importMessage.value = t("backup.page.imported", { created: result.created ?? 0, updated: result.updated ?? 0, skipped: result.skipped ?? 0, tools_imported: result.companion_tools_updated ?? 0, tools_skipped: result.companion_tools_skipped ?? 0 });
     window.dispatchEvent(new Event("wlib-refresh-library"));
     importPassphrase.value = "";
     importNeedsPassphrase.value = false;
     inspectResult.value = null;
   } catch (error) {
-    importError.value = `Import failed: ${String(error)}`;
+    importError.value = t("backup.page.import_failed_reason", { reason: String(error) });
   } finally {
     importing.value = false;
   }
@@ -360,25 +363,25 @@ usePageResume("import-export", () => {
         style="color: var(--text-primary)"
       >
         <IconDatabaseExport class="ui-page-heading-icon" />
-        <span>Import / Export</span>
+        <span>{{ t("backup.page.import_export") }}</span>
       </h2>
       <p
         class="text-sm"
         style="color: var(--text-secondary)"
       >
-        Move your library and selected settings with one JSON file.
+        {{ t("backup.page.move_your_library_and_selected") }}
       </p>
     </header>
 
     <div class="backup-panel">
-      <div class="backup-tabs" role="group" aria-label="Import and export options">
+      <div class="backup-tabs" role="group" :aria-label="t('backup.page.import_and_export_options')">
         <button
           type="button"
           :class="['ui-tab backup-tab', activeTab === 'export' ? 'backup-tab-active' : '']"
           @click="activeTab = 'export'"
         >
           <IconFileExport />
-          Export
+          {{ t("common.button.export") }}
         </button>
         <button
           type="button"
@@ -386,7 +389,7 @@ usePageResume("import-export", () => {
           @click="activeTab = 'import'"
         >
           <IconFileImport />
-          Import
+          {{ t("common.button.import") }}
         </button>
         <button
           type="button"
@@ -394,7 +397,7 @@ usePageResume("import-export", () => {
           @click="openExternalTab"
         >
           <IconFileImport />
-          From another app
+          {{ t("backup.page.from_another_app") }}
         </button>
         <button
           v-if="!sitesOff.includes('f95')"
@@ -403,7 +406,7 @@ usePageResume("import-export", () => {
           @click="activeTab = 'f95'"
         >
           <IconWorldDownload />
-          F95 account
+          {{ t("backup.page.f95_account") }}
         </button>
         <button
           v-if="!sitesOff.includes('dlsite')"
@@ -413,7 +416,7 @@ usePageResume("import-export", () => {
           @click="activeTab = 'dlsite'"
         >
           <IconShoppingBag />
-          DLsite account
+          {{ t("backup.page.dlsite_account") }}
         </button>
       </div>
 
@@ -421,23 +424,22 @@ usePageResume("import-export", () => {
         <div class="backup-note">
           <IconInfoCircle />
           <span>
-            Game metadata is always included: title, developer, engine, tags,
-            F95 URL, versions, and cover reference.
+            {{ t("backup.page.game_metadata_is_always_included") }}
           </span>
         </div>
 
         <div class="backup-field">
-          <label>Destination folder or JSON file</label>
+          <label>{{ t("backup.page.destination_folder_or_json_file") }}</label>
           <div class="backup-path-row">
             <input
               v-model="exportPath"
               type="text"
-              placeholder="Choose a folder or enter /path/to/wlib-export.json"
+              :placeholder="t('backup.page.choose_a_folder_or_enter')"
               class="backup-input"
             />
             <button type="button" class="backup-secondary" @click="browseExportDestination">
               <IconFolderOpen />
-              Browse
+              {{ t("common.button.browse") }}
             </button>
           </div>
           <PathStatus :path="exportPath" kind="parent" accept-directory />
@@ -465,8 +467,8 @@ usePageResume("import-export", () => {
         <label class="backup-check-row">
           <IconLock class="backup-option-icon" aria-hidden="true" />
           <span class="backup-option-copy">
-            <strong id="encrypt-export-title">Encrypt with passphrase</strong>
-            <em id="encrypt-export-desc">Protects the file; you'll need the passphrase to import it.</em>
+            <strong id="encrypt-export-title">{{ t("backup.page.encrypt_with_passphrase") }}</strong>
+            <em id="encrypt-export-desc">{{ t("backup.page.protects_the_file_youll_need") }}</em>
           </span>
           <input
             v-model="encryptExport"
@@ -476,33 +478,32 @@ usePageResume("import-export", () => {
           />
         </label>
         <div v-if="encryptExport" class="backup-field backup-passphrase-fields">
-          <p>A forgotten passphrase cannot be recovered. Without it, the export cannot be read.</p>
-          <label for="export-passphrase">Export passphrase</label><input id="export-passphrase" v-model="exportPassphrase" class="backup-input" type="password" autocomplete="new-password" />
-          <label for="export-confirmation">Confirm export passphrase</label><input id="export-confirmation" v-model="exportConfirmation" class="backup-input" type="password" autocomplete="new-password" />
+          <p>{{ t("backup.page.forgotten_passphrase_cannot_be_recovered") }}</p>
+          <label for="export-passphrase">{{ t("backup.page.export_passphrase") }}</label><input id="export-passphrase" v-model="exportPassphrase" class="backup-input" type="password" autocomplete="new-password" />
+          <label for="export-confirmation">{{ t("backup.page.confirm_export_passphrase") }}</label><input id="export-confirmation" v-model="exportConfirmation" class="backup-input" type="password" autocomplete="new-password" />
         </div>
 
         <p class="backup-disclaimer">
           <IconInfoCircle />
           <span>
-            Browser sessions, cookies, downloaded runtimes, caches, extension
-            copies, and logs are never included.
+            {{ t("backup.page.browser_sessions_cookies_downloaded") }}
           </span>
         </p>
       </section>
 
       <section v-else-if="activeTab === 'import'" class="backup-body">
         <div class="backup-field">
-          <label>Backup JSON file</label>
+          <label>{{ t("backup.page.backup_json_file") }}</label>
           <div class="backup-path-row">
             <input
               v-model="importPath"
               type="text"
-              placeholder="/path/to/wlib-export.json"
+              :placeholder="t('backup.page.path_to_wlib_export_json')"
               class="backup-input"
             />
             <button type="button" class="backup-secondary" @click="browseImportFile">
               <IconFolderOpen />
-              Browse
+              {{ t("common.button.browse") }}
             </button>
           </div>
           <PathStatus :path="importPath" kind="file" />
@@ -516,33 +517,32 @@ usePageResume("import-export", () => {
         >
           <IconLoader2 v-if="inspecting" class="backup-spinner" />
           <IconFileImport v-else />
-          {{ inspecting ? "Inspecting..." : "Inspect Backup" }}
+          {{ inspecting ? t("backup.page.inspecting") : t("backup.page.inspect_backup") }}
         </button>
 
         <div v-if="importNeedsPassphrase" class="backup-field backup-passphrase-fields">
-          <label for="import-passphrase">Backup passphrase</label><input id="import-passphrase" v-model="importPassphrase" class="backup-input" type="password" autocomplete="current-password" @keydown.enter="inspectImport" />
-          <p>Enter the passphrase, then inspect the backup again.</p>
+          <label for="import-passphrase">{{ t("backup.page.backup_passphrase") }}</label><input id="import-passphrase" v-model="importPassphrase" class="backup-input" type="password" autocomplete="current-password" @keydown.enter="inspectImport" />
+          <p>{{ t("backup.page.enter_the_passphrase_then_inspect") }}</p>
         </div>
 
         <div v-if="inspectResult" class="backup-preview">
           <div class="backup-counts">
-            <span>Total: {{ importCounts?.total_games ?? 0 }}</span>
-            <span>Matched: {{ importCounts?.matched_games ?? 0 }}</span>
-            <span>New: {{ importCounts?.new_games ?? 0 }}</span>
-            <span>Ambiguous: {{ importCounts?.ambiguous_games ?? 0 }}</span>
-            <span v-if="importCounts?.companion_tools">Custom tools: {{ importCounts.companion_tools }}</span>
+            <span>{{ t("backup.page.total", { total: importCounts?.total_games ?? 0 }) }}</span>
+            <span>{{ t("backup.page.matched", { matched: importCounts?.matched_games ?? 0 }) }}</span>
+            <span>{{ t("backup.page.new", { new: importCounts?.new_games ?? 0 }) }}</span>
+            <span>{{ t("backup.page.ambiguous", { ambiguous: importCounts?.ambiguous_games ?? 0 }) }}</span>
+            <span v-if="importCounts?.companion_tools">{{ t("backup.page.custom_tools", { companion_tools: importCounts.companion_tools }) }}</span>
           </div>
 
           <div v-if="importCounts?.removed_games" class="backup-note" data-testid="backup-removed-games">
             <IconInfoCircle />
-            <span>Holds the play history of {{ importCounts.removed_games }} removed {{ importCounts.removed_games === 1 ? "game" : "games" }}. It comes with user state.</span>
+            <span>{{ tCountPlain("backup.page.holds_the_play_history", importCounts.removed_games) }}</span>
           </div>
 
           <div class="backup-note">
             <IconInfoCircle />
             <span>
-              Selected fields use backup-wins merge behavior. Local values are
-              kept only for sections you leave unchecked.
+              {{ t("backup.page.selected_fields_use_backup_wins") }}
             </span>
           </div>
 
@@ -568,16 +568,14 @@ usePageResume("import-export", () => {
           <div class="backup-disclaimer">
             <IconInfoCircle />
             <span>
-              Cover references are imported as links/paths only. If covers are
-              stale or unavailable after migration, run update checks to refresh
-              metadata.
+              {{ t("backup.page.cover_references_are_imported") }}
             </span>
           </div>
 
           <div v-if="importWarnings.length" class="backup-warnings">
             <strong>
               <IconAlertTriangle />
-              {{ importWarnings.length }} warning{{ importWarnings.length === 1 ? '' : 's' }}
+              {{ tCountPlain("backup.page.warnings", importWarnings.length) }}
             </strong>
             <ul>
               <li v-for="(warning, index) in importWarnings" :key="index">
@@ -596,7 +594,7 @@ usePageResume("import-export", () => {
             data-testid="external-import-back-to-library"
             @click="void router.push('/')"
           >
-            Back to library
+            {{ t("backup.page.back_to_library") }}
           </button>
         </div>
         <ExternalImportPanel variant="page" />
@@ -608,11 +606,7 @@ usePageResume("import-export", () => {
         <div class="backup-note">
           <IconInfoCircle />
           <span>
-            wLib reads the Watched games and Bookmarked games lists of the F95Zone account
-            that is signed in to the browser with the paired wLib extension. wLib never asks
-            for your F95 password. New games are added to your wishlist. Every game gets the
-            tag "Watched on F95" or "Bookmarked on F95". wLib changes nothing else on games
-            already in your library, and never removes games or tags.
+            {{ t("backup.page.wlib_reads_the_watched_games") }}
           </span>
         </div>
 
@@ -625,7 +619,7 @@ usePageResume("import-export", () => {
           >
             <IconLoader2 v-if="f95Account.phase === 'starting' || f95Account.phase === 'reading'" class="backup-spinner" />
             <IconWorldDownload v-else />
-            Read my F95 lists
+            {{ t("backup.page.read_my_f95_lists") }}
           </button>
           <button
             v-if="f95Account.phase === 'reading'"
@@ -635,7 +629,7 @@ usePageResume("import-export", () => {
             @click="f95Account.cancel()"
           >
             <IconX />
-            {{ f95Account.cancelling ? "Cancelling..." : "Cancel" }}
+            {{ f95Account.cancelling ? t("backup.page.cancelling") : t("common.button.cancel") }}
           </button>
         </div>
 
@@ -646,27 +640,27 @@ usePageResume("import-export", () => {
 
         <div v-if="f95Account.phase === 'preview' && f95Account.preview" class="backup-preview">
           <p v-if="f95Account.emptyLists" class="f95-account-empty">
-            No watched or bookmarked games were found on F95Zone. There is nothing to import.
+            {{ t("backup.page.no_watched_or_bookmarked_games") }}
           </p>
           <template v-else>
             <div class="f95-account-lists">
               <div class="f95-account-list">
-                <strong><IconEye /> Watched games</strong>
-                <span>{{ f95Account.preview.lists.watched.found }} found</span>
-                <span>{{ f95Account.preview.lists.watched.new }} new</span>
-                <span>{{ f95Account.preview.lists.watched.existing }} already in library</span>
+                <strong><IconEye /> {{ t("backup.page.watched_games") }}</strong>
+                <span>{{ t("backup.page.found", { found: f95Account.preview.lists.watched.found }) }}</span>
+                <span>{{ t("backup.page.new_count", { new: f95Account.preview.lists.watched.new }) }}</span>
+                <span>{{ t("backup.page.already_in_library", { existing: f95Account.preview.lists.watched.existing }) }}</span>
               </div>
               <div class="f95-account-list">
-                <strong><IconBookmark /> Bookmarked games</strong>
-                <span>{{ f95Account.preview.lists.bookmarks.found }} found</span>
-                <span>{{ f95Account.preview.lists.bookmarks.new }} new</span>
-                <span>{{ f95Account.preview.lists.bookmarks.existing }} already in library</span>
+                <strong><IconBookmark /> {{ t("backup.page.bookmarked_games") }}</strong>
+                <span>{{ t("backup.page.found", { found: f95Account.preview.lists.bookmarks.found }) }}</span>
+                <span>{{ t("backup.page.new_count", { new: f95Account.preview.lists.bookmarks.new }) }}</span>
+                <span>{{ t("backup.page.already_in_library", { existing: f95Account.preview.lists.bookmarks.existing }) }}</span>
               </div>
             </div>
             <div class="backup-counts">
-              <span>Total: {{ f95Account.preview.total }}</span>
-              <span>New: {{ f95Account.preview.new }}</span>
-              <span>Already in library: {{ f95Account.preview.existing }}</span>
+              <span>{{ t("backup.page.total", { total: formatFixed(f95Account.preview.total) }) }}</span>
+              <span>{{ t("backup.page.new", { new: f95Account.preview.new }) }}</span>
+              <span>{{ t("backup.page.already_in_library_total", { existing: f95Account.preview.existing }) }}</span>
             </div>
             <p v-if="f95PreviewNote" class="f95-account-note">{{ f95PreviewNote }}</p>
           </template>
@@ -691,12 +685,12 @@ usePageResume("import-export", () => {
             {{ f95Account.error }}
           </p>
           <div v-else-if="activeTab === 'f95' && f95Account.result" class="backup-success">
-            <p>Imported from F95: {{ f95ResultText }}.</p>
+            <p>{{ t("backup.page.imported_from_f95", { result: f95ResultText }) }}</p>
             <router-link v-if="f95Account.result.metadata_check === 'started'" to="/updates">
-              View progress
+              {{ t("backup.page.view_progress") }}
             </router-link>
             <p v-else-if="f95Account.result.metadata_check === 'busy'">
-              An update check is already running; run one later from Updates.
+              {{ t("backup.page.update_check_is_already_running") }}
             </p>
           </div>
         </div>
@@ -711,7 +705,7 @@ usePageResume("import-export", () => {
           >
             <IconLoader2 v-if="exporting" class="backup-spinner" />
             <IconFileExport v-else />
-            {{ exporting ? "Exporting..." : "Create Export" }}
+            {{ exporting ? t("backup.page.exporting") : t("backup.page.create_export") }}
           </button>
           <button
             v-else-if="activeTab === 'import'"
@@ -722,7 +716,7 @@ usePageResume("import-export", () => {
           >
             <IconLoader2 v-if="importing" class="backup-spinner" />
             <IconFileImport v-else />
-            {{ importing ? "Importing..." : "Import Selected" }}
+            {{ importing ? t("backup.page.importing") : t("backup.page.import_selected") }}
           </button>
           <button
             v-else-if="activeTab === 'f95' && (f95Account.canImport || f95Account.phase === 'importing')"
@@ -733,7 +727,7 @@ usePageResume("import-export", () => {
           >
             <IconLoader2 v-if="f95Account.phase === 'importing'" class="backup-spinner" />
             <IconFileImport v-else />
-            {{ f95Account.phase === "importing" ? "Importing..." : "Import" }}
+            {{ f95Account.phase === "importing" ? t("backup.page.importing") : t("common.button.import") }}
           </button>
         </div>
       </footer>
@@ -868,6 +862,11 @@ usePageResume("import-export", () => {
   font-size: 0.8125rem;
 }
 
+.backup-note > span,
+.backup-disclaimer > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .backup-note svg,
 .backup-disclaimer svg {
   width: 1rem;

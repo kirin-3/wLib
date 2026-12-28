@@ -15,6 +15,7 @@ import RowCover from '../components/RowCover.vue';
 import DownloadRow from '../components/downloads/DownloadRow.vue';
 import DownloadSpeedSummary from '../components/downloads/DownloadSpeedSummary.vue';
 import DownloadQuickSettings from '../components/downloads/DownloadQuickSettings.vue';
+import { formatFixed, t, tCountPlain } from '../i18n';
 import {
   forecastText, groupDownloads, holdText, installLabel, isModJob, moveOrder, pauseNeedsConfirm, removeNeedsConfirm, sectionHeading,
   stateChangeAnnouncement, type RowAction,
@@ -67,13 +68,11 @@ async function loadRoots() {
 async function forgetRoot(root: DownloadRootStatus) {
   if (!root.forgettable || forgettingRoot.value) return;
   const count = root.queued_jobs;
-  const countSentence = count === 1
-    ? '1 queued download stored there leaves the queue.'
-    : `${count} queued downloads stored there leave the queue.`;
+  const countSentence = tCountPlain('downloads.page.queued_downloads_stored_there_leave', count);
   const confirmed = await confirmAction({
-    title: 'Forget this download folder?',
-    message: `wLib stops looking in ${root.path}. ${countSentence} No files are deleted.`,
-    confirmLabel: 'Forget this folder',
+    title: t('downloads.page.forget_root.title'),
+    message: t('downloads.page.forget_root.message', { path: root.path, count_sentence: countSentence }),
+    confirmLabel: t('downloads.page.forget_root.confirm_button'),
     danger: true,
   });
   if (!confirmed) return;
@@ -81,13 +80,13 @@ async function forgetRoot(root: DownloadRootStatus) {
   try {
     const result = await api.forgetDownloadRoot(root.path);
     if (!result.success) {
-      notify(result.error || 'Could not forget the download folder.', 'error');
+      notify(result.error || t('downloads.page.could_not_forget_the_download'), 'error');
       return;
     }
     downloads.refresh();
     await loadRoots();
   } catch (error) {
-    notify(error instanceof Error ? error.message : 'Could not forget the download folder.', 'error');
+    notify(error instanceof Error ? error.message : t('downloads.page.could_not_forget_the_download'), 'error');
   } finally {
     forgettingRoot.value = null;
   }
@@ -140,9 +139,11 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
   switch (action) {
     case 'pause':
       if (pauseNeedsConfirm(job) && !(await confirmAction({
-        title: 'Pause this download?',
-        message: `${job.title || 'This download'} comes from a host that cannot continue a download. Pausing deletes what was downloaded, and Resume starts it over.`,
-        confirmLabel: 'Pause', danger: true,
+        title: t('downloads.page.action.title'),
+        message: job.title
+          ? t('downloads.page.pause_one.message', { title: job.title })
+          : t('downloads.page.pause_one.message_untitled'),
+        confirmLabel: t('common.button.pause'), danger: true,
       }))) return;
       await downloads.pause(job.job_id); return;
     case 'resume': await downloads.resume(job.job_id); return;
@@ -163,14 +164,16 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
     case 'extension': void router.push(SITE_SETTINGS_ROUTE); return;
     case 'another': {
       const game = gameFor(job.game_id);
-      if (!game) { notify('The game is no longer in the library.', 'error'); return; }
+      if (!game) { notify(t('downloads.page.game_is_no_longer'), 'error'); return; }
       downloads.open(game, job.job_id, job.kind === "torrent" ? "" : job.source.site || "f95", isModJob(job) ? "mod" : "game"); return;
     }
     case 'remove':
       if (removeNeedsConfirm(job) && !(await confirmAction({
-        title: 'Remove this download?',
-        message: `This deletes the downloaded files of ${job.title || 'this download'}.`,
-        confirmLabel: 'Remove', danger: true,
+        title: t('downloads.page.action.remove_this_download'),
+        message: job.title
+          ? t('downloads.page.remove_one.message', { title: job.title })
+          : t('downloads.page.remove_one.message_untitled'),
+        confirmLabel: t('common.button.remove'), danger: true,
       }))) return;
       await downloads.remove(job.job_id); return;
   }
@@ -179,9 +182,9 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
 async function pauseAll() {
   const losing = jobs.value.filter((job) => job.state === 'running' && pauseNeedsConfirm(job));
   if (losing.length && !(await confirmAction({
-    title: 'Pause all downloads?',
-    message: `${losing.map((job) => job.title).join(', ')} cannot continue later. Pausing deletes what was downloaded, and Resume starts over.`,
-    confirmLabel: 'Pause all', danger: true,
+    title: t('downloads.page.pause_all.title'),
+    message: t('downloads.page.pause_all.message', { titles: losing.map((job) => job.title).join(t('common.list_separator')) }),
+    confirmLabel: t('downloads.page.pause_all.confirm_button'), danger: true,
   }))) return;
   await downloads.pauseAll();
 }
@@ -222,13 +225,15 @@ function installOffer(offer: DownloadOffer) {
 async function dismissOffer(offer: DownloadOffer) {
   offers.value = offers.value.filter((item) => item.key !== offer.key);
   const result = await api.dismissDownloadOffer(offer.key);
-  if (!result.success) notify(result.error || 'Could not dismiss the archive.', 'error');
+  if (!result.success) notify(result.error || t('downloads.page.could_not_dismiss_the_archive'), 'error');
 }
 
 const seedText = (job: UpdateDownloadJob) => {
-  const ratio = (job.ratio ?? 0).toFixed(2);
-  const target = job.ratio_target ? ` of ${job.ratio_target.toFixed(1)}` : '';
-  return `Ratio ${ratio}${target} · ↑ ${formatSpeed(job.upload_speed ?? 0)}`;
+  const ratio = formatFixed(job.ratio ?? 0, 2);
+  const speed = formatSpeed(job.upload_speed ?? 0);
+  return job.ratio_target
+    ? t('downloads.page.ratio_of_target', { ratio, target: formatFixed(job.ratio_target, 1), speed })
+    : t('downloads.page.ratio', { ratio, speed });
 };
 
 const onFocus = () => { void loadOffers(); void loadRoots(); };
@@ -254,18 +259,18 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
       <div>
         <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)">
           <IconDownload class="ui-page-heading-icon" />
-          <span>Downloads</span>
+          <span>{{ t("downloads.page.downloads") }}</span>
         </h2>
         <p class="text-sm" style="color: var(--text-secondary)">
-          Game downloads and archives ready to install.
+          {{ t("downloads.page.game_downloads_and_archives_ready") }}
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
         <template v-if="jobs.length">
-          <button type="button" class="tool-btn" :disabled="!anyPausable" data-testid="pause-all" @click="pauseAll"><IconPlayerPause class="w-4 h-4" />Pause all</button>
-          <button type="button" class="tool-btn" :disabled="!anyPaused" data-testid="resume-all" @click="downloads.resumeAll()"><IconPlayerPlay class="w-4 h-4" />Resume all</button>
+          <button type="button" class="tool-btn" :disabled="!anyPausable" data-testid="pause-all" @click="pauseAll"><IconPlayerPause class="w-4 h-4" />{{ t("downloads.page.pause_all") }}</button>
+          <button type="button" class="tool-btn" :disabled="!anyPaused" data-testid="resume-all" @click="downloads.resumeAll()"><IconPlayerPlay class="w-4 h-4" />{{ t("downloads.page.resume_all") }}</button>
         </template>
-        <button type="button" class="tool-btn" :disabled="!queue" :title="queue ? undefined : 'Loading the download settings'" data-testid="download-settings-button" @click="settingsOpen = true"><IconSettings class="w-4 h-4" />Settings</button>
+        <button type="button" class="tool-btn" :disabled="!queue" :title="queue ? undefined : t('downloads.page.loading_the_download_settings')" data-testid="download-settings-button" @click="settingsOpen = true"><IconSettings class="w-4 h-4" />{{ t("downloads.page.settings") }}</button>
       </div>
     </header>
 
@@ -285,18 +290,18 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
         <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
         <div class="flex-1 min-w-0">
           <p class="font-medium">
-            {{ root.current ? 'Current in-app download folder is not available' : 'Download folder not available' }}
+            {{ root.current ? t("downloads.page.current_in_app_download_folder") : t("downloads.page.download_folder_not_available") }}
           </p>
           <p class="text-xs mt-0.5 font-mono break-all" style="color: var(--text-primary)">{{ root.path }}</p>
           <p class="text-xs mt-1" style="color: var(--text-secondary)">
             <template v-if="root.current">
-              Reconnect this drive, or choose another in-app download folder in Settings.
+              {{ t("downloads.page.reconnect_this_drive_or_choose") }}
             </template>
             <template v-else-if="root.queued_jobs > 0">
-              {{ root.queued_jobs }} queued {{ root.queued_jobs === 1 ? 'download is' : 'downloads are' }} stored here. Reconnect the drive and restart wLib, or forget this folder.
+              {{ tCountPlain("downloads.page.queued_downloads_are_stored_here", root.queued_jobs) }}
             </template>
             <template v-else>
-              Downloads stored here are waiting for this drive to return.
+              {{ t("downloads.page.downloads_stored_here_are_waiting") }}
             </template>
           </p>
         </div>
@@ -308,7 +313,7 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
           data-testid="forget-download-root"
           @click="forgetRoot(root)"
         >
-          <IconTrash class="w-4 h-4" aria-hidden="true" />Forget this folder
+          <IconTrash class="w-4 h-4" aria-hidden="true" />{{ t("downloads.page.forget_this_folder") }}
         </button>
         <button
           v-else-if="root.current"
@@ -317,7 +322,7 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
           data-testid="missing-root-settings"
           @click="router.push('/settings#in-app-download-folder')"
         >
-          <IconSettings class="w-4 h-4" aria-hidden="true" />Open Settings
+          <IconSettings class="w-4 h-4" aria-hidden="true" />{{ t("downloads.page.open_settings") }}
         </button>
       </div>
 
@@ -325,9 +330,9 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
         <IconInfoCircle class="w-4 h-4 shrink-0 mt-0.5" />
         <div class="flex-1 min-w-0">
           <p>{{ hold }}</p>
-          <p v-if="queue?.hold_keeps_running.length" class="text-xs mt-1" style="color: var(--text-muted)">Downloads that cannot continue later keep running.</p>
+          <p v-if="queue?.hold_keeps_running.length" class="text-xs mt-1" style="color: var(--text-muted)">{{ t("downloads.page.downloads_that_cannot_continue_later") }}</p>
         </div>
-        <button v-if="queue?.hold !== 'local_only'" type="button" class="tool-btn" data-testid="resume-now" @click="downloads.resumeNow()">Resume now</button>
+        <button v-if="queue?.hold !== 'local_only'" type="button" class="tool-btn" data-testid="resume-now" @click="downloads.resumeNow()">{{ t("downloads.page.resume_now") }}</button>
       </div>
 
       <template v-if="queue && jobs.length">
@@ -339,9 +344,9 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
 
       <div v-if="empty" class="empty" data-testid="downloads-empty">
         <IconDownload class="w-10 h-10 mx-auto mb-3" style="color: var(--text-muted)" />
-        <p class="font-medium" style="color: var(--text-primary)">No downloads</p>
-        <p class="text-sm mt-1" style="color: var(--text-secondary)">Choose "Download update" on a game in Updates to start one.</p>
-        <button type="button" class="tool-btn mt-4" @click="router.push('/updates')"><IconReload class="w-4 h-4" />Open Updates</button>
+        <p class="font-medium" style="color: var(--text-primary)">{{ t("downloads.page.no_downloads") }}</p>
+        <p class="text-sm mt-1" style="color: var(--text-secondary)">{{ t("downloads.page.choose_download_update") }}</p>
+        <button type="button" class="tool-btn mt-4" @click="router.push('/updates')"><IconReload class="w-4 h-4" />{{ t("downloads.page.open_updates") }}</button>
       </div>
 
       <section v-for="section in sections" :key="section.id" :aria-labelledby="`section-${section.id}`" :data-testid="`section-${section.id}`">
@@ -374,27 +379,27 @@ usePageResume("downloads", () => (settingsOpen.value || forgettingRoot.value || 
               <div class="min-w-0 flex-1">
                 <p class="font-semibold truncate" style="color: var(--text-primary)">{{ offer.game_title }}</p>
                 <p class="text-xs mt-0.5 truncate" style="color: var(--text-muted)" :title="offer.archive_path">
-                  Found in your browser downloads folder · version {{ offer.archive_version || offer.latest_version }}
+                  {{ t("downloads.page.found_in_your_browser_downloads", { latest_version: offer.archive_version || offer.latest_version }) }}
                 </p>
-                <p v-if="offerRunning(offer)" class="text-xs mt-1" style="color: var(--text-muted)">Close the game to install the update.</p>
+                <p v-if="offerRunning(offer)" class="text-xs mt-1" style="color: var(--text-muted)">{{ t("downloads.page.close_the_game_to_install") }}</p>
               </div>
             </div>
             <div class="flex flex-wrap gap-2 mt-3">
-              <button type="button" class="tool-btn primary" :disabled="offerRunning(offer)" :title="offerRunning(offer) ? 'Close the game to install the update' : offerInstallLabel(offer)" @click="installOffer(offer)"><IconPackage class="w-4 h-4" />{{ offerInstallLabel(offer) }}</button>
-              <button type="button" class="tool-btn" title="Hide this archive; the file stays" @click="dismissOffer(offer)"><IconX class="w-4 h-4" />Dismiss</button>
+              <button type="button" class="tool-btn primary" :disabled="offerRunning(offer)" :title="offerRunning(offer) ? t('downloads.page.close_the_game_to_install_the_update') : offerInstallLabel(offer)" @click="installOffer(offer)"><IconPackage class="w-4 h-4" />{{ offerInstallLabel(offer) }}</button>
+              <button type="button" class="tool-btn" :title="t('downloads.page.hide_this_archive_the_file')" @click="dismissOffer(offer)"><IconX class="w-4 h-4" />{{ t("downloads.page.dismiss") }}</button>
             </div>
           </li>
 
           <li v-for="torrent in section.seeding" :key="torrent.job_id" class="plain-row" data-testid="seeding-row">
             <div class="flex items-start gap-3">
-              <RowCover :game="gameFor(torrent.game_id)" :title="torrent.title || 'Torrent'" />
+              <RowCover :game="gameFor(torrent.game_id)" :title="torrent.title || t('downloads.page.torrent')" />
               <div class="min-w-0 flex-1">
-                <p class="font-semibold truncate" style="color: var(--text-primary)">{{ torrent.title || 'Torrent' }}</p>
+                <p class="font-semibold truncate" style="color: var(--text-primary)">{{ torrent.title || t("downloads.page.torrent") }}</p>
                 <p class="text-xs mt-0.5 font-mono" style="color: var(--text-muted)">{{ seedText(torrent) }}</p>
               </div>
             </div>
             <div class="flex gap-2 mt-3">
-              <button type="button" class="tool-btn" @click="downloads.stopSeeding(torrent.job_id)"><IconTrash class="w-4 h-4" />Stop seeding</button>
+              <button type="button" class="tool-btn" @click="downloads.stopSeeding(torrent.job_id)"><IconTrash class="w-4 h-4" />{{ t("downloads.page.stop_seeding") }}</button>
             </div>
           </li>
         </ul>

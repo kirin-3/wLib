@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed } from "vue";
+import { formatFixed, t } from "../../i18n";
 import AppLogo from "../AppLogo.vue";
 import { IconCheck } from "@tabler/icons-vue";
 import type { OnboardingStepId } from "../../services/api";
@@ -24,12 +25,12 @@ const progressPercent = computed(() => {
 
 <template>
   <!-- Compact top bar for narrow windows and compact TV widths -->
-  <div v-if="props.compact" class="rail-compact" role="group" aria-label="Setup progress">
+  <div v-if="props.compact" class="rail-compact" role="group" :aria-label="t('setup.steps.setup_progress')">
     <div class="rail-compact-head">
       <div class="rail-brand-mini">
         <AppLogo class="rail-logo rail-logo--mini" aria-hidden="true" />
         <span class="rail-compact-step">
-          Step {{ currentNum }} of {{ ONBOARDING_STEPS.length }} · {{ currentMeta.label }}
+          {{ t("setup.steps.step", { number: currentNum, total: ONBOARDING_STEPS.length, step: currentMeta.label }) }}
         </span>
       </div>
     </div>
@@ -49,13 +50,13 @@ const progressPercent = computed(() => {
   </div>
 
   <!-- Wide vertical step rail -->
-  <aside v-else class="rail-wide" aria-label="Setup steps">
+  <aside v-else class="rail-wide" :aria-label="t('setup.steps.setup_steps')">
     <div class="rail-brand">
       <AppLogo class="rail-logo" aria-hidden="true" />
       <div class="min-w-0">
-        <p class="rail-brand-title">wLib setup</p>
+        <p class="rail-brand-title">{{ t("setup.steps.wlib_setup") }}</p>
         <p class="rail-brand-count">
-          Step {{ currentNum }} of {{ ONBOARDING_STEPS.length }}
+          {{ t("setup.steps.step_of", { number: currentNum, total: formatFixed(ONBOARDING_STEPS.length) }) }}
         </p>
       </div>
     </div>

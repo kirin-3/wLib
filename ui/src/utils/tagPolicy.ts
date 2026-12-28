@@ -3,6 +3,7 @@
  * A game's tag contributor policy (mirrors core/source_tags.py). Pure: no
  * api, no Vue, so the browser mock and Game details share it.
  */
+import { formatList, t } from "../i18n/index.ts";
 import { colorKey } from "./colorKey.ts";
 
 /** The sources that can give tags, in their built-in order. */
@@ -21,15 +22,15 @@ export interface TagPolicy {
 export const DEFAULT_TAG_POLICY: TagPolicy = { mode: "all", sources: [], exclude: [] };
 
 export const TAG_MODE_LABELS: Record<TagPolicyMode, string> = {
-  all: "All sources",
-  preferred: "One source first",
-  selected: "Only selected sources",
+  all: t("game.tags.all_sources"),
+  preferred: t("game.tags.one_source_first"),
+  selected: t("game.tags.only_selected_sources"),
 };
 
 export const TAG_MODE_HINTS: Record<TagPolicyMode, string> = {
-  all: "Every source that gives tags adds them.",
-  preferred: "Tags come from the first source in your order that has tags. The others are the fallback.",
-  selected: "Only the sources you select add tags.",
+  all: t("game.tags.every_source_that_gives_tags"),
+  preferred: t("game.tags.tags_come_from_the_first"),
+  selected: t("game.tags.only_the_sources_you_select"),
 };
 
 export const isTagSite = (value: string): value is TagSite => (TAG_SITES as readonly string[]).includes(value);
@@ -180,11 +181,11 @@ export const sourceStatus = (source: {
 };
 
 export const SOURCE_STATUS_TEXT: Record<TagSourceStatus, string> = {
-  gives: "Adds tags",
-  "left-out": "Left out by your choice",
-  gated: "Off in Settings",
-  "no-list": "No tags yet",
-  empty: "Gives no tags",
+  gives: t("game.tags.adds_tags"),
+  "left-out": t("game.tags.left_out_by_your_choice"),
+  gated: t("game.tags.off_in_settings"),
+  "no-list": t("game.tags.no_tags_yet"),
+  empty: t("game.tags.gives_no_tags"),
 };
 
 /** "From F95Zone and VNDB" / "Yours" / "No source". */
@@ -192,9 +193,8 @@ export const originText = (
   item: { sources: readonly string[]; personal: boolean },
   names: Readonly<Record<string, string>>,
 ): string => {
-  if (item.personal) return "Yours";
-  if (!item.sources.length) return "No source";
+  if (item.personal) return t("game.tags.yours");
+  if (!item.sources.length) return t("game.tags.no_source");
   const labels = item.sources.map((site) => names[site] ?? site);
-  if (labels.length === 1) return `From ${labels[0]}`;
-  return `From ${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+  return t("game.tags.from", { sites: formatList(labels) });
 };

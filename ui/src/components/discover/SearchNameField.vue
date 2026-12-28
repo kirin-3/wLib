@@ -5,6 +5,7 @@
 // field. Escape cancels (a controller's B: DiscoverView.vue).
 import { nextTick, onMounted, ref, useId, useTemplateRef } from "vue";
 import { usePageHold } from "../../composables/usePageResume";
+import { t } from "../../i18n";
 import { controllerFocusText } from "../../utils/controllerActions";
 
 const props = defineProps<{
@@ -59,8 +60,8 @@ onMounted(() => {
       :aria-invalid="!!error || undefined"
       :aria-describedby="error ? id : undefined"
     />
-    <button type="submit" class="search-name-btn search-name-btn--primary">Save</button>
-    <button type="button" class="search-name-btn" @click="emit('cancel')">Cancel</button>
+    <button type="submit" class="search-name-btn search-name-btn--primary">{{ t("common.button.save") }}</button>
+    <button type="button" class="search-name-btn" @click="emit('cancel')">{{ t("common.button.cancel") }}</button>
     <span v-if="error" :id="id" role="alert" class="search-name-error">{{ error }}</span>
   </form>
 </template>

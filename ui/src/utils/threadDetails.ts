@@ -2,10 +2,11 @@
 // F95 first-post details on a game: language names, link labels and the
 // automatic "Developer:" / "Language:" filter tags.
 
+import { tCountPlain } from "../i18n/index.ts";
 import type { GameRecord } from "../services/api.ts";
 
-export const DEVELOPER_TAG_PREFIX = "Developer: ";
-export const LANGUAGE_TAG_PREFIX = "Language: ";
+export const DEVELOPER_TAG_PREFIX = "Developer: "; // i18n-ignore: saved in filters; tagFilterLabel() shows it
+export const LANGUAGE_TAG_PREFIX = "Language: "; // i18n-ignore: saved in filters; tagFilterLabel() shows it
 
 // Same rules as parse_languages() in catalog_server/sources/f95_threads.py.
 const LANGUAGE_SPLIT = /,|;|\/|&|\+|\band\b|\|/i;
@@ -94,9 +95,7 @@ export const linkLinesError = (text: string): string => {
     .map((line) => line.trim())
     .filter((line) => line && !/^https?:\/\/\S+$/i.test(line));
   if (!bad.length) return "";
-  return bad.length === 1
-    ? `"${bad[0]}" is not a web link. Start each line with http:// or https://.`
-    : `${bad.length} lines are not web links. Start each line with http:// or https://.`;
+  return tCountPlain("game.details.lines_are_not_web_links", bad.length, { value: bad[0] });
 };
 
 // Tags made from the game's fields; never saved in the game's tag list.

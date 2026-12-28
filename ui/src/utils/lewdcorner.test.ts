@@ -107,11 +107,13 @@ test("the LC Plus row names the detected tier and why Check now is off", () => {
   assert.equal(lcPlusDetectedText("plus"), "Detected: Plus");
   assert.equal(lcPlusDetectedText("standard"), "Detected: Standard");
   assert.equal(lcPlusDetectedText(""), "Not detected yet");
+  assert.match(lcPlusDetectedText("plus", "2026-11-19T10:00:00Z"), /^Detected: Plus · checked .*2026/);
+  assert.equal(lcPlusDetectedText("plus", "not a time"), "Detected: Plus");
   assert.equal(lcPlusCheckReason("ready", true), "");
   assert.match(lcPlusCheckReason("no_catalog", true), /catalog must be on/);
   assert.match(lcPlusCheckReason("no_extension", true), /wLib extension.*LewdCorner switch/);
   assert.match(lcPlusCheckReason("ready", false), /Find LewdCorner threads/);
   assert.equal(lcPlusCheckedAt(""), "");
   assert.equal(lcPlusCheckedAt("not a time"), "");
-  assert.ok(lcPlusCheckedAt("2026-11-19T10:00:00Z", "en-US").includes("2026"));
+  assert.ok(lcPlusCheckedAt("2026-11-19T10:00:00Z").includes("2026"));
 });

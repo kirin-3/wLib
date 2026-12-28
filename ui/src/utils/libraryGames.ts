@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { formatDate, formatFixed, t, tCountPlain } from "../i18n/index.ts";
 import { compareBySeries } from "./series.ts";
 import type { GameRecord, LaunchTarget, LaunchTargetVersionKind } from "../services/api.ts";
 import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
 import { comparePartNames } from "./gameParts.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { ratingSiteName } from "./gameSources.ts";
-import { automaticTags } from "./threadDetails.ts";
+import { automaticTags, DEVELOPER_TAG_PREFIX, LANGUAGE_TAG_PREFIX } from "./threadDetails.ts";
 import { compareVersions, hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
 import {
   gameOwnership,
@@ -50,7 +51,7 @@ export const LIBRARY_SOURCES = [
   { key: "steam", label: "Steam" },
   { key: "itch", label: "itch.io" },
   { key: "animesharing", label: "Anime-Sharing" },
-  { key: "none", label: "No site" },
+  { key: "none", label: t("library.source.none") },
 ] as const;
 
 /** The source filter's options: sites turned off in Settings are left out
@@ -280,8 +281,12 @@ export const tagFilterKey = (tag: string): string =>
 
 export const NO_TAGS_FILTER = "\u0000none";
 
+/** A tag as shown. The tags made from the game's fields are saved in filters with an English start. */
 export const tagFilterLabel = (tag: string): string =>
-  tag === NO_TAGS_FILTER ? "No tags" : tag;
+  tag === NO_TAGS_FILTER ? t("library.no_tags")
+    : tag.startsWith(DEVELOPER_TAG_PREFIX) ? t("library.filter.developer_tag", { name: tag.slice(DEVELOPER_TAG_PREFIX.length) })
+      : tag.startsWith(LANGUAGE_TAG_PREFIX) ? t("library.filter.language_tag", { name: tag.slice(LANGUAGE_TAG_PREFIX.length) })
+        : tag;
 
 export const countUntaggedGames = (games: readonly Pick<GameRecord, "tags">[]): number =>
   games.reduce((count, game) => count + (gameTags(game).length === 0 ? 1 : 0), 0);
@@ -408,7 +413,7 @@ export const orderTagOptions = (
   const query = search.trim().toLowerCase();
   const rest = options
     .filter((option) => !pinnedSet.has(tagFilterKey(option.label)))
-    .filter((option) => !query || option.label.toLowerCase().includes(query))
+    .filter((option) => !query || option.label.toLowerCase().includes(query) || tagFilterLabel(option.label).toLowerCase().includes(query))
     .sort((a, b) => compareTagLabels(a.label, b.label));
   return { pinned, rest };
 };
@@ -606,52 +611,23 @@ export interface LibraryNoResults {
 
 export function formatUnratedExcludedNote(count: number): string {
   if (count <= 0) return "";
-  return count === 1
-    ? "1 game has no rating data and is not included."
-    : `${count} games have no rating data and are not included.`;
+  return tCountPlain("library.empty.unrated", count);
 }
 
-const QUICK_FILTER_EMPTY: Record<Exclude<FilterCollection, "All">, { title: string; scoped: string; detail: string }> = {
-  Favorites: {
-    title: "No favorites yet",
-    scoped: "No favorites in",
-    detail: "Right-click a game and choose Favorite to add it here.",
-  },
-  "Update checks off": {
-    title: "No games with update checks off",
-    scoped: "No games with update checks off in",
-    detail: "Right-click a game and choose Stop checking for updates.",
-  },
-  "Updates available": {
-    title: "No updates available",
-    scoped: "No updates available in",
-    detail: "Every game is on the latest version that wLib knows of.",
-  },
-  "Unplayed update": {
-    title: "No unplayed updates",
-    scoped: "No unplayed updates in",
-    detail: "A game shows here when you install a new version and have not played it yet.",
-  },
-  "New since finished": {
-    title: "No new versions of finished games",
-    scoped: "No new versions of finished games in",
-    detail: "A finished game shows here when you install a newer version of it.",
-  },
-  "Recently played": {
-    title: "No games played yet",
-    scoped: "No played games in",
-    detail: "Games that you start from wLib show here.",
-  },
-};
-
-const filterCountText = (count: number): string =>
-  count === 1 ? "1 filter is on." : `${count} filters are on.`;
+const QUICK_FILTER_NAMES = {
+  Favorites: "favorites",
+  "Update checks off": "update_checks_off",
+  "Updates available": "updates_available",
+  "Unplayed update": "unplayed_update",
+  "New since finished": "new_since_finished",
+  "Recently played": "recently_played",
+} as const satisfies Record<Exclude<FilterCollection, "All">, string>;
 
 export function describeLibraryNoResults(input: LibraryNoResultsInput): LibraryNoResults {
   const typed = input.search.trim();
   // A long query would push the title over several lines.
   const search = typed.length > 48 ? `${typed.slice(0, 47).trimEnd()}…` : typed;
-  const scope = input.collection ? ` in “${input.collection}”` : "";
+  const { collection } = input;
   const unratedNote = formatUnratedExcludedNote(input.unratedExcludedCount ?? 0);
   const withUnrated = (detail: string): string =>
     !unratedNote ? detail : detail ? `${detail} ${unratedNote}` : unratedNote;
@@ -659,40 +635,44 @@ export function describeLibraryNoResults(input: LibraryNoResultsInput): LibraryN
     if (input.collectionKind === "smart") {
       return {
         kind: "smart-collection-empty",
-        title: `No games match the rules of ${input.collection}`,
-        detail: withUnrated("Edit its rules to widen the match, or view all games."),
+        title: t("library.empty.smart_collection.title", { collection }),
+        detail: withUnrated(t("library.empty.smart_collection.detail")),
       };
     }
     return {
       kind: "collection-empty",
-      title: `“${input.collection}” has no games yet`,
-      detail: "Right-click a game, choose Collections…, then select this collection.",
+      title: t("library.empty.collection.title", { collection }),
+      detail: t("library.empty.collection.detail"),
     };
   }
   if (!search && !input.otherFilterCount && input.quickFilter !== "All") {
-    const copy = QUICK_FILTER_EMPTY[input.quickFilter];
+    const filter = QUICK_FILTER_NAMES[input.quickFilter];
     return {
       kind: "quick-filter-empty",
-      title: input.collection ? `${copy.scoped} “${input.collection}”` : copy.title,
-      detail: copy.detail,
+      title: collection ? t(`library.empty.${filter}.title_in_collection`, { collection }) : t(`library.empty.${filter}.title`),
+      detail: t(`library.empty.${filter}.detail`),
     };
   }
   const filterCount = input.otherFilterCount + (input.quickFilter !== "All" ? 1 : 0);
   if (search) {
     return {
       kind: "no-match",
-      title: `No games match “${search}”${scope}`,
+      title: collection
+        ? t("library.empty.search.title_in_collection", { search, collection })
+        : t("library.empty.search.title", { search }),
       detail: withUnrated(
         filterCount
-          ? `${filterCountText(filterCount)} The search only looks in games that pass ${filterCount === 1 ? "it" : "them"}.`
-          : "Check the spelling, or search by developer or tag.",
+          ? tCountPlain("library.empty.search.filters_on", filterCount)
+          : t("library.empty.search.no_filters"),
       ),
     };
   }
   return {
     kind: "no-match",
-    title: filterCount ? `No games match your filters${scope}` : `No games to show${scope}`,
-    detail: withUnrated(filterCount ? `${filterCountText(filterCount)} Remove one above, or clear them all.` : ""),
+    title: filterCount
+      ? collection ? t("library.empty.filters.title_in_collection", { collection }) : t("library.empty.filters.title")
+      : collection ? t("library.empty.nothing_in_collection", { collection }) : t("library.empty.nothing"),
+    detail: withUnrated(filterCount ? tCountPlain("library.empty.filters.detail", filterCount) : ""),
   };
 }
 
@@ -710,8 +690,7 @@ export interface EffectiveLaunchTarget {
 }
 
 export const formatPlaytime = (seconds: number | null | undefined): string => {
-  if (!seconds) return "0.0 hrs";
-  return (seconds / 3600).toFixed(1) + " hrs";
+  return t("common.units.hrs", { hours: formatFixed((seconds || 0) / 3600, 1) });
 };
 
 /** One cover rating format: the raw score, its adjusted score when known, and an accessible label. */
@@ -733,29 +712,31 @@ export const formatCardRating = (
   const score = parseFloat(match[0]);
   if (!Number.isFinite(score) || score <= 0 || score > 5) return null;
   const counted = ratingReviewCount(game);
-  const value = score.toFixed(1);
+  const value = formatFixed(score, 1);
   const weightedScore = weightedRating(game);
-  const weighted = weightedScore !== null ? weightedScore.toFixed(2) : null;
-  const reviews = counted > 0 ? ` from ${counted} ${counted === 1 ? "review" : "reviews"}` : "";
-  const adjustedNote = weighted !== null
-    ? ` (adjusted ${weighted})`
-    : " (no review count for rating filter)";
+  const weighted = weightedScore !== null ? formatFixed(weightedScore, 2) : null;
   const site = ratingSiteName(game.rating_site);
-  const label = `${site ? `${site} rating` : "Rating"} ${value}`;
-  return { value, weighted, site, label, title: `${label} out of 5${reviews}${adjustedNote}` };
+  const label = site ? t("library.rating.of_site", { site, value }) : t("library.rating.plain", { value });
+  const score5 = counted > 0
+    ? tCountPlain("library.rating.out_of_5_reviews", counted, { rating: label })
+    : t("library.rating.out_of_5", { rating: label });
+  const title = weighted !== null
+    ? t("library.rating.adjusted", { rating: score5, weighted })
+    : t("library.rating.no_count", { rating: score5 });
+  return { value, weighted, site, label, title };
 };
 
 /** The Library heading line, for example "25 games · 4 updates". */
 export const formatLibrarySummary = (gameCount: number, updateCount: number): string => {
   if (gameCount <= 0) return "";
-  const games = `${gameCount} ${gameCount === 1 ? "game" : "games"}`;
+  const games = tCountPlain("common.count.games", gameCount);
   if (updateCount <= 0) return games;
-  return `${games} · ${updateCount} ${updateCount === 1 ? "update" : "updates"}`;
+  return `${games} · ${tCountPlain("common.count.updates", updateCount)}`;
 };
 
 export const formatLastPlayed = (value?: string | null): string => {
   const date = new Date(value || "");
-  return Number.isNaN(date.getTime()) ? "Never" : date.toLocaleDateString();
+  return Number.isNaN(date.getTime()) ? t("common.never") : formatDate(date);
 };
 
 export const getGamePlayStatusMeta = (game: Pick<GameRecord, "play_status" | "status">) =>
@@ -779,7 +760,7 @@ export const hasPartTargets = (game: Partial<Pick<GameRecord, "launch_targets">>
 
 export const formatVersionTargetLabel = (version: string | null | undefined): string => {
   const text = String(version ?? "").trim();
-  if (!text) return "Previous version";
+  if (!text) return t("common.version.previous");
   if (/^v(?=\d)/i.test(text)) return `v${text.slice(1)}`;
   return `v${text}`;
 };
@@ -808,8 +789,8 @@ export const launchTargetVersionBadge = (
   if (isPartLaunchTarget(target)) return partVersionText(target.label, target.version);
   const plain = (text: string) => text.trim().replace(/^v(?=\d)/i, "").toLowerCase();
   const name = plain(launchTargetDisplayLabel(target));
-  const version = target.version?.trim() ? formatVersionTargetLabel(target.version) : "Version";
-  return name === plain(version) || name === "previous version" ? "" : version;
+  const version = target.version?.trim() ? formatVersionTargetLabel(target.version) : t("common.version.name");
+  return name === plain(version) || name === t("common.version.previous").toLowerCase() ? "" : version;
 };
 
 /**
@@ -821,13 +802,13 @@ export const forgetTargetText = (
   { fileFound, canUninstall }: { fileFound: boolean; canUninstall: boolean },
 ): { title: string; message: string } => {
   const isVersion = isVersionLaunchTarget(target);
-  const noun = isPartLaunchTarget(target) ? "part" : isVersion ? "version" : "launch target";
+  const kind = isPartLaunchTarget(target) ? "part" : isVersion ? "version" : "target";
   const folder = fileFound ? (isVersion && target.install_root?.trim()) || gameFolder(target.exe_path) : "";
   return {
-    title: `Remove "${launchTargetDisplayLabel(target)}" from the list?`,
+    title: t("game.targets.forget.title", { name: launchTargetDisplayLabel(target) }),
     message: [
-      `wLib forgets this ${noun}. It deletes no files${folder ? `: they stay in ${folder}` : "."}`,
-      canUninstall ? `To delete the files too, choose "Uninstall this ${noun}…" instead.` : "",
+      folder ? t(`game.targets.forget.${kind}_in_folder`, { folder }) : t(`game.targets.forget.${kind}`),
+      canUninstall ? t(`game.targets.forget.${kind}_uninstall`) : "",
     ].filter(Boolean).join("\n\n"),
   };
 };
@@ -896,9 +877,9 @@ export const defaultTargetLabel = (
   const hasVersions = (game?.launch_targets ?? []).some(isVersionLaunchTarget);
   const installedVersion = (game?.default_target_version ?? game?.version)?.trim() ?? "";
   if (hasVersions && installedVersion) {
-    return `${formatVersionTargetLabel(installedVersion)} (default)`;
+    return t("common.version.default", { version: formatVersionTargetLabel(installedVersion) });
   }
-  return "Default";
+  return t("common.version.default_unnamed");
 };
 
 export const getEffectiveLaunchTargets = (

@@ -6,6 +6,7 @@ import { nextTick, ref, useTemplateRef } from "vue";
 import SettingRow from "./SettingRow.vue";
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
+import { formatFixed, searchWords, t } from "../../i18n";
 import { api, type SaveBackupKeep, type SettingsPayload } from "../../services/api";
 import { AUTO_KEEP_DEFAULT, KEEP_PRESETS, parseBackupLimit } from "../../utils/gameSaves";
 import { repeatChange } from "../../utils/saveError";
@@ -15,7 +16,7 @@ const settingsRowVisible = useSettingsRowVisibility();
 
 const save = async (payload: SettingsPayload) => {
   const result = await api.saveSettings(payload);
-  if (!result?.success) throw new Error(result?.error || "Could not save setting.");
+  if (!result?.success) throw new Error(result?.error || t("settings.save_failed"));
 };
 
 const enabled = ref(false);
@@ -83,7 +84,7 @@ const onCustom = (event: Event) => {
   if (value !== null) void persist(value);
 };
 
-const { loaded } = useSettingsGroupLoad("Automatic save backups", async () => {
+const { loaded } = useSettingsGroupLoad("settings.save_backups.automatic_save_backups", async () => {
   const settings = await api.getSettings();
   if (!settings) throw new Error("Settings response was empty");
   enabled.value = settings.auto_backup_saves === true;
@@ -95,16 +96,16 @@ const { loaded } = useSettingsGroupLoad("Automatic save backups", async () => {
 <template>
   <SettingRow
     data-settings-row="general-auto-backup-saves" data-settings-bound
-    data-keywords="save backup automatic after exit playing session quit"
+    :data-keywords="searchWords('settings.general_auto_backup_saves.keywords', 'settings.general_auto_backup_saves.label')"
     v-show="settingsRowVisible('general-auto-backup-saves')"
-    label="Back up saves after playing" control-id="auto-backup-saves"
-    help="When a game closes and its saves changed, wLib makes a save backup, before the After exit command runs. When wLib did not see the game close, it makes the backup at the next launch. Games that open in your browser are not covered."
+    :label="t('settings.general_auto_backup_saves.label')" control-id="auto-backup-saves"
+    :help="t('settings.general_auto_backup_saves.help')"
     :save-state="enabledStatus.state.value" :save-error="enabledStatus.error.value" :save-retry="enabledStatus.retry.value"
   >
     <label class="relative inline-flex items-center cursor-pointer shrink-0">
       <input
         id="auto-backup-saves" type="checkbox" role="switch" class="sr-only peer"
-        :checked="enabled" :disabled="!loaded" aria-label="Back up saves after playing" @change="saveEnabled"
+        :checked="enabled" :disabled="!loaded" :aria-label="t('settings.general_auto_backup_saves.back_up_saves_after_playing')" @change="saveEnabled"
       />
       <div class="ui-toggle"></div>
     </label>
@@ -112,33 +113,33 @@ const { loaded } = useSettingsGroupLoad("Automatic save backups", async () => {
 
   <SettingRow
     data-settings-row="general-auto-save-backup-keep" data-settings-bound
-    data-keywords="save backup automatic limit retention delete old"
+    :data-keywords="searchWords('settings.general_auto_save_backup_keep.keywords', 'settings.general_auto_save_backup_keep.label')"
     v-show="settingsRowVisible('general-auto-save-backup-keep')"
-    label="Automatic backups to keep per game" control-id="auto-save-backup-keep"
-    help="Counts only backups made after playing. wLib never deletes your own backups to make room for them."
+    :label="t('settings.general_auto_save_backup_keep.label')" control-id="auto-save-backup-keep"
+    :help="t('settings.general_auto_save_backup_keep.help')"
     :save-state="status.state.value" :save-error="status.error.value" :save-retry="status.retry.value"
   >
     <select
       id="auto-save-backup-keep" ref="select" class="settings-input"
       :value="choice" :disabled="!loaded || saving" @change="onChoice"
     >
-      <option value="all">Keep all</option>
-      <option v-for="count in KEEP_PRESETS" :key="count" :value="String(count)">Newest {{ count }}</option>
-      <option value="custom">Custom…</option>
+      <option value="all">{{ t("settings.general_auto_save_backup_keep.keep_all") }}</option>
+      <option v-for="count in KEEP_PRESETS" :key="count" :value="String(count)">{{ t("settings.general_auto_save_backup_keep.newest", { number: formatFixed(count) }) }}</option>
+      <option value="custom">{{ t("settings.general_auto_save_backup_keep.custom") }}</option>
     </select>
     <input
       v-if="choice === 'custom'" ref="input" v-model="custom" type="text" inputmode="numeric" placeholder="1–99"
-      class="settings-input w-20" aria-label="Number of automatic backups to keep" :disabled="saving"
+      class="settings-input w-20" :aria-label="t('settings.general_auto_save_backup_keep.number_of_automatic_backups')" :disabled="saving"
       :aria-invalid="invalid" :aria-describedby="invalid ? 'auto-keep-error' : undefined"
       @input="invalid = false; status.clear()" @blur="onCustom" @keydown.enter.prevent="onCustom" @keydown.esc.stop.prevent="cancel"
     />
     <button
       v-if="invalid || (choice === 'custom' && status.state.value === 'error')" ref="cancelButton" type="button"
-      class="ui-card-btn" aria-label="Cancel: Automatic backups to keep per game" @click="cancel"
-    >Cancel</button>
+      class="ui-card-btn" :aria-label="t('settings.general_auto_save_backup_keep.cancel_automatic_backups_to_keep')" @click="cancel"
+    >{{ t("common.button.cancel") }}</button>
     <template v-if="invalid" #after>
       <p id="auto-keep-error" data-save-error role="alert" class="save-status-error">
-        Enter a whole number from 1 to 99. {{ saved === "all" ? "All automatic backups are still kept." : `The limit is still ${saved}.` }}
+        {{ saved === "all" ? t("settings.general_auto_save_backup_keep.enter_a_whole_number") : t("settings.general_auto_save_backup_keep.enter_a_whole_number_from_1_to_99", { saved }) }}
       </p>
     </template>
   </SettingRow>

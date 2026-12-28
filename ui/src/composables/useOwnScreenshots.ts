@@ -3,6 +3,7 @@
 // A removed file is only hidden until its Undo offer ends, so what is hidden
 // lives here and not in the dialog: the dialog can close during the offer.
 import { computed, reactive, ref, shallowRef, watch, type Ref } from "vue";
+import { t } from "../i18n/index.ts";
 import { api, type GameScreenshot, type GameScreenshotsResponse, type OwnScreenshotsResponse } from "../services/api";
 import { displayScreenshots } from "../utils/screenshots";
 import {
@@ -95,10 +96,10 @@ async function deleteFile(gameId: number, item: string): Promise<void> {
     const result = await change(gameId, () => api.removeGameScreenshot(gameId, item));
     if (!result.success) {
       if (GONE.has(result.error_code ?? "")) await reload(gameId);
-      else notifyError(`The screenshot was not removed. ${errorReason(result.error)}`);
+      else notifyError(t("game.screenshots.screenshot_was_not_removed", { reason: errorReason(result.error) }));
     }
   } catch (error) {
-    notifyError(`The screenshot was not removed. ${errorReason(error)}`);
+    notifyError(t("game.screenshots.screenshot_was_not_removed", { reason: errorReason(error) }));
   } finally {
     unhide(gameId, item);
   }
@@ -110,19 +111,19 @@ async function removeLink(gameId: number, item: string): Promise<void> {
   try {
     const result = await change(gameId, () => api.removeGameScreenshot(gameId, item));
     if (!result.success) {
-      notifyError(`The screenshot was not removed. ${errorReason(result.error)}`);
+      notifyError(t("game.screenshots.screenshot_was_not_removed", { reason: errorReason(result.error) }));
       if (GONE.has(result.error_code ?? "")) await reload(gameId);
       return;
     }
     position = result.position ?? 0;
   } catch (error) {
-    notifyError(`The screenshot was not removed. ${errorReason(error)}`);
+    notifyError(t("game.screenshots.screenshot_was_not_removed", { reason: errorReason(error) }));
     return;
   } finally {
     unhide(gameId, item);
   }
   // Undo puts this one link back; other edits made in the meantime stay.
-  notifyUndo("Screenshot removed.", async () => {
+  notifyUndo(t("game.screenshots.screenshot_removed"), async () => {
     const result = await change(gameId, () => api.restoreGameScreenshot(gameId, item, position));
     if (!result.success) throw new Error(errorReason(result.error));
   }, { keepFocus: true });
@@ -148,7 +149,7 @@ async function saveOrder(gameId: number, order: string[]): Promise<void> {
     }
   } catch (error) {
     waitingOrders.delete(gameId);
-    notifyError(`The order was not saved. ${errorReason(error)}`);
+    notifyError(t("game.screenshots.order_was_not_saved", { reason: errorReason(error) }));
     await reload(gameId).catch(() => undefined);
   } finally {
     arranging.delete(gameId);
@@ -158,7 +159,7 @@ async function saveOrder(gameId: number, order: string[]): Promise<void> {
 const readBase64 = (file: File): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = () => resolve(String(reader.result).split(",", 2)[1] ?? "");
-  reader.onerror = () => reject(reader.error ?? new Error("The image could not be read."));
+  reader.onerror = () => reject(reader.error ?? new Error(t("game.screenshots.image_not_read")));
   reader.readAsDataURL(file);
 });
 
@@ -183,12 +184,12 @@ export function useOwnScreenshots(options: {
   /** One add at a time: large files take some seconds. */
   const add = async (gameId: number, work: () => Promise<void>) => {
     if (addingTo.value !== null) {
-      notify("wLib still adds screenshots. Try again in a moment.", "info");
+      notify(t("game.screenshots.wlib_still_adds_screenshots_try"), "info");
       return;
     }
     addingTo.value = gameId;
     try { await work(); }
-    catch (error) { notifyError(`The screenshots were not added. ${errorReason(error)}`); }
+    catch (error) { notifyError(t("game.screenshots.screenshots_were_not_added", { reason: errorReason(error) })); }
     finally { addingTo.value = null; }
   };
   const addWith = (gameId: number, call: () => Promise<OwnScreenshotsResponse>) => add(gameId, async () => {
@@ -209,7 +210,7 @@ export function useOwnScreenshots(options: {
     const refused: RefusedScreenshot[] = [];
     for (const file of files) {
       // A captured image has no name of its own.
-      const name = file.name && file.name !== "image.png" ? file.name : "Pasted image";
+      const name = file.name && file.name !== "image.png" ? file.name : t("game.screenshots.pasted_image");
       if (file.size > MAX_SCREENSHOT_BYTES) {
         refused.push({ name, reason: TOO_LARGE_REASON, code: "failed" });
         continue;
@@ -257,7 +258,7 @@ export function useOwnScreenshots(options: {
       return;
     }
     hide(gameId, item);
-    notifyUndo("Screenshot removed.", async () => unhide(gameId, item), {
+    notifyUndo(t("game.screenshots.screenshot_removed"), async () => unhide(gameId, item), {
       keepFocus: true,
       onExpire: () => deleteFile(gameId, item),
     });

@@ -11,6 +11,7 @@ import {
   IconLoader2,
   IconUserCheck,
 } from "@tabler/icons-vue";
+import { t, tCountPlain } from "../i18n";
 import { api } from "../services/api";
 import PathStatus from "./PathStatus.vue";
 import type {
@@ -58,11 +59,11 @@ const externalSources: { id: ExternalLibrarySource; label: string }[] = [
   { id: "f95checker", label: "F95Checker" },
   { id: "atlas", label: "Atlas" },
   { id: "xlibrary", label: "XLibrary" },
-  { id: "f69", label: "f69" },
+  { id: "f69", label: "f69" /* i18n-ignore: the name of an app */ },
   { id: "playnite", label: "Playnite" },
   { id: "gamelist", label: "Game-List" },
-  { id: "f95zone_library", label: "F95zone Library" },
-  { id: "lewdcorner_launcher", label: "LewdCorner Launcher" },
+  { id: "f95zone_library", label: t("add.external.f95zone_library") },
+  { id: "lewdcorner_launcher", label: t("add.external.lewdcorner_launcher") },
 ];
 
 const sourceHasWishlistOption = (source: ExternalLibrarySource): boolean =>
@@ -78,26 +79,26 @@ const externalImportSectionIds: LibraryBackupSection[] = [
 const externalSectionOptions: ExternalSectionOption[] = [
   {
     id: "user_state",
-    label: "Statuses, ratings, notes, and playtime",
-    description: "Includes play status, favorites, ratings, progress notes, and play history.",
+    label: t("add.external.statuses_ratings_notes_and_playtime"),
+    description: t("add.external.includes_play_status_favorites_ratings"),
     icon: IconUserCheck,
   },
   {
     id: "executable_paths",
-    label: "Game executable paths",
-    description: "Useful for migration when games live in the same or similar folder layout.",
+    label: t("add.external.game_executable_paths"),
+    description: t("add.external.useful_for_migration_when_games"),
     icon: IconFolder,
   },
   {
     id: "launch_targets",
-    label: "Extra launch targets",
-    description: "Includes named additional executables for multi-part games.",
+    label: t("add.external.extra_launch_targets"),
+    description: t("add.external.includes_named_additional_executables"),
     icon: IconListDetails,
   },
   {
     id: "covers",
-    label: "Covers",
-    description: "Copies local cover images onto this device.",
+    label: t("add.external.covers"),
+    description: t("add.external.copies_local_cover_images_onto"),
     icon: IconFolder,
   },
 ];
@@ -150,10 +151,10 @@ const canImportExternal = computed(() => {
   return Boolean(externalPreview.value);
 });
 const externalPathPlaceholder = computed(() => {
-  if (externalSource.value === "gamelist") return "Path to Games.fic";
-  if (externalSource.value === "f95zone_library") return "Path to f95zone-library.json";
-  if (externalSource.value === "lewdcorner_launcher") return "Path to library.json";
-  return "Path to the source library file";
+  if (externalSource.value === "gamelist") return t("add.external.path_to_games_fic");
+  if (externalSource.value === "f95zone_library") return t("add.external.path_to_f95zone_library_json");
+  if (externalSource.value === "lewdcorner_launcher") return t("add.external.path_to_library_json");
+  return t("add.external.path_to_the_source_library");
 });
 // Games the import adds or updates. Ambiguous and skipped games stay out.
 const externalImportCount = computed(() => {
@@ -187,7 +188,7 @@ const detectExternal = async () => {
     const result = await api.detectExternalLibrary(source);
     if (requestId !== externalDetectRequest || externalSource.value !== source) return;
     if (!result || result.success === false) {
-      externalError.value = result?.error || "Could not locate the source library.";
+      externalError.value = result?.error || t("add.external.could_not_locate_the_source");
       return;
     }
     externalDetectedPath.value = result.path || "";
@@ -197,7 +198,7 @@ const detectExternal = async () => {
     if (result.path && externalPath.value === initialPath) externalPath.value = result.path;
   } catch (error) {
     if (requestId !== externalDetectRequest || externalSource.value !== source) return;
-    externalError.value = `Could not locate the source library: ${String(error)}`;
+    externalError.value = t("add.external.could_not_locate_the_source_library", { reason: String(error) });
   } finally {
     if (requestId === externalDetectRequest) externalDetecting.value = false;
   }
@@ -220,7 +221,7 @@ const browseExternalFile = async () => {
       externalError.value = "";
     }
   } catch (error) {
-    externalError.value = `Could not open library picker: ${String(error)}`;
+    externalError.value = t("add.external.could_not_open_library_picker", { reason: String(error) });
   } finally {
     browsing.value = false;
   }
@@ -248,8 +249,8 @@ const inspectExternal = async () => {
     }
     if (!result || result.success === false) {
       externalError.value = result?.error_code === "source_locked"
-        ? "Close Playnite and try again."
-        : result?.error || "Could not inspect library.";
+        ? t("add.external.close_playnite_and_try_again")
+        : result?.error || t("add.external.could_not_inspect_library");
       return;
     }
     externalPreview.value = result;
@@ -265,7 +266,7 @@ const inspectExternal = async () => {
     ) {
       return;
     }
-    externalError.value = `Could not inspect library: ${String(error)}`;
+    externalError.value = t("add.external.not_inspected_reason", { reason: String(error) });
   } finally {
     if (requestId === externalInspectRequest) externalInspecting.value = false;
   }
@@ -288,19 +289,18 @@ const runExternalImport = async (): Promise<boolean> => {
         : {}),
     });
     if (!result || result.success === false) {
-      externalError.value = result?.error || "Import failed.";
+      externalError.value = result?.error || t("add.external.import_failed");
       return false;
     }
     externalResult.value = result;
     externalMessage.value =
-      `Imported library. Created ${result.created ?? 0}, ` +
-      `updated ${result.updated ?? 0}, skipped ${result.skipped ?? 0}.`;
+      t("add.external.imported", { created: result.created ?? 0, updated: result.updated ?? 0, skipped: result.skipped ?? 0 });
     window.dispatchEvent(new Event("wlib-refresh-library"));
     externalPreview.value = null;
     emit("imported", result);
     return true;
   } catch (error) {
-    externalError.value = `Import failed: ${String(error)}`;
+    externalError.value = t("add.external.import_failed_reason", { reason: String(error) });
     return false;
   } finally {
     externalImporting.value = false;
@@ -364,9 +364,9 @@ onMounted(() => {
     :class="{ 'external-import-panel--embedded': props.variant === 'embedded' }"
   >
     <section class="backup-body">
-      <h3 v-if="props.variant !== 'embedded'" class="sr-only">From another app</h3>
+      <h3 v-if="props.variant !== 'embedded'" class="sr-only">{{ t("add.external.from_another_app") }}</h3>
 
-      <div class="backup-segmented" role="group" aria-label="Source app">
+      <div class="backup-segmented" role="group" :aria-label="t('add.external.source_app')">
         <button
           v-for="item in externalSources"
           :key="item.id"
@@ -381,23 +381,21 @@ onMounted(() => {
 
       <div v-if="externalDetecting" class="backup-note">
         <IconLoader2 class="backup-spinner" />
-        <span>Looking for the source library...</span>
+        <span>{{ t("add.external.looking_for_the_source_library") }}</span>
       </div>
       <div v-else-if="externalDetectedPath" class="backup-note">
         <IconInfoCircle />
-        <span>Found library: {{ externalDetectedPath }}</span>
+        <span>{{ t("add.external.found_library", { external_detected_path: externalDetectedPath }) }}</span>
       </div>
       <div v-else-if="externalCheckedPaths.length" class="backup-note">
         <IconInfoCircle />
         <span>
-          No library found. Checked:
-          {{ externalCheckedPaths.join(", ") }}.
-          Pick the file manually.
+          {{ t("add.external.no_library_found", { paths: externalCheckedPaths.join(t("common.list_separator")) }) }}
         </span>
       </div>
 
       <div class="backup-field">
-        <label>Source library file</label>
+        <label>{{ t("add.external.source_library_file") }}</label>
         <div class="backup-path-row">
           <input
             v-model="externalPath"
@@ -413,7 +411,7 @@ onMounted(() => {
             @click="browseExternalFile"
           >
             <IconFolderOpen />
-            Browse
+            {{ t("common.button.browse") }}
           </button>
         </div>
         <PathStatus :path="externalPath" kind="file" />
@@ -425,10 +423,9 @@ onMounted(() => {
         data-testid="external-include-not-installed-row"
       >
         <span class="backup-option-copy">
-          <strong>Also add games not on this PC (as wishlist)</strong>
+          <strong>{{ t("add.external.also_add_games") }}</strong>
           <em>
-            Includes watched threads and games without a usable folder. Games
-            already in wLib still update when this is off.
+            {{ t("add.external.includes_watched_threads_and_games") }}
           </em>
         </span>
         <input
@@ -452,32 +449,28 @@ onMounted(() => {
       >
         <IconLoader2 v-if="externalInspecting" class="backup-spinner" />
         <IconFileImport v-else />
-        {{ externalInspecting ? "Inspecting..." : "Inspect Library" }}
+        {{ externalInspecting ? t("add.external.inspecting") : t("add.external.inspect_library") }}
       </button>
 
       <div v-if="externalPreview" class="backup-preview">
         <div class="backup-counts">
-          <span>New: {{ externalCounts?.new_games ?? 0 }}</span>
+          <span>{{ t("add.external.new", { value: externalCounts?.new_games ?? 0 }) }}</span>
           <span v-if="(externalCounts?.wishlist_games ?? 0) > 0">
-            {{ externalCounts?.wishlist_games }}
             {{
               sourceHasWishlistOption(externalSource) && !includeNotInstalled
-                ? "not on this PC (will be skipped)"
-                : externalCounts?.wishlist_games === 1
-                  ? "would be added as wishlist game"
-                  : "would be added as wishlist games"
+                ? tCountPlain("add.external.not_here", externalCounts?.wishlist_games ?? 0)
+                : tCountPlain("add.external.as_wishlist", externalCounts?.wishlist_games ?? 0)
             }}
           </span>
-          <span>Matched: {{ externalCounts?.matched_games ?? 0 }}</span>
-          <span>Ambiguous: {{ externalCounts?.ambiguous_games ?? 0 }}</span>
-          <span>Skipped: {{ externalCounts?.skipped_no_identity ?? 0 }}</span>
-          <span v-if="(externalCounts?.skipped_unreadable ?? 0) > 0">Unreadable: {{ externalCounts?.skipped_unreadable }}</span>
+          <span>{{ t("add.external.matched", { value: externalCounts?.matched_games ?? 0 }) }}</span>
+          <span>{{ t("add.external.ambiguous", { value: externalCounts?.ambiguous_games ?? 0 }) }}</span>
+          <span>{{ t("add.external.skipped", { value: externalCounts?.skipped_no_identity ?? 0 }) }}</span>
+          <span v-if="(externalCounts?.skipped_unreadable ?? 0) > 0">{{ t("add.external.unreadable", { skipped_unreadable: externalCounts?.skipped_unreadable }) }}</span>
           <span v-if="(externalCounts?.unusable_folders ?? 0) > 0">
-            {{ externalCounts?.unusable_folders }}
-            {{ externalCounts?.unusable_folders === 1 ? "folder could not be used" : "folders could not be used" }}
+            {{ tCountPlain("add.external.unusable_folders", externalCounts?.unusable_folders ?? 0) }}
           </span>
-          <span>Paths dropped: {{ externalCounts?.dropped_paths ?? 0 }}</span>
-          <span v-if="externalAvailableSections.includes('covers')">Covers to copy: {{ externalCoversToCopy }}</span>
+          <span>{{ t("add.external.paths_dropped", { value: externalCounts?.dropped_paths ?? 0 }) }}</span>
+          <span v-if="externalAvailableSections.includes('covers')">{{ t("add.external.covers_to_copy", { external_covers_to_copy: externalCoversToCopy }) }}</span>
         </div>
 
         <div
@@ -486,12 +479,12 @@ onMounted(() => {
           data-testid="external-import-nothing"
         >
           <IconInfoCircle />
-          <span>This file has no games to import. Pick another file or go to the next step.</span>
+          <span>{{ t("add.external.this_file_has_no_games") }}</span>
         </div>
 
         <div class="backup-field">
-          <label>For games already in wLib</label>
-          <div class="backup-segmented" role="radiogroup" aria-label="Merge mode">
+          <label>{{ t("add.external.for_games_already_in_wlib") }}</label>
+          <div class="backup-segmented" role="radiogroup" :aria-label="t('add.external.merge_mode')">
             <label class="backup-check-row">
               <input
                 v-model="externalMergeMode"
@@ -500,8 +493,8 @@ onMounted(() => {
                 :disabled="externalImporting"
               />
               <span class="backup-option-copy">
-                <strong>Only fill missing</strong>
-                <em>Keeps your values and fills in blanks.</em>
+                <strong>{{ t("add.external.only_fill_missing") }}</strong>
+                <em>{{ t("add.external.keeps_your_values_and_fills") }}</em>
               </span>
             </label>
             <label class="backup-check-row">
@@ -512,10 +505,10 @@ onMounted(() => {
                 :disabled="externalImporting"
               />
               <span class="backup-option-copy">
-                <strong>Overwrite</strong>
-                <em>Replaces your values with the source's.</em>
+                <strong>{{ t("add.external.overwrite") }}</strong>
+                <em>{{ t("add.external.replaces_your_values") }}</em>
                 <em class="backup-option-warning">
-                  wLib makes no backup first. You cannot undo this.
+                  {{ t("add.external.wlib_makes_no_backup_first") }}
                 </em>
               </span>
             </label>
@@ -545,15 +538,14 @@ onMounted(() => {
         <div class="backup-disclaimer">
           <IconInfoCircle />
           <span>
-            Titles, F95 links, and versions are always imported. The
-            sections above choose what else comes along.
+            {{ t("add.external.titles_f95_links_and_versions") }}
           </span>
         </div>
 
         <div v-if="externalWarnings.length" class="backup-warnings">
           <strong>
             <IconAlertTriangle />
-            {{ externalWarnings.length }} warning{{ externalWarnings.length === 1 ? '' : 's' }}
+            {{ tCountPlain("add.external.warnings", externalWarnings.length) }}
           </strong>
           <ul>
             <li v-for="(warning, index) in externalWarnings" :key="index">
@@ -572,26 +564,25 @@ onMounted(() => {
         <div v-else-if="externalResult" class="backup-success" role="status">
           <p>{{ externalMessage }}</p>
           <p v-if="(externalResult.wishlist_games ?? 0) > 0">
-            Added as wishlist: {{ externalResult.wishlist_games }}
+            {{ t("add.external.added_as_wishlist", { wishlist_games: externalResult.wishlist_games }) }}
           </p>
           <p v-if="(externalResult.skipped_not_installed ?? 0) > 0">
-            Skipped (not on this PC): {{ externalResult.skipped_not_installed }}
+            {{ t("add.external.skipped_not_on_this_pc", { skipped_not_installed: externalResult.skipped_not_installed }) }}
           </p>
           <p v-if="(externalResult.unusable_folders ?? 0) > 0">
-            {{ externalResult.unusable_folders }}
-            {{ externalResult.unusable_folders === 1 ? "folder could not be used" : "folders could not be used" }}
+            {{ tCountPlain("add.external.unusable_folders", externalResult.unusable_folders ?? 0) }}
           </p>
           <p v-if="(externalResult.skipped_unreadable ?? 0) > 0">
-            Unreadable: {{ externalResult.skipped_unreadable }}
+            {{ t("add.external.unreadable", { skipped_unreadable: externalResult.skipped_unreadable }) }}
           </p>
           <router-link
             v-if="props.variant !== 'embedded' && externalResult.metadata_check === 'started'"
             to="/updates"
           >
-            View progress
+            {{ t("add.external.view_progress") }}
           </router-link>
           <p v-else-if="externalResult.metadata_check === 'busy'">
-            An update check is already running; run one later from Updates.
+            {{ t("add.external.update_check_is_already_running") }}
           </p>
         </div>
       </div>
@@ -605,7 +596,7 @@ onMounted(() => {
         >
           <IconLoader2 v-if="externalImporting" class="backup-spinner" />
           <IconFileImport v-else />
-          {{ externalImporting ? "Importing..." : "Import Selected" }}
+          {{ externalImporting ? t("add.external.importing") : t("add.external.import_selected") }}
         </button>
       </div>
     </footer>

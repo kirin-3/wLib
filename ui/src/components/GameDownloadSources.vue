@@ -9,6 +9,7 @@ import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type DownloadSite, type GameDownloadPolicyResponse } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
+import { t } from "../i18n";
 import {
   DOWNLOAD_POLICY_SITE_NAMES,
   editableOrder,
@@ -48,10 +49,11 @@ const summaryText = computed(() => gamePolicySummary(response.value?.game_policy
 const resultText = computed(() => {
   const effective = response.value?.effective;
   if (!effective) return "";
-  const from = effective.order_from === "game" ? "this game" : effective.order_from === "global" ? "the library" : "automatic";
-  const order = effective.order.length ? orderSummary(effective.order) : "the site with the tracked version first";
-  const purchases = effective.prefer_purchases ? " Verified DLsite purchases come first." : "";
-  return `Now: ${order} (${from}).${purchases}`;
+  const order = effective.order.length ? orderSummary(effective.order) : t("game.download_sources.tracked_first");
+  const now = effective.order_from === "game" ? t("game.download_sources.now_game", { order })
+    : effective.order_from === "global" ? t("game.download_sources.now_library", { order })
+      : t("game.download_sources.now_automatic", { order });
+  return effective.prefer_purchases ? `${now} ${t("game.download_sources.purchases_first")}` : now;
 });
 
 const load = async () => {
@@ -87,7 +89,7 @@ const change = async (policy: { order?: DownloadSite[] | null; prefer_purchases?
   try {
     const result = await api.setGameDownloadPolicy(gameId, policy);
     if (!result.success) {
-      if (props.gameId === gameId) actionError.value = result.error || "Could not save the choice.";
+      if (props.gameId === gameId) actionError.value = result.error || t("game.download_sources.could_not_save_the_choice");
       return;
     }
     editing.value = false;
@@ -99,7 +101,7 @@ const change = async (policy: { order?: DownloadSite[] | null; prefer_purchases?
           ? { order: previous?.order ?? null }
           : { prefer_purchases: previous?.prefer_purchases ?? null };
         const undone = await api.setGameDownloadPolicy(gameId, restore);
-        if (!undone.success) throw new Error(undone.error || "Could not undo the change");
+        if (!undone.success) throw new Error(undone.error || t("frame.undo_change_failed"));
         if (props.gameId === gameId) await load();
       });
     }
@@ -118,15 +120,15 @@ const chooseOrder = (value: string) => {
     return;
   }
   editing.value = false;
-  if (value === "inherit") void change({ order: null }, "Downloads follow the library order.");
-  else if (value === "automatic") void change({ order: [] }, "This game's downloads use the automatic order.");
+  if (value === "inherit") void change({ order: null }, t("game.download_sources.downloads_follow_the_library_order"));
+  else if (value === "automatic") void change({ order: [] }, t("game.download_sources.this_games_downloads_use"));
 };
 
-const applyOrder = () => void change({ order: draft.value }, `Download order for this game: ${orderSummary(draft.value)}.`);
+const applyOrder = () => void change({ order: draft.value }, t("game.download_sources.download_order_for_this_game", { order_summary: orderSummary(draft.value) }));
 
 const choosePurchase = (value: string) => {
-  if (value === "inherit") void change({ prefer_purchases: null }, "Purchases follow the library setting.");
-  else void change({ prefer_purchases: value === "on" }, value === "on" ? "Verified purchases come first for this game." : "Purchases are not preferred for this game.");
+  if (value === "inherit") void change({ prefer_purchases: null }, t("game.download_sources.purchases_follow_the_library_setting"));
+  else void change({ prefer_purchases: value === "on" }, value === "on" ? t("game.download_sources.verified_purchases_come_first") : t("game.download_sources.purchases_are_not_preferred"));
 };
 </script>
 
@@ -136,47 +138,46 @@ const choosePurchase = (value: string) => {
       <button type="button" class="download-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="download-sources-body"
         data-testid="download-sources-toggle" @click="open = !open">
         <span class="source-disclosure-text">
-          <span class="source-disclosure-title">Where downloads come from</span>
-          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+          <span class="source-disclosure-title">{{ t("game.download_sources.where_downloads_come") }}</span>
+          <span class="source-disclosure-summary">{{ summaryText || t("game.download_sources.same_as_the_library_setting") }}</span>
         </span>
         <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="download-sources-body" class="space-y-4">
       <p class="text-xs" style="color: var(--text-muted)">
-        Choose which site this game's downloads use first. wLib still checks the version: a build that is not the tracked
-        version waits for your choice. Queued downloads keep their site.
+        {{ t("game.download_sources.choose_which_site_this_games") }}
       </p>
-      <p v-if="!response" class="text-xs" style="color: var(--text-muted)">Loading…</p>
+      <p v-if="!response" class="text-xs" style="color: var(--text-muted)">{{ t("game.download_sources.loading") }}</p>
       <p v-else-if="!response.success" class="text-xs" role="alert" style="color: var(--danger-text)">
-        {{ response.error || "Could not load the download sources." }}
+        {{ response.error || t("game.download_sources.could_not_load_the_download") }}
       </p>
       <template v-else>
         <div class="space-y-2">
-          <label for="game-download-order" class="download-label" id="game-download-order-label">Download order</label>
+          <label for="game-download-order" class="download-label" id="game-download-order-label">{{ t("game.download_sources.download_order") }}</label>
           <select id="game-download-order" class="settings-input w-full" :disabled="disabled" data-testid="game-download-order-select"
             aria-describedby="game-download-result" :value="orderChoice"
             @change="chooseOrder(($event.target as HTMLSelectElement).value)">
             <option value="inherit">{{ inheritOrderLabel(response.global_policy?.order) }}</option>
-            <option value="automatic">Automatic for this game</option>
-            <option value="custom">Custom order for this game</option>
+            <option value="automatic">{{ t("game.download_sources.automatic_for_this_game") }}</option>
+            <option value="custom">{{ t("game.download_sources.custom_order_for_this_game") }}</option>
           </select>
           <div v-if="orderChoice === 'custom'" class="space-y-2">
             <SourceOrderEditor v-model:order="draft" :names="DOWNLOAD_POLICY_SITE_NAMES" :off="offSites" :disabled="disabled"
               labelledby="game-download-order-label" testid="game-download-order-list" />
             <div class="flex flex-wrap gap-2">
               <button type="button" class="ui-card-btn ui-card-btn--primary" data-testid="game-download-order-apply"
-                :disabled="disabled || (!editing && !draftChanged)" @click="applyOrder">Apply</button>
+                :disabled="disabled || (!editing && !draftChanged)" @click="applyOrder">{{ t("common.button.apply") }}</button>
             </div>
           </div>
         </div>
         <div class="space-y-2">
-          <label for="game-download-purchases" class="download-label">Verified purchases</label>
+          <label for="game-download-purchases" class="download-label">{{ t("game.download_sources.verified_purchases") }}</label>
           <select id="game-download-purchases" class="settings-input w-full" :disabled="disabled" data-testid="game-download-purchases-select"
             :value="purchaseChoice" @change="choosePurchase(($event.target as HTMLSelectElement).value)">
             <option value="inherit">{{ inheritPurchaseLabel(response.global_policy?.prefer_purchases) }}</option>
-            <option value="on">Prefer verified purchases</option>
-            <option value="off">Do not prefer purchases</option>
+            <option value="on">{{ t("game.download_sources.prefer_verified_purchases") }}</option>
+            <option value="off">{{ t("game.download_sources.do_not_prefer_purchases") }}</option>
           </select>
         </div>
         <p id="game-download-result" class="download-result" data-testid="game-download-result">{{ resultText }}</p>

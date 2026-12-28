@@ -8,6 +8,7 @@
 // The card, radio and chip styles come from UpdateDownloadModal.vue.
 import {computed} from 'vue';
 import {IconCheck, IconDownload, IconExternalLink, IconLoader2} from '@tabler/icons-vue';
+import { t } from '../../i18n';
 import type {UpdateBuild, UpdateMirror} from '../../services/api';
 import {mirrorSubtitle, platformLabel, type HostPlatform} from '../../utils/updateDownloads';
 import {extraMirrorAction, extraRowNote, IDLE_ROW, type ExtraRowStatus} from '../../utils/additionalFiles';
@@ -48,13 +49,13 @@ const note = computed(() => extraRowNote(status.value));
     <div :id="groupId" class="flex items-center gap-2 flex-wrap">
       <span class="text-sm font-semibold" style="color: var(--text-primary)">{{ title }}</span>
       <span v-if="showPlatform" class="chip">{{ platformLabel(build.platform) }}</span>
-      <span v-if="build.kind === 'patch'" class="chip chip-warn">Patch</span>
-      <span v-if="build.kind === 'compressed'" class="chip" data-testid="compressed-chip">Compressed</span>
-      <span v-if="build.kind === 'old'" class="chip chip-warn">Older version</span>
-      <span v-if="!selectable" class="text-xs" style="color: var(--text-secondary)">Needs an installed copy</span>
+      <span v-if="build.kind === 'patch'" class="chip chip-warn">{{ t("downloads.picker.patch") }}</span>
+      <span v-if="build.kind === 'compressed'" class="chip" data-testid="compressed-chip">{{ t("downloads.picker.compressed") }}</span>
+      <span v-if="build.kind === 'old'" class="chip chip-warn">{{ t("downloads.picker.older_version") }}</span>
+      <span v-if="!selectable" class="text-xs" style="color: var(--text-secondary)">{{ t("downloads.picker.needs_an_installed_copy") }}</span>
     </div>
     <p v-if="build.kind === 'compressed'" class="text-xs" style="color: var(--text-muted)" data-testid="compressed-hint">
-      A smaller download of the same version, usually with lighter images and video.
+      {{ t("downloads.picker.smaller_download_of_the_same") }}
     </p>
     <div v-if="extra" class="mirror-grid extra-grid" role="group" :aria-labelledby="groupId">
       <div v-for="mirror in build.mirrors" :key="mirror.link_id" class="mirror extra-mirror">
@@ -67,23 +68,23 @@ const note = computed(() => extraRowNote(status.value));
           type="button"
           class="ui-card-btn extra-btn"
           :disabled="status.state === 'busy'"
-          :aria-label="`Download ${build.label} from ${mirror.label || mirror.host}`"
+          :aria-label="t('downloads.picker.download', { build: build.label, host: mirror.label || mirror.host })"
           data-testid="extra-download"
           @click="emit('download', mirror)"
         >
           <IconLoader2 v-if="status.state === 'busy'" class="w-4 h-4 animate-spin" aria-hidden="true" />
-          <IconDownload v-else class="w-4 h-4" aria-hidden="true" />Download
+          <IconDownload v-else class="w-4 h-4" aria-hidden="true" />{{ t("common.button.download") }}
         </button>
         <button
           v-else
           type="button"
           class="ui-card-btn extra-btn"
           :disabled="status.state === 'busy'"
-          :aria-label="`Open ${build.label} from ${mirror.label || mirror.host} in the browser`"
+          :aria-label="t('downloads.picker.open_from_in_the_browser', { build: build.label, host: mirror.label || mirror.host })"
           data-testid="extra-browser"
           @click="emit('browser', mirror)"
         >
-          <IconExternalLink class="w-4 h-4" aria-hidden="true" />Open in browser
+          <IconExternalLink class="w-4 h-4" aria-hidden="true" />{{ t("downloads.picker.open_in_browser") }}
         </button>
       </div>
     </div>

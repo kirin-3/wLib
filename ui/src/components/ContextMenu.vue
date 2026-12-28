@@ -17,6 +17,7 @@ export interface ContextMenuItem {
 // spatialFocus.ts and controllerActions.ts. `data-controller-select` lets a
 // controller reach the menu while it is open above a dialog.
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { t } from "../i18n";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { initialMenuIndex, menuKeyAction } from "../utils/menuKeyboard";
 
@@ -127,7 +128,7 @@ onBeforeUnmount(() => {
       ref="menu"
       role="menu"
       data-controller-select
-      :aria-label="`Actions for ${title}`"
+      :aria-label="t('frame.context_menu.actions', { title })"
       class="game-context-menu"
       :style="{ left: `${toCssPx(left)}px`, top: `${toCssPx(top)}px` }"
       @click.stop

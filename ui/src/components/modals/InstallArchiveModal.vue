@@ -23,12 +23,14 @@ import { addedFilesResultLines, updateModsToast } from "../../utils/addedFiles";
 import { updateModLines } from "../../utils/gameMods";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
+import { t, tCount } from "../../i18n";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { SINGLE_FILE_NOTE, choicesAfterInspect, createInstallPreview, deleteSourceLabel, formatInstallError, installVersionDefault, knownInstallVersion, mergeArchiveFields, openInstallArchive, planReasonText, plannedChoice, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, singleFileWarnings, type InstallArchiveSeed, type InstallChoice } from "../../utils/installArchive";
 import { samePart } from "../../utils/gameParts";
 import { defaultTargetLabel, formatVersionTargetLabel, getUpdatableLaunchTargets, isInstalled } from "../../utils/libraryGames";
 import AddedFilesSection from "../AddedFilesSection.vue";
 import PathStatus from "../PathStatus.vue";
+import TText from "../TText.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
 const props = defineProps<{
@@ -92,7 +94,7 @@ const edited = new Set<DetailField>();
 let lookupRequestId = 0;
 let lastLookupUrl = "";
 const requestSeed = ref<InstallArchiveSeed | undefined>();
-const engineOptions = ["ADRIFT", "Flash", "Godot", "HTML", "Java", "Others", "QSP", "RAGS", "Ren'Py", "RPGM", "Tads", "Unity", "Unreal Engine", "WebGL", "Wolf RPG"];
+const engineOptions = ["ADRIFT", "Flash", "Godot", "HTML", "Java", "Others", "QSP", "RAGS", "Ren'Py", "RPGM", "Tads", "Unity", "Unreal Engine", "WebGL", "Wolf RPG"]; // i18n-ignore: saved values, see engineLabel()
 
 const f95Url = ref("");
 const destination = ref("");
@@ -109,7 +111,7 @@ const mismatchedMods = ref<UpdateModMismatch[]>([]);
 const oldVersionChoice = ref<UpdateOldVersionSetting>("remove");
 const removeOld = ref(true);
 const prunedTrialVersion = computed(() => pruneVersions.value.find((item) => item.is_update_trial) ?? null);
-const currentInstalledLabel = computed(() => formatVersionTag(target.value?.version) || "the installed version");
+const currentInstalledLabel = computed(() => formatVersionTag(target.value?.version) || t("add.install.installed_version"));
 const effectiveRadioChoice = computed<OldVersionChoice>(() =>
   resolveOldVersionChoice({
     canKeep: true,
@@ -181,7 +183,7 @@ const cancelInstall = async () => {
     const res = await api.cancelArchiveInstall();
     if (res?.success === false) {
       cancelRequested.value = false;
-      notifyError(res.error || "The install could not be cancelled.");
+      notifyError(res.error || t("add.install.install_could_not_be_cancelled"));
     }
   } catch (e) {
     cancelRequested.value = false;
@@ -203,7 +205,7 @@ const chooseExecutable = async () => {
     if (!path || result.value?.game_id !== gameId) return;
     const res = await api.updateGame(gameId, { exe_path: path });
     if (res && res.success === false) {
-      chooseExeError.value = res.error || "Could not save the executable.";
+      chooseExeError.value = res.error || t("add.install.could_not_save_the_executable");
       return;
     }
     chosenExe.value = path;
@@ -237,8 +239,8 @@ const selectedFolderUnavailable = computed(() =>
 // The backend checks used names; an empty field needs no answer from it.
 const partNameError = computed(() => {
   if (!addingPart.value) return "";
-  if (!partName.value.trim()) return "Enter a name for the new part.";
-  if (asksInstalledName.value && !installedPartName.value.trim()) return "Enter the name of the installed part.";
+  if (!partName.value.trim()) return t("add.install.enter_a_name");
+  if (asksInstalledName.value && !installedPartName.value.trim()) return t("add.install.enter_the_name");
   return partNameProblem.value;
 });
 // The install that an update replaces ("" when it replaces none). Its added
@@ -411,7 +413,7 @@ const preview = createInstallPreview(
   },
   () => {
     destination.value = "";
-    previewError.value = "Could not preview the destination folder.";
+    previewError.value = t("add.install.could_not_preview_the_destination");
   },
 );
 const installMode = (): Pick<InstallDestinationOptions, "mode" | "version_name" | "part_name" | "installed_part_name"> => {
@@ -493,7 +495,7 @@ const lookupDetails = async () => {
   try {
     const info = await api.lookupThreadDetails(url);
     if (requestId !== lookupRequestId || !isOpen.value || f95Url.value.trim() !== url) return;
-    if (!info.success) throw new Error(info.error || "Thread unavailable");
+    if (!info.success) throw new Error(info.error || t("add.install.thread_unavailable"));
     const fields = mergeArchiveFields(
       { title: title.value, version: version.value, creator: creator.value, engine: engine.value },
       { title: info.title || "", version: info.version || "", creator: info.creator || "", engine: info.engine || "" },
@@ -508,7 +510,7 @@ const lookupDetails = async () => {
     siteTags.value = undefined;
   } catch (error) {
     if (requestId !== lookupRequestId || !isOpen.value || f95Url.value.trim() !== url) return;
-    lookupMessage.value = "Thread details could not be loaded. You can still install using the details above.";
+    lookupMessage.value = t("add.install.thread_details_could");
     console.error("Failed to load thread details", error);
   } finally {
     if (requestId === lookupRequestId) lookupLoading.value = false;
@@ -570,7 +572,7 @@ const inspect = async () => {
       return;
     }
     if (!info?.success) {
-      inspectError.value = info?.error || "Could not read the file.";
+      inspectError.value = info?.error || t("add.install.could_not_read_the_file");
       phase.value = "pick";
       return;
     }
@@ -692,7 +694,7 @@ const addLibraryFolder = async (path: string) => {
       library_folder: defaultFolder || path,
     });
     if (!isOpen.value) return;
-    if (res?.success === false) throw new Error(res.error || "Could not add the library folder");
+    if (res?.success === false) throw new Error(res.error || t("add.install.could_not_add_the_library"));
     const after = await api.listLibraryFolders();
     if (!isOpen.value) return;
     libraryFolders.value = after;
@@ -723,7 +725,7 @@ const browseLibraryFolder = async () => {
     if (!path || !isOpen.value) return;
     const res = await api.saveSettings({ library_folder: path, library_folders: [path] });
     if (!isOpen.value) return;
-    if (res?.success === false) throw new Error(res.error || "Could not save library folder");
+    if (res?.success === false) throw new Error(res.error || t("add.install.could_not_save_library_folder"));
     libraryFolder.value = path;
     libraryFolders.value = await api.listLibraryFolders();
     libraryFolderMissing.value = false;
@@ -841,14 +843,14 @@ const install = async (exeRelpath = "") => {
       if (adding.value) updatePreview();
       return;
     }
-    if (res.cover_error) notify(`The game was installed without its local cover. ${res.cover_error}`, "error");
+    if (res.cover_error) notify(t("add.install.game_was_installed_without", { cover_error: res.cover_error }), "error");
     result.value = res;
     phase.value = "done";
     emit("installed", archive.value.trim());
     const installed = res.installed_target;
     if (installed) {
-      notify(`Installed ${installed.label} in a separate folder.`, "success", title.value.trim(), {
-        label: "Make default",
+      notify(t("add.install.installed_in_a_separate_folder", { installed: installed.label }), "success", title.value.trim(), {
+        label: t("add.install.make_default"),
         run: () => void makeVersionTargetDefault(installed),
       });
     }
@@ -856,7 +858,7 @@ const install = async (exeRelpath = "") => {
     if (modsMessage && typeof res.game_id === "number") {
       const modsGameId = res.game_id;
       notify(modsMessage, "info", title.value.trim(), {
-        label: "Review mods",
+        label: t("add.install.review_mods"),
         run: () => void openGameMods(modsGameId),
       });
     }
@@ -967,7 +969,7 @@ defineExpose({ acceptsDroppedArchive, useDroppedArchive });
 // install keeps showing its result for the game it installed.
 watch(phase, (next, prev) => {
   if (prev !== "installing" || next !== "ready" || !isOpen.value || !hasPendingRequest()) return;
-  if (installError.value) notifyError(`Install for ${target.value?.title || "archive"} failed: ${installError.value}`);
+  if (installError.value) notifyError(t("add.install.failed_for", { game: target.value?.title || t("add.install.archive"), reason: installError.value }));
   seedForm();
 });
 </script>
@@ -990,28 +992,28 @@ watch(phase, (next, prev) => {
       >
         <div>
           <h3 id="install-archive-title" class="ui-dialog-title ui-dialog-title--large" style="color: var(--text-primary)">
-            {{ addingPart ? `Install another part of ${target?.title}` : addingVersion ? `Install another version of ${target?.title}` : isUninstalledTarget ? `Install ${target?.title}` : undecided ? `Install files for ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
+            {{ addingPart ? t("add.install.install_another_part", { title: target?.title }) : addingVersion ? t("add.install.install_another_version", { title: target?.title }) : isUninstalledTarget ? t("add.install.install", { title: target?.title }) : undecided ? t("add.install.install_files", { title: target?.title }) : isUpdate ? t("add.install.install_update", { title: target?.title }) : t("add.install.install_from_archive") }}
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
             {{
               addingPart
-                ? "Installs in a separate folder. Your other parts, their saves and mods stay where they are."
+                ? t("add.install.installs_in_a_separate_folder")
                 : addingVersion
-                ? "Installs in a separate folder. Your default version stays selected, and saves and mods stay where they are."
+                ? t("add.install.installs_in_a_separate_folder_your")
                 : undecided
-                ? "Installs the files into your library folder. Choose first whether they replace the installed files."
+                ? t("add.install.installs_the_files_into")
                 : isUninstalledTarget
-                ? "Installs the game into your library folder and sets it up on this computer."
+                ? t("add.install.installs_the_game_into")
                 : isUpdate
-                ? "Installs the new version into your library folder, carries saves over, and points the game at it."
-                : "Installs a downloaded archive (.zip, .7z, .rar or tar) or a single game file, such as an .exe, into your library folder and adds it as a game."
+                ? t("add.install.installs_the_new_version_into")
+                : t("add.install.installs_a_downloaded_archive_zip")
             }}
           </p>
         </div>
         <button
           @click="close"
-          aria-label="Close"
-          title="Close (Esc)"
+          :aria-label="t('common.button.close')"
+          :title="t('add.install.close_esc')"
           data-toast-ceiling
           class="close-btn shrink-0 ml-4 p-1 rounded-lg"
         >
@@ -1023,26 +1025,25 @@ watch(phase, (next, prev) => {
         <div v-if="libraryFolderMissing && !(outsideLibraryFolders && isUpdate)" class="install-warning">
           <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <p class="min-w-0">
-            Choose a library folder first. Installs go inside it.
-            <button @click="browseLibraryFolder" class="link-btn ml-1 font-semibold">Choose folder</button>
+            <TText name="add.install.choose_a_library_folder_first"><template #button="{ text }"><button @click="browseLibraryFolder" class="link-btn ml-1 font-semibold">{{ text }}</button></template></TText>
           </p>
         </div>
 
         <div v-if="libraryFolders.length" class="space-y-2">
-          <label for="install-library-folder" class="text-sm">Library folder</label>
+          <label for="install-library-folder" class="text-sm">{{ t("add.install.library_folder") }}</label>
           <select v-if="libraryFolders.length > 1" id="install-library-folder" v-model="libraryFolder" @change="folderEdited = true; inspect()" :disabled="phase === 'installing'" class="modal-input w-full text-sm">
             <option v-for="folder in libraryFolders" :key="folder.path" :value="folder.path" :disabled="!folder.available">{{ folder.path }} — {{ formatLibraryFreeSpace(folder.available ? folder.free_bytes : null) }}</option>
           </select>
           <p v-else class="text-sm font-mono break-all">{{ libraryFolders[0]?.path }} — {{ formatLibraryFreeSpace(libraryFolders[0]?.available ? libraryFolders[0]?.free_bytes ?? null : null) }}</p>
-          <p v-if="selectedFolderUnavailable" class="text-xs" style="color: var(--warning-text)">This library folder is unavailable. Mount its drive or choose another folder.</p>
+          <p v-if="selectedFolderUnavailable" class="text-xs" style="color: var(--warning-text)">{{ t("add.install.this_library_folder_is_unavailable") }}</p>
         </div>
         <div v-if="outsideLibraryFolders && isUpdate" class="install-warning" data-testid="outside-library-warning">
           <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <div class="min-w-0 space-y-2">
           <p>
-            This game is outside your library folders.
-            <template v-if="libraryFolderMissing">Add a library folder before you install.</template>
-            <template v-else-if="libraryFolder">The install goes to <span class="font-mono break-all">{{ libraryFolder }}</span> instead of next to the current version.</template>
+            {{ t("add.install.outside_library") }}
+            <template v-if="libraryFolderMissing">{{ t("add.install.add_a_library_folder_before") }}</template>
+            <TText v-else-if="libraryFolder" name="add.install.goes_to" :values="{ folder: libraryFolder }"><template #path="{ text }"><span class="font-mono break-all">{{ text }}</span></template></TText>
           </p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -1052,10 +1053,10 @@ watch(phase, (next, prev) => {
               :disabled="addingLibraryFolder || phase === 'installing'"
               @click="addLibraryFolder(suggestedLibraryFolder)"
             >
-              Add <span class="font-mono ml-1 break-all">{{ suggestedLibraryFolder }}</span>&nbsp;as a library folder
+              <span><TText name="add.install.add_folder" :values="{ folder: suggestedLibraryFolder }"><template #path="{ text }"><span class="font-mono break-all">{{ text }}</span></template></TText></span>
             </button>
             <button type="button" class="modal-btn" :disabled="addingLibraryFolder || phase === 'installing'" @click="chooseFolderToAdd">
-              Choose folder…
+              {{ t("add.install.choose_folder") }}
             </button>
           </div>
           <p v-if="addLibraryFolderError" style="color: var(--error-text)">{{ addLibraryFolderError }}</p>
@@ -1064,18 +1065,18 @@ watch(phase, (next, prev) => {
         <fieldset v-if="isUpdate && !isUninstalledTarget && phase !== 'done'" class="flex flex-wrap gap-x-6 gap-y-2 text-sm"
           :aria-describedby="planReason ? 'install-choice-reason' : undefined"
           :disabled="phase === 'installing' || inspecting">
-          <legend class="sr-only">Install mode</legend>
+          <legend class="sr-only">{{ t("add.install.install_mode") }}</legend>
           <label class="flex items-center gap-2 cursor-pointer">
             <input v-model="installChoice" type="radio" name="install-mode" value="update" @change="onChoice" />
-            Update this game
+            {{ t("add.install.update_this_game") }}
           </label>
           <label class="flex items-center gap-2 cursor-pointer">
             <input v-model="installChoice" type="radio" name="install-mode" value="part" @change="onChoice" />
-            Add as another part
+            {{ t("add.install.add_as_another_part") }}
           </label>
           <label class="flex items-center gap-2 cursor-pointer">
             <input v-model="installChoice" type="radio" name="install-mode" value="version" @change="onChoice" />
-            Add as another version
+            {{ t("add.install.add_as_another_version") }}
           </label>
         </fieldset>
         <div v-if="planReason && phase !== 'done'" id="install-choice-reason" class="install-warning" data-testid="install-choice-reason">
@@ -1084,35 +1085,35 @@ watch(phase, (next, prev) => {
         </div>
         <div v-if="replacedPart && phase !== 'done'" class="install-warning" data-testid="install-replaces-part">
           <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <p class="min-w-0">This replaces {{ replacedPart }} with {{ filePart }}. To keep both, choose “Add as another part”.</p>
+          <p class="min-w-0">{{ t("add.install.this_replaces_with_to_keep", { replaced_part: replacedPart, file_part: filePart }) }}</p>
         </div>
         <p v-if="isUninstalledTarget && filePart && phase !== 'done'" class="text-sm" style="color: var(--text-secondary)" data-testid="install-first-part">
-          This is {{ filePart }} of the game.{{ filePartCurrent ? "" : " The newest part stays available as an update." }}
+          {{ filePartCurrent ? t("add.install.this_is_of_the_game", { file_part: filePart }) : t("add.install.this_is_of_the_game_the_newest", { file_part: filePart }) }}
         </p>
         <div v-if="installChoice === 'update' && updatableTargets.length" class="space-y-2">
-          <label for="install-part" class="text-sm">Part to update</label>
+          <label for="install-part" class="text-sm">{{ t("add.install.part_to_update") }}</label>
           <select id="install-part" v-model="targetId" @change="onTargetChange" :disabled="phase === 'installing'" class="modal-input w-full text-sm">
             <option :value="null">{{ defaultTargetLabel(target) }}</option>
             <option v-for="part in updatableTargets" :key="part.id" :value="part.id">{{ part.label }}</option>
           </select>
         </div>
-        <p v-if="installChoice === 'update' && ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>
+        <p v-if="installChoice === 'update' && ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">{{ t("add.install.old_folder_kept_if", { targets: ownTargetsInside.join(t("common.list_separator")) }) }}</p>
 
         <div>
-        <label for="install-archive-file" class="field-label">Archive or game file</label>
+        <label for="install-archive-file" class="field-label">{{ t("add.install.archive_or_game_file") }}</label>
         <div class="flex gap-2">
           <input
             id="install-archive-file"
             v-model="archive"
             type="text"
-            placeholder="/path/to/Game-1.0-pc.zip or Game.exe"
+            :placeholder="t('add.install.path_to_game')"
             class="modal-input flex-1 text-sm font-mono"
             :disabled="phase === 'installing'"
             @change="inspect"
           />
           <button @click="browseArchive" :disabled="phase === 'installing'" class="modal-btn">
             <IconFolderOpen class="w-4 h-4 mr-1" />
-            Browse
+            {{ t("common.button.browse") }}
           </button>
         </div>
         <PathStatus :path="archive" kind="file" />
@@ -1130,64 +1131,64 @@ watch(phase, (next, prev) => {
 
         <div v-if="phase !== 'pick'" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label class="block">
-            <span class="field-label">Title</span>
-            <input v-model="title" @input="edited.add('title')" type="text" placeholder="Game title" class="modal-input w-full text-sm" :disabled="phase === 'installing'" @keydown.enter="canInstall && install()" />
+            <span class="field-label">{{ t("add.install.title") }}</span>
+            <input v-model="title" @input="edited.add('title')" type="text" :placeholder="t('add.install.game_title')" class="modal-input w-full text-sm" :disabled="phase === 'installing'" @keydown.enter="canInstall && install()" />
           </label>
           <label class="block">
-            <span class="field-label">Version</span>
+            <span class="field-label">{{ t("add.install.version") }}</span>
             <input v-model="version" @input="edited.add('version')" type="text" placeholder="1.0" class="modal-input w-full text-sm font-mono" :disabled="phase === 'installing'" @keydown.enter="canInstall && install()" />
           </label>
           <label class="block">
-            <span class="field-label">Creator</span>
-            <input v-model="creator" @input="edited.add('creator')" type="text" placeholder="Developer name" class="modal-input w-full text-sm" :disabled="phase === 'installing'" @keydown.enter="canInstall && install()" />
+            <span class="field-label">{{ t("add.install.creator") }}</span>
+            <input v-model="creator" @input="edited.add('creator')" type="text" :placeholder="t('add.install.developer_name')" class="modal-input w-full text-sm" :disabled="phase === 'installing'" @keydown.enter="canInstall && install()" />
           </label>
           <label class="block">
-            <span class="field-label">Engine</span>
+            <span class="field-label">{{ t("add.install.engine") }}</span>
             <input v-model="engine" @input="edited.add('engine')" list="install-engine-options" type="text" placeholder="Ren'Py, RPGM, Unity…" class="modal-input w-full text-sm" :disabled="phase === 'installing'" />
             <datalist id="install-engine-options">
               <option v-for="option in engineOptions" :key="option" :value="option" />
             </datalist>
           </label>
           <div v-if="addingVersion" class="sm:col-span-2">
-            <label for="install-version-name" class="field-label">Version name</label>
+            <label for="install-version-name" class="field-label">{{ t("add.install.version_name") }}</label>
             <input id="install-version-name" v-model="versionName" class="modal-input w-full text-sm"
               required :aria-invalid="!versionName.trim()" :aria-describedby="versionName.trim() ? undefined : 'version-name-error'"
               :disabled="phase === 'installing' || phase === 'done'" @keydown.enter="canInstall && install()" />
             <p v-if="!versionName.trim()" id="version-name-error" class="text-xs mt-1" style="color: var(--error-text)">
-              Enter a version name.
+              {{ t("add.install.enter_a_version_name") }}
             </p>
           </div>
           <template v-else-if="addingPart">
             <label class="block" :class="{ 'sm:col-span-2': !asksInstalledName }">
-              <span class="field-label">Name of this part</span>
-              <input id="install-part-name" v-model="partName" type="text" placeholder="Season 2" class="modal-input w-full text-sm"
+              <span class="field-label">{{ t("add.install.name_of_this_part") }}</span>
+              <input id="install-part-name" v-model="partName" type="text" :placeholder="t('add.install.season')" class="modal-input w-full text-sm"
                 required :aria-invalid="!partName.trim() || !!partNameProblem" aria-describedby="part-name-error"
                 :disabled="phase === 'installing' || phase === 'done'" @keydown.enter="canInstall && install()" />
             </label>
             <label v-if="asksInstalledName" class="block">
-              <span class="field-label">Name of the installed part</span>
-              <input id="install-installed-part-name" v-model="installedPartName" type="text" placeholder="Season 1" class="modal-input w-full text-sm"
+              <span class="field-label">{{ t("add.install.name_of_the_installed_part") }}</span>
+              <input id="install-installed-part-name" v-model="installedPartName" type="text" :placeholder="t('add.install.season_placeholder')" class="modal-input w-full text-sm"
                 required :aria-invalid="!installedPartName.trim()" aria-describedby="part-name-error"
                 :disabled="phase === 'installing' || phase === 'done'" @keydown.enter="canInstall && install()" />
             </label>
             <p id="part-name-error" class="text-xs sm:col-span-2" :class="{ 'sr-only': !partNameError }" style="color: var(--error-text)" aria-live="polite">{{ partNameError }}</p>
             <label class="flex items-center gap-2 text-sm sm:col-span-2 cursor-pointer" style="color: var(--text-primary)">
               <input id="install-make-default" v-model="makeDefault" type="checkbox" :disabled="phase === 'installing' || phase === 'done'" />
-              Start this part with Play
+              {{ t("add.install.start_this_part_with_play") }}
             </label>
           </template>
           <label v-else class="block sm:col-span-2">
-            <span class="field-label">F95Zone thread URL</span>
-            <input v-model="f95Url" @change="lookupDetails" type="text" placeholder="https://f95zone.to/threads/…" class="modal-input w-full text-sm font-mono" :disabled="phase === 'installing'" @keydown.enter.prevent="lookupDetails" />
+            <span class="field-label">{{ t("add.install.f95zone_thread_url") }}</span>
+            <input v-model="f95Url" @change="lookupDetails" type="text" :placeholder="t('add.install.https_f95zone_to_threads')" class="modal-input w-full text-sm font-mono" :disabled="phase === 'installing'" @keydown.enter.prevent="lookupDetails" />
           </label>
           <label v-if="sourceKind === 'archive'" class="block sm:col-span-2" data-testid="archive-password-field">
-            <span class="field-label">Archive password (optional)</span>
+            <span class="field-label">{{ t("add.install.archive_password_optional") }}</span>
             <input
               id="install-archive-password"
               v-model="archivePassword"
               type="text"
               autocomplete="off"
-              placeholder="Leave empty if the archive has no password"
+              :placeholder="t('add.install.leave_empty_if_the_archive')"
               class="modal-input w-full text-sm font-mono"
               :disabled="phase === 'installing'"
               @keydown.enter="canInstall && install()"
@@ -1195,12 +1196,12 @@ watch(phase, (next, prev) => {
           </label>
         </div>
 
-        <p v-if="lookupLoading" class="text-xs" style="color: var(--text-muted)">Loading thread details…</p>
+        <p v-if="lookupLoading" class="text-xs" style="color: var(--text-muted)">{{ t("add.install.loading_thread_details") }}</p>
         <p v-if="lookupMessage" class="text-xs" style="color: var(--warning-text)">{{ lookupMessage }}</p>
         <p v-if="previewError" class="text-xs" style="color: var(--warning-text)">{{ previewError }}</p>
-        <p v-if="enginePending" class="text-xs" style="color: var(--text-muted)">The engine will be detected from the files before choosing the final folder.</p>
+        <p v-if="enginePending" class="text-xs" style="color: var(--text-muted)">{{ t("add.install.engine_will_be_detected") }}</p>
         <p v-if="destination" class="text-xs font-mono break-all" style="color: var(--text-muted)">
-          Installs to: {{ destination }}
+          {{ t("add.install.installs", { destination }) }}
         </p>
 
         <div v-if="isUpdate && installChoice === 'update' && oldFolder" class="space-y-2">
@@ -1213,19 +1214,15 @@ watch(phase, (next, prev) => {
             <div class="min-w-0 space-y-1">
               <p>
                 <template v-if="canKeepOldVersion">
-                  {{ mismatchedMods.length === 1
-                    ? "This mod is on and was made for another version. To keep playing with it, keep the previous version:"
-                    : "These mods are on and were made for another version. To keep playing with them, keep the previous version:" }}
+                  {{ tCount("add.install.these_mods", mismatchedMods.length) }}
                 </template>
                 <template v-else>
-                  {{ mismatchedMods.length === 1
-                    ? "This mod is on and was made for another version:"
-                    : "These mods are on and were made for another version:" }}
+                  {{ tCount("add.install.these_mods_are_on_and_were_made", mismatchedMods.length) }}
                 </template>
               </p>
               <ul class="list-disc ml-5 space-y-0.5 text-xs">
                 <li v-for="mod in mismatchedMods" :key="mod.id">
-                  <span class="font-semibold">{{ mod.name }}</span> — made for {{ mod.made_for }}
+                  <TText name="add.install.mod_made_for" :values="{ mod: mod.name, version: mod.made_for }"><template #name="{ text }"><span class="font-semibold">{{ text }}</span></template></TText>
                 </li>
               </ul>
             </div>
@@ -1243,7 +1240,7 @@ watch(phase, (next, prev) => {
             class="space-y-2"
             data-testid="old-version-radios"
           >
-            <legend class="sr-only">Previous version</legend>
+            <legend class="sr-only">{{ t("add.install.previous_version") }}</legend>
             <label
               class="flex items-start gap-2 text-sm cursor-pointer"
               :class="{ 'ui-choice-disabled': !removable }"
@@ -1260,10 +1257,10 @@ watch(phase, (next, prev) => {
                 @change="oldVersionChoice = 'remove'"
               />
               <span>
-                Remove old version
+                {{ t("add.install.remove_old_version") }}
                 <span class="block text-xs font-mono break-all" style="color: var(--text-muted)">{{ oldFolder }}</span>
                 <span v-if="!removable && removeReason" class="block text-xs" style="color: var(--warning-text)">
-                  Kept automatically: {{ removeReason }}
+                  {{ t("add.install.kept_automatically", { remove_reason: removeReason }) }}
                 </span>
               </span>
             </label>
@@ -1283,9 +1280,9 @@ watch(phase, (next, prev) => {
                 @change="oldVersionChoice = 'try'"
               />
               <span>
-                Keep until I've tried the new version
+                {{ t("add.install.keep_until_tried") }}
                 <span class="block text-xs" style="color: var(--text-muted)">
-                  Stays as a previous version, and wLib asks after you've tried the new one whether to remove it.
+                  {{ t("add.install.stays_as_a_previous_version") }}
                 </span>
                 <span v-if="!removable && removeReason" class="block text-xs" style="color: var(--warning-text)">
                   {{ removeReason }}
@@ -1307,9 +1304,9 @@ watch(phase, (next, prev) => {
                 @change="oldVersionChoice = 'keep'"
               />
               <span>
-                Keep as previous version
+                {{ t("add.install.keep_as_previous") }}
                 <span class="block text-xs" style="color: var(--text-muted)">
-                  Stays in your library as a launchable version target.
+                  {{ t("add.install.stays_in_your_library") }}
                 </span>
               </span>
             </label>
@@ -1321,18 +1318,18 @@ watch(phase, (next, prev) => {
               <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <div class="min-w-0 space-y-1">
                 <p>
-                  Keeping this version goes over your previous versions limit. After the update succeeds, wLib will delete
-                  {{ pruneVersions.length === 1 ? "this older kept version and all files inside it, saves included:" : "these older kept versions and all files inside them, saves included:" }}
+                  {{ tCount("add.install.keeping_this_version_goes_over", pruneVersions.length) }}
                 </p>
                 <ul class="list-disc ml-5 space-y-0.5 text-xs">
                   <li v-for="item in pruneVersions" :key="item.id">
-                    <span class="font-semibold">{{ item.label || item.version || "Previous version" }}</span>
+                    <span class="font-semibold">{{ item.label || item.version || t("add.install.previous_version") }}</span>
                     — <span class="font-mono break-all">{{ item.install_root }}</span>
                   </li>
                 </ul>
                 <p v-if="prunedTrialVersion" data-testid="prune-trial-note">
-                  You haven't confirmed {{ currentInstalledLabel }} yet.
-                  <template v-if="removable">Choose <strong>Remove old version</strong> to remove {{ currentInstalledLabel }} and keep {{ prunedTrialVersion.label || prunedTrialVersion.version || "the previous version" }} instead.</template>
+                  {{ t("add.install.not_confirmed", { version: currentInstalledLabel }) }}
+                  <TText v-if="removable" name="add.install.choose_remove"
+                    :values="{ version: currentInstalledLabel, other: prunedTrialVersion.label || prunedTrialVersion.version || t('add.install.the_previous_version') }"><template #strong="{ text }"><strong>{{ text }}</strong></template></TText>
                 </p>
               </div>
             </div>
@@ -1346,31 +1343,31 @@ watch(phase, (next, prev) => {
           >
             <input :checked="removeOldChecked" type="checkbox" :disabled="!removable || phase === 'installing'" class="mt-1" @change="onRemoveOldChange" />
             <span>
-              Remove old version
+              {{ t("add.install.remove_old_version") }}
               <span class="block text-xs font-mono break-all" style="color: var(--text-muted)">{{ oldFolder }}</span>
               <span v-if="!removable && removeReason" class="block text-xs" style="color: var(--warning-text)">
-                Kept automatically: {{ removeReason }}
+                {{ t("add.install.kept_automatically", { remove_reason: removeReason }) }}
               </span>
             </span>
           </label>
         </div>
 
         <p v-if="torrentSource" class="text-xs" style="color: var(--text-muted)">
-          <template v-if="torrentSeeding">The downloaded files stay in place and are copied. They are removed when seeding ends.</template>
-          <template v-else-if="sourceKind === 'folder'">The downloaded folder is moved into the library when possible, otherwise copied.</template>
-          <template v-else>The downloaded files are removed after a successful install.</template>
+          <template v-if="torrentSeeding">{{ t("add.install.downloaded_files_stay_in_place") }}</template>
+          <template v-else-if="sourceKind === 'folder'">{{ t("add.install.downloaded_folder_is_moved_into") }}</template>
+          <template v-else>{{ t("add.install.downloaded_files_are_removed_after") }}</template>
         </p>
         <label v-else class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
           <input v-model="deleteArchive" type="checkbox" :disabled="phase === 'installing' || browserFile" />
           {{ deleteSourceLabel(sourceKind) }}
         </label>
-        <p v-if="browserFile" class="text-xs" style="color: var(--text-muted)">The file from your browser stays in place.</p>
+        <p v-if="browserFile" class="text-xs" style="color: var(--text-muted)">{{ t("add.install.file_from_your_browser_stays") }}</p>
 
         <div v-if="phase === 'installing'" class="space-y-2 text-sm" style="color: var(--text-secondary)" role="status" aria-live="polite">
           <div class="flex items-center gap-2">
             <IconLoader2 class="w-4 h-4 animate-spin" aria-hidden="true" />
             <span class="flex-1">
-              {{ installStage || "Working…" }}{{ installPercent !== null ? ` ${installPercent}%` : "" }}
+              {{ installStage || t("add.install.working") }}{{ installPercent !== null ? ` ${installPercent}%` : "" }}
             </span>
             <button
               v-if="installCancellable || cancelRequested"
@@ -1379,14 +1376,14 @@ watch(phase, (next, prev) => {
               :disabled="cancelRequested"
               @click="cancelInstall"
             >
-              {{ cancelRequested ? "Cancelling…" : "Cancel install" }}
+              {{ cancelRequested ? t("add.install.cancelling") : t("add.install.cancel_install") }}
             </button>
           </div>
           <div
             v-if="installPercent !== null"
             class="install-progress"
             role="progressbar"
-            aria-label="Install progress"
+            :aria-label="t('add.install.install_progress')"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="installPercent"
@@ -1399,7 +1396,7 @@ watch(phase, (next, prev) => {
           {{ installError }}
           <span v-if="launchCandidates.length" class="block mt-2 space-y-1" data-testid="launch-candidates">
             <span class="block text-xs" style="color: var(--text-secondary)">
-              Files found in the archive. Nothing was changed yet.
+              {{ t("add.install.files_found_in_the_archive") }}
             </span>
             <button
               v-for="candidate in launchCandidates"
@@ -1413,7 +1410,7 @@ watch(phase, (next, prev) => {
           </span>
           <span v-if="duplicateGameId !== null" class="block mt-2">
             <button type="button" class="modal-btn" @click="installIntoDuplicate">
-              Install into that game instead
+              {{ t("add.install.install_into_that_game_instead") }}
             </button>
           </span>
         </p>
@@ -1425,15 +1422,15 @@ watch(phase, (next, prev) => {
         >
           <p class="font-semibold flex items-center gap-2">
             <IconCheck class="w-4 h-4" />
-            Installed to {{ String(result.destination || "") }}
+            {{ t("add.install.installed_to", { folder: String(result.destination || "") }) }}
           </p>
           <div v-if="result.needs_executable" class="text-xs space-y-2" style="color: var(--text-primary)">
-            <p v-if="chosenExe">Launches <span class="font-mono break-all">{{ chosenExe }}</span>.</p>
+            <p v-if="chosenExe"><TText name="add.install.launches" :values="{ file: chosenExe }"><template #path="{ text }"><span class="font-mono break-all">{{ text }}</span></template></TText></p>
             <template v-else>
-              <p>The files are in place. Choose the executable inside the installed folder to finish setup.</p>
+              <p>{{ t("add.install.files_are_in_place_choose") }}</p>
               <button type="button" class="modal-btn" :disabled="choosingExe" @click="chooseExecutable">
                 <IconFolderOpen class="w-4 h-4 mr-1.5" />
-                {{ choosingExe ? "Choosing…" : "Choose executable" }}
+                {{ choosingExe ? t("add.install.choosing") : t("add.install.choose_executable") }}
               </button>
               <p v-if="chooseExeError" style="color: var(--error-text)">{{ chooseExeError }}</p>
             </template>
@@ -1441,13 +1438,13 @@ watch(phase, (next, prev) => {
           <p v-for="line in updateModLines(result)" :key="line" class="text-xs" data-install-mods>{{ line }}</p>
           <p v-for="line in addedFilesResultLines(result)" :key="line" class="text-xs" data-testid="added-files-result">{{ line }}</p>
           <p v-if="result.kept_version_target" class="text-xs" data-testid="kept-version-result">
-            Previous version kept as {{ result.kept_version_target.label }}.
+            {{ t("add.install.previous_version_kept", { kept_version_target: result.kept_version_target.label }) }}
           </p>
           <div v-if="Array.isArray(result.pruned_versions) && result.pruned_versions.length" class="text-xs" data-testid="pruned-versions-result">
-            <p>Removed older kept {{ result.pruned_versions.length === 1 ? "version" : "versions" }}:</p>
+            <p>{{ tCount("add.install.removed_older_kept_versions", result.pruned_versions.length) }}</p>
             <ul class="list-disc ml-5">
               <li v-for="item in result.pruned_versions" :key="item.id">
-                {{ item.label || item.version || "Previous version" }} — <span class="font-mono break-all">{{ item.install_root }}</span>
+                {{ item.label || item.version || t("add.install.previous_version") }} — <span class="font-mono break-all">{{ item.install_root }}</span>
               </li>
             </ul>
           </div>
@@ -1455,15 +1452,15 @@ watch(phase, (next, prev) => {
             <li v-for="(note, index) in result.prune_notes" :key="index">{{ note }}</li>
           </ul>
           <p v-if="result.kept_old_folder_reason" class="text-xs">
-            Old folder kept: {{ String(result.kept_old_folder_reason) }}
+            {{ t("add.install.old_folder_kept", { kept_old_folder_reason: String(result.kept_old_folder_reason) }) }}
           </p>
           <div v-if="Array.isArray(result.unmoved_targets) && result.unmoved_targets.length" class="text-xs">
-            <p>These launch targets were not found in the new version and need attention:</p>
+            <p>{{ t("add.install.these_launch_targets") }}</p>
             <ul class="list-disc ml-5">
               <li v-for="(target, index) in result.unmoved_targets" :key="index" class="font-mono">
                 {{ String((target as Record<string, unknown>).label || (target as Record<string, unknown>).exe_path) }}
                 <span v-if="(target as Record<string, unknown>).backup_folder" class="font-sans">
-                  (now points into the kept backup {{ String((target as Record<string, unknown>).backup_folder) }})
+                  {{ t("add.install.now_points_into_the_kept", { string: String((target as Record<string, unknown>).backup_folder) }) }}
                 </span>
               </li>
             </ul>
@@ -1483,7 +1480,7 @@ watch(phase, (next, prev) => {
           class="px-5 py-2.5 rounded-lg text-sm font-medium"
           style="color: var(--text-secondary)"
         >
-          Cancel
+          {{ t("common.button.cancel") }}
         </button>
         <button
           v-if="phase === 'done'"
@@ -1491,7 +1488,7 @@ watch(phase, (next, prev) => {
           class="px-6 py-2.5 rounded-lg text-sm font-bold"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
-          Close
+          {{ t("common.button.close") }}
         </button>
         <button
           v-else
@@ -1500,7 +1497,7 @@ watch(phase, (next, prev) => {
           class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
-          {{ phase === "installing" ? "Installing…" : addingPart ? "Install part" : addingVersion ? "Install version" : undecided ? "Install" : isUpdate && !isUninstalledTarget ? "Install update" : "Install game" }}
+          {{ phase === "installing" ? t("add.install.installing") : addingPart ? t("add.install.install_part") : addingVersion ? t("add.install.install_version") : undecided ? t("common.button.install") : isUpdate && !isUninstalledTarget ? t("add.install.install_update_button") : t("add.install.install_game") }}
         </button>
       </div>
     </div>

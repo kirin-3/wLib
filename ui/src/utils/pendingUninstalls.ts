@@ -3,6 +3,7 @@
 // and the backend touches no file until the toast expires. Nothing is stored,
 // so a reload before then shows the game as it was.
 import { reactive } from "vue";
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { GameRecord, UninstallGamesResponse, UninstallOptions, UninstallResult } from "../services/api.ts";
 import { notifyError, notifyUndo } from "./toast.ts";
 
@@ -57,8 +58,15 @@ export const settleUninstalls = (loaded: Iterable<GameRecord>): void => {
 type UninstallGames = (ids: number[], options: UninstallOptions) => Promise<UninstallGamesResponse>;
 
 export const uninstallToastText = (games: GameRecord[], removeFromLibrary: boolean): string => {
-  const suffix = removeFromLibrary ? " and removed from library" : "";
-  return games.length === 1 ? `${games[0]!.title} uninstalled${suffix}.` : `${games.length} games uninstalled${suffix}.`;
+  const [first] = games;
+  if (first && games.length === 1) {
+    return removeFromLibrary
+      ? t("game.uninstall.done_removed", { title: first.title })
+      : t("game.uninstall.done", { title: first.title });
+  }
+  return removeFromLibrary
+    ? tCountPlain("game.uninstall.games_done_removed", games.length)
+    : tCountPlain("game.uninstall.games_done", games.length);
 };
 
 const defaultUninstall: UninstallGames = async (ids, options) =>
@@ -80,7 +88,8 @@ const runUninstall = async (ids: number[], options: UninstallOptions, uninstallG
   const failed = results.filter((item) => !item.success);
   if (failed.length) {
     const reason = failed[0]?.error || result.error || "";
-    notifyError(`Could not uninstall ${failed.length} game${failed.length === 1 ? "" : "s"}.${reason ? ` ${reason}` : ""}`);
+    const message = tCountPlain("game.uninstall.games_failed", failed.length);
+    notifyError(reason ? `${message} ${reason}` : message);
   }
   // The game is uninstalled, but its files were kept: the toast stays
   // until dismissed, so the user can read the folder to delete.
@@ -102,7 +111,7 @@ const scheduleVersionUninstall = (game: GameRecord, targetId: number, options: U
   if (pendingUninstalls.has(id) || isPendingVersionUninstall(id, targetId)) return;
   pendingVersions.set(id, new Set([...(pendingVersions.get(id) ?? []), targetId]));
   const label = game.launch_targets?.find((target) => target.id === targetId)?.label;
-  notifyUndo(`${game.title} · ${label || "Version"} uninstalled.`, async () => cancelVersionUninstall(id, targetId), {
+  notifyUndo(t("game.uninstall.version_done", { title: game.title, label: label || t("common.version.name") }), async () => cancelVersionUninstall(id, targetId), {
     onExpire: () => queueUninstall(async () => {
       // An uninstall of the whole game took this version along.
       if (!isPendingVersionUninstall(id, targetId)) return;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
+import { formatFixed, t } from "../i18n/index.ts";
 import type { AddGameExtra, GameOwnership, InstallSourceKind, OldVersionChoice, PartInstallPlan, PersonalBookmark, SourceHint, StoreLink, UpdateOldVersionSetting } from "../services/api";
 
 export interface InstallArchiveSeed {
@@ -61,8 +62,8 @@ export const plannedChoice = (plan: PartInstallPlan | undefined): InstallChoice 
 export const planReasonText = (plan: PartInstallPlan | undefined): string => {
   if (plan?.mode !== "ask") return "";
   return plan.reason === "file_unnamed"
-    ? "The file names no part of this game, so wLib does not know what it replaces. Choose what to do with it."
-    : `wLib does not know which part is installed. Choose whether ${plan.name || "the new part"} replaces it or goes beside it.`;
+    ? t("add.install.file_names_no_part")
+    : t("add.install.part_unknown", { part: plan.name || t("add.install.the_new_part") });
 };
 
 /**
@@ -87,16 +88,16 @@ export const installVersionDefault = (state: {
 };
 
 export function formatInstallError(res: { error?: string | undefined; error_code?: string | undefined } | null | undefined): string {
-  if (res?.error_code === "install_cancelled") return "Install cancelled. Nothing was changed.";
+  if (res?.error_code === "install_cancelled") return t("add.install.install_cancelled_nothing_was_changed");
   if (res?.error_code === "archive_password_required") {
-    return "This archive needs a password. Enter it in the Archive password field and install again.";
+    return t("add.install.this_archive_needs_a_password");
   }
   if (res?.error_code === "archive_password_wrong") {
-    return "The archive password is wrong. Check the password and install again.";
+    return t("add.install.archive_password_is_wrong_check");
   }
   // The draft has the ticks, so only Add game can change them.
-  if (res?.error_code === "unknown_collection") return `${res.error} Close this window to choose the collections again.`;
-  return res?.error || "Install failed.";
+  if (res?.error_code === "unknown_collection") return `${res.error} ${t("add.install.close_for_collections")}`;
+  return res?.error || t("add.install.install_failed");
 }
 
 export const INSTALL_ARCHIVE_EVENT = "wlib-install-archive";
@@ -124,14 +125,14 @@ export const openInstallArchive = (request: InstallArchiveRequest = {}): void =>
 export const defaultDeleteArchive = (downloadedByWlib: boolean | undefined): boolean => downloadedByWlib === true;
 
 /** wLib copies nothing beside a single game file. */
-export const SINGLE_FILE_NOTE = "wLib copies only this one file into your library.";
+export const SINGLE_FILE_NOTE = t("add.install.wlib_copies_only");
 
 const SINGLE_FILE_HINTS: Record<SourceHint, (newGame: boolean) => string> = {
-  installer: () => "This file looks like an installer, not the game itself. Run it once, then choose the game's real file.",
-  self_extractor: () => "This file looks like a self-extracting archive. Run it once to unpack the game, then choose the game's real file.",
+  installer: () => t("add.install.this_file_looks_like"),
+  self_extractor: () => t("add.install.this_file_looks_like_a_self"),
   needs_files: (newGame) =>
-    "This file needs the other files in its folder, so the game will probably not start on its own. " +
-    (newGame ? "To add the whole folder, use Import folder." : "Use the archive of the new version, if there is one."),
+    newGame ? t("add.install.needs_files_new")
+      : t("add.install.needs_files"),
 };
 
 /** The warnings for a single game file; a code from a newer backend shows nothing. */
@@ -139,7 +140,7 @@ export const singleFileWarnings = (hints: readonly SourceHint[] | undefined, new
   (hints ?? []).flatMap((hint) => (Object.hasOwn(SINGLE_FILE_HINTS, hint) ? [SINGLE_FILE_HINTS[hint](newGame)] : []));
 
 export const deleteSourceLabel = (kind: InstallSourceKind): string =>
-  kind === "file" ? "Delete the file after install" : "Delete archive after install";
+  kind === "file" ? t("add.install.delete_the_file_after_install") : t("add.install.delete_archive_after_install");
 
 /** The "Remove old version", "Keep until I've tried the new version", "Keep as previous version" and "Delete archive after install" choices. */
 export interface ArchiveInstallChoices {
@@ -246,13 +247,13 @@ export function preselectLibraryFolder(current: string, suggested: string | unde
 
 /** The free space line of a library folder in Settings. `pending`: its answer can still come. */
 export function folderSpaceText(folder: { available: boolean; free_bytes: number | null } | undefined, pending: boolean): string {
-  if (!folder) return pending ? "Checking free space…" : "Free space unknown";
-  return folder.available && folder.free_bytes !== null ? formatLibraryFreeSpace(folder.free_bytes) : "Free space unknown";
+  if (!folder) return pending ? t("add.install.checking_free_space") : t("add.install.free_space_unknown");
+  return folder.available && folder.free_bytes !== null ? formatLibraryFreeSpace(folder.free_bytes) : t("add.install.free_space_unknown");
 }
 
 export function formatLibraryFreeSpace(bytes: number | null): string {
-  if (bytes === null) return "Unavailable";
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  if (bytes === null) return t("add.install.unavailable");
+  const units = ["b", "kib", "mib", "gib", "tib"] as const;
   const power = Math.min(4, Math.floor(Math.log(Math.max(1, bytes)) / Math.log(1024)));
-  return `${(bytes / 1024 ** power).toFixed(1)} ${units[power]} free`;
+  return t("add.install.free", { size: t(`common.size.${units[power]!}`, { number: formatFixed(bytes / 1024 ** power, 1) }) });
 }

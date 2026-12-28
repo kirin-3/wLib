@@ -20,15 +20,17 @@ export interface ViewSortOption {
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onBeforeUpdate, ref, useId, useTemplateRef } from "vue";
 import { IconCheck, IconChevronDown, IconSortAscending, IconSortDescending } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import { toCssPx } from "../../utils/interfaceScalePreference";
+import { sortOrderPhrase } from "../../utils/libraryViewState";
 import { viewMenuKeyAction, type ViewMenuRow } from "../../utils/viewMenuKeyboard";
 
 const CARD_SIZE_STEPS: ReadonlyArray<{ size: CardSize; short: string; label: string }> = [
-  { size: 0, short: "XS", label: "Smallest" },
-  { size: 1, short: "S", label: "Small" },
-  { size: 2, short: "M", label: "Medium" },
-  { size: 3, short: "L", label: "Large" },
-  { size: 4, short: "XL", label: "Largest" },
+  { size: 0, short: "XS", label: t("library.view_menu.smallest") },
+  { size: 1, short: "S", label: t("library.view_menu.small") },
+  { size: 2, short: "M", label: t("library.view_menu.medium") },
+  { size: 3, short: "L", label: t("library.view_menu.large") },
+  { size: 4, short: "XL", label: t("library.view_menu.largest") },
 ];
 
 const props = defineProps<{
@@ -60,22 +62,18 @@ const currentLayout = computed(
   () => props.layoutOptions.find((option) => option.value === props.layoutMode) ?? props.layoutOptions[0]!,
 );
 const currentCardSizeLabel = computed(
-  () => CARD_SIZE_STEPS.find((step) => step.size === props.cardSize)?.label ?? "Medium",
+  () => CARD_SIZE_STEPS.find((step) => step.size === props.cardSize)?.label ?? t("library.view_menu.medium"),
 );
 const showCardSize = computed(() => props.layoutMode !== "list");
 
 // "Last played" and ", least recent first": the summary split so the order can hide on its own.
 const sortFieldLabel = computed(
-  () => props.sortOptions.find((option) => option.value === props.sortBy)?.label ?? props.sortSummary,
+  () => props.sortOptions.find((option) => option.value === props.sortBy)?.label ?? "",
 );
-const sortOrderSuffix = computed(() =>
-  props.sortSummary.startsWith(`${sortFieldLabel.value}, `)
-    ? props.sortSummary.slice(sortFieldLabel.value.length)
-    : "",
-);
+const sortOrderSuffix = computed(() => t("library.sort_order_suffix", { order: sortOrderPhrase(props.sortBy, props.sortDir) }));
 
-const buttonLabel = computed(() => `View: ${currentLayout.value.label}, sorted by ${props.sortSummary}`);
-const buttonTitle = computed(() => `View options. ${currentLayout.value.label} layout, sorted by ${props.sortSummary}`);
+const buttonLabel = computed(() => t("library.view_menu.view_sorted", { current_layout: currentLayout.value.label, sort_summary: props.sortSummary }));
+const buttonTitle = computed(() => t("library.view_menu.view_options_layout_sorted", { current_layout: currentLayout.value.label, sort_summary: props.sortSummary }));
 
 // Flat item refs in DOM order so keyboard navigation maps cleanly to visual rows.
 let itemRefs: HTMLButtonElement[] = [];
@@ -246,7 +244,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
       @keydown="onToggleKeydown"
     >
       <component :is="currentLayout.icon" class="ui-action-icon" aria-hidden="true" />
-      <span class="library-toolbar-label">View</span>
+      <span class="library-toolbar-label">{{ t("library.view_menu.view") }}</span>
       <!-- The order words hide in a tight toolbar; the arrow then shows the order. -->
       <span class="library-view-sort">
         <span class="library-view-sort-text"
@@ -266,14 +264,14 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
       :id="menuId"
       ref="panel"
       role="menu"
-      aria-label="View options"
+      :aria-label="t('library.view_menu.view_options')"
       class="view-menu-panel"
       :class="{ 'view-menu-panel--up': openUp }"
       :style="panelStyle"
     >
       <!-- Layout segmented control -->
       <div role="group" :aria-labelledby="`${menuId}-layout`" class="view-menu-section">
-        <div :id="`${menuId}-layout`" role="presentation" class="view-menu-group-label">Layout</div>
+        <div :id="`${menuId}-layout`" role="presentation" class="view-menu-group-label">{{ t("library.view_menu.layout") }}</div>
         <div class="view-menu-segment view-menu-segment--layout">
           <button
             v-for="(option, index) in layoutOptions"
@@ -296,7 +294,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
       <!-- Card size segmented control (hidden in List view) -->
       <div v-if="showCardSize" role="group" :aria-labelledby="`${menuId}-size`" class="view-menu-section">
         <div class="view-menu-group-head">
-          <span :id="`${menuId}-size`" role="presentation" class="view-menu-group-label">Card size</span>
+          <span :id="`${menuId}-size`" role="presentation" class="view-menu-group-label">{{ t("library.view_menu.card_size") }}</span>
           <span class="view-menu-group-value" aria-hidden="true">{{ currentCardSizeLabel }}</span>
         </div>
         <div class="view-menu-segment view-menu-segment--size">
@@ -320,7 +318,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 
       <!-- Sort by: direction switch + single-column field list with left checks -->
       <div role="group" :aria-labelledby="`${menuId}-sort`" class="view-menu-section">
-        <div :id="`${menuId}-sort`" role="presentation" class="view-menu-group-label">Sort by</div>
+        <div :id="`${menuId}-sort`" role="presentation" class="view-menu-group-label">{{ t("library.view_menu.sort") }}</div>
         <div class="view-menu-segment view-menu-segment--order">
           <button
             :ref="el => setItemRef(el, orderOffset)"

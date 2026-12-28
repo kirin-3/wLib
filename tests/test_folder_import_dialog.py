@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const { compileScript, parse } = require("@vue/compiler-sfc");
 const ts = require("typescript");
 const { createRenderer, h, ref } = require("vue");
+const { pageModule } = require("../tests/page_module.cjs");
 
 const first = "/games/A";
 const second = "/games/B";
@@ -52,6 +53,8 @@ const { outputText } = ts.transpileModule(compileScript(descriptor, { id: "folde
 });
 const imports = {
   "../../services/api": { api },
+  "../../i18n": pageModule("src/i18n/index.ts"),
+  "../TText.vue": {},
   "../../utils/gameMatch": {
     buildImportRowMatchState: () => ({ kind: "none", chosen: null, candidates: [], conflict: null, removed: false }),
     chunkArray: (items) => (items.length ? [items] : []),

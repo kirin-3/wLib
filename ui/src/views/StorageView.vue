@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import TText from "../components/TText.vue";
 import { usePageResume } from "../composables/usePageResume";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
@@ -27,6 +28,7 @@ import StorageGamesList from "../components/storage/StorageGamesList.vue";
 import UninstallDialog from "../components/UninstallDialog.vue";
 import { useEventListener } from "../composables/useEventListener";
 import { gamesStore } from "../composables/useGamesStore";
+import { formatNumber, t, tCountPlain } from "../i18n";
 import { confirmAction } from "../utils/confirm";
 import { isPendingVersionUninstall, scheduleUninstall } from "../utils/pendingUninstalls";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
@@ -98,19 +100,19 @@ const isTaskRunning = computed(() => isScanning.value || isCleanupRunning.value)
 const isGameRunning = computed(() => Boolean(state.value?.game_running));
 
 const scanDisabledReason = computed(() => {
-  if (isGameRunning.value) return "Close the running game before scanning storage.";
-  if (isCleanupRunning.value || busyAction.value) return "Wait for the cleanup to finish before scanning.";
-  if (isScanning.value) return "A scan is already running.";
+  if (isGameRunning.value) return t("storage.page.close_the_running_game_before");
+  if (isCleanupRunning.value || busyAction.value) return t("storage.page.wait_for_the_cleanup");
+  if (isScanning.value) return t("storage.page.scan_is_already_running");
   return "";
 });
 
 // Why "Clean all safe items..." cannot run now, or "". The button keeps focus
 // (aria-disabled) while a cleanup runs, so the keyboard user stays in place.
 const safeCleanReason = computed(() => {
-  if (busyAction.value === "safe") return "The safe items are being cleaned.";
-  if (busyAction.value) return "Wait for the running cleanup to finish.";
-  if (isScanning.value) return "Wait for the scan to finish.";
-  if (isCleanupRunning.value) return "Wait for the cleanup to finish.";
+  if (busyAction.value === "safe") return t("storage.page.safe_items_are_being_cleaned");
+  if (busyAction.value) return t("storage.page.wait_for_the_running_cleanup");
+  if (isScanning.value) return t("storage.page.wait_for_the_scan");
+  if (isCleanupRunning.value) return t("storage.page.wait_for_the_cleanup_to_finish");
   if (safePlan.value.ready.length === 0) return safePlan.value.skipped[0]?.reason ?? NOTHING_TO_FREE;
   return "";
 });
@@ -184,7 +186,7 @@ async function fetchState() {
     const res = await api.getStorageState();
     if (unmounted) return;
     if (!res.success) {
-      loadError.value = res.error || "Could not load storage state.";
+      loadError.value = res.error || t("storage.page.could_not_load_storage_state");
     } else {
       loadError.value = "";
       state.value = res;
@@ -207,7 +209,7 @@ async function startScan() {
   try {
     const res = await api.startStorageScan();
     if (!res.success) {
-      notifyError(res.error || "Could not start the storage scan.");
+      notifyError(res.error || t("storage.page.could_not_start_the_storage"));
       await fetchState();
       return;
     }
@@ -239,12 +241,12 @@ async function handleClean(action: StorageCleanupAction) {
   try {
     const preview = await api.previewStorageCleanup(action.id);
     if (!preview.success || !preview.preview_id) {
-      cleanupError.value = preview.error || "Could not check what to clean.";
+      cleanupError.value = preview.error || t("storage.page.could_not_check_what");
       await fetchState();
       return;
     }
     if ((preview.count ?? 0) === 0 && (preview.bytes ?? 0) === 0) {
-      cleanupResult.value = "Nothing to free.";
+      cleanupResult.value = t("storage.page.nothing_to_free");
       await fetchState();
       return;
     }
@@ -293,7 +295,7 @@ async function handleCleanSafe() {
       if (!preview.success || !preview.preview_id) {
         skipped.push({
           label: action.label,
-          reason: preview.error || "Could not check what to clean.",
+          reason: preview.error || t("storage.page.could_not_check_what"),
         });
       } else if ((preview.count ?? 0) === 0 && (preview.bytes ?? 0) === 0) {
         skipped.push({ label: action.label, reason: NOTHING_TO_FREE });
@@ -302,7 +304,7 @@ async function handleCleanSafe() {
       }
     }
     if (previews.length === 0) {
-      cleanupResult.value = "Nothing can be freed safely.";
+      cleanupResult.value = t("storage.page.nothing_can_be_freed_safely");
       await fetchState();
       return;
     }
@@ -340,7 +342,7 @@ async function handleCleanSafe() {
 async function handleOpenLocation(target: string) {
   try {
     const res = await api.openStorageLocation(target);
-    if (!res.success) notifyError(res.error || "Could not open folder.");
+    if (!res.success) notifyError(res.error || t("storage.page.could_not_open_folder"));
   } catch (error) {
     notifyError(error instanceof Error ? error.message : String(error));
   }
@@ -371,10 +373,10 @@ async function handlePickGameFolder(row: StorageGameRow) {
   try {
     const res = await api.setStorageGameFolder(row.game_id, picked);
     if (!res.success) {
-      notifyError(res.error || "Could not set that folder.");
+      notifyError(res.error || t("storage.page.could_not_set_that_folder"));
       return;
     }
-    notify(`Saved folder for ${row.title}. Scan again to update its size.`, "success");
+    notify(t("storage.page.saved_folder_for_scan_again", { title: row.title }), "success");
     await fetchState();
   } catch (error) {
     notifyError(error instanceof Error ? error.message : String(error));
@@ -387,10 +389,10 @@ async function handleClearGameFolder(row: StorageGameRow) {
   try {
     const res = await api.clearStorageGameFolder(row.game_id);
     if (!res.success) {
-      notifyError(res.error || "Could not reset the folder.");
+      notifyError(res.error || t("storage.page.could_not_reset_the_folder"));
       return;
     }
-    notify(`${row.title} now uses the folder wLib finds. Scan again to update its size.`, "info");
+    notify(t("storage.page.now_uses_the_folder_wlib", { title: row.title }), "info");
     await fetchState();
   } catch (error) {
     notifyError(error instanceof Error ? error.message : String(error));
@@ -409,9 +411,9 @@ async function handleUninstallGame(row: StorageGameRow, targetId?: number) {
   // happened and how to update the list instead of opening a dead end.
   if (!match) {
     if (loaded) {
-      notify(`${row.title} is no longer in your library. Scan again to update this list.`, "info");
+      notify(t("storage.page.is_no_longer", { title: row.title }), "info");
     } else {
-      notifyError(gamesStore.error.value || "Could not load the library. Try again.");
+      notifyError(gamesStore.error.value || t("storage.page.could_not_load_the_library"));
     }
     restoreGameFocus(row);
     return;
@@ -457,10 +459,10 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
       <div class="storage-header-text min-w-0">
         <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)">
           <IconChartPie class="ui-page-heading-icon" />
-          <span>Storage</span>
+          <span>{{ t("storage.page.storage") }}</span>
         </h2>
         <p class="text-sm" style="color: var(--text-secondary)">
-          See how much disk space your games and wLib's files use, and free the space you do not need.
+          {{ t("storage.page.see_how_much_disk_space") }}
         </p>
       </div>
 
@@ -476,7 +478,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
           @click="stopScan"
         >
           <IconPlayerStop class="w-4 h-4" />
-          <span>Stop</span>
+          <span>{{ t("common.button.stop") }}</span>
         </button>
         <button
           v-else
@@ -488,7 +490,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
           @click="startScan"
         >
           <IconRefresh class="w-4 h-4" />
-          <span>Scan again</span>
+          <span>{{ t("storage.page.scan_again") }}</span>
         </button>
         <p v-if="scanDisabledReason && !isScanning" class="text-xs" style="color: var(--text-muted)">
           {{ scanDisabledReason }}
@@ -520,12 +522,12 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-2 text-sm font-semibold" style="color: var(--text-primary)">
           <IconLoader2 class="w-4 h-4 animate-spin" style="color: var(--brand)" />
-          <span>Scanning: {{ state?.current_label || "Preparing..." }}</span>
+          <span>{{ t("storage.page.scanning", { what: state?.current_label || t("storage.page.preparing") }) }}</span>
         </div>
         <span class="text-xs tabular-nums" style="color: var(--text-secondary)">
-          {{ (state?.files_counted ?? 0).toLocaleString() }} files · {{ formatStorageBytes(state?.bytes_counted ?? 0) }}<template
+          {{ tCountPlain("storage.page.file_count", state?.files_counted ?? 0, { number: formatNumber(state?.files_counted ?? 0) }) }} · {{ formatStorageBytes(state?.bytes_counted ?? 0) }}<template
             v-if="hasProgress"
-          > · <span class="font-semibold" style="color: var(--text-primary)" data-storage-progress>{{ progressPercent }}%</span></template>
+          > · <span class="font-semibold" style="color: var(--text-primary)" data-storage-progress>{{ t("common.percent", { number: progressPercent }) }}</span></template>
         </span>
       </div>
       <!-- The share of folders done, not of bytes: a large game folder can hold the bar still for a while. -->
@@ -533,7 +535,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
         class="h-2 w-full rounded-(--radius-full) overflow-hidden"
         style="background: var(--bg-inset)"
         role="progressbar"
-        aria-label="Scan progress"
+        :aria-label="t('storage.page.scan_progress')"
         aria-valuemin="0"
         aria-valuemax="100"
         :aria-valuenow="hasProgress ? progressPercent : undefined"
@@ -544,7 +546,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
         ></div>
       </div>
       <p class="text-xs" style="color: var(--text-muted)">
-        Running in the background at low CPU and disk priority. You can leave this page and come back while it runs.
+        {{ t("storage.page.running_in_the_background") }}
       </p>
     </section>
 
@@ -556,9 +558,9 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
       data-storage-empty
     >
       <div class="max-w-md mx-auto">
-        <h3 id="storage-empty-heading" class="text-lg font-bold" style="color: var(--text-primary)">No storage report yet</h3>
+        <h3 id="storage-empty-heading" class="text-lg font-bold" style="color: var(--text-primary)">{{ t("storage.page.no_storage_report_yet") }}</h3>
         <p class="text-sm mt-2" style="color: var(--text-secondary)">
-          wLib scans your folders only when you ask. The scan runs at low priority and stops by itself if you start a game.
+          {{ t("storage.page.wlib_scans_your_folders_only") }}
         </p>
         <button
           type="button"
@@ -569,7 +571,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
           @click="startScan"
         >
           <IconRefresh class="w-4 h-4" />
-          <span>Scan now</span>
+          <span>{{ t("storage.page.scan_now") }}</span>
         </button>
         <p v-if="scanDisabledReason" class="text-xs mt-2" style="color: var(--text-muted)">
           {{ scanDisabledReason }}
@@ -596,22 +598,22 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
               style="color: var(--text-primary)"
             >
               <template v-if="tierTotals.safe > 0">
-                <span class="tabular-nums whitespace-nowrap" style="color: var(--success-text)">{{ formatStorageBytes(tierTotals.safe) }}</span>
-                can be freed safely
+                <TText name="storage.page.can_be_freed" :values="{ size: formatStorageBytes(tierTotals.safe) }"><template #size="{ text }"><span class="tabular-nums whitespace-nowrap" style="color: var(--success-text)">{{ text }}</span></template></TText>
               </template>
-              <template v-else>Nothing can be freed safely</template>
+              <template v-else>{{ t("storage.page.nothing_can_be_freed") }}</template>
             </p>
             <p
               v-if="tierTotals.review > 0 || tierTotals.risky > 0"
               class="text-sm mt-1.5"
               style="color: var(--text-secondary)"
             >
-              <template v-if="tierTotals.review > 0">
-                <span class="tabular-nums whitespace-nowrap font-semibold">{{ formatStorageBytes(tierTotals.review) }}</span>
-                to review</template><template v-if="tierTotals.review > 0 && tierTotals.risky > 0">, </template>
-              <template v-if="tierTotals.risky > 0">
-                <span class="tabular-nums whitespace-nowrap font-semibold">{{ formatStorageBytes(tierTotals.risky) }}</span>
-                that can hold saves</template>.
+              <TText
+                :name="tierTotals.review > 0 && tierTotals.risky > 0 ? 'storage.page.other_tiers.both' : tierTotals.review > 0 ? 'storage.page.other_tiers.review' : 'storage.page.other_tiers.risky'"
+                :values="{ review: formatStorageBytes(tierTotals.review), risky: formatStorageBytes(tierTotals.risky) }"
+              >
+                <template #review="{ text }"><span class="tabular-nums whitespace-nowrap font-semibold">{{ text }}</span></template>
+                <template #risky="{ text }"><span class="tabular-nums whitespace-nowrap font-semibold">{{ text }}</span></template>
+              </TText>
             </p>
             <p
               v-if="safePlan.ready.length === 0 && safePlan.skipped.length > 0 && tierTotals.safe > 0"
@@ -621,9 +623,9 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
               {{ safePlan.skipped[0]?.reason }}
             </p>
             <p class="text-xs mt-3" style="color: var(--text-muted)" data-storage-meta>
-              <span class="tabular-nums whitespace-nowrap">{{ formatStorageBytes(report.total_bytes) }} on disk</span>
-              · <span class="tabular-nums whitespace-nowrap">{{ report.total_files.toLocaleString() }} files</span>
-              · <span class="whitespace-nowrap">counted {{ reportAge }}</span>
+              <span class="tabular-nums whitespace-nowrap">{{ t("storage.page.on_disk", { size: formatStorageBytes(report.total_bytes) }) }}</span>
+              · <span class="tabular-nums whitespace-nowrap">{{ tCountPlain("storage.page.file_count", report.total_files, { number: formatNumber(report.total_files) }) }}</span>
+              · <span class="whitespace-nowrap">{{ t("storage.page.counted", { age: reportAge }) }}</span>
               <template v-if="skippedNote">
                 · <span class="font-medium" style="color: var(--warning-text)">{{ skippedNote }}</span>
               </template>
@@ -642,7 +644,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
           >
             <IconLoader2 v-if="busyAction === 'safe'" class="w-4 h-4 animate-spin" />
             <IconSparkles v-else class="w-4 h-4" />
-            <span>{{ busyAction === "safe" ? busyLabel : "Clean all safe items..." }}</span>
+            <span>{{ busyAction === "safe" ? busyLabel : t("storage.page.clean_all_safe_items") }}</span>
           </button>
           <span v-if="safeCleanReason" id="storage-safe-clean-reason" class="sr-only">{{ safeCleanReason }}</span>
         </section>

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
+
 export type GameOwnership = "owned" | "wishlist" | "unknown";
 export type StoredGameOwnership = "" | GameOwnership;
 
@@ -9,9 +11,9 @@ export const OWNERSHIP_VALUES: readonly GameOwnership[] = [
 ] as const;
 
 export const OWNERSHIP_LABELS: Record<GameOwnership, string> = {
-  owned: "Owned",
-  wishlist: "Wishlist",
-  unknown: "Unknown",
+  owned: t("common.ownership.owned"),
+  wishlist: t("common.ownership.wishlist"),
+  unknown: t("common.ownership.unknown"),
 };
 
 export const parseOwnership = (value: unknown): StoredGameOwnership => {

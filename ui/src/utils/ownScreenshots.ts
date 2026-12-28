@@ -2,10 +2,11 @@
 // The user's own screenshots of a game (core/user_screenshots.py): the order,
 // what a paste holds, and what to say after an add. Each own image in the
 // gallery answer has an `item` id; site images have none and never move.
+import { t, tCountPlain } from "../i18n/index.ts";
 
 /** Same limit as core/image_validation.py. */
 export const MAX_SCREENSHOT_BYTES = 20 * 1024 * 1024;
-export const TOO_LARGE_REASON = "The image is larger than 20 MiB.";
+export const TOO_LARGE_REASON = t("game.screenshots.image_is_larger_than_20");
 
 export interface OwnImage { item?: string | undefined }
 
@@ -55,17 +56,17 @@ export function pastedImages(data: Pick<DataTransfer, "files"> | null | undefine
   return Array.from(data?.files ?? []).filter((file) => file.type.startsWith("image/"));
 }
 
-const count = (images: number) => `${images} screenshot${images === 1 ? "" : "s"}`;
+
 const NAMED_AT_MOST = 3;
 
 /** One message for an add: how many came in, how many did not fit, and why others were refused. */
 export function addedMessage(added: number, refused: readonly RefusedScreenshot[]): { text: string; failed: boolean } {
   const parts: string[] = [];
-  if (added) parts.push(`${count(added)} added.`);
+  if (added) parts.push(tCountPlain("game.screenshots.added", added));
   const full = refused.filter((item) => item.code === "limit");
-  if (full[0]) parts.push(`${full.length} did not fit. ${full[0].reason}`);
+  if (full[0]) parts.push(`${tCountPlain("game.screenshots.did_not_fit", full.length)} ${full[0].reason}`);
   const failed = refused.filter((item) => item.code !== "limit");
-  for (const item of failed.slice(0, NAMED_AT_MOST)) parts.push(`“${item.name}” was not added: ${item.reason}`);
-  if (failed.length > NAMED_AT_MOST) parts.push(`${failed.length - NAMED_AT_MOST} more were not added.`);
+  for (const item of failed.slice(0, NAMED_AT_MOST)) parts.push(t("game.screenshots.was_not_added", { item: item.name, reason: item.reason }));
+  if (failed.length > NAMED_AT_MOST) parts.push(tCountPlain("game.screenshots.more_refused", failed.length - NAMED_AT_MOST));
   return { text: parts.join(" "), failed: refused.length > 0 };
 }

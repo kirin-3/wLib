@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { ref } from "vue";
+import { t } from "../i18n";
 import type { RgssRawNodeData, RpgmPatch } from "../services/api";
 import {
   draftError,
@@ -106,15 +107,15 @@ const childEntries = (node: RgssRawNodeData): RgssRawEntry[] => {
         node: value,
       }));
       if (node.default) {
-        rows.push({ id: `${node.id}:default`, label: "default =>", node: node.default });
+        rows.push({ id: `${node.id}:default`, label: "default =>", node: node.default }); // i18n-ignore: Ruby's word
       }
       return rows;
     }
     case "usermarshal":
-      return [{ id: `${node.id}:val`, label: "value", node: node.value }];
+      return [{ id: `${node.id}:val`, label: t("tools.save_editor.value"), node: node.value }];
     case "extended":
     case "userclass":
-      return [{ id: `${node.id}:in`, label: "inner", node: node.inner }];
+      return [{ id: `${node.id}:in`, label: t("tools.save_editor.inner"), node: node.inner }];
     default:
       return [];
   }
@@ -130,7 +131,7 @@ const containerSummary = (node: RgssRawNodeData): string => {
     case "hash":
       return `{${node.pairs.length}} #${node.id}`;
     case "usermarshal":
-      return `U:${node.class} #${node.id}`;
+      return `U:${node.class} #${node.id}`; // i18n-ignore: the kind of a Ruby object
     case "extended":
       return `extend(${node.module}) #${node.id}`;
     case "userclass":
@@ -149,7 +150,7 @@ const readonlyText = (node: RgssRawNodeData): string => {
     case "link":
       return `-> #${node.to}`;
     case "userdef":
-      return `${node.class} (${node.size} bytes)`;
+      return t("tools.save_editor.class_bytes", { class: node.class, size: node.size });
     case "regexp":
       return `/${node.v}/`;
     case "classref":
@@ -165,11 +166,11 @@ const readonlyText = (node: RgssRawNodeData): string => {
 };
 
 const readonlyTitle = (node: RgssRawNodeData): string => {
-  if (node.t === "link") return "Shared object link, read-only";
-  if (node.t === "userdef") return "Opaque engine data, read-only";
-  if (node.t === "sym") return "Symbol, read-only";
-  if (node.t === "str") return "Non-UTF-8 string, read-only";
-  return "Read-only";
+  if (node.t === "link") return t("tools.save_editor.shared_object_link_read_only");
+  if (node.t === "userdef") return t("tools.save_editor.opaque_engine_data_read_only");
+  if (node.t === "sym") return t("tools.save_editor.symbol_read_only");
+  if (node.t === "str") return t("tools.save_editor.non_utf_8_string_read");
+  return t("tools.save_editor.read_only");
 };
 
 const current = (nodeId: number, original: RawScalar): RawScalar => {
@@ -200,7 +201,7 @@ const typed = (nodeId: number, type: RgssScalarType, original: RawScalar, event:
           v-if="isContainer(entry.node)"
           type="button"
           class="raw-toggle"
-          :aria-label="`${open.has(entry.id) ? 'Collapse' : 'Expand'} ${entry.label}`"
+          :aria-label="open.has(entry.id) ? t('tools.save_editor.collapse', { name: entry.label }) : t('tools.save_editor.expand', { name: entry.label })"
           @click="toggle(entry.id)"
         >
           {{ open.has(entry.id) ? "▾" : "▸" }}
@@ -216,19 +217,19 @@ const typed = (nodeId: number, type: RgssScalarType, original: RawScalar, event:
             class="raw-input"
             :class="{ 'raw-dirty': patches.has(refKey(entry.node.id)) }"
             :value="String(current(entry.node.id, entry.node.v))"
-            :aria-label="`Value of ${entry.label}`"
+            :aria-label="t('tools.save_editor.value_label', { entry: entry.label })"
             @change="typed(entry.node.id, 'bool', entry.node.v, $event)"
             @blur="emit('settle', rgssFieldId(entry.node.id))"
           >
-            <option value="true">true</option>
-            <option value="false">false</option>
+            <option value="true">{{ t("tools.save_editor.true") }}</option>
+            <option value="false">{{ t("tools.save_editor.false") }}</option>
           </select>
           <input
             v-else
             class="raw-input"
             :class="{ 'raw-dirty': patches.has(refKey(entry.node.id)) }"
             :value="shownText(entry.node.id, entry.node.v as RawScalar)"
-            :aria-label="`Value of ${entry.label}`"
+            :aria-label="t('tools.save_editor.value_label', { entry: entry.label })"
             v-bind="invalidAttrs(entry.node.id)"
             @input="typed(entry.node.id, entry.node.t, entry.node.v as RawScalar, $event)"
             @blur="emit('settle', rgssFieldId(entry.node.id))"
@@ -248,7 +249,7 @@ const typed = (nodeId: number, type: RgssScalarType, original: RawScalar, event:
     </li>
     <li v-if="entries.length > shown">
       <button type="button" class="raw-more" @click="shown += MAX_ROWS">
-        Show more ({{ entries.length - shown }} left)
+        {{ t("tools.save_editor.show_more_left", { shown: entries.length - shown }) }}
       </button>
     </li>
   </ul>

@@ -8,8 +8,9 @@ import { IconAlertTriangle, IconArrowUp, IconBan, IconLoader2, IconX, IconZoom }
 import type { DiscoverTagOption } from "../../services/api";
 import { useDiscoverHidden } from "../../composables/useDiscoverHidden";
 import { useDiscoverTaste } from "../../composables/useDiscoverTaste";
+import { formatNumber, t, tCountPlain } from "../../i18n";
 import { controllerFocusText, refreshControllerHints, useControllerActions } from "../../utils/controllerActions";
-import { gamesText, hiddenTagKeys } from "../../utils/discoverHidden";
+import { hiddenTagKeys } from "../../utils/discoverHidden";
 import { nextTasteChoice, tasteIsEmpty, tasteTiles, type TasteTile } from "../../utils/discoverTaste";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { notifyError, runNewestUndo, toasts } from "../../utils/toast";
@@ -38,15 +39,15 @@ const hiddenTags = computed(() => hiddenTagKeys(hidden.value));
 const tiles = computed(() => tasteTiles(strongest.value, taste.value, props.tags, hiddenTags.value, search.value));
 const intro = computed(() =>
   games.value > 0
-    ? `“For you” looks for these tags. They come from ${gamesText(games.value)} of yours.`
-    : "“For you” looks for these tags.",
+    ? tCountPlain("discover.taste.intro_games", games.value, { number: formatNumber(games.value, undefined, "en-US") })
+    : t("discover.taste.for_you_looks_for_these_tags"),
 );
 const emptyText = computed(() =>
   search.value.trim()
-    ? "No tag matches your search. Tags on the Hidden list are not shown here."
-    : "No tags yet. Search for a tag you like and boost it.",
+    ? t("discover.taste.no_tag_matches_your_search")
+    : t("discover.taste.no_tags_yet_search"),
 );
-const status = computed(() => (loading.value || loadError.value ? "" : `${tiles.value.length} ${tiles.value.length === 1 ? "tag" : "tags"}`));
+const status = computed(() => (loading.value || loadError.value ? "" : tCountPlain("common.count.tags", tiles.value.length)));
 
 // --- Actions ---------------------------------------------------------------------
 // A tag whose change is being saved takes no second click.
@@ -80,10 +81,10 @@ useControllerActions(dialog, {
   play: () => { void runNewestUndo(); },
   search: () => { if (searchInput.value) controllerFocusText(searchInput.value); },
   hints: () => [
-    { button: "A", label: "Select" },
-    ...(canUndo.value ? [{ button: "X", label: "Undo" }] : []),
-    { button: "Y", label: "Search" },
-    { button: "B", label: "Close" },
+    { button: "A", label: t("frame.controller.select") },
+    ...(canUndo.value ? [{ button: "X", label: t("frame.controller.undo") }] : []),
+    { button: "Y", label: t("frame.controller.search") },
+    { button: "B", label: t("frame.controller.close") },
   ],
 });
 </script>
@@ -103,33 +104,33 @@ useControllerActions(dialog, {
       >
         <header class="taste-head">
           <div class="min-w-0">
-            <h2 id="taste-title" class="ui-dialog-title">Your taste</h2>
+            <h2 id="taste-title" class="ui-dialog-title">{{ t("discover.taste.your_taste") }}</h2>
             <p id="taste-intro" class="taste-intro text-xs">{{ intro }}</p>
           </div>
-          <button type="button" class="ui-icon-btn taste-close" aria-label="Close" title="Close (Esc)" @click="close">
+          <button type="button" class="ui-icon-btn taste-close" :aria-label="t('common.button.close')" :title="t('discover.taste.close_esc')" @click="close">
             <IconX class="w-5 h-5" aria-hidden="true" />
           </button>
         </header>
         <div class="relative mx-6">
           <IconZoom class="taste-search-icon" aria-hidden="true" />
-          <input ref="searchInput" v-model="search" type="search" class="settings-input taste-search w-full" aria-label="Search all tags" placeholder="Search all tags…" />
+          <input ref="searchInput" v-model="search" type="search" class="settings-input taste-search w-full" :aria-label="t('discover.taste.search_all_tags')" :placeholder="t('discover.taste.search_all_tags_placeholder')" />
         </div>
         <p class="sr-only" role="status">{{ status }}</p>
         <p v-if="saveError" role="alert" class="taste-error text-sm" data-testid="taste-save-error">
           <IconAlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>Your last change was not saved: {{ saveError }}</span>
+          <span>{{ t("discover.taste.your_last_change", { save_error: saveError }) }}</span>
         </p>
         <div ref="list" class="taste-body">
           <p v-if="loading" class="taste-note text-sm">
             <IconLoader2 class="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-            Reading your taste…
+            {{ t("discover.taste.reading_your_taste") }}
           </p>
           <div v-else-if="loadError" class="taste-note text-sm">
             <p role="alert">{{ loadError }}</p>
-            <button type="button" class="ui-card-btn" @click="retry">Try again</button>
+            <button type="button" class="ui-card-btn" @click="retry">{{ t("common.button.try_again") }}</button>
           </div>
           <p v-else-if="!tiles.length" class="taste-note text-sm">{{ emptyText }}</p>
-          <div v-else role="list" aria-label="Tags" class="taste-tiles">
+          <div v-else role="list" :aria-label="t('discover.taste.tags_label')" class="taste-tiles">
             <div
               v-for="tile in tiles"
               :key="tile.key"
@@ -148,22 +149,22 @@ useControllerActions(dialog, {
                 <span :style="{ width: `${tile.percent ?? 0}%` }"></span>
               </div>
               <div class="taste-tile-actions">
-                <button type="button" class="taste-btn" data-taste-choice="boost" :aria-pressed="tile.choice === 'boost'" :aria-label="`Boost ${tile.name}`" @click="choose(tile, 'boost')">
+                <button type="button" class="taste-btn" data-taste-choice="boost" :aria-pressed="tile.choice === 'boost'" :aria-label="t('discover.taste.boost', { tile: tile.name })" @click="choose(tile, 'boost')">
                   <IconArrowUp class="w-3.5 h-3.5" aria-hidden="true" />
-                  Boost
+                  {{ t("discover.taste.boost_button") }}
                 </button>
-                <button type="button" class="taste-btn" data-taste-choice="ignore" :aria-pressed="tile.choice === 'ignore'" :aria-label="`Ignore ${tile.name}`" @click="choose(tile, 'ignore')">
+                <button type="button" class="taste-btn" data-taste-choice="ignore" :aria-pressed="tile.choice === 'ignore'" :aria-label="t('discover.taste.ignore', { tile: tile.name })" @click="choose(tile, 'ignore')">
                   <IconBan class="w-3.5 h-3.5" aria-hidden="true" />
-                  Ignore
+                  {{ t("discover.taste.ignore_button") }}
                 </button>
               </div>
             </div>
           </div>
         </div>
         <footer class="taste-foot">
-          <p class="text-xs">The new order shows when you close this window.</p>
+          <p class="text-xs">{{ t("discover.taste.new_order_shows") }}</p>
           <!-- aria-disabled, not disabled: the button keeps focus after a reset. -->
-          <button type="button" class="ui-card-btn taste-reset" :aria-disabled="nothingChanged || undefined" title="Set every tag back to normal" @click="resetAll">Reset</button>
+          <button type="button" class="ui-card-btn taste-reset" :aria-disabled="nothingChanged || undefined" :title="t('discover.taste.set_every_tag_back')" @click="resetAll">{{ t("common.button.reset") }}</button>
         </footer>
       </section>
     </div>

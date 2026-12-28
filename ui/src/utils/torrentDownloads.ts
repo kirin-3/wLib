@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { formatFixed, t, tCountPlain } from "../i18n/index.ts";
 import type { RpdlSearchResponse, RpdlTorrent, UpdateDownloadJob } from "../services/api";
 
 /** Torrent jobs that still count as "a download is running" for a game. */
@@ -6,29 +7,29 @@ export const TORRENT_RUNNING_STAGES = ["fetching", "downloading", "paused"];
 
 export const isTorrentJob = (job: UpdateDownloadJob): boolean => job.kind === "torrent";
 
-const UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
+const UNITS = ["b", "kib", "mib", "gib", "tib"] as const;
 
 export function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (!Number.isFinite(bytes) || bytes <= 0) return t("common.size.b", { number: formatFixed(0) });
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < UNITS.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return unit === 0 ? `${Math.round(value)} B` : `${value.toFixed(value >= 100 ? 0 : 1)} ${UNITS[unit]}`;
+  return t(`common.size.${UNITS[unit]!}`, { number: unit === 0 ? formatFixed(Math.round(value)) : formatFixed(value, value >= 100 ? 0 : 1) });
 }
 
-export const formatSpeed = (bytesPerSecond: number): string => `${formatSize(bytesPerSecond)}/s`;
+export const formatSpeed = (bytesPerSecond: number): string => t("common.speed", { size: formatSize(bytesPerSecond) });
 
 export function formatEta(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "";
-  if (seconds < 60) return "under a minute";
+  if (seconds < 60) return t("downloads.torrent.under_a_minute");
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60) return t("stats.time.minutes", { minutes });
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
+  return rest ? t("stats.time.hours_minutes", { hours, minutes: rest }) : t("stats.time.hours", { hours });
 }
 
 /** YYYY-MM-DD from a Unix time; empty when unknown. */
@@ -44,12 +45,12 @@ export function torrentPercent(job: UpdateDownloadJob): number | null {
 
 /** What a torrent job is doing, in one line. */
 export function torrentStatusLine(job: UpdateDownloadJob): string {
-  if (job.stage === "failed") return job.error || "Torrent download failed";
-  if (job.stage === "fetching") return "Fetching the torrent…";
-  if (job.stage === "paused") return job.error || "Paused";
+  if (job.stage === "failed") return job.error || t("downloads.torrent.torrent_download_failed");
+  if (job.stage === "fetching") return t("downloads.torrent.fetching_the_torrent");
+  if (job.stage === "paused") return job.error || t("downloads.torrent.paused");
   if (job.hint) return job.hint;
   const percent = torrentPercent(job);
-  return percent === null ? "Downloading" : `Downloading ${percent}%`;
+  return percent === null ? t("downloads.torrent.downloading") : t("downloads.state.downloading_percent", { percent });
 }
 
 /** Speeds, peers and time left, for a downloading torrent. */
@@ -57,9 +58,9 @@ export function torrentDetails(job: UpdateDownloadJob): string {
   if (job.stage !== "downloading") return "";
   const parts = [`↓ ${formatSpeed(job.speed)}`, `↑ ${formatSpeed(job.upload_speed ?? 0)}`];
   const peers = job.peers ?? 0;
-  parts.push(`${peers} ${peers === 1 ? "peer" : "peers"}`);
+  parts.push(tCountPlain("downloads.progress.peers", peers));
   const eta = formatEta(job.eta);
-  if (eta) parts.push(`${eta} left`);
+  if (eta) parts.push(t("downloads.progress.left", { time: eta }));
   return parts.join(" · ");
 }
 
@@ -74,9 +75,10 @@ export const needsSeedAnswer = (job: UpdateDownloadJob): boolean =>
 
 /** "Seeding · ratio 0.4 of 1.0 · ↑ 120 KiB/s" for the Updates view. */
 export function seedingLabel(job: UpdateDownloadJob): string {
-  const ratio = (job.ratio ?? 0).toFixed(1);
-  const target = job.ratio_target ? ` of ${job.ratio_target.toFixed(1)}` : "";
-  return `Seeding · ratio ${ratio}${target} · ↑ ${formatSpeed(job.upload_speed ?? 0)}`;
+  const values = { ratio: formatFixed(job.ratio ?? 0, 1), speed: formatSpeed(job.upload_speed ?? 0) };
+  return job.ratio_target
+    ? t("downloads.seeding.label_target", { ...values, target: formatFixed(job.ratio_target, 1) })
+    : t("downloads.seeding.label", values);
 }
 
 export interface SeedPromptText {
@@ -89,17 +91,19 @@ export interface SeedPromptText {
 
 /** The seeding question; a game folder costs a second copy until seeding ends. */
 export function seedPromptText(job: UpdateDownloadJob): SeedPromptText {
-  const target = job.ratio_target ? job.ratio_target.toFixed(1) : "";
-  const goal = target ? ` until ratio ${target}` : "";
+  const title = job.title || t("downloads.seeding.this_game");
+  const question = job.ratio_target
+    ? t("downloads.seeding.question.message_target", { title, target: formatFixed(job.ratio_target, 1) })
+    : t("downloads.seeding.question.message", { title });
   const folderNote = job.payload_kind === "folder"
-    ? `\n\nSeeding keeps a second ${formatSize(job.total ?? 0)} copy of the game until seeding ends.`
+    ? t("downloads.seeding.question.folder_note", { size: formatSize(job.total ?? 0) })
     : "";
   return {
-    title: "Keep seeding?",
-    message: `Keep seeding ${job.title || "this game"}${goal}?${folderNote}`,
-    confirmLabel: "Seed",
-    cancelLabel: "Don't seed",
-    checkboxLabel: "Don't ask again",
+    title: t("downloads.torrent.seed_prompt_text.title"),
+    message: folderNote ? `${question}\n\n${folderNote}` : question,
+    confirmLabel: t("downloads.torrent.seed_prompt_text.confirm_button"),
+    cancelLabel: t("downloads.torrent.seed_prompt_text.cancel_button"),
+    checkboxLabel: t("downloads.torrent.dont_ask_again"),
   };
 }
 
@@ -113,9 +117,9 @@ export function torrentInstallSource(job: UpdateDownloadJob): { archivePath: str
 /** Marks for one RPDL result row. */
 export function rpdlMarks(torrent: RpdlTorrent): Array<{ text: string; tone: "warn" | "good" }> {
   const marks: Array<{ text: string; tone: "warn" | "good" }> = [];
-  if (torrent.version_match === true) marks.push({ text: "Matches version", tone: "good" });
-  if (torrent.version_match === false) marks.push({ text: "Different version", tone: "warn" });
-  if (torrent.no_seeders) marks.push({ text: "No seeders", tone: "warn" });
+  if (torrent.version_match === true) marks.push({ text: t("downloads.torrent.matches_version"), tone: "good" });
+  if (torrent.version_match === false) marks.push({ text: t("downloads.torrent.different_version"), tone: "warn" });
+  if (torrent.no_seeders) marks.push({ text: t("downloads.torrent.no_seeders"), tone: "warn" });
   return marks;
 }
 
@@ -141,8 +145,8 @@ export function keepTorrentChoice(response: RpdlSearchResponse | null, torrentId
 /** The note above the RPDL list. */
 export function rpdlNote(response: RpdlSearchResponse | null): string {
   if (!response?.success || !response.results?.length) return "";
-  if (!response.signed_in) return "Sign in to RPDL to download these torrents.";
-  if (response.needs_choice) return "Several torrents match closely. Choose one.";
+  if (!response.signed_in) return t("downloads.torrent.sign_in_to_rpdl");
+  if (response.needs_choice) return t("downloads.torrent.several_torrents_match_closely_choose");
   return "";
 }
 
@@ -153,12 +157,13 @@ export function rpdlPrimaryAction(watchFolder: string | null | undefined): RpdlP
   return (watchFolder ?? "").trim() ? "send" : "download";
 }
 
-export const rpdlPrimaryLabel = (action: RpdlPrimaryAction): string => action === "send" ? "Send to client" : "Download";
+export const rpdlPrimaryLabel = (action: RpdlPrimaryAction): string => action === "send" ? t("downloads.torrent.send_to_client") : t("downloads.torrent.download");
 
 /** The callout text after Send to client wrote the `.torrent` file. */
 export function torrentSentMessage(folder: string): string {
-  const where = folder.trim() ? `the watch folder (${folder.trim()})` : "the watch folder";
-  return `Sent to ${where}. Your torrent client will download it. When it finishes, install the update with "Install from archive".`;
+  return folder.trim()
+    ? t("downloads.rpdl.sent_to_folder", { folder: folder.trim() })
+    : t("downloads.rpdl.sent");
 }
 
 /** What the picker knows when it decides whether the RPDL section starts open. */
@@ -202,15 +207,15 @@ export function rpdlSummary(
   response: RpdlSearchResponse | null,
   status: { loading: boolean; error: string; chosen: boolean; localOnly?: boolean | undefined },
 ): RpdlSummary {
-  if (status.loading) return { count: 0, state: "Searching…", tone: "muted" };
-  if (status.error && status.localOnly) return { count: 0, state: "Not searched", tone: "muted" };
-  if (status.error) return { count: 0, state: "Search failed", tone: "warn" };
+  if (status.loading) return { count: 0, state: t("downloads.torrent.searching"), tone: "muted" };
+  if (status.error && status.localOnly) return { count: 0, state: t("downloads.torrent.not_searched"), tone: "muted" };
+  if (status.error) return { count: 0, state: t("downloads.torrent.search_failed"), tone: "warn" };
   const results = response?.success ? response.results ?? [] : [];
-  if (!results.length) return { count: 0, state: "No matches", tone: "muted" };
+  if (!results.length) return { count: 0, state: t("downloads.torrent.no_matches"), tone: "muted" };
   const count = results.length;
-  if (!response?.signed_in) return { count, state: "Sign in needed", tone: "warn" };
-  if (status.chosen) return { count, state: "Selected", tone: "good" };
-  if (results.some((torrent) => torrent.version_match === true)) return { count, state: "Matches version", tone: "good" };
-  if (response.needs_choice) return { count, state: "Choose one", tone: "muted" };
+  if (!response?.signed_in) return { count, state: t("downloads.torrent.sign_in_needed"), tone: "warn" };
+  if (status.chosen) return { count, state: t("downloads.torrent.selected"), tone: "good" };
+  if (results.some((torrent) => torrent.version_match === true)) return { count, state: t("downloads.torrent.matches_version"), tone: "good" };
+  if (response.needs_choice) return { count, state: t("downloads.torrent.choose"), tone: "muted" };
   return { count, state: "", tone: "muted" };
 }

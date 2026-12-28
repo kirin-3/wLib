@@ -15,6 +15,7 @@ import { candidateBenefitText, migrationSkip } from "../utils/gameSources";
 import MatchIdentityPicker from "./MatchIdentityPicker.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { useSitesOff } from "../composables/useSitesOff";
+import { formatFixed, formatList, t, tCountPlain } from "../i18n";
 
 export interface FindLinksReviewEntry {
   game: GameRecord;
@@ -92,13 +93,11 @@ const canUnlink = (entry: FindLinksReviewEntry): boolean =>
   (entry.allowLive === true || entryMode(entry) === "replace") && unlinkSitesFor(entry).length > 0;
 
 const unlinkSitesLabel = (entry: FindLinksReviewEntry): string =>
-  unlinkSitesFor(entry)
-    .map((site) => (site === "f95" ? "F95Zone" : "LewdCorner"))
-    .join(" and ");
+  formatList(unlinkSitesFor(entry).map((site) => (site === "f95" ? "F95Zone" : "LewdCorner")));
 
-const rowModeLabel = (entry: FindLinksReviewEntry): "Add" | "Replace" | "Unlink" => {
-  if (picks.value[entry.game.id] === UNLINK_PICK) return "Unlink";
-  return entryMode(entry) === "replace" ? "Replace" : "Add";
+const rowModeLabel = (entry: FindLinksReviewEntry): string => {
+  if (picks.value[entry.game.id] === UNLINK_PICK) return t("add.find_links.unlink");
+  return entryMode(entry) === "replace" ? t("add.find_links.replace") : t("add.find_links.add");
 };
 
 const skippedVersion = (game: GameRecord, cand: GameMatchCandidate): string =>
@@ -265,20 +264,20 @@ const submit = () => {
             </span>
             <div class="min-w-0">
               <h3 id="find-links-review-title" class="ui-dialog-title" style="color: var(--text-primary)">
-                {{ title || "Review source links" }}
+                {{ title || t("add.find_links.review_source_links") }}
               </h3>
               <p class="mt-1 text-xs" style="color: var(--text-muted)">
                 {{
                   description ||
-                    "Pick a catalog match for each game you want to update, unlink a dead thread, or leave it at None of these."
+                    t("add.find_links.pick_a_catalog_match")
                 }}
               </p>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Close"
-            title="Close (Esc)"
+            :aria-label="t('common.button.close')"
+            :title="t('add.find_links.close_esc')"
             class="review-close shrink-0 p-1 rounded-lg"
             @click="close"
           >
@@ -286,10 +285,10 @@ const submit = () => {
           </button>
         </div>
 
-        <nav v-if="pageCount > 1" aria-label="Suggested matches pages" class="flex items-center justify-between gap-2 px-6 pt-3">
-          <button type="button" class="ui-card-btn" :disabled="page === 0" @click="page--">Previous</button>
-          <span class="text-sm" aria-live="polite">Page {{ page + 1 }} of {{ pageCount }}</span>
-          <button type="button" class="ui-card-btn" :disabled="page + 1 >= pageCount" @click="page++">Next</button>
+        <nav v-if="pageCount > 1" :aria-label="t('add.find_links.suggested_matches_pages')" class="flex items-center justify-between gap-2 px-6 pt-3">
+          <button type="button" class="ui-card-btn" :disabled="page === 0" @click="page--">{{ t("add.find_links.previous") }}</button>
+          <span class="text-sm" aria-live="polite">{{ t("add.find_links.page", { value: page + 1, page_count: formatFixed(pageCount) }) }}</span>
+          <button type="button" class="ui-card-btn" :disabled="page + 1 >= pageCount" @click="page++">{{ t("common.button.next") }}</button>
         </nav>
         <div ref="rowsPanel" class="px-6 py-4 overflow-y-auto flex-1 min-h-0 space-y-4">
           <fieldset
@@ -321,10 +320,10 @@ const submit = () => {
                 type="button"
                 class="review-row-action shrink-0"
                 data-review-exclude
-                title="Do not suggest catalog matches for this game"
+                :title="t('add.find_links.do_not_suggest_catalog_matches')"
                 @click="emit('exclude', entry.game)"
               >
-                Keep local only
+                {{ t("add.find_links.keep_local_only") }}
               </button>
               <span
                 v-else
@@ -341,7 +340,7 @@ const submit = () => {
               class="text-xs"
               style="color: var(--text-muted)"
             >
-              Replacing or unlinking clears stored latest version, thread states, and screenshots for the old thread.
+              {{ t("add.find_links.replacing_or_unlinking_clears_stored") }}
             </p>
 
             <div class="space-y-1.5 pt-1">
@@ -353,7 +352,7 @@ const submit = () => {
                   :checked="(picks[entry.game.id] ?? '') === ''"
                   @change="setPick(entry.game.id, '')"
                 />
-                <span class="text-sm" style="color: var(--text-primary)">None of these</span>
+                <span class="text-sm" style="color: var(--text-primary)">{{ t("add.find_links.none_of_these") }}</span>
               </label>
 
               <p
@@ -361,7 +360,7 @@ const submit = () => {
                 class="text-xs pl-6"
                 style="color: var(--text-muted)"
               >
-                No catalog matches found.
+                {{ t("add.find_links.no_catalog_matches_found") }}
               </p>
 
               <div
@@ -390,13 +389,12 @@ const submit = () => {
                     v-if="(entry.game.version || '').trim() || (cand.version || '').trim()"
                     class="block text-xs review-versions"
                   >
-                    Installed: {{ (entry.game.version || "").trim() || "none" }}
-                    · Catalog: {{ (cand.version || "").trim() || "unknown" }}
+                    {{ t("add.find_links.versions", { installed: (entry.game.version || "").trim() || t("add.find_links.no_version"), catalog: (cand.version || "").trim() || t("add.find_links.unknown_version") }) }}
                     <span
                       v-if="skippedVersion(entry.game, cand)"
                       class="review-version-skip"
                     >
-                      — {{ skippedVersion(entry.game, cand) }} will be skipped
+                      {{ t("add.find_links.will_be_skipped", { skipped_version: skippedVersion(entry.game, cand) }) }}
                     </span>
                   </span>
                   <span
@@ -414,7 +412,7 @@ const submit = () => {
                     {{ candidateBenefitText(cand) }}
                   </span>
                   <span v-if="cand.conflict" class="block text-xs review-conflict">
-                    Already in your library as {{ cand.conflict.title }}
+                    {{ t("add.find_links.already_in_your_library", { title: cand.conflict.title }) }}
                   </span>
                 </span>
               </label>
@@ -423,11 +421,11 @@ const submit = () => {
                 type="button"
                 class="review-row-action shrink-0 mt-1"
                 data-review-reject
-                :aria-label="`Not this game: ${cand.title}`"
-                title="Never suggest this catalog game for this library game"
+                :aria-label="t('add.find_links.not_this_game', { title: cand.title })"
+                :title="t('add.find_links.never_suggest_this_catalog_game')"
                 @click="emit('reject', entry.game, cand.key)"
               >
-                Not this game
+                {{ t("add.find_links.not_this_game_button") }}
               </button>
               </div>
               <MatchIdentityPicker
@@ -457,10 +455,10 @@ const submit = () => {
                 />
                 <span class="min-w-0 flex-1">
                   <span class="block text-sm" style="color: var(--text-primary)">
-                    Unlink only
+                    {{ t("add.find_links.unlink_only") }}
                   </span>
                   <span class="block text-xs" style="color: var(--text-muted)">
-                    Remove the {{ unlinkSitesLabel(entry) }} thread and keep other sources.
+                    {{ t("add.find_links.remove_the_thread_and_keep", { unlink_sites: unlinkSitesLabel(entry) }) }}
                   </span>
                 </span>
               </label>
@@ -473,7 +471,7 @@ const submit = () => {
           style="border-top: 1px solid var(--border); background: var(--bg-inset)"
         >
           <span class="text-xs" style="color: var(--text-muted)">
-            {{ chosenCount }} selected<span v-if="reviewMode && chosenCount > 500">. Select up to 500 games at a time.</span>
+            {{ reviewMode && chosenCount > 500 ? tCountPlain("add.find_links.too_many_selected", chosenCount) : tCountPlain("add.find_links.selected", chosenCount) }}
           </span>
           <div class="flex items-center gap-3">
             <button
@@ -482,7 +480,7 @@ const submit = () => {
               data-review-cancel
               @click="close"
             >
-              {{ cancelLabel || "Cancel" }}
+              {{ cancelLabel || t("common.button.cancel") }}
             </button>
             <button
               type="button"
@@ -491,7 +489,7 @@ const submit = () => {
               :disabled="reviewMode && (!chosenCount || chosenCount > 500)"
               @click="submit"
             >
-              {{ submitLabel || "Apply selected" }}
+              {{ submitLabel || t("add.find_links.apply_selected") }}
             </button>
           </div>
         </div>

@@ -3,6 +3,7 @@
 // and which pill is active. core/discover_searches.py owns the stored format.
 // "Changed" compares the page with the entry as this version loads it, so a
 // hidden tag or a value of a newer wLib never counts as a change.
+import { t } from "../i18n/index.ts";
 import type { DiscoverHiddenList, DiscoverSavedFilterValue, DiscoverSavedSearch } from "../services/api";
 import { hiddenTagKeys, withoutHiddenTags } from "./discoverHidden.ts";
 import {
@@ -130,8 +131,8 @@ export const savedSearchMenuItems = (
   isDefault: boolean,
   canUpdate: boolean,
 ): { id: SavedSearchAction; label: string; disabled?: boolean; separatorBefore?: boolean }[] => [
-  { id: "update", label: "Update", disabled: !canUpdate },
-  { id: "rename", label: "Rename" },
-  { id: "default", label: isDefault ? "Remove as default" : "Set as default" },
-  { id: "delete", label: "Delete", separatorBefore: true },
+  { id: "update", label: t("discover.saved.update"), disabled: !canUpdate },
+  { id: "rename", label: t("discover.saved.rename") },
+  { id: "default", label: isDefault ? t("discover.saved.remove_as_default") : t("discover.saved.set_as_default") },
+  { id: "delete", label: t("discover.saved.delete"), separatorBefore: true },
 ];

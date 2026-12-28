@@ -3,6 +3,7 @@
 import { confirmAction } from "../utils/confirm";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
+import { t, tCountPlain } from "../i18n";
 import { IconLoader2 } from "@tabler/icons-vue";
 import {
   api,
@@ -52,6 +53,7 @@ import RpgmSaveEditor from "./modals/RpgmSaveEditor.vue";
 import VersionText from "./VersionText.vue";
 import RpgmPluginsCard from "./RpgmPluginsCard.vue";
 import { startPoller, type Poller } from "../utils/polling";
+import TText from "./TText.vue";
 
 const props = defineProps<{
   gameId: number;
@@ -129,7 +131,7 @@ const startPolling = (gameId: number, watchCompletion = false) => {
       stopPolling();
       progress.value = null;
       busy.value = "";
-      lastResult.value = "The tool run finished.";
+      lastResult.value = t("tools.tool_run_finished");
       await load(gameId, true);
       if (decensor.value) await loadDecensor(gameId);
     } catch {
@@ -156,7 +158,7 @@ const load = async (gameId: number, keepVisible = false) => {
     if (request !== requestId || props.gameId !== gameId) return;
     if (result.success === false) {
       tools.value = null;
-      loadError.value = result.error || "Could not load the tools";
+      loadError.value = result.error || t("tools.could_not_load_the_tools");
       return;
     }
     tools.value = result;
@@ -252,13 +254,13 @@ const loadSaveSlots = async (): Promise<void> => {
     const result = await api.listRpgmSaves(props.gameId);
     if (token !== saveSlotsToken) return;
     if (result.success === false || !("slots" in result)) {
-      saveSlotsError.value = ("error" in result && result.error) || "Could not list the save files";
+      saveSlotsError.value = ("error" in result && result.error) || t("tools.could_not_list_the_save");
       saveSlots.value = [];
     } else {
       saveSlots.value = result.slots;
     }
   } catch (error) {
-    if (token === saveSlotsToken) saveSlotsError.value = error instanceof Error ? error.message : "Could not list the save files";
+    if (token === saveSlotsToken) saveSlotsError.value = error instanceof Error ? error.message : t("tools.could_not_list_the_save");
   } finally {
     if (token === saveSlotsToken) saveSlotsLoaded.value = true;
   }
@@ -284,8 +286,9 @@ const selectedBuild = computed(() => builds.value.find((build) => build.id === b
 const filteredBuilds = computed(() => builds.value.filter((build) => build.major === major.value));
 const bepinexText = computed(() => {
   const installed = unity.value?.installed;
-  if (!installed) return "BepInEx is not installed.";
-  return `BepInEx ${installed.version || "Unknown"} (${installed.backend}) ${installed.complete ? "installed" : "incomplete"}`;
+  if (!installed) return t("tools.bepinex_is_not_installed");
+  const values = { version: installed.version || t("game.overview.unknown"), backend: installed.backend };
+  return installed.complete ? t("tools.unity.bepinex_installed", values) : t("tools.unity.bepinex_incomplete", values);
 });
 const unityState = computed(() => unity.value ? unityActions(unity.value, selectedBuild.value, isBusy.value) : null);
 const pickBuild = () => {
@@ -300,7 +303,7 @@ const loadVersions = async () => {
   try {
     const result = await api.listBepinexVersions(id);
     if (props.gameId !== id) return;
-    if (result.success === false) { notifyError(result.error || "Could not load versions"); return; }
+    if (result.success === false) { notifyError(result.error || t("tools.could_not_load_versions")); return; }
     builds.value = result.builds ?? [];
     versionWarnings.value = result.warnings ?? [];
     major.value = result.recommended?.major ?? (unity.value?.build.backend === "il2cpp" ? 6 : 5);
@@ -319,7 +322,7 @@ watch(unity, (state) => {
 const installBepinex = async () => {
   if (!unity.value || !selectedBuild.value) return;
   const warning = switchWarning(unity.value, selectedBuild.value);
-  if (warning && !(await confirmAction({ title: "Install BepInEx", message: warning, confirmLabel: "Install" }))) return;
+  if (warning && !(await confirmAction({ title: t("tools.install_bepinex.title"), message: warning, confirmLabel: t("common.button.install") }))) return;
   const result = await run("bepinex_install", (id) => api.installBepinex(id, buildId.value));
   if (result) { if (result.warning) lastResult.value = result.warning; await load(props.gameId, true); }
 };
@@ -339,7 +342,7 @@ const loadDecensor = async (gameId: number): Promise<UnityDecensorState | null> 
     const result = await api.getUnityDecensorState(gameId);
     if (request !== decensorRequest || props.gameId !== gameId) return null;
     if (result.success === false) {
-      decensorError.value = result.error || "Could not load the decensor state";
+      decensorError.value = result.error || t("tools.could_not_load_the_decensor");
       return null;
     }
     decensor.value = result;
@@ -370,7 +373,7 @@ const runDecensor = async <T extends { success?: boolean; error?: string; error_
   try {
     result = await call(gameId);
     if (props.gameId !== gameId) return null;
-    if (result.success === false) decensorError.value = result.error || "The decensor action failed";
+    if (result.success === false) decensorError.value = result.error || t("tools.decensor_action_failed");
     else if (result.message) decensorNotice.value = result.message;
   } catch (error) {
     if (props.gameId === gameId) decensorError.value = String(error);
@@ -389,7 +392,7 @@ const runDecensor = async <T extends { success?: boolean; error?: string; error_
 
 const scanDecensor = async () => {
   const result = await runDecensor("decensor_scan", (id) => api.scanUnityDecensor(id));
-  if (result?.success !== false && result?.cancelled) decensorNotice.value = "The scan was cancelled.";
+  if (result?.success !== false && result?.cancelled) decensorNotice.value = t("tools.scan_was_cancelled");
 };
 
 const installDecensor = async (pack: DecensorPackId) => {
@@ -409,9 +412,9 @@ const nextDecensorOption = async () => {
 
 const removeDecensor = async () => {
   const confirmed = await confirmAction({
-    title: "Remove decensor",
-    message: "Remove the decensor files that wLib installed? BepInEx, other plugins and their settings stay.",
-    confirmLabel: "Remove",
+    title: t("tools.remove_decensor.title"),
+    message: t("tools.remove_decensor.message"),
+    confirmLabel: t("common.button.remove"),
   });
   if (!confirmed) return;
   await runDecensor("decensor_remove", (id) => api.removeUnityDecensor(id));
@@ -420,9 +423,9 @@ const removeDecensor = async () => {
 const openPackPage = async (url: string) => {
   try {
     const result = await api.openInBrowser(url);
-    if (result.success === false) notifyError(result.error || "Could not open link in your browser.");
+    if (result.success === false) notifyError(result.error || t("tools.could_not_open_link"));
   } catch (error) {
-    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
+    notifyError(error instanceof Error ? error.message : t("tools.could_not_open_link"));
   }
 };
 
@@ -499,7 +502,7 @@ const run = async <T extends { success?: boolean; error?: string; message?: stri
     const result = await call(gameId);
     if (props.gameId !== gameId) return null;
     if (result.success === false) {
-      notifyError(result.error || "The tool failed");
+      notifyError(result.error || t("tools.tool_failed"));
       return null;
     }
     if (result.message) {
@@ -545,7 +548,7 @@ const chooseOutput = async () => {
     const picked = await api.browseDirectory(outputFolder.value);
     if (picked) outputFolder.value = picked;
   } catch (error) {
-    notifyError("Error browsing folder: " + String(error));
+    notifyError(t("tools.error_browsing_folder", { reason: String(error) }));
   }
 };
 
@@ -603,7 +606,7 @@ const toggleUrm = async () => {
   try {
     const result = await api.setUrmInstalled(gameId, !urm.installed);
     if (props.gameId !== gameId) return;
-    if (result.success === false) urmError.value = result.error || "Could not update URM";
+    if (result.success === false) urmError.value = result.error || t("tools.could_not_update_urm");
     else if (tools.value?.renpy) tools.value = { ...tools.value, renpy: { ...tools.value.renpy, urm: result } };
   } catch (error) {
     if (props.gameId === gameId) urmError.value = String(error);
@@ -636,30 +639,30 @@ const useExtractedChecked = computed({
     <!-- The save editor sits first, right under the Saves section of the same tab. -->
     <template v-if="hasSaveEditor">
       <section class="tools-card space-y-3" aria-labelledby="tools-saveeditor-title">
-        <span id="tools-saveeditor-title" class="text-sm font-medium block" style="color: var(--text-primary)">Save editor</span>
+        <span id="tools-saveeditor-title" class="text-sm font-medium block" style="color: var(--text-primary)">{{ t("tools.save_editor") }}</span>
         <p v-if="saveSlotsError" role="alert" class="text-xs" style="color: var(--danger-text)">{{ saveSlotsError }}</p>
-        <p v-else-if="saveSlotsLoaded && saveSlots.length === 0" class="text-xs" style="color: var(--text-muted)">No save files were found. Save in the game first.</p>
+        <p v-else-if="saveSlotsLoaded && saveSlots.length === 0" class="text-xs" style="color: var(--text-muted)">{{ t("tools.no_save_files_were_found") }}</p>
         <ul v-else class="space-y-1">
           <li v-for="slot in saveSlots" :key="slot.file" class="flex items-center gap-3">
             <div class="flex-1 min-w-0">
               <p class="text-sm" style="color: var(--text-primary)">
-                Slot {{ slot.slot }}<span v-if="slot.format" class="text-xs" style="color: var(--text-muted)"> · {{ formatLabel(slot.format) }}</span><span v-if="slot.title" class="text-xs" style="color: var(--text-muted)"> · {{ slot.title }}</span>
+                {{ t("tools.save_editor.slot", { number: slot.slot }) }}<span v-if="slot.format" class="text-xs" style="color: var(--text-muted)"> · {{ formatLabel(slot.format) }}</span><span v-if="slot.title" class="text-xs" style="color: var(--text-muted)"> · {{ slot.title }}</span>
               </p>
               <p class="text-xs" style="color: var(--text-muted)">
                 {{ dayTimeText(slot.modified) }}<span v-if="slot.playtime"> · {{ slot.playtime }}</span>
               </p>
             </div>
-            <button type="button" class="ui-card-btn" :disabled="isBusy" @click="openEditor(slot.file)">Open</button>
+            <button type="button" class="ui-card-btn" :disabled="isBusy" @click="openEditor(slot.file)">{{ t("common.button.open") }}</button>
           </li>
         </ul>
         <p class="text-xs" style="color: var(--text-muted)">
-          Edit gold, items, actors, switches and variables. Saving needs the game closed, and the saves are backed up first.
+          {{ t("tools.edit_gold_items_actors_switches") }}
         </p>
       </section>
       <RpgmSaveEditor v-model="editorOpen" :game-id="gameId" :file="editorFile" @saved="loadSaveSlots" />
     </template>
 
-    <h3 class="detail-group-heading tools-group-heading">Game tools</h3>
+    <h3 class="detail-group-heading tools-group-heading">{{ t("tools.game_tools") }}</h3>
     <div v-if="longRun" class="tools-card space-y-2" role="status">
       <div class="flex items-center justify-between gap-3">
         <p class="text-xs flex items-center gap-2 min-w-0" style="color: var(--text-secondary)">
@@ -667,13 +670,13 @@ const useExtractedChecked = computed({
           <span class="truncate">{{ formatToolProgress(progressInput) }}</span>
         </p>
         <button type="button" class="ui-card-btn" :disabled="cancelling" @click="cancel">
-          {{ cancelling ? "Cancelling…" : "Cancel" }}
+          {{ cancelling ? t("tools.cancelling") : t("common.button.cancel") }}
         </button>
       </div>
       <div
         class="tools-bar"
         role="progressbar"
-        aria-label="Tool progress"
+        :aria-label="t('tools.tool_progress')"
         aria-valuemin="0"
         aria-valuemax="100"
         :aria-valuenow="toolProgressPercent(progressInput)"
@@ -683,20 +686,20 @@ const useExtractedChecked = computed({
     </div>
     <p v-if="loading && !tools" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Looking at the game files…
+      {{ t("tools.looking_at_the_game_files") }}
     </p>
     <p v-else-if="loadError" role="alert" class="text-xs" style="color: var(--danger-text)">{{ loadError }}</p>
 
     <template v-else-if="tools && engine === 'renpy' && renpy">
       <section class="tools-card space-y-2" aria-labelledby="tools-console-title">
         <div class="flex items-center justify-between gap-3">
-          <span id="tools-console-title" class="text-sm font-medium" style="color: var(--text-primary)">Developer console</span>
+          <span id="tools-console-title" class="text-sm font-medium" style="color: var(--text-primary)">{{ t("tools.renpy.developer_console") }}</span>
           <label class="relative inline-flex items-center" :class="isBusy ? 'cursor-not-allowed' : 'cursor-pointer'">
             <input
               v-model="consoleChecked"
               type="checkbox"
               class="sr-only peer"
-              aria-label="Developer console"
+              :aria-label="t('tools.renpy.developer_console')"
               :disabled="isBusy"
             />
             <div class="ui-toggle"></div>
@@ -704,17 +707,17 @@ const useExtractedChecked = computed({
         </div>
         <label class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)">
           <input type="checkbox" :checked="developerOption" :disabled="isBusy" @change="toggleDeveloper" />
-          Also enable developer mode
+          {{ t("tools.renpy.also_enable_developer_mode") }}
         </label>
         <p class="text-xs" style="color: var(--text-muted)">
           <template v-if="consoleHint(renpy.console)">{{ consoleHint(renpy.console) }}</template>
-          <template v-else>Adds one small script to the game's <code>game</code> folder. Developer mode changes how some games behave.</template>
+          <template v-else><TText name="tools.renpy.adds_one_small_script"><template #code="{ text }"><code>{{ text }}</code></template></TText></template>
         </p>
       </section>
 
       <section class="tools-card space-y-3" aria-labelledby="tools-archives-title">
-        <span id="tools-archives-title" class="text-sm font-medium block" style="color: var(--text-primary)">Archives</span>
-        <p v-if="!renpy.archives.length" class="text-xs" style="color: var(--text-muted)">There are no archives to extract.</p>
+        <span id="tools-archives-title" class="text-sm font-medium block" style="color: var(--text-primary)">{{ t("tools.renpy.archives") }}</span>
+        <p v-if="!renpy.archives.length" class="text-xs" style="color: var(--text-muted)">{{ t("tools.renpy.there_are_no_archives") }}</p>
         <template v-else>
           <ul class="space-y-1">
             <li
@@ -724,34 +727,34 @@ const useExtractedChecked = computed({
               style="color: var(--text-secondary)"
             >
               <span class="flex-1 min-w-0 truncate font-mono" :title="archive.name">{{ archive.name }}</span>
-              <span style="color: var(--text-muted)">{{ archive.format || "Unsupported" }}</span>
+              <span style="color: var(--text-muted)">{{ archive.format || t("tools.renpy.unsupported") }}</span>
               <span style="color: var(--text-muted)">{{ formatToolBytes(archive.size) }}</span>
             </li>
           </ul>
 
           <!-- Relative keeps the absolute sr-only legend inside the dialog's scroll body. -->
           <fieldset class="relative space-y-2" :disabled="isBusy">
-            <legend class="sr-only">Where to extract</legend>
+            <legend class="sr-only">{{ t("tools.renpy.where_to_extract") }}</legend>
             <label class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)">
               <input v-model="extractMode" type="radio" value="folder" name="extract-mode" />
-              Extract to a folder (the game is not changed)
+              {{ t("tools.renpy.extract_to_a_folder") }}
             </label>
             <div v-if="extractMode === 'folder'" class="flex items-center gap-2 pl-5">
               <button type="button" class="ui-card-btn" :disabled="isBusy" @click="chooseOutput">
-                Choose output folder…
+                {{ t("tools.renpy.choose_output_folder") }}
               </button>
               <span
                 class="flex-1 min-w-0 truncate text-xs font-mono"
                 style="color: var(--text-muted)"
                 :title="outputFolder"
-              >{{ outputFolder || "No folder chosen" }}</span>
+              >{{ outputFolder || t("tools.renpy.no_folder_chosen") }}</span>
             </div>
             <label class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)">
               <input v-model="extractMode" type="radio" value="in_place" name="extract-mode" />
-              Extract into the game folder
+              {{ t("tools.renpy.extract_into_the_game_folder") }}
             </label>
             <p v-if="extractMode === 'in_place'" class="text-xs pl-5" style="color: var(--text-muted)">
-              Script files are left out and existing files are kept. Edited assets then override the archive.
+              {{ t("tools.renpy.script_files_are_left_out") }}
             </p>
           </fieldset>
 
@@ -762,7 +765,7 @@ const useExtractedChecked = computed({
               :disabled="!extractState.enabled"
               @click="extract"
             >
-              Extract
+              {{ t("tools.renpy.extract") }}
             </button>
             <p v-if="extractState.message && !isBusy" role="status" class="text-xs" style="color: var(--text-muted)">
               {{ extractState.message }}
@@ -773,7 +776,7 @@ const useExtractedChecked = computed({
 
       <section v-if="renpy.urm.renpy" class="tools-card space-y-2" aria-labelledby="tools-urm-title">
         <div class="flex items-center justify-between gap-3">
-          <span id="tools-urm-title" class="text-sm font-medium" style="color: var(--text-primary)">Universal Ren'Py Mod (URM)</span>
+          <span id="tools-urm-title" class="text-sm font-medium" style="color: var(--text-primary)">{{ t("tools.renpy.universal_ren_py_mod_urm") }}</span>
           <label
             class="relative inline-flex items-center"
             :class="urmState?.enabled ? 'cursor-pointer' : 'cursor-not-allowed'"
@@ -782,7 +785,7 @@ const useExtractedChecked = computed({
               v-model="urmInstalled"
               type="checkbox"
               class="sr-only peer"
-              aria-label="Universal Ren'Py Mod (URM)"
+              :aria-label="t('tools.renpy.universal_ren_py_mod_urm')"
               :disabled="!urmState?.enabled"
             />
             <div class="ui-toggle"></div>
@@ -797,15 +800,14 @@ const useExtractedChecked = computed({
 
     <template v-else-if="tools && engine === 'rpgm' && rpgm">
       <section class="tools-card space-y-3" aria-labelledby="tools-decrypt-title">
-        <span id="tools-decrypt-title" class="text-sm font-medium block" style="color: var(--text-primary)">Decrypt assets</span>
-        <p v-if="rpgm.encrypted === 0" class="text-xs" style="color: var(--text-muted)">This game's assets are not encrypted.</p>
+        <span id="tools-decrypt-title" class="text-sm font-medium block" style="color: var(--text-primary)">{{ t("tools.rpgm.decrypt_assets") }}</span>
+        <p v-if="rpgm.encrypted === 0" class="text-xs" style="color: var(--text-muted)">{{ t("tools.rpgm.this_games_assets") }}</p>
         <template v-else>
           <p class="text-xs" style="color: var(--text-secondary)">
-            {{ rpgm.encrypted }} encrypted files ({{ rpgm.images }} images, {{ rpgm.audio }} audio).
-            {{ rpgm.missing === 0 ? "All have a decrypted copy." : `${rpgm.missing} still need a decrypted copy.` }}
+            {{ rpgm.missing === 0 ? t("tools.rpgm.encrypted_files_images_audio_all", { encrypted: rpgm.encrypted, images: rpgm.images, audio: rpgm.audio }) : t("tools.rpgm.encrypted_files_images_audio_still", { encrypted: rpgm.encrypted, images: rpgm.images, audio: rpgm.audio, missing: rpgm.missing }) }}
           </p>
           <p class="text-xs" style="color: var(--text-muted)">
-            {{ keySourceLabel(rpgm.key_source) }}. Decrypted copies are written next to the originals, which are kept.
+            {{ t("tools.rpgm.decrypted_copies_are_written_next", { key_source: keySourceLabel(rpgm.key_source) }) }}
           </p>
           <div class="flex items-center gap-3">
             <button
@@ -814,7 +816,7 @@ const useExtractedChecked = computed({
               :disabled="!decryptState?.enabled"
               @click="decrypt"
             >
-              Decrypt
+              {{ t("tools.rpgm.decrypt") }}
             </button>
             <p v-if="decryptState?.message && !isBusy" role="status" class="text-xs" style="color: var(--text-muted)">
               {{ decryptState.message }}
@@ -825,21 +827,20 @@ const useExtractedChecked = computed({
 
       <section class="tools-card space-y-2" aria-labelledby="tools-switch-title">
         <div class="flex items-center justify-between gap-3">
-          <span id="tools-switch-title" class="text-sm font-medium" style="color: var(--text-primary)">Use decrypted files in-game</span>
+          <span id="tools-switch-title" class="text-sm font-medium" style="color: var(--text-primary)">{{ t("tools.rpgm.use_decrypted_files_in_game") }}</span>
           <label class="relative inline-flex items-center" :class="switchState?.enabled ? 'cursor-pointer' : 'cursor-not-allowed'">
             <input
               v-model="useDecryptedChecked"
               type="checkbox"
               class="sr-only peer"
-              aria-label="Use decrypted files in-game"
+              :aria-label="t('tools.rpgm.use_decrypted_files_in_game')"
               :disabled="!switchState?.enabled"
             />
             <div class="ui-toggle"></div>
           </label>
         </div>
         <p class="text-xs" style="color: var(--text-muted)">
-          Sets the game's encryption flags in <code>System.json</code> so it loads the decrypted copies.
-          A backup, <code>System.json.wlib-backup</code>, is made the first time.
+          <TText name="tools.rpgm.sets_the_games_encryption_flags"><template #code="{ text }"><code>{{ text }}</code></template><template #code2="{ text }"><code>{{ text }}</code></template></TText>
         </p>
         <p v-if="switchState?.message && !isBusy" role="status" class="text-xs" style="color: var(--text-muted)">
           {{ switchState.message }}
@@ -849,8 +850,8 @@ const useExtractedChecked = computed({
 
     <template v-else-if="tools && engine === 'rgss' && rgss">
       <section class="tools-card space-y-3" aria-labelledby="tools-rgss-title">
-        <span id="tools-rgss-title" class="text-sm font-medium block" style="color: var(--text-primary)">RPG Maker XP / VX / VX Ace</span>
-        <p v-if="!rgss.archives.length" class="text-xs" style="color: var(--text-muted)">This game has no archive to extract.</p>
+        <span id="tools-rgss-title" class="text-sm font-medium block" style="color: var(--text-primary)">{{ t("tools.rgss.rpgmaker_xp_vx_vx_ace") }}</span>
+        <p v-if="!rgss.archives.length" class="text-xs" style="color: var(--text-muted)">{{ t("tools.rgss.this_game_has_no_archive") }}</p>
         <template v-else>
           <ul class="space-y-1">
             <li
@@ -861,7 +862,7 @@ const useExtractedChecked = computed({
             >
               <span class="flex-1 min-w-0 truncate font-mono" :title="archive.name">{{ archive.name }}</span>
               <span :style="{ color: archive.supported ? 'var(--text-muted)' : 'var(--warning-text)' }">
-                {{ archive.supported ? archive.format : "Unsupported" }}
+                {{ archive.supported ? archive.format : t("tools.rgss.unsupported") }}
               </span>
               <span style="color: var(--text-muted)">{{ formatToolBytes(archive.size) }}</span>
             </li>
@@ -869,27 +870,27 @@ const useExtractedChecked = computed({
 
           <!-- Relative keeps the absolute sr-only legend inside the dialog's scroll body. -->
           <fieldset class="relative space-y-2" :disabled="isBusy">
-            <legend class="sr-only">Where to extract</legend>
+            <legend class="sr-only">{{ t("tools.rgss.where_to_extract") }}</legend>
             <label class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)">
               <input v-model="extractMode" type="radio" value="folder" name="rgss-extract-mode" />
-              Extract to a folder (the game is not changed)
+              {{ t("tools.rgss.extract_to_a_folder") }}
             </label>
             <div v-if="extractMode === 'folder'" class="flex items-center gap-2 pl-5">
               <button type="button" class="ui-card-btn" :disabled="isBusy" @click="chooseOutput">
-                Choose output folder…
+                {{ t("tools.rgss.choose_output_folder") }}
               </button>
               <span
                 class="flex-1 min-w-0 truncate text-xs font-mono"
                 style="color: var(--text-muted)"
                 :title="outputFolder"
-              >{{ outputFolder || "No folder chosen" }}</span>
+              >{{ outputFolder || t("tools.rgss.no_folder_chosen") }}</span>
             </div>
             <label class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)">
               <input v-model="extractMode" type="radio" value="in_place" name="rgss-extract-mode" />
-              Extract into the game folder
+              {{ t("tools.rgss.extract_into_the_game_folder") }}
             </label>
             <p v-if="extractMode === 'in_place'" class="text-xs pl-5" style="color: var(--text-muted)">
-              Writes every file (including scripts and data) into the game folder without overwriting existing loose files. Archives are kept.
+              {{ t("tools.rgss.writes_every_file_including_scripts") }}
             </p>
           </fieldset>
 
@@ -900,7 +901,7 @@ const useExtractedChecked = computed({
               :disabled="!rgssExtractState?.enabled"
               @click="extractRgss"
             >
-              Extract
+              {{ t("tools.rgss.extract") }}
             </button>
             <p v-if="rgssExtractState?.message && !isBusy" role="status" class="text-xs" style="color: var(--text-muted)">
               {{ rgssExtractState.message }}
@@ -911,26 +912,26 @@ const useExtractedChecked = computed({
 
       <section v-if="rgss.archives.length" class="tools-card space-y-2" aria-labelledby="tools-rgss-switch-title">
         <div class="flex items-center justify-between gap-3">
-          <span id="tools-rgss-switch-title" class="text-sm font-medium" style="color: var(--text-primary)">Use extracted files in-game</span>
+          <span id="tools-rgss-switch-title" class="text-sm font-medium" style="color: var(--text-primary)">{{ t("tools.rgss.use_extracted_files_in_game") }}</span>
           <label class="relative inline-flex items-center" :class="rgssSwitchState?.enabled ? 'cursor-pointer' : 'cursor-not-allowed'">
             <input
               v-model="useExtractedChecked"
               type="checkbox"
               class="sr-only peer"
-              aria-label="Use extracted files in-game"
+              :aria-label="t('tools.rgss.use_extracted_files_in_game')"
               :disabled="!rgssSwitchState?.enabled"
             />
             <div class="ui-toggle"></div>
           </label>
         </div>
         <p v-if="rgss.archives.some((archive) => archive.supported)" class="text-xs" style="color: var(--text-secondary)">
-          {{ rgss.missing === 0 ? "All archived files have loose copies in the game folder." : `${rgss.missing} archived ${rgss.missing === 1 ? "file has" : "files have"} no loose copy yet.` }}
+          {{ rgss.missing === 0 ? t("tools.rgss.all_archived_files_have_loose") : tCountPlain("tools.rgss.archived_files_have_no_loose", rgss.missing) }}
         </p>
         <p v-if="rgss.differs > 0" class="text-xs" style="color: var(--warning-text)">
-          {{ rgss.differs }} loose {{ rgss.differs === 1 ? "file differs" : "files differ" }} from the archive. The game will load {{ rgss.differs === 1 ? "it" : "them" }} in place of the archive {{ rgss.differs === 1 ? "copy" : "copies" }} while the switch is on.
+          {{ tCountPlain("tools.rgss.loose_files_differ", rgss.differs) }}
         </p>
         <p class="text-xs" style="color: var(--text-muted)">
-          Renames each archive to <code>&lt;name&gt;.wlib-backup</code> so the game loads the loose files instead. Turning it off renames them back.
+          <TText name="tools.rgss.renames_each_archive_to_wlib" :values="{ name: '<name>.wlib-backup' }"><template #code="{ text }"><code>{{ text }}</code></template></TText>
         </p>
         <p v-if="rgssSwitchState?.message && !isBusy" role="status" class="text-xs" style="color: var(--text-muted)">
           {{ rgssSwitchState.message }}
@@ -941,37 +942,37 @@ const useExtractedChecked = computed({
     <template v-else-if="tools && engine === 'unity' && unity">
       <section class="tools-card space-y-3" aria-labelledby="tools-unity-title">
         <h3 id="tools-unity-title" class="text-sm font-medium" style="color: var(--text-primary)">BepInEx</h3>
-        <p class="text-xs" style="color: var(--text-secondary)">Backend: {{ unityBackendLabel(unity.build.backend) }} · Architecture: {{ unity.build.arch || "Unknown" }} · Unity: <span :class="{ 'font-mono': unity.build.version }">{{ unity.build.version || "Unknown" }}</span></p>
+        <p class="text-xs" style="color: var(--text-secondary)"><TText name="tools.unity.build" :values="{ backend: unityBackendLabel(unity.build.backend), architecture: unity.build.arch || t('game.overview.unknown'), version: unity.build.version || t('game.overview.unknown') }"><template #version="{ text }"><span :class="{ 'font-mono': unity.build.version }">{{ text }}</span></template></TText></p>
         <p class="text-xs" style="color: var(--text-secondary)"><VersionText :text="bepinexText" :versions="[unity.installed?.version]" /></p>
         <p v-for="warning in unityWarnings(unity)" :key="warning" class="text-xs" style="color: var(--text-muted)">{{ warning }}</p>
         <p v-if="unity.platform === 'linux'" class="text-xs" style="color: var(--text-muted)">{{ unityState?.install.message }}</p>
         <template v-else>
-          <button v-if="!versionsLoaded" type="button" class="ui-card-btn" :disabled="versionLoading || isBusy" @click="loadVersions">{{ versionLoading ? "Loading versions…" : "Load versions" }}</button>
+          <button v-if="!versionsLoaded" type="button" class="ui-card-btn" :disabled="versionLoading || isBusy" @click="loadVersions">{{ versionLoading ? t("tools.unity.loading_versions") : t("tools.unity.load_versions") }}</button>
           <template v-else>
             <div class="flex flex-wrap gap-3 items-center text-xs" style="color: var(--text-secondary)">
               <label v-if="unity.build.backend !== 'il2cpp'"><input v-model="major" type="radio" :value="5" :disabled="isBusy" /> BepInEx 5</label>
               <label><input v-model="major" type="radio" :value="6" :disabled="isBusy" /> BepInEx 6</label>
-              <select v-model="buildId" class="settings-input" :disabled="isBusy" aria-label="BepInEx version">
-                <option v-for="build in filteredBuilds" :key="build.id" :value="build.id">{{ build.id }}{{ build.channel === 'be' ? ' (development build)' : '' }}</option>
+              <select v-model="buildId" class="settings-input" :disabled="isBusy" :aria-label="t('tools.unity.bepinex_version')">
+                <option v-for="build in filteredBuilds" :key="build.id" :value="build.id">{{ build.channel === 'be' ? t("tools.unity.development_build_of", { build: build.id }) : build.id }}</option>
               </select>
             </div>
-            <button type="button" class="ui-card-btn" :disabled="!unityState?.install.enabled" @click="installBepinex">{{ unity.installed ? "Update / Reinstall" : "Install" }}</button>
+            <button type="button" class="ui-card-btn" :disabled="!unityState?.install.enabled" @click="installBepinex">{{ unity.installed ? t("tools.unity.update_reinstall") : t("common.button.install") }}</button>
           </template>
           <p v-if="unityState?.install.message && !isBusy" class="text-xs" style="color: var(--text-muted)">{{ unityState.install.message }}</p>
           <p v-for="warning in versionWarnings" :key="warning" class="text-xs" style="color: var(--text-muted)">{{ warning }}</p>
           <!-- Only what applies: nothing to uninstall without BepInEx, nothing to restore without a backup. -->
-          <label v-if="unity.installed" class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)"><input v-model="removeUserData" type="checkbox" :disabled="isBusy" /> Also remove plugins and config</label>
+          <label v-if="unity.installed" class="flex items-center gap-2 text-xs" style="color: var(--text-secondary)"><input v-model="removeUserData" type="checkbox" :disabled="isBusy" /> {{ t("tools.unity.also_remove_plugins_and_config") }}</label>
           <div v-if="unity.installed || unity.has_backup" class="flex gap-2" data-unity-manage>
-            <button v-if="unity.installed" type="button" class="ui-card-btn" :disabled="!unityState?.uninstall" @click="uninstallBepinex">Uninstall</button>
-            <button v-if="unity.has_backup" type="button" class="ui-card-btn" :disabled="!unityState?.restore" @click="restoreBepinex">Restore</button>
+            <button v-if="unity.installed" type="button" class="ui-card-btn" :disabled="!unityState?.uninstall" @click="uninstallBepinex">{{ t("common.button.uninstall") }}</button>
+            <button v-if="unity.has_backup" type="button" class="ui-card-btn" :disabled="!unityState?.restore" @click="restoreBepinex">{{ t("common.button.restore") }}</button>
           </div>
         </template>
       </section>
 
       <section v-if="unity.platform === 'windows'" class="tools-card space-y-3" aria-labelledby="tools-decensor-title" data-decensor-card>
-        <h3 id="tools-decensor-title" class="text-sm font-medium" style="color: var(--text-primary)">Decensor (best effort)</h3>
+        <h3 id="tools-decensor-title" class="text-sm font-medium" style="color: var(--text-primary)">{{ t("tools.decensor.decensor_best_effort") }}</h3>
         <p class="text-xs" style="color: var(--text-muted)">
-          Removes a mosaic that the game makes with shaders, materials or objects while it runs. A mosaic drawn into the images cannot be removed. The game files are not changed.
+          {{ t("tools.decensor.removes_a_mosaic") }}
         </p>
 
         <div v-if="decensorRunning" class="space-y-2" role="status" data-decensor-progress>
@@ -981,30 +982,30 @@ const useExtractedChecked = computed({
               <span class="truncate">{{ decensorProgressText }}</span>
             </p>
             <button v-if="busy !== 'decensor_remove'" type="button" class="ui-card-btn" :disabled="cancelling" @click="cancel">
-              {{ cancelling ? "Cancelling…" : "Cancel" }}
+              {{ cancelling ? t("tools.decensor.cancelling") : t("common.button.cancel") }}
             </button>
           </div>
-          <div class="tools-bar" role="progressbar" aria-label="Decensor progress" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="decensorPercent">
+          <div class="tools-bar" role="progressbar" :aria-label="t('tools.decensor.decensor_progress')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="decensorPercent">
             <div class="tools-bar-fill" :style="{ width: decensorPercent + '%' }"></div>
           </div>
         </div>
         <p v-else-if="decensorLoading && !decensor" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
           <IconLoader2 class="ui-action-icon animate-spin" />
-          Loading the decensor packs…
+          {{ t("tools.decensor.loading_the_decensor_packs") }}
         </p>
 
         <template v-if="decensor?.supported">
           <div class="flex items-center gap-3 flex-wrap">
             <p class="text-xs flex-1 min-w-0" style="color: var(--text-secondary)" data-decensor-scan>
-              {{ decensor.scan ? scanSummary(decensor.scan) : decensorRunning ? "" : "The game files are not scanned yet." }}
+              {{ decensor.scan ? scanSummary(decensor.scan) : decensorRunning ? "" : t("tools.decensor.game_files_are_not_scanned") }}
             </p>
             <button type="button" class="ui-card-btn" :disabled="!decensorState.scan" @click="scanDecensor">
-              {{ decensor.scan ? "Scan again" : "Scan" }}
+              {{ decensor.scan ? t("tools.decensor.scan_again") : t("tools.decensor.scan") }}
             </button>
           </div>
           <p v-for="note in scanNotes(decensor.scan, decensor.low_chance ?? false)" :key="note" class="text-xs" style="color: var(--warning-text)" data-decensor-note>{{ note }}</p>
 
-          <ul class="space-y-2" aria-label="Decensor packs">
+          <ul class="space-y-2" :aria-label="t('tools.decensor.decensor_packs')">
             <li
               v-for="pack in decensor.packs ?? []"
               :key="pack.id"
@@ -1013,15 +1014,15 @@ const useExtractedChecked = computed({
             >
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-sm font-medium" style="color: var(--text-primary)">{{ pack.name }}</span>
-                <span v-if="pack.version" class="font-mono text-xs" style="color: var(--text-muted)">v{{ pack.version }}</span>
-                <span v-if="pack.most_likely" class="decensor-badge" data-decensor-badge>Most likely</span>
-                <span v-if="packRowState(pack, decensorInstalled, isBusy).installed" class="decensor-badge decensor-badge-installed">Installed</span>
+                <span v-if="pack.version" class="font-mono text-xs" style="color: var(--text-muted)">{{ t("tools.decensor.v", { version: pack.version }) }}</span>
+                <span v-if="pack.most_likely" class="decensor-badge" data-decensor-badge>{{ t("tools.decensor.most_likely") }}</span>
+                <span v-if="packRowState(pack, decensorInstalled, isBusy).installed" class="decensor-badge decensor-badge-installed">{{ t("tools.decensor.installed") }}</span>
               </div>
               <p class="text-xs" style="color: var(--text-muted)">
-                By {{ pack.author }}<template v-if="pack.license"> · {{ pack.license }}</template> ·
-                <button type="button" class="decensor-link" :aria-label="`${pack.name} on GitHub. Opens in your browser.`" @click="openPackPage(pack.repo_url)">{{ repoLabel(pack.repo_url) }}</button>
+                {{ t("game.header.by_capital", { name: pack.author }) }}<template v-if="pack.license"> · {{ pack.license }}</template> ·
+                <button type="button" class="decensor-link" :aria-label="t('tools.decensor.on_github_opens', { pack: pack.name })" @click="openPackPage(pack.repo_url)">{{ repoLabel(pack.repo_url) }}</button>
               </p>
-              <ul v-if="reasonLines(decensor, pack.id).length" class="decensor-reasons text-xs" style="color: var(--text-secondary)" aria-label="Why this pack">
+              <ul v-if="reasonLines(decensor, pack.id).length" class="decensor-reasons text-xs" style="color: var(--text-secondary)" :aria-label="t('tools.decensor.why_this_pack')">
                 <li v-for="(line, index) in reasonLines(decensor, pack.id)" :key="index">
                   {{ line.name ? `${line.text} ` : line.text }}<code v-if="line.name">{{ line.name }}</code>
                 </li>
@@ -1042,10 +1043,10 @@ const useExtractedChecked = computed({
 
           <div v-if="decensorInstalled" class="space-y-2" data-decensor-installed>
             <p class="text-xs" style="color: var(--text-secondary)">
-              {{ decensorInstalled.name }} is installed. {{ optionLabel(decensorInstalled) }}.
+              {{ t("tools.decensor.is_installed", { decensor_installed: decensorInstalled.name, option: optionLabel(decensorInstalled) }) }}
             </p>
             <p v-if="!decensorInstalled.target_matches" class="text-xs" style="color: var(--warning-text)">
-              The pack was installed for another BepInEx build. Install it again.
+              {{ t("tools.decensor.pack_was_installed_for_another") }}
             </p>
             <p
               v-for="line in decensorLog?.lines ?? []"
@@ -1055,10 +1056,10 @@ const useExtractedChecked = computed({
               data-decensor-log
             >{{ line }}</p>
             <p v-if="decensorNoneLeft" class="text-xs" style="color: var(--warning-text)" data-decensor-exhausted>
-              No options are left. Every option of both packs was tried. You can remove the decensor.
+              {{ t("tools.decensor.no_options_are_left_every") }}
             </p>
             <p v-else-if="decensorInstalled.exhausted" class="text-xs" style="color: var(--text-muted)" data-decensor-last>
-              This is the last option of both packs.
+              {{ t("tools.decensor.this_is_the_last_option") }}
             </p>
             <div class="flex gap-2 flex-wrap">
               <button
@@ -1069,9 +1070,9 @@ const useExtractedChecked = computed({
                 :data-controller-primary="decensorState.next ? '' : undefined"
                 @click="nextDecensorOption"
               >
-                Didn't work
+                {{ t("tools.decensor.didnt_work") }}
               </button>
-              <button type="button" class="ui-card-btn" :disabled="!decensorState.remove" @click="removeDecensor">Remove decensor</button>
+              <button type="button" class="ui-card-btn" :disabled="!decensorState.remove" @click="removeDecensor">{{ t("tools.decensor.remove_decensor") }}</button>
             </div>
           </div>
         </template>
@@ -1080,7 +1081,7 @@ const useExtractedChecked = computed({
       </section>
     </template>
 
-    <p v-else-if="tools" class="text-xs" style="color: var(--text-muted)">No tools are available for this game.</p>
+    <p v-else-if="tools" class="text-xs" style="color: var(--text-muted)">{{ t("tools.decensor.no_tools_are_available") }}</p>
 
     <RpgmPluginsCard
       v-if="engine === 'rpgm'"

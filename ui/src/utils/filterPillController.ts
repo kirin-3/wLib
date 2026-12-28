@@ -4,10 +4,10 @@
 // focus, and arrow moves never land on it, so a controller needs this button.
 // FilterPill.vue marks the wrapper of an excludable pill with
 // data-filter-excludable and its "−" button with data-filter-exclude.
+import { t } from "../i18n/index.ts";
 
 export const EXCLUDABLE_PILL_SELECTOR = "[data-filter-excludable]";
 export const PILL_EXCLUDE_BUTTON_SELECTOR = "[data-filter-exclude]";
-export type PillExcludeLabel = "Exclude" | "Stop excluding";
 
 /** The excludable filter pill that holds `active`, or null. */
 export function focusedExcludablePill(active: Element | null | undefined): Element | null {
@@ -15,10 +15,10 @@ export function focusedExcludablePill(active: Element | null | undefined): Eleme
 }
 
 /** The X hint for the focused pill, or null when no excludable pill has focus. */
-export function pillExcludeLabel(active: Element | null | undefined): PillExcludeLabel | null {
+export function pillExcludeLabel(active: Element | null | undefined): string | null {
   const pill = focusedExcludablePill(active);
   if (!pill) return null;
-  return pill.getAttribute("data-filter-state") === "exclude" ? "Stop excluding" : "Exclude";
+  return pill.getAttribute("data-filter-state") === "exclude" ? t("library.filter_pill.action_stop_excluding") : t("library.filter_pill.action_exclude");
 }
 
 /** Press the "−" button of the focused pill. False when no excludable pill has focus. */

@@ -6,6 +6,7 @@ import { computed, ref, watch } from "vue";
 import SettingRow from "./SettingRow.vue";
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
+import { t } from "../../i18n";
 import { api, type RunnerScriptId } from "../../services/api";
 import { RUNNER_SCRIPTS, normalizeRunnerScripts, scriptIds, withScript } from "../../utils/runnerOptions";
 
@@ -22,10 +23,10 @@ const status = useSaveStatus();
 
 const readScripts = async () => {
   const options = await api.getRpgmakerRunnerOptions();
-  if (!options.success) throw new Error(options.error || "Could not read the runner.");
+  if (!options.success) throw new Error(options.error || t("settings.runner_scripts.could_not_read_the_runner"));
   missing.value = options.runner_available ? options.scripts.filter((item) => !item.available).map((item) => item.id) : [];
 };
-const { loaded } = useSettingsGroupLoad("RPG Maker scripts", async () => {
+const { loaded } = useSettingsGroupLoad("settings.runner_scripts.rpgmaker_scripts", async () => {
   const settings = await api.getSettings();
   if (!settings) throw new Error("Settings response was empty");
   stored.value = saved = normalizeRunnerScripts(settings.rpgmaker_runner_scripts);
@@ -42,7 +43,7 @@ const save = async (value: string): Promise<boolean> => {
   stored.value = value;
   const ok = await status.run(async () => {
     const result = await api.saveSettings({ rpgmaker_runner_scripts: value });
-    if (!result?.success) throw new Error(result?.error || "Could not save setting.");
+    if (!result?.success) throw new Error(result?.error || t("settings.save_failed"));
     saved = value;
   }, () => save(value));
   // A newer choice may be on its way: only a failed value goes back.
@@ -52,10 +53,10 @@ const save = async (value: string): Promise<boolean> => {
 </script>
 
 <template>
-  <SettingRow layout="stacked" label="RPG Maker scripts at start"
-    help="Load in every RPG Maker MV and MZ game that starts with the RPG Maker Linux runner. A game can have its own choice on its Compatibility tab. No game files change."
+  <SettingRow layout="stacked" :label="t('settings.runner_scripts.rpgmaker_scripts_at_start')"
+    :help="t('settings.runner_scripts.load_in_every_rpgmaker_mv')"
     :save-state="status.state.value" :save-error="status.error.value" :save-retry="status.retry.value">
-    <p v-if="loaded && !available" class="mb-2 text-xs" style="color: var(--text-secondary)" data-testid="runner-scripts-reason">Install the RPG Maker Linux runner above to use these.</p>
+    <p v-if="loaded && !available" class="mb-2 text-xs" style="color: var(--text-secondary)" data-testid="runner-scripts-reason">{{ t("settings.runner_scripts.install_the_rpgmaker_linux_runner") }}</p>
     <div class="space-y-2">
       <label v-for="script in RUNNER_SCRIPTS" :key="script.id" class="runner-script" :class="{ 'runner-script--off': !usable || missing.includes(script.id) }">
         <input type="checkbox" class="mt-0.5 shrink-0" :checked="chosen.includes(script.id)" :data-testid="`runner-script-${script.id}`"
@@ -63,7 +64,7 @@ const save = async (value: string): Promise<boolean> => {
           @change="save(withScript(stored, script.id, ($event.target as HTMLInputElement).checked))" />
         <span class="min-w-0">
           <span class="block text-sm" style="color: var(--text-primary)">{{ script.label }}</span>
-          <span :id="`settings-runner-script-${script.id}`" class="block text-xs" style="color: var(--text-secondary)">{{ missing.includes(script.id) ? "Not in the installed runner." : script.help }}</span>
+          <span :id="`settings-runner-script-${script.id}`" class="block text-xs" style="color: var(--text-secondary)">{{ missing.includes(script.id) ? t("settings.runner_scripts.not_in_the_installed_runner") : script.help }}</span>
         </span>
       </label>
     </div>

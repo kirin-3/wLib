@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t, tCountPlain } from "../i18n/index.ts";
 import type { AppliedGameMatch, GameMatchMode, GameRecord } from "../services/api.ts";
 import { trackUiWork } from "./uiBusy.ts";
 
@@ -53,7 +54,7 @@ async function runBulkNow(
         catch { failures++; }
       }
       refresh();
-      if (failures) throw new Error(`Could not restore ${failures} game${failures === 1 ? "" : "s"}.`);
+      if (failures) throw new Error(tCountPlain("library.bulk.could_not_restore", failures));
     },
   };
 }
@@ -95,8 +96,8 @@ export const noInternetOnApplicable = (game: GameRecord, platform: string): bool
 /** Why "No internet on" is disabled for the selection, or "" when at least one game changes. */
 export const noInternetOnDisabledReason = (games: readonly GameRecord[], platform: string): string => {
   if (games.some((game) => noInternetOnApplicable(game, platform))) return "";
-  if (games.every((game) => !!game.block_network)) return "All selected games already have No internet on";
-  return "No internet needs the sandbox on Windows";
+  if (games.every((game) => !!game.block_network)) return t("library.bulk.all_selected_games_already");
+  return t("library.bulk.no_internet_needs_the_sandbox");
 };
 
 const splitTags = (tags: GameRecord["tags"]): string[] => {
@@ -170,9 +171,9 @@ export const findLinksDisabledReason = (
 ): string => {
   // A working thread no longer rules a game out: it can still gain sources.
   void sitesOff;
-  if (catalogState === "off") return "Needs the game catalog";
-  if (catalogState === "preparing") return "The catalog is still being prepared";
-  if (!games.length) return "Select games first";
+  if (catalogState === "off") return t("library.bulk.needs_the_game_catalog");
+  if (catalogState === "preparing") return t("library.bulk.catalog_is_still_being_prepared");
+  if (!games.length) return t("library.bulk.select_games_first");
   return "";
 };
 
@@ -199,13 +200,11 @@ export const isAutoApplyMatch = (result: FindLinksResultRoute): boolean =>
 /** The toast when Find or migrate sources changes nothing. */
 export const findLinksNothingMessage = (skipped: number, noAdditions: number): string => {
   if (noAdditions && !skipped) {
-    return noAdditions === 1
-      ? "No useful additions for the selected game."
-      : `No useful additions for ${noAdditions} games.`;
+    return tCountPlain("library.bulk.no_useful_additions_for_games", noAdditions);
   }
-  const parts = [`No games linked; ${skipped} skipped`];
-  if (noAdditions) parts.push(`${noAdditions} without useful additions`);
-  return `${parts.join(", ")}.`;
+  return noAdditions
+    ? t("library.bulk.none_linked_no_additions", { skipped, no_additions: noAdditions })
+    : t("library.bulk.none_linked", { skipped });
 };
 
 export type GameMatchApplyEntry =
@@ -236,19 +235,14 @@ export const formatMigrateToast = (
   versionSkippedGames: readonly string[],
 ): string => {
   const parts = [
-    `Updated ${changed} game${changed === 1 ? "" : "s"}`,
-    ...(skipped ? [`${skipped} skipped`] : []),
-    ...(failed ? [`${failed} failed`] : []),
+    tCountPlain("library.bulk.updated_games", changed),
+    ...(skipped ? [t("library.bulk.skipped", { skipped })] : []),
+    ...(failed ? [t("library.bulk.failed", { failed })] : []),
   ];
-  let message = parts.join(", ");
-  if (versionSkippedGames.length === 1) {
-    message += ` (1 version skipped: ${versionSkippedGames[0]})`;
-  } else if (versionSkippedGames.length > 1) {
-    const listed = versionSkippedGames.slice(0, 3).join(", ");
-    const suffix = versionSkippedGames.length > 3 ? "…" : "";
-    message += ` (${versionSkippedGames.length} versions skipped: ${listed}${suffix})`;
-  }
-  return `${message}.`;
+  const summary = parts.join(t("common.list_separator"));
+  if (!versionSkippedGames.length) return `${summary}.`;
+  const games = `${versionSkippedGames.slice(0, 3).join(t("common.list_separator"))}${versionSkippedGames.length > 3 ? "…" : ""}`;
+  return tCountPlain("library.bulk.with_versions_skipped", versionSkippedGames.length, { summary, games });
 };
 
 export async function applyBulkGameMatches(

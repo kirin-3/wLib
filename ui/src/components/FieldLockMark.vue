@@ -4,6 +4,7 @@
      While the field has focus, a short note says that own edits still save. -->
 <script setup lang="ts">
 import { IconLock } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import { LOCKED_EDIT_NOTE, fieldLockDescription, lockFieldLabel, type FieldLockState, type LockableField } from "../utils/metadataLocks";
 
 defineProps<{ field: LockableField; state: FieldLockState }>();
@@ -16,8 +17,8 @@ const emit = defineEmits<{ show: [field: LockableField, event: Event] }>();
       type="button"
       class="field-lock-mark"
       :data-testid="`lock-mark-${field}`"
-      :aria-label="`${lockFieldLabel(field)} is locked. Show metadata protection`"
-      :title="`${fieldLockDescription(field, state)} Click to see all locks.`"
+      :aria-label="t('game.locks.mark_label', { field: lockFieldLabel(field) })"
+      :title="t('game.locks.mark_hint', { description: fieldLockDescription(field, state) })"
       @click="emit('show', field, $event)"
     >
       <IconLock class="field-lock-icon" aria-hidden="true" />

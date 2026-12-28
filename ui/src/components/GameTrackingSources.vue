@@ -10,6 +10,7 @@ import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type GameTrackingResponse, type GameTrackingRole, type TrackingRole } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
+import { lowerInEnglish, t } from "../i18n";
 import {
   TRACKING_ROLES,
   TRACKING_ROLE_LABELS,
@@ -64,7 +65,7 @@ useEventListener(window, "wlib-refresh-library", () => {
 });
 
 const valueText = (role: TrackingRole, value: string): string =>
-  role === "status" ? trackingStatusLabel(value) : value || "No version yet";
+  role === "status" ? trackingStatusLabel(value) : value || t("game.tracking.no_version_yet");
 
 const choose = async (role: TrackingRole, value: string) => {
   const row = roleOf(role);
@@ -77,16 +78,19 @@ const choose = async (role: TrackingRole, value: string) => {
   try {
     const result = await api.setGameTrackingPolicy(gameId, role, option.policy);
     if (!result.success) {
-      if (props.gameId === gameId) actionError.value = { ...actionError.value, [role]: result.error || "Could not save the choice." };
+      if (props.gameId === gameId) actionError.value = { ...actionError.value, [role]: result.error || t("game.tracking.could_not_save_the_choice") };
       return;
     }
     await load();
     const previous = result.previous;
     if (result.changed && previous) {
-      const label = option.policy ? trackingPolicySummary(option.policy, role).toLowerCase() : "the library setting";
-      notifyUndo(`${TRACKING_ROLE_LABELS[role]} now follows ${label}.`, async () => {
+      const follows = TRACKING_ROLE_LABELS[role];
+      const message = option.policy
+        ? t("game.tracking.follows", { follows, choice: lowerInEnglish(trackingPolicySummary(option.policy, role)) })
+        : t("game.tracking.follows_library", { follows });
+      notifyUndo(message, async () => {
         const undone = await api.setGameTrackingPolicy(gameId, role, previous.tracking_policy?.[role] ?? null);
-        if (!undone.success) throw new Error(undone.error || "Could not undo the change");
+        if (!undone.success) throw new Error(undone.error || t("frame.undo_change_failed"));
         if (props.gameId === gameId) await load();
       });
     }
@@ -104,20 +108,19 @@ const choose = async (role: TrackingRole, value: string) => {
       <button type="button" class="tracking-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="tracking-sources-body"
         data-testid="tracking-sources-toggle" @click="open = !open">
         <span class="source-disclosure-text">
-          <span class="source-disclosure-title">Where updates and status come from</span>
-          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+          <span class="source-disclosure-title">{{ t("game.tracking.where_updates_and_status_come") }}</span>
+          <span class="source-disclosure-summary">{{ summaryText || t("game.tracking.same_as_the_library_setting") }}</span>
         </span>
         <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="tracking-sources-body" class="space-y-4">
       <p class="text-xs" style="color: var(--text-muted)">
-        Choose which site gives this game's version and its development status. A change shows the result again from what the
-        sites already reported: it sends no request, keeps your installed and skipped versions and is never reported as an update.
+        {{ t("game.tracking.choose_which_site_gives") }}
       </p>
-      <p v-if="!response" class="text-xs" style="color: var(--text-muted)">Loading…</p>
+      <p v-if="!response" class="text-xs" style="color: var(--text-muted)">{{ t("game.tracking.loading") }}</p>
       <p v-else-if="!response.success" class="text-xs" role="alert" style="color: var(--danger-text)">
-        {{ response.error || "Could not load the tracking sources." }}
+        {{ response.error || t("game.tracking.could_not_load_the_tracking") }}
       </p>
       <template v-else>
         <div v-for="role in TRACKING_ROLES" :key="role" class="tracking-role space-y-2" :data-testid="`tracking-role-${role}`">
@@ -133,19 +136,19 @@ const choose = async (role: TrackingRole, value: string) => {
             <p :id="`game-tracking-${role}-result`" class="tracking-result" :data-testid="`game-tracking-${role}-result`">
               <span class="tracking-value">{{ valueText(role, roleOf(role)?.value ?? "") }}</span>
               <span v-if="trackingAttribution(roleOf(role))"> · {{ trackingAttribution(roleOf(role)) }}</span>
-              <span v-else-if="roleOf(role)?.site"> · From {{ trackingSourceName(roleOf(role)?.site ?? "") }} (automatic)</span>
+              <span v-else-if="roleOf(role)?.site"> · {{ t("game.tracking.from_automatic", { site: trackingSourceName(roleOf(role)?.site ?? "") }) }}</span>
               <span class="block">{{ trackingChoiceText(roleOf(role)?.game_policy, roleOf(role)?.global_policy, role) }}</span>
               <span v-if="trackingConflictText(role, roleOf(role))" class="block" :data-testid="`game-tracking-${role}-conflicts`">
                 {{ trackingConflictText(role, roleOf(role)) }}.
-                {{ role === "version" ? "They are not compared, so neither alone counts as an update." : "The first source in your choice wins." }}
+                {{ role === "version" ? t("game.tracking.they_are_not_compared") : t("game.tracking.first_source_in_your_choice") }}
               </span>
             </p>
-            <ul v-if="roleOf(role)?.observations?.length" class="tracking-list" :aria-label="`${TRACKING_ROLE_LABELS[role]} by source`">
+            <ul v-if="roleOf(role)?.observations?.length" class="tracking-list" :aria-label="t('game.tracking.by_source', { role: TRACKING_ROLE_LABELS[role] })">
               <li v-for="item in roleOf(role)?.observations ?? []" :key="item.site" class="tracking-row" :data-site="item.site"
                 :data-available="item.available ? 'true' : 'false'">
                 <span class="tracking-name">{{ trackingSourceName(item.site) }}</span>
                 <span class="tracking-detail">
-                  {{ valueText(role, item.value) }}<template v-if="!item.available"> · Not in use now</template>
+                  {{ valueText(role, item.value) }}<template v-if="!item.available">{{ " " }}{{ t("game.tracking.not_in_use_now") }}</template>
                 </span>
               </li>
             </ul>

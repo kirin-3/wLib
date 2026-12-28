@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { LibraryFilterSet } from "./libraryFilters.ts";
 import { LIBRARY_SOURCES, NO_TAGS_FILTER, parseOwnership, tagFilterKey, type GameOwnership, type SourceMatch, type TagMatch } from "./libraryGames.ts";
 import { PLAY_STATUSES } from "./playStatus.ts";
@@ -39,10 +40,10 @@ export type ThreadStateFilter = (typeof THREAD_STATE_FILTER_VALUES)[number];
 // and is shown as "Completed" on purpose: the word of F95Zone and LewdCorner.
 // "Finished" on screen is the user's play status (PLAY_STATUS_LABELS).
 export const THREAD_STATE_FILTER_LABELS: Record<ThreadStateFilter, string> = {
-  finished: "Completed",
-  onhold: "On hold",
-  abandoned: "Abandoned",
-  ongoing: "Ongoing",
+  finished: t("common.thread_state.completed"),
+  onhold: t("common.thread_state.on_hold"),
+  abandoned: t("common.thread_state.abandoned"),
+  ongoing: t("common.thread_state.ongoing"),
 };
 // The Source issues filter section: device-local source migration issues.
 export const SOURCE_ISSUE_FILTER_VALUES = ["better_source", "source_gone", "source_off"] as const;
@@ -50,9 +51,9 @@ export type SourceIssueFilter = (typeof SOURCE_ISSUE_FILTER_VALUES)[number];
 // `better_source` stays the stored token of "Additional source available",
 // so saved filters and older wLib keep reading it.
 export const SOURCE_ISSUE_FILTER_LABELS: Record<SourceIssueFilter, string> = {
-  better_source: "Additional source available",
-  source_gone: "Source gone",
-  source_off: "Source turned off",
+  better_source: t("library.source_issue.additional_source"),
+  source_gone: t("library.source_issue.gone"),
+  source_off: t("library.source_issue.off"),
 };
 // Suggestions apart from source problems, in the section's order.
 export const SOURCE_ISSUE_FILTER_GROUPS: readonly {
@@ -60,8 +61,8 @@ export const SOURCE_ISSUE_FILTER_GROUPS: readonly {
   label: string;
   values: readonly SourceIssueFilter[];
 }[] = [
-  { id: "suggestions", label: "Suggestions", values: ["better_source"] },
-  { id: "attention", label: "Needs attention", values: ["source_gone", "source_off"] },
+  { id: "suggestions", label: t("library.source_issue.suggestions"), values: ["better_source"] },
+  { id: "attention", label: t("library.source_issue.needs_attention"), values: ["source_gone", "source_off"] },
 ];
 const SOURCE_ISSUE_ALIASES: Record<string, SourceIssueFilter> = { additional_source: "better_source" };
 
@@ -200,7 +201,7 @@ export const normalizeSourceMatch = (value: unknown): SourceMatch =>
   value === "all" ? "all" : "any";
 
 const defaultFilterGroup = (): LibraryFilterSet => ({
-  filterCollection: "All",
+  filterCollection: "All", // i18n-ignore: a saved value
   filterStatuses: [],
   filterOwnership: "",
   filterInstallState: "",
@@ -225,7 +226,7 @@ export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   cardSize: 2,
   sortBy: "title",
   sortDir: "asc",
-  filterCollection: "All",
+  filterCollection: "All", // i18n-ignore: a saved value
   filterStatuses: [],
   filterOwnership: "",
   filterInstallState: "",
@@ -288,47 +289,46 @@ export const chooseSortField = (current: SortState, field: SortField): SortState
 
 /** Names of the sort fields, as the View menu and its button show them. */
 export const SORT_FIELD_LABELS: Record<SortField, string> = {
-  title: "Title",
-  version: "Version",
-  play_status: "Status",
-  engine: "Engine",
-  date_added: "Date added",
-  last_played: "Last played",
-  recent_activity: "Recent activity",
-  playtime_seconds: "Playtime",
-  rating: "Rating",
-  weighted_rating: "Rating (adjusted)",
-  own_rating: "My rating",
-  series: "Series",
+  title: t("library.sort.title"),
+  version: t("library.sort.version"),
+  play_status: t("library.sort.play_status"),
+  engine: t("library.sort.engine"),
+  date_added: t("library.sort.date_added"),
+  last_played: t("library.sort.last_played"),
+  recent_activity: t("library.sort.recent_activity"),
+  playtime_seconds: t("library.sort.playtime"),
+  rating: t("library.sort.rating"),
+  weighted_rating: t("library.sort.rating_adjusted"),
+  own_rating: t("library.sort.my_rating"),
+  series: t("library.sort.series"),
 };
 
 /** Fields that only the list view column headers offered before; the View menu shows them in list view or while active. */
 export const LIST_ONLY_SORT_FIELDS: ReadonlySet<SortField> = new Set<SortField>(["version", "play_status", "engine"]);
 
-const SORT_ORDER_LABELS: Record<SortField, Record<SortDir, string>> = {
-  title: { asc: "A to Z", desc: "Z to A" },
-  play_status: { asc: "A to Z", desc: "Z to A" },
-  engine: { asc: "A to Z", desc: "Z to A" },
-  version: { asc: "Lowest first", desc: "Highest first" },
-  date_added: { asc: "Oldest first", desc: "Newest first" },
-  last_played: { asc: "Least recent first", desc: "Most recent first" },
-  recent_activity: { asc: "Least recent first", desc: "Most recent first" },
-  playtime_seconds: { asc: "Least played first", desc: "Most played first" },
-  rating: { asc: "Lowest first", desc: "Highest first" },
-  weighted_rating: { asc: "Lowest first", desc: "Highest first" },
-  own_rating: { asc: "Lowest first", desc: "Highest first" },
-  series: { asc: "A to Z", desc: "Z to A" },
-};
+// The kind of order of each field; each kind has its own words for both directions.
+const SORT_ORDERS = { // i18n-ignore: parts of the names of texts
+  title: "letters",
+  play_status: "letters",
+  engine: "letters",
+  version: "size",
+  date_added: "age",
+  last_played: "recent",
+  recent_activity: "recent",
+  playtime_seconds: "played",
+  rating: "size",
+  weighted_rating: "size",
+  own_rating: "size",
+  series: "letters",
+} as const satisfies Record<SortField, string>;
 
 /** The order a sort shows, in words that match the field: "Z to A", "Newest first". */
-export const sortOrderLabel = (field: SortField, dir: SortDir): string => SORT_ORDER_LABELS[field][dir];
+export const sortOrderLabel = (field: SortField, dir: SortDir): string => t(`library.sort_order.${SORT_ORDERS[field]}_${dir}`);
 
-/** The order after a comma, as in "Last played, least recent first". "A to Z" keeps its capitals. */
-export const sortOrderPhrase = (field: SortField, dir: SortDir): string => {
-  const label = sortOrderLabel(field, dir);
-  return /^[A-Z] /.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
-};
-const VALID_FILTER_COLLECTIONS = new Set<FilterCollection>([
+/** The order after a comma, as in "Last played, least recent first". */
+export const sortOrderPhrase = (field: SortField, dir: SortDir): string => t(`library.sort_order_after_comma.${SORT_ORDERS[field]}_${dir}`);
+
+const VALID_FILTER_COLLECTIONS = new Set<FilterCollection>([ // i18n-ignore: saved values
   "All",
   "Favorites",
   "Updates available",
@@ -337,6 +337,20 @@ const VALID_FILTER_COLLECTIONS = new Set<FilterCollection>([
   "Unplayed update",
   "Recently played",
 ]);
+
+/** Names of the quick filters as shown; the saved values are English. */
+export const QUICK_FILTER_LABELS: Record<FilterCollection, string> = {
+  "All": t("common.quick_filter.all"),
+  "Favorites": t("common.quick_filter.favorites"),
+  "Updates available": t("common.quick_filter.updates_available"),
+  "Update checks off": t("common.quick_filter.update_checks_off"),
+  "New since finished": t("common.quick_filter.new_since_finished"),
+  "Unplayed update": t("common.quick_filter.unplayed_update"),
+  "Recently played": t("common.quick_filter.recently_played"),
+};
+
+/** The shown name of a saved quick filter. */
+export const quickFilterLabel = (value: string): string => (Object.hasOwn(QUICK_FILTER_LABELS, value) ? QUICK_FILTER_LABELS[value as FilterCollection] : value);
 
 const normalizeStringArray = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
@@ -394,7 +408,7 @@ export const normalizeFilterStatuses = (
     ...new Set(
       normalizeStringArray(value)
         .filter((status) => status.length <= 40)
-        .map((status) => (status.toLowerCase() === "abandoned" ? "Archived" : status)),
+        .map((status) => (status.toLowerCase() === "abandoned" ? "Archived" : status)), // i18n-ignore: a saved value
     ),
   ];
   if (!validStatuses) return statuses;

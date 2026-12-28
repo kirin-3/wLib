@@ -3,6 +3,7 @@
 import { usePageResume } from "../composables/usePageResume";
 import { IconCloud } from "@tabler/icons-vue";
 import LibrarySyncPanel from "../components/LibrarySyncPanel.vue";
+import { t } from "../i18n";
 
 // A page in the tray may be unloaded (utils/pageResume.ts). The panel says when not.
 usePageResume("sync");
@@ -16,13 +17,13 @@ usePageResume("sync");
         style="color: var(--text-primary)"
       >
         <IconCloud class="ui-page-heading-icon" />
-        <span>Sync</span>
+        <span>{{ t("sync.page.sync") }}</span>
       </h2>
       <p
         class="text-sm"
         style="color: var(--text-secondary)"
       >
-        Keep your library in step across machines.
+        {{ t("sync.page.keep_your_library_in_step") }}
       </p>
     </header>
 

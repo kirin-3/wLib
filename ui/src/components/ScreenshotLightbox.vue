@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
+import { formatFixed, t } from "../i18n";
 import { gameCoverSrc, gameCoverError } from "../utils/gameCover";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { useModalKeyboard } from "../utils/modalKeyboard";
@@ -113,7 +114,7 @@ const fittedStyle = computed(() => {
         tabindex="-1"
         role="dialog"
         aria-modal="true"
-        aria-label="Screenshot viewer"
+        :aria-label="t('game.lightbox.screenshot_viewer')"
         class="screenshot-lightbox-dialog"
         @keydown.left.stop.prevent="prev"
         @keydown.right.stop.prevent="next"
@@ -121,7 +122,7 @@ const fittedStyle = computed(() => {
         <button
           type="button"
           class="screenshot-lightbox-close"
-          aria-label="Close viewer"
+          :aria-label="t('game.lightbox.close_viewer')"
           @click.stop="close"
         >
           ✕
@@ -130,7 +131,7 @@ const fittedStyle = computed(() => {
           v-if="images.length > 1"
           type="button"
           class="screenshot-lightbox-nav screenshot-lightbox-prev"
-          aria-label="Previous image"
+          :aria-label="t('game.lightbox.previous_image')"
           @click.stop="prev"
         >
           ‹
@@ -140,7 +141,7 @@ const fittedStyle = computed(() => {
             v-if="!failed && currentImage"
             :key="currentImage"
             :src="currentImage"
-            alt="Game screenshot"
+            :alt="t('game.lightbox.game_screenshot')"
             class="screenshot-lightbox-image"
             :style="fittedStyle"
             @load="onImageLoad"
@@ -152,20 +153,20 @@ const fittedStyle = computed(() => {
             class="screenshot-lightbox-placeholder"
             :style="fittedStyle"
             role="img"
-            aria-label="Image unavailable"
+            :aria-label="t('game.lightbox.image_unavailable')"
             @click.stop
           >
-            Image unavailable
+            {{ t("game.lightbox.image_unavailable") }}
           </div>
           <p class="screenshot-lightbox-counter">
-            {{ currentIndex + 1 }} of {{ images.length }}
+            {{ t("game.lightbox.of", { value: currentIndex + 1, number: formatFixed(images.length) }) }}
           </p>
         </div>
         <button
           v-if="images.length > 1"
           type="button"
           class="screenshot-lightbox-nav screenshot-lightbox-next"
-          aria-label="Next image"
+          :aria-label="t('game.lightbox.next_image')"
           @click.stop="next"
         >
           ›
