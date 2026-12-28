@@ -132,6 +132,7 @@ import CompanionToolsSettings from "../components/CompanionToolsSettings.vue";
 import LaunchCommandSettings from "../components/settings/LaunchCommandSettings.vue";
 import EasyRpgSettings from "../components/settings/EasyRpgSettings.vue";
 import RunnerScriptsSetting from "../components/settings/RunnerScriptsSetting.vue";
+import LanguageSettings from "../components/settings/LanguageSettings.vue";
 import AutoSaveBackupSettings from "../components/settings/AutoSaveBackupSettings.vue";
 import SaveBackupFolderSetting from "../components/settings/SaveBackupFolderSetting.vue";
 import DataFolderSetting from "../components/settings/DataFolderSetting.vue";
@@ -4338,6 +4339,8 @@ onScopeDispose(keepValue({
           </h3>
           <SettingsScopeMark :scope="sectionScope('appearance')" />
         </div>
+
+        <LanguageSettings />
 
         <SettingRow data-settings-row="appearance-static-8" data-keywords="old new look design skin logo font retro" data-settings-bound v-show="settingsRowVisible('appearance-static-8')"
           label="Style" help="Classic is the look wLib had before.">

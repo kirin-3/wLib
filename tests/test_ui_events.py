@@ -676,3 +676,137 @@ def test_a_window_that_shows_again_loses_no_event(
     assert [script for script, _main in page.scripts] == [
         ui_events.event_script("wlib-close-request", {"work": []})
     ]
+
+
+# --- the same page once more, for another language -------------------------------
+
+
+class AddressPage(FakePage):
+    """A page with an address, as `setUrl()` and a reload change it."""
+
+    def __init__(self, address: str) -> None:
+        from PyQt6.QtCore import QUrl
+
+        super().__init__()
+        self.address: QUrl = QUrl(address)
+        self.loads: list[str] = []
+        self.reloads: int = 0
+
+    def url(self) -> object:
+        return self.address
+
+    def setUrl(self, url: object) -> None:  # noqa: N802
+        from PyQt6.QtCore import QUrl
+
+        assert isinstance(url, QUrl)
+        self.address = url
+        self.loads.append(url.toString())
+
+    def triggerAction(self, _action: object) -> None:  # noqa: N802
+        self.reloads += 1
+
+    @property
+    def names(self) -> list[str]:
+        return [script.split('"')[1] for script, _main in self.scripts]
+
+
+ADDRESS = "http://127.0.0.1:42001/index.html?build=1.0%2Babc&gamingMode=1"
+
+
+def shown_page(address: str) -> tuple[AddressPage, FakeWindow]:
+    page = AddressPage(address)
+    window = FakeWindow(page)
+    ui_events.install(window)
+    window.events.shown.fire()
+    window.events.loaded.fire()
+    return page, window
+
+
+def test_a_page_loads_again_with_another_language(
+    qt_app: object, state: ui_events.UiEvents
+) -> None:
+    page, window = shown_page(f"{ADDRESS}#/settings")
+    ui_events.post_event("before")
+    process_until(qt_app, lambda: page.names == ["before"])
+
+    # From the thread of a bridge call.
+    answers: list[bool] = []
+    thread = threading.Thread(
+        target=lambda: answers.append(
+            ui_events.load_page({"lang": "de", "langFile": ""})
+        )
+    )
+    thread.start()
+    thread.join()
+    assert answers == [True]
+    ui_events.post_event("first", {"n": 1})
+    process_until(qt_app, lambda: page.loads != [])
+    ui_events.post_event("second")
+    process_until(qt_app, lambda: False, timeout=0.05)
+    assert page.loads == [f"{ADDRESS}&lang=de#/settings"]
+    # The old page gets nothing any more.
+    assert page.names == ["before"] and not state.loaded()
+    window.events.loaded.fire()
+    process_until(qt_app, lambda: len(page.scripts) == 3)
+    assert page.names == ["before", "first", "second"]
+
+    # Back to English: the address is as it was.
+    assert ui_events.load_page({"lang": "", "langFile": ""})
+    process_until(qt_app, lambda: len(page.loads) == 2)
+    assert page.loads[1] == f"{ADDRESS}#/settings"
+    assert page.reloads == 0
+
+
+def test_the_same_address_reloads(qt_app: object, state: ui_events.UiEvents) -> None:
+    """A corrected translation file: other texts, the same language."""
+    page, _window = shown_page(f"{ADDRESS}&lang=de&langFile=1#/stats")
+    assert ui_events.load_page({"lang": "de", "langFile": "1"})
+    process_until(qt_app, lambda: page.reloads == 1)
+    assert page.loads == [] and page.reloads == 1
+
+
+def test_a_page_that_does_not_come_is_loaded_once_more(
+    qt_app: object, state: ui_events.UiEvents, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ui_events, "LOAD_LIMIT_MS", 40)
+    page, window = shown_page(ADDRESS)
+    assert ui_events.load_page({"lang": "de"})
+    process_until(qt_app, lambda: page.reloads == 1)
+    process_until(qt_app, lambda: False, timeout=0.15)
+    assert (len(page.loads), page.reloads) == (1, 1)
+    ui_events.post_event("late")
+    window.events.loaded.fire()
+    process_until(qt_app, lambda: page.names == ["late"])
+    assert page.names == ["late"]
+
+
+def test_a_second_request_while_the_page_loads(
+    qt_app: object, state: ui_events.UiEvents
+) -> None:
+    page, window = shown_page(ADDRESS)
+    assert ui_events.load_page({"lang": "de"})
+    ui_events.post_event("one")
+    assert ui_events.load_page({"lang": "pl"})
+    ui_events.post_event("two")
+    process_until(qt_app, lambda: len(page.loads) == 2)
+    # The last one counts, and no event is lost or doubled.
+    assert page.loads == [f"{ADDRESS}&lang=de", f"{ADDRESS}&lang=pl"]
+    window.events.loaded.fire()
+    window.events.loaded.fire()
+    process_until(qt_app, lambda: len(page.scripts) == 2)
+    process_until(qt_app, lambda: False, timeout=0.05)
+    assert page.names == ["one", "two"]
+
+
+def test_without_a_page_nothing_loads(
+    qt_app: object, state: ui_events.UiEvents
+) -> None:
+    assert ui_events.load_page({"lang": "de"}) is False
+    window = FakeWindow(None)
+    ui_events.install(window)
+    window.events.shown.fire()
+    window.events.loaded.fire()
+    _ = ui_events.load_page({"lang": "de"})
+    process_until(qt_app, lambda: False, timeout=0.05)
+    # Events do not wait for a page that never comes.
+    assert state.loaded()

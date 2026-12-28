@@ -1,0 +1,17 @@
+{
+  "language.code": "de",
+  "language.name": "Deutsch",
+  "common.speed": "{{size}}/s",
+  "tray.open": "wLib öffnen",
+  "tray.release": "wLib {{version}} ist verfügbar",
+  "tray.pause": "Alle Downloads anhalten",
+  "tray.recent": "Zuletzt gespielt",
+  "tray.game_running": "{{title}} (läuft)",
+  "tray.quit": "",
+  "tray.status.downloads_one": "{{count}} Download",
+  "tray.status.downloads_other": "{{count}} Downloads",
+  "tray.status.minutes_left": "noch {{minutes}} Min.",
+  "stats.sessions_one": "eine Sitzung",
+  "stats.sessions_other": "{{count}} Sitzungen",
+  "stats.recap.lead": "Gespielt hast du <time>{{time}}</time>"
+}

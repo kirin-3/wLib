@@ -84,11 +84,13 @@ The wLib UI is a Vue 3 SPA built with the Composition API, TypeScript, and Vite.
 - Use `useTemplateRef` for element refs and give it the same key as the template's `ref` attribute.
 - Use `composables/useEventListener.ts` for listeners that run for a component's mounted lifetime. It registers on mount and cleans up with the component's effect scope.
 - A status poll keeps the old value when the new data is the same: compare with `sameJsonData()` or `sameIdSet()` (`utils/sameData.ts`) before you assign a ref. A new object renders every view that reads it again. With 1500 games, one Library render makes about 1 MiB of garbage. `useGameMoves`, `useRunningGames` and `useUpdateDownloads` do this.
-- Manage listeners explicitly when their lifetime depends on menu visibility, scroll pinning, webview readiness in `App.vue`, or the initial position in `components/TagColorPicker.vue`. Listeners owned by `utils/`, `main.ts`, and `services/api.ts` also manage their own lifetime.
+- Manage listeners explicitly when their lifetime depends on menu visibility, scroll pinning, webview readiness in `App.vue`, or the initial position in `components/TagColorPicker.vue`. Listeners owned by `utils/`, `main.ts`, `startApp.ts`, and `services/api.ts` also manage their own lifetime.
 
 ## Core Entry Points
 
-- `ui/src/main.ts`: app bootstrap and plugin registration.
+- `ui/src/main.ts`: the first step: styles, error reporter and the texts of the language ([Localization](localization.md)).
+- `ui/src/startApp.ts`: app bootstrap and plugin registration. `main.ts` imports it once the texts are there.
+- `ui/src/i18n/`: `t()`, `tCount()`, `formatNumber()`, `formatDate()` and the names of all texts.
 - `ui/src/router/index.ts`: route definitions.
 - `ui/src/services/api.ts`: the only frontend-to-backend bridge.
 
@@ -593,6 +595,8 @@ Keep these event names stable unless backend and frontend are updated together.
 
 The UI uses Tailwind utility classes plus CSS variables in `ui/src/style.css` for theming. Dark/light mode behavior should remain compatible across all updated components.
 
+Text comes from `locales/en.json` in the parts that were moved there: the Stats page and the language rows in Settings ([Localization](localization.md)). A translation can be 40 % longer than English, so let text wrap and never give a button or label a fixed width. New text in other files may use `t()` too.
+
 ### Page layout
 
 - Every top-level view opens with the shared header: `<h2 class="ui-page-heading ...">` containing an icon with `ui-page-heading-icon`, then a subtitle `<p>` in `--text-secondary` without a border or accent bar. Copy the heading markup from `SettingsView.vue`. Settings text uses `text-wrap: pretty` for help and body text and `text-wrap: balance` for titles (unscoped rules on `.settings-page` in `SettingsView.vue`).
@@ -638,6 +642,7 @@ wLib unloads the page of a window that is in the tray for ten minutes ([Process 
 - **Scope markers** (`utils/settingsScope.json`, `settingsScope.ts`, `components/settings/SettingsScopeMark.vue`). One chip after a title says "Synced" (library sync carries it: the key is in `GENERAL_SETTINGS_KEYS`) or "This device" (also path settings: a backup file has them, sync does not). Every section heading shows its scope. A group or a row shows a marker only when it differs from what is above it, so most rows have none. `settingsScope.json` lists each group and row with its setting `keys`, or `kept` for a value that is not a settings key. `SettingsGroup` and `SettingRow` read it by group id and by `data-settings-row` (on the Settings page only). `tests/test_settings_scope.py` fails when a marker does not agree with the backend key lists or a saved key has no row, and `settingsScope.test.ts` fails when a row or group is missing. Do not write the scope in a title or help text; keep a sentence only when it says more, for example where a password is stored.
 - **Navigation.** Section jumps convert viewport distances with `toCssPx` before adjusting the scroll offset. A resize observer keeps jumps aligned while the sidebar changes size. In the narrow section menu, Tab enters the selected section and arrows retain their native behavior. Theme, Text size and Animate covers are segmented controls (`.motion-toggle`): the chosen option has a `--brand-mark` edge on the accent glow and a check. `--brand-mark` is the accent with a limited lightness, so a custom accent also gives 3:1. Accent presets use one radio tab stop with arrow navigation. Custom color has its own tab stop.
 
+- **Language rows** (`components/settings/LanguageSettings.vue`, in Appearance). "Language" and "Try a translation file" are on the page only when `get_settings()` gives `languages`, which is empty while languages are hidden, so the search does not find them either. Both load the page again after a change (`utils/languageChange.ts`); a page with something to lose keeps its language and the row says so. While a file is tried, the language cannot be chosen. Browser mocks: `wlib-mock-languages`, `wlib-mock-language-texts`, `wlib-mock-translation-file` (the tried file, with the `code` of its language) and `wlib-mock-translation-choice` (the answer of the next choice).
 - `components/settings/SettingRow.vue` is the standard Settings row: a label (a `<label for>` when `controlId` is set, else an `<h4>`, or an `<h5>` inside a `SettingsGroup`; `labelId` and `helpId` replace their ids, which are `<controlId>-label` and `<controlId>-help`), help text (`help` prop or `#help` slot), the control (default slot) and a save status. `layout="inline"` puts the control on the right and wraps it under the text when less than 16rem is left; `layout="stacked"` puts it under the text (paths, lists), with `#actions` on the right of the label. `#after` holds extra content under the row. The root is the `.ui-card-row`, so `data-settings-row`, `data-settings-bound`, `data-keywords` and `v-show` go on the component and settings search treats it as a row.
 - **Help and screen readers.** `SettingRow` links its help to its control: with `controlId` it adds the help id (and the id of the error line while a save fails) to the control's `aria-describedby` after each render and keeps the ids that the slot sets; without it, the control box becomes a `role="group"` with the row's label and help. So do not write `help-id` / `aria-describedby` for the row's own control. `splitHelp()` (`utils/helpText.ts`) cuts help over 160 characters after a whole sentence: only that first part is spoken, so put the effect of the setting in the first sentences. A field inside a larger row links its own note.
 - **Button names.** A button that can stand twice on the page has an `aria-label` that starts with its visible text and names its item: "Remove collection Backlog", "Browse for the watch folder", "Check again: Sandbox tool".
@@ -713,20 +718,20 @@ wLib unloads the page of a window that is in the tray for ten minutes ([Process 
 
 ### Text size
 
-- Settings Appearance offers Small (14 px), Default (16 px), Large (18 px), and Extra large (20 px) via `utils/textSizePreference.ts` (localStorage key `wlib-text-size`), applied to `document.documentElement.style.fontSize` before mount by `main.ts`. Unknown values fall back to Default.
+- Settings Appearance offers Small (14 px), Default (16 px), Large (18 px), and Extra large (20 px) via `utils/textSizePreference.ts` (localStorage key `wlib-text-size`), applied to `document.documentElement.style.fontSize` before mount by `startApp.ts`. Unknown values fall back to Default.
 - Because layout uses `rem` units, the choice scales text and spacing together. The former `text-[10px]` / `text-[11px]` badges and counts are `text-[0.625rem]` / `text-[0.6875rem]` so small labels scale too.
 - The choice is per-device and is not included in backup or sync.
 
 ### Interface scale
 
 - The Appearance help text says how the three sizes relate: Text size changes the root font size and works with Interface scale; Interface scale zooms the whole window; while TV mode is on it uses 150% in place of Interface scale. In Auto, TV mode's help adds a line that says whether it is on now (Steam Gaming Mode).
-- Settings Appearance offers 80%–150% in 10% steps through `utils/interfaceScalePreference.ts` (localStorage key `wlib-interface-scale`), defaulting to 100%. `main.ts` loads it before mount; root CSS `zoom: var(--ui-scale, 1)` scales text, spacing, and fixed pixel sizes together.
+- Settings Appearance offers 80%–150% in 10% steps through `utils/interfaceScalePreference.ts` (localStorage key `wlib-interface-scale`), defaulting to 100%. `startApp.ts` loads it before mount; root CSS `zoom: var(--ui-scale, 1)` scales text, spacing, and fixed pixel sizes together.
 - Text size remains independent: Interface scale multiplies the chosen root font size. Reset returns Interface scale to 100% without changing Text size. Both choices stay on this device and are excluded from backup, export, and sync.
 - New window-sized surfaces must use `--app-vw` / `--app-vh` instead of raw viewport units, because root zoom also scales those units. Measure and clamp popups with viewport coordinates (`getBoundingClientRect()`, `innerWidth/Height`), then use `toCssPx()` once when writing CSS positions or dimensions.
 
 ### Motion
 
-- Settings Appearance offers **Animations** as a switch via `utils/motionPreference.ts` (localStorage key `wlib-ui-motion`). `main.ts` applies the saved choice before mount by toggling `.motion-off` on the root element.
+- Settings Appearance offers **Animations** as a switch via `utils/motionPreference.ts` (localStorage key `wlib-ui-motion`). `startApp.ts` applies the saved choice before mount by toggling `.motion-off` on the root element.
 - Settings Appearance also offers **Animate covers** (`Always`, `On hover`, `Never`; default `On hover`) via `utils/coverAnimation.ts` (localStorage key `wlib-cover-animation`, device-local, not in backup or sync). Library cards, list thumbnails and Updates entries render `CoverImage.vue`: the still card copy with the animated copy on top, and `html[data-cover-animation]` plus CSS decides which plays, so hover never re-renders. Covers stay still while Animations are off or while any game runs (`composables/useRunningGames.ts`). The detail modal and lightbox keep the original cover.
 - Turning motion off removes non-essential transitions and hover effects. Loading indicators stay visible. The choice is per-device and is not included in backup or sync.
 - In a scoped `<style>`, write the motion-off rule as `.motion-off .x { ... }`. Do not write `:global(.motion-off) .x`: Vue compiles it to a bare `.motion-off` rule, which drops `.x` and styles the root element instead. The same applies to `.light` and `html[data-input="controller"]`; a whole-selector `:global(.motion-off .x)` also works but is not scoped.
@@ -1161,7 +1166,7 @@ The Library shows active filter chips below the toolbar, with individual removal
 
 ### Stats page
 
-`views/StatsView.vue` (route `/stats`, sidebar link **Stats** with `IconChartBar`) shows what `getPlayStats(kind, year, month)` returns; the rules are in [Backend](backend.md) under `core/play_stats.py`. The cards are in `components/stats/`; texts, period limits, badge names and the calendar layout are in `utils/playStats.ts`.
+`views/StatsView.vue` (route `/stats`, sidebar link **Stats** with `IconChartBar`) shows what `getPlayStats(kind, year, month)` returns; the rules are in [Backend](backend.md) under `core/play_stats.py`. The cards are in `components/stats/`; period limits, the functions for times and names, and the calendar layout are in `utils/playStats.ts`. All text is in `locales/en.json` under `stats.`.
 
 - **Loading** (`composables/useStatsAhead.ts`): the route guard asks for the numbers of the shown period, so the wait overlaps the fade of the old page. The page takes that answer once, for the same period and within 2 seconds; a library refresh or a playtime tick drops it.
 - **On and off** (`composables/useStatsEnabled.ts`): `statsEnabled` is the one copy for the sidebar, the route guard, the page and Settings. localStorage `wlib-stats-enabled` holds the last known value for the first paint. Without it, the entry stays hidden until `getSettings()` answers, so it never shows for a moment. The newest value wins: an older answer cannot replace a choice. A full `wlib-refresh-library` (sync, import) reads the setting again; when it is off, `App.vue` opens the Library.

@@ -4,6 +4,7 @@
 // no time zone moves them.
 import { reactive } from "vue";
 import type { StatsBadge, StatsBadgeId, StatsDay, StatsMonth, StatsPeriodKind, StatsStreak } from "../services/api";
+import { formatDate, formatLocale, formatNumber, t, tCount, type CountName } from "../i18n/index.ts";
 import { dayText } from "./dateText.ts";
 
 // --- the period -------------------------------------------------------------
@@ -73,8 +74,8 @@ export const chooseStatsPeriod = (period: ShownPeriod, today: string): void => {
 // --- texts ------------------------------------------------------------------
 
 const utcDate = (day: string): Date => new Date(`${day}T00:00:00Z`);
-const inUtc = (day: string, options: Intl.DateTimeFormatOptions, locale?: string): string =>
-  utcDate(day).toLocaleDateString(locale, { ...options, timeZone: "UTC" });
+const inUtc = (day: string, options: Intl.DateTimeFormatOptions, locale = formatLocale()): string =>
+  formatDate(utcDate(day), { ...options, timeZone: "UTC" }, locale);
 
 /** "March 2027" for "2027-03". */
 export const monthText = (key: string, locale?: string): string => inUtc(`${key}-01`, { year: "numeric", month: "long" }, locale);
@@ -83,38 +84,36 @@ export const statsDayText = (day: string, locale?: string): string =>
   inUtc(day, { weekday: "short", year: "numeric", month: "short", day: "numeric" }, locale);
 
 export const periodText = ({ kind, year, month }: ShownPeriod, locale?: string): string =>
-  kind === "all" ? "All time" : kind === "year" ? String(year) : monthText(monthKey({ year, month }), locale);
-
-export const plural = (count: number, one: string, many = `${one}s`): string => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+  kind === "all" ? t("stats.period.all") : kind === "year" ? String(year) : monthText(monthKey({ year, month }), locale);
 
 /** "2 h 10 min", "45 min", "Under 1 min", and "0 min" for no time. */
 export const timeText = (seconds: number): string => {
-  if (seconds <= 0) return "0 min";
-  if (seconds < 60) return "Under 1 min";
+  if (seconds <= 0) return t("stats.time.none");
+  if (seconds < 60) return t("stats.time.under_minute");
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
-  if (!hours) return `${minutes} min`;
-  return minutes ? `${hours.toLocaleString()} h ${minutes} min` : `${hours.toLocaleString()} h`;
+  if (!hours) return t("stats.time.minutes", { minutes });
+  return minutes ? t("stats.time.hours_minutes", { hours: formatNumber(hours), minutes }) : t("stats.time.hours", { hours: formatNumber(hours) });
 };
 
 /** "80 %", never "0 %" or "100 %" for a part that is neither. */
 export const shareText = (share: number): string => {
   const percent = Math.round(share * 100);
-  if (share > 0 && percent === 0) return "under 1 %";
-  if (share < 1 && percent === 100) return "over 99 %";
-  return `${percent} %`;
+  if (share > 0 && percent === 0) return t("stats.share.below_1");
+  if (share < 1 && percent === 100) return t("stats.share.above_99");
+  return t("stats.share.percent", { percent });
 };
 
 /** "5 h more than in 2026", for the recap. */
 export const yearBeforeText = (seconds: number, before: number | null, year: number): string => {
   if (before === null) return "";
   const difference = seconds - before;
-  if (Math.abs(difference) < 60) return `As much as in ${year - 1}`;
-  return `${timeText(Math.abs(difference))} ${difference > 0 ? "more" : "less"} than in ${year - 1}`;
+  if (Math.abs(difference) < 60) return t("stats.recap.as_much", { year: year - 1 });
+  return t(difference > 0 ? "stats.recap.more" : "stats.recap.less", { time: timeText(Math.abs(difference)), year: year - 1 });
 };
 
 /** "Mar 4, 2027 to Mar 7, 2027", or the one day. */
-export const streakText = ({ start, end }: StatsStreak): string => (start === end ? dayText(start) : `${dayText(start)} to ${dayText(end)}`);
+export const streakText = ({ start, end }: StatsStreak): string => (start === end ? dayText(start) : t("stats.date_range", { start: dayText(start), end: dayText(end) }));
 
 // --- badges -----------------------------------------------------------------
 
@@ -125,17 +124,18 @@ interface BadgeText {
   unit: "time" | "games" | "days" | "sessions" | "versions";
 }
 
+const badgeText = (id: StatsBadgeId, unit: BadgeText["unit"]): BadgeText => ({ name: t(`stats.badges.${id}.name`), rule: t(`stats.badges.${id}.rule`), unit });
 export const BADGE_TEXTS: Readonly<Record<StatsBadgeId, BadgeText>> = {
-  time_well_spent: { name: "Time well spent", rule: "Play for 10, 50 and 200 hours in total.", unit: "time" },
-  around_the_block: { name: "Around the block", rule: "Play 5, 15 and 40 different games.", unit: "games" },
-  going_steady: { name: "Going steady", rule: "Play one game for 5, 15 and 40 hours.", unit: "time" },
-  regular: { name: "Regular", rule: "Play on 3, 7 and 30 days in a row.", unit: "days" },
-  one_more_scene: { name: "One more scene", rule: "Play for 2, 4 and 8 hours in one session.", unit: "time" },
-  night_owl: { name: "Night owl", rule: "Start 10 sessions between midnight and 5:00.", unit: "sessions" },
-  happy_ending: { name: "Happy ending", rule: "Finish 1, 10 and 25 games.", unit: "games" },
-  patch_notes_fan: { name: "Patch notes fan", rule: "Play 3, 5 and 10 versions of one game.", unit: "versions" },
-  old_flame: { name: "Old flame", rule: "Return to a game after 180 days or more.", unit: "games" },
-  backlog_buster: { name: "Backlog buster", rule: "Play a game for the first time more than a year after you added it.", unit: "games" },
+  time_well_spent: badgeText("time_well_spent", "time"),
+  around_the_block: badgeText("around_the_block", "games"),
+  going_steady: badgeText("going_steady", "time"),
+  regular: badgeText("regular", "days"),
+  one_more_scene: badgeText("one_more_scene", "time"),
+  night_owl: badgeText("night_owl", "sessions"),
+  happy_ending: badgeText("happy_ending", "games"),
+  patch_notes_fan: badgeText("patch_notes_fan", "versions"),
+  old_flame: badgeText("old_flame", "games"),
+  backlog_buster: badgeText("backlog_buster", "games"),
 };
 
 export interface BadgeView extends BadgeText {
@@ -152,7 +152,7 @@ export interface BadgeView extends BadgeText {
 // One decimal while the goal is small, and always rounded down: 9.99 hours are not 10.
 const hoursText = (seconds: number, goal: number): string => {
   const steps = goal < 10 * 3600 ? 10 : 1;
-  return (Math.floor((seconds / 3600) * steps) / steps).toLocaleString();
+  return formatNumber(Math.floor((seconds / 3600) * steps) / steps);
 };
 
 export const badgeView = ({ id, levels, value, level }: StatsBadge): BadgeView => {
@@ -160,9 +160,10 @@ export const badgeView = ({ id, levels, value, level }: StatsBadge): BadgeView =
   const goal = levels[level];
   const single = levels.length === 1;
   const earned = level > 0;
-  const view = { ...text, id, earned, state: !earned ? "Not earned yet" : single ? "Earned" : `Level ${level} of ${levels.length}`, progress: "", share: earned ? 1 : 0 };
+  const view = { ...text, id, earned, state: !earned ? t("stats.badges.not_earned") : single ? t("stats.badges.earned") : t("stats.badges.level", { level, levels: levels.length }), progress: "", share: earned ? 1 : 0 };
   if (goal === undefined || goal === 1) return view;
-  const progress = text.unit === "time" ? `${hoursText(value, goal)} of ${goal / 3600} hours` : `${value.toLocaleString()} of ${goal} ${text.unit}`;
+  const time = text.unit === "time";
+  const progress = tCount(`stats.badges.progress.${text.unit}` satisfies CountName, time ? goal / 3600 : goal, { done: time ? hoursText(value, goal) : formatNumber(value) });
   return { ...view, progress, share: Math.min(1, value / goal) };
 };
 
@@ -172,7 +173,9 @@ const DAY_MS = 86_400_000;
 const addDays = (day: string, days: number): string => new Date(utcDate(day).getTime() + days * DAY_MS).toISOString().slice(0, 10);
 
 /** The color step of a day: none, under 1 h, 1 to 2 h, 2 to 4 h, 4 h and more. */
-export const CALENDAR_STEPS = ["No play", "Under 1 h", "1 to 2 h", "2 to 4 h", "4 h or more"] as const;
+export const CALENDAR_STEPS: readonly string[] = [
+  t("stats.calendar.steps.none"), t("stats.calendar.steps.under_1"), t("stats.calendar.steps.1_to_2"), t("stats.calendar.steps.2_to_4"), t("stats.calendar.steps.4_or_more"),
+];
 export const calendarStep = (seconds: number): number => (seconds <= 0 ? 0 : seconds < 3600 ? 1 : seconds < 7200 ? 2 : seconds < 14_400 ? 3 : 4);
 
 /** The first day of the week where the user lives: 0 is Sunday. Monday when it is not known. */

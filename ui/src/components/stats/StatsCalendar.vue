@@ -5,6 +5,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 import { IconCalendarStats } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import type { PlayStats } from "../../services/api";
 import { toCssPx } from "../../utils/interfaceScalePreference";
 import type { Direction } from "../../utils/controllerInput";
@@ -50,7 +51,9 @@ watch(() => [props.calendar.start, props.calendar.end, asList.value], () => {
   void showNewest();
 });
 
-const dayName = (day: CalendarDay): string => `${statsDayText(day.date)}: ${day.seconds ? timeText(day.seconds) : "no play"}`;
+const dayName = (day: CalendarDay): string => (day.seconds
+  ? t("stats.calendar.day_label", { day: statsDayText(day.date), time: timeText(day.seconds) })
+  : t("stats.calendar.day_label_none", { day: statsDayText(day.date) }));
 
 // The tooltip stands in the card, not in the scroller, which would cut it off.
 const tip = ref<{ day: CalendarDay; x: number; y: number; align: "start" | "center" | "end" } | null>(null);
@@ -107,17 +110,17 @@ defineExpose({ moveDay });
 
 <template>
   <StatsCard
-    title="Days played" :icon="IconCalendarStats" data-testid="stats-calendar"
-    :note="kind === 'all' ? 'The last 12 months.' : undefined"
+    :title="t('stats.calendar.title')" :icon="IconCalendarStats" data-testid="stats-calendar"
+    :note="kind === 'all' ? t('stats.calendar.last_year') : undefined"
   >
     <template #actions>
-      <button type="button" class="ui-card-btn" :aria-pressed="asList" data-testid="stats-calendar-list" @click="asList = !asList">Show as list</button>
+      <button type="button" class="ui-card-btn" :aria-pressed="asList" data-testid="stats-calendar-list" @click="asList = !asList">{{ t('stats.calendar.as_list') }}</button>
     </template>
 
     <div v-if="asList" class="stats-list-box">
-      <p v-if="!list.length" class="text-sm" style="color: var(--text-secondary)">No days with play.</p>
+      <p v-if="!list.length" class="text-sm" style="color: var(--text-secondary)">{{ t('stats.calendar.no_days') }}</p>
       <table v-else class="stats-list">
-        <thead><tr><th scope="col">{{ kind === "month" ? "Day" : "Month" }}</th><th scope="col">Playtime</th></tr></thead>
+        <thead><tr><th scope="col">{{ kind === "month" ? t("stats.calendar.day") : t("stats.calendar.month") }}</th><th scope="col">{{ t("stats.calendar.playtime") }}</th></tr></thead>
         <tbody>
           <tr v-for="row in list" :key="row.key"><th scope="row">{{ row.name }}</th><td>{{ timeText(row.seconds) }}</td></tr>
         </tbody>
@@ -126,7 +129,7 @@ defineExpose({ moveDay });
 
     <div v-else ref="root" class="stats-calendar" :class="`stats-calendar--${layout}`">
       <div v-if="tip" class="stats-tip" :class="`stats-tip--${tip.align}`" :style="{ left: `${tip.x}px`, top: `${tip.y}px` }" aria-hidden="true" data-testid="stats-tip">
-        <strong>{{ tip.day.seconds ? timeText(tip.day.seconds) : "No play" }}</strong> <span>{{ statsDayText(tip.day.date) }}</span>
+        <strong>{{ tip.day.seconds ? timeText(tip.day.seconds) : t("stats.calendar.steps.none") }}</strong> <span>{{ statsDayText(tip.day.date) }}</span>
       </div>
       <div v-if="layout === 'strip'" class="stats-weekdays" aria-hidden="true">
         <span v-for="(name, index) in names" :key="name">{{ index % 2 === 0 ? name : "" }}</span>
@@ -137,7 +140,7 @@ defineExpose({ moveDay });
             <span v-for="label in labels" :key="label.week" :style="{ gridColumnStart: label.week + 1 }">{{ label.text }}</span>
           </div>
           <div v-else class="stats-day-names" aria-hidden="true"><span v-for="name in names" :key="name">{{ name }}</span></div>
-          <div ref="gridEl" class="stats-grid" role="grid" aria-label="Playtime of each day" aria-readonly="true" @keydown="onKeydown" @mouseleave="onLeave">
+          <div ref="gridEl" class="stats-grid" role="grid" :aria-label="t('stats.calendar.grid_label')" aria-readonly="true" @keydown="onKeydown" @mouseleave="onLeave">
             <div v-for="(row, rowIndex) in rows" :key="rowIndex" role="row" class="stats-row">
               <template v-for="(day, index) in row" :key="index">
                 <span v-if="!day" role="presentation"></span>

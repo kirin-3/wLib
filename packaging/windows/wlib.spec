@@ -17,6 +17,7 @@ icon_file = project_root / "packaging" / "windows" / "wlib.ico"
 datas = [
     (str(project_root / "ui" / "dist"), "ui/dist"),
     (str(extension_root), "extension"),
+    (str(project_root / "locales"), "locales"),
     (str(project_root / "wlib.png"), "."),
     (str(project_root / "wlib-tray.png"), "."),
 ]

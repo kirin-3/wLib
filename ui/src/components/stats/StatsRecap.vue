@@ -3,64 +3,69 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { IconConfetti } from "@tabler/icons-vue";
+import { t, tCount } from "../../i18n";
 import type { StatsGameRef, StatsRecap } from "../../services/api";
-import { monthText, plural, shareText, streakText, timeText, yearBeforeText } from "../../utils/playStats";
+import { monthText, shareText, streakText, timeText, yearBeforeText } from "../../utils/playStats";
+import TText from "../TText.vue";
 import StatsCard from "./StatsCard.vue";
 
 const props = defineProps<{ recap: StatsRecap; year: number; openGame: (game: StatsGameRef) => void; openTag: (name: string) => void }>();
 
 const NAMES_SHOWN = 8;
-const lists = computed(() => [
-  { id: "first", title: "Played for the first time", games: props.recap.first_played },
-  { id: "completed", title: "Finished", games: props.recap.completed },
-].filter((list) => list.games.length).map((list) => ({ ...list, shown: list.games.slice(0, NAMES_SHOWN), more: Math.max(0, list.games.length - NAMES_SHOWN) })));
+const lists = computed(() => ([
+  { id: "first", title: "stats.recap.first_played", games: props.recap.first_played },
+  { id: "completed", title: "stats.recap.completed", games: props.recap.completed },
+] as const).filter((list) => list.games.length).map((list) => ({ ...list, title: t(list.title, { games: tCount("stats.games", list.games.length) }), shown: list.games.slice(0, NAMES_SHOWN), more: Math.max(0, list.games.length - NAMES_SHOWN) })));
 const before = computed(() => yearBeforeText(props.recap.seconds, props.recap.seconds_before, props.year));
 </script>
 
 <template>
-  <StatsCard :title="recap.finished ? `Your ${year}` : `Your ${year} so far`" :icon="IconConfetti" data-testid="stats-recap">
-    <template v-if="!recap.finished" #actions><span class="stats-open-year">Not finished yet</span></template>
+  <StatsCard :title="t(recap.finished ? 'stats.recap.title' : 'stats.recap.title_so_far', { year })" :icon="IconConfetti" data-testid="stats-recap">
+    <template v-if="!recap.finished" #actions><span class="stats-open-year">{{ t('stats.recap.not_finished') }}</span></template>
     <p v-if="recap.seconds" class="stats-recap-lead" data-recap="time">
-      <strong>{{ timeText(recap.seconds) }}</strong> of play<template v-if="before">. <span>{{ before }}</span></template>
+      <TText :name="before ? 'stats.recap.lead_compared' : 'stats.recap.lead'" :values="{ time: timeText(recap.seconds), comparison: before }">
+        <template #time="{ text }"><strong>{{ text }}</strong></template>
+        <template #before="{ text }"><span>{{ text }}</span></template>
+      </TText>
     </p>
     <div class="stats-recap-parts">
       <section v-if="recap.top_games.length" data-recap="games">
-        <h4>Your games of the year</h4>
+        <h4>{{ t('stats.recap.games') }}</h4>
         <ol class="stats-recap-games">
           <li v-for="(game, index) in recap.top_games" :key="index">
-            <button v-if="game.game_id !== null" type="button" class="stats-link" title="Open the game's details" @click="openGame(game)">{{ game.title }}</button>
-            <span v-else>{{ game.title }} (removed)</span>
+            <button v-if="game.game_id !== null" type="button" class="stats-link" :title="t('stats.open_game')" @click="openGame(game)">{{ game.title }}</button>
+            <span v-else>{{ t('stats.removed_title', { title: game.title }) }}</span>
             <span class="stats-recap-time">{{ timeText(game.seconds) }}</span>
           </li>
         </ol>
       </section>
       <section v-if="recap.tags.length" data-recap="tags">
-        <h4>Your taste of the year</h4>
+        <h4>{{ t('stats.recap.tags') }}</h4>
         <ul class="stats-chips">
           <li v-for="tag in recap.tags" :key="tag.name">
-            <button v-if="tag.in_library" type="button" class="stats-chip stats-chip--link" title="Show games with this tag" @click="openTag(tag.name)">{{ tag.name }} <span>{{ shareText(tag.share) }}</span></button>
+            <button v-if="tag.in_library" type="button" class="stats-chip stats-chip--link" :title="t('stats.recap.open_tag')" @click="openTag(tag.name)">{{ tag.name }} <span>{{ shareText(tag.share) }}</span></button>
             <span v-else class="stats-chip">{{ tag.name }} <span>{{ shareText(tag.share) }}</span></span>
           </li>
         </ul>
-        <p class="stats-recap-small">Tags that you played more than your library would suggest, with their share of the playtime.</p>
+        <p class="stats-recap-small">{{ t('stats.recap.tags_help') }}</p>
       </section>
       <section v-for="list in lists" :key="list.id" :data-recap="list.id">
-        <h4>{{ list.title }}: {{ plural(list.games.length, "game") }}</h4>
+        <h4>{{ list.title }}</h4>
         <ul class="stats-recap-names">
           <li v-for="(game, index) in list.shown" :key="index">
-            <button v-if="game.game_id !== null" type="button" class="stats-link" title="Open the game's details" @click="openGame(game)">{{ game.title }}</button>
-            <span v-else>{{ game.title }} (removed)</span>
+            <button v-if="game.game_id !== null" type="button" class="stats-link" :title="t('stats.open_game')" @click="openGame(game)">{{ game.title }}</button>
+            <span v-else>{{ t('stats.removed_title', { title: game.title }) }}</span>
           </li>
-          <li v-if="list.more">and {{ list.more }} more</li>
+          <li v-if="list.more">{{ t('stats.recap.more_games', { number: list.more }) }}</li>
         </ul>
       </section>
       <section v-if="recap.longest_streak" data-recap="streak">
-        <h4>Most days in a row</h4>
-        <p class="stats-recap-value">{{ plural(recap.longest_streak.days, "day") }}</p>
+        <h4>{{ t('stats.recap.streak') }}</h4>
+        <p class="stats-recap-value">{{ tCount('stats.days', recap.longest_streak.days) }}</p>
         <p class="stats-recap-small">{{ streakText(recap.longest_streak) }}</p>
       </section>
       <section v-if="recap.busiest_month" data-recap="month">
-        <h4>Busiest month</h4>
+        <h4>{{ t('stats.recap.busiest_month') }}</h4>
         <p class="stats-recap-value">{{ monthText(recap.busiest_month.month) }}</p>
         <p class="stats-recap-small">{{ timeText(recap.busiest_month.seconds) }}</p>
       </section>

@@ -94,6 +94,38 @@ def _fresh_main_window():
     desktop_notify.set_tray_sender(None)
 
 
+@pytest.fixture(autouse=True)
+def _english(monkeypatch):
+    """Each test starts in English with languages hidden, and an unknown name of
+    a text is an error (core/i18n.py)."""
+    from core import i18n
+
+    monkeypatch.delenv(i18n.SHOW_VARIABLE, raising=False)
+    monkeypatch.setattr(i18n, "strict", True)
+    i18n.reset_for_tests()
+    yield
+    i18n.reset_for_tests()
+
+
+@pytest.fixture
+def test_languages(tmp_path_factory, monkeypatch):
+    """Languages are shown, and wLib has English and the ones of
+    tests/fixtures/locales/. The computer is English. Gives the folder."""
+    from core import host_platform, i18n
+
+    folder = tmp_path_factory.mktemp("locales")
+    root = Path(ROOT_DIR)
+    for source in (
+        root / "locales" / "en.json",
+        *(root / "tests/fixtures/locales").glob("*.json"),
+    ):
+        shutil.copy(source, folder)
+    monkeypatch.setenv(i18n.SHOW_VARIABLE, "1")
+    monkeypatch.setattr(i18n, "locales_dir", lambda: str(folder))
+    monkeypatch.setattr(host_platform, "preferred_languages", lambda: ["en-US"])
+    return folder
+
+
 _qt_app: list[object] = []
 
 

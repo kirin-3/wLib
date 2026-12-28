@@ -2,6 +2,7 @@
 // Whether Stats is on (`stats_enabled`, synced): one copy for the sidebar, the
 // route, the Stats page and Settings, and the one way to turn it off.
 import { readonly, ref } from "vue";
+import { t, tCount } from "../i18n";
 import { api, onWebviewReady } from "../services/api";
 import { confirmChoice } from "../utils/confirm";
 import { refreshEventGameIds } from "../utils/libraryRefresh";
@@ -74,18 +75,16 @@ export const turnStatsOff = async (run: (work: () => Promise<void>) => Promise<u
   // An older count would offer nothing, or something that is gone.
   const removed = (await api.getSettings()).removed_games_count;
   const { confirmed, checked } = await confirmChoice({
-    title: "Turn off Stats?",
-    message: "The Stats page goes away, and wLib works out no more statistics. Sessions are still recorded for the Journal of each game."
-      + " While Stats is off, a game that you remove leaves no play history."
-      + (removed ? `\n\n${removed === 1 ? "The play history of 1 removed game is" : `The play histories of ${removed} removed games are`} kept, and shown again when you turn Stats on.` : ""),
-    confirmLabel: "Turn off",
-    ...(removed ? { checkboxLabel: `Forget ${removed === 1 ? "this history" : "these histories"} for good, on all synced computers` } : {}),
+    title: t("stats.off.title"),
+    message: [t("stats.off.message"), ...(removed ? [tCount("stats.off.kept", removed)] : [])].join("\n\n"),
+    confirmLabel: t("stats.off.confirm_button"),
+    ...(removed ? { checkboxLabel: tCount("stats.off.forget", removed) } : {}),
   });
   if (!confirmed) return false;
   await run(async () => {
     if (checked) {
       const result = await api.forgetRemovedGames();
-      if (result.success === false) throw new Error(result.error || "The histories could not be deleted");
+      if (result.success === false) throw new Error(result.error || t("stats.off.forget_failed"));
     }
     await saveStatsEnabled(false);
   });

@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Translations
+
+# A quick check of the language files with the line of each mistake, for people
+# who translate and do not run the tests (locales/README.md).
+on:
+  pull_request:
+    paths:
+      - 'locales/**'
+      - 'core/translation_files.py'
+      - 'scripts/locales.py'
+      - '.github/workflows/translations.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'locales/**'
+      - 'core/translation_files.py'
+      - 'scripts/locales.py'
+      - '.github/workflows/translations.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: translations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check the language files
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # Only the standard library, so there is nothing to install.
+      - name: Check
+        run: python scripts/locales.py check

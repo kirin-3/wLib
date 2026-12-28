@@ -18,7 +18,7 @@ import ControllerSelect from "./components/ControllerSelect.vue";
 import { noteController } from "./utils/controllerButtons";
 import { startControllerInput } from "./utils/controllerInput";
 import { onWindowActivated, startPoller, type Poller } from "./utils/polling";
-import { collectPageState, commitTypedField, forgetViewState, registeredFacts, resumePage, startPageReports, watchFields, type PageFacts } from "./utils/pageResume";
+import { collectPageState, commitTypedField, describePage, forgetViewState, registeredFacts, resumePage, startPageReports, watchFields, type PageFacts } from "./utils/pageResume";
 import { useKeptScroll } from "./composables/usePageResume";
 import { keepAppState } from "./utils/pageAppState";
 import { isUiBusy, onUiBusyChange } from "./utils/uiBusy";
@@ -999,6 +999,7 @@ onMounted(() => {
     }
     await onboardingStarted;
     startDone = true;
+    describePage(pageFacts, () => collectPageState(route.fullPath));
     stopPageReports = startPageReports(document, pageFacts, () => collectPageState(route.fullPath),
       (mayUnload, reason, state) => api.reportPageState(mayUnload, reason, state));
   });

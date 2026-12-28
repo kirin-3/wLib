@@ -2,25 +2,26 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { IconMedal } from "@tabler/icons-vue";
+import { t, tCount } from "../../i18n";
 import type { PlayStats } from "../../services/api";
-import { monthText, plural, statsDayText, streakText, timeText } from "../../utils/playStats";
+import { monthText, statsDayText, streakText, timeText } from "../../utils/playStats";
 import StatsCard from "./StatsCard.vue";
 
 const props = defineProps<{ records: PlayStats["records"] }>();
 const rows = computed(() => {
   const { longest_session: session, longest_streak: streak, best_day: day, busiest_month: month, current_streak: now } = props.records;
   return [
-    session && { id: "session", name: "Longest session", value: timeText(session.seconds), note: `${session.title}${session.removed ? " (removed)" : ""}, ${statsDayText(session.date)}` },
-    streak && { id: "streak", name: "Most days in a row", value: plural(streak.days, "day"), note: streakText(streak) },
-    now !== null && { id: "current", name: "Days in a row now", value: plural(now, "day"), note: now ? "It ends when a day passes without 5 minutes of play." : "" },
-    day && { id: "day", name: "Best day", value: timeText(day.seconds), note: statsDayText(day.date) },
-    month && { id: "month", name: "Busiest month", value: monthText(month.month), note: timeText(month.seconds) },
+    session && { id: "session", name: t("stats.records.longest_session"), value: timeText(session.seconds), note: t("stats.records.longest_session_note", { title: session.removed ? t("stats.removed_title", { title: session.title }) : session.title, day: statsDayText(session.date) }) },
+    streak && { id: "streak", name: t("stats.records.longest_streak"), value: tCount("stats.days", streak.days), note: streakText(streak) },
+    now !== null && { id: "current", name: t("stats.records.current_streak"), value: tCount("stats.days", now), note: now ? t("stats.records.current_streak_note") : "" },
+    day && { id: "day", name: t("stats.records.best_day"), value: timeText(day.seconds), note: statsDayText(day.date) },
+    month && { id: "month", name: t("stats.records.busiest_month"), value: monthText(month.month), note: timeText(month.seconds) },
   ].filter((row) => !!row);
 });
 </script>
 
 <template>
-  <StatsCard v-if="rows.length" title="Records" :icon="IconMedal" data-testid="stats-records">
+  <StatsCard v-if="rows.length" :title="t('stats.records.title')" :icon="IconMedal" data-testid="stats-records">
     <dl class="stats-records">
       <div v-for="row in rows" :key="row.id" :data-stats-record="row.id">
         <dt>{{ row.name }}</dt>

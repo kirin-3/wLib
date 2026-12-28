@@ -279,6 +279,7 @@ pyinstaller --noconfirm --onedir \
     --add-data "core:core" \
     --add-data "ui/dist:ui/dist" \
     --add-data "$STAGED_EXTENSION_DIR:extension" \
+    --add-data "locales:locales" \
     --add-data "wlib.png:." \
     --add-data "wlib-tray.png:." \
     --collect-data "certifi" \

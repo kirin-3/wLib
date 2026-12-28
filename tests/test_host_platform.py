@@ -687,3 +687,76 @@ def test_the_windows_cache_does_not_follow_the_data_folder(tmp_path: Path) -> No
         )
     finally:
         data_folder.forget_choices()
+
+
+# --- the languages of the computer --------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"LANG": "tr_TR.UTF-8"}, ["tr-TR"]),
+        ({"LANG": "tr_TR.UTF-8", "LC_MESSAGES": "de_DE.UTF-8"}, ["de-DE"]),
+        (
+            {"LANG": "tr_TR.UTF-8", "LC_MESSAGES": "de_DE", "LC_ALL": "fr_FR"},
+            ["fr-FR"],
+        ),
+        ({"LANG": "tr_TR", "LC_ALL": ""}, ["tr-TR"]),
+        (
+            {"LANG": "de_AT.UTF-8", "LANGUAGE": "de_AT:de:en_US"},
+            ["de-AT", "de", "en-US"],
+        ),
+        ({"LANG": "de_AT.UTF-8@euro"}, ["de-AT"]),
+        ({"LANG": "sr_RS.UTF-8@latin"}, ["sr-Latn-RS"]),
+        ({"LANG": "de_DE.UTF-8", "LANGUAGE": "C:de"}, ["en"]),
+        ({"LANG": "C.UTF-8", "LANGUAGE": "de"}, []),
+        ({"LANG": "POSIX"}, []),
+        ({"LC_ALL": "C", "LANG": "de_DE.UTF-8"}, []),
+        ({"LANGUAGE": "de"}, []),
+        ({}, []),
+    ],
+)
+def test_the_languages_of_a_linux_computer(env, expected):
+    from core.host_platform import preferred_languages
+
+    assert preferred_languages(platform="linux", environ=env) == expected
+
+
+def test_the_languages_of_a_windows_computer(monkeypatch, capsys):
+    import ctypes
+    from types import SimpleNamespace
+
+    from core.host_platform import preferred_languages
+
+    names = "de-AT\0en-US\0\0"
+    calls = []
+    works = True
+
+    def get_languages(flags, count, buffer, size):
+        calls.append((flags, buffer is not None))
+        if not works:
+            return 0
+        if buffer is not None:
+            ctypes.memmove(
+                buffer, ctypes.create_unicode_buffer(names), ctypes.sizeof(buffer)
+            )
+        count._obj.value = 2
+        size._obj.value = len(names)
+        return 1
+
+    kernel32 = SimpleNamespace(GetUserPreferredUILanguages=get_languages)
+    monkeypatch.setattr(ctypes, "WinDLL", lambda _name: kernel32, raising=False)
+    assert preferred_languages(platform="win32", environ={"LANG": "tr_TR"}) == [
+        "de-AT",
+        "en-US",
+    ]
+    assert calls == [(8, False), (8, True)]
+    works = False
+    assert preferred_languages(platform="win32") == []
+
+    def broken(_name):
+        raise OSError("no such DLL")
+
+    monkeypatch.setattr(ctypes, "WinDLL", broken, raising=False)
+    assert preferred_languages(platform="win32") == []
+    assert "Could not read the languages of Windows" in capsys.readouterr().out

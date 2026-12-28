@@ -3,10 +3,11 @@
 <script setup lang="ts">
 import { computed, ref, useId, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconArchive, IconChevronDown } from "@tabler/icons-vue";
+import { t, tCount } from "../../i18n";
 import { api, type StatsRemovedGame } from "../../services/api";
 import { confirmAction } from "../../utils/confirm";
 import { dayText } from "../../utils/dateText";
-import { plural, timeText } from "../../utils/playStats";
+import { timeText } from "../../utils/playStats";
 import { focusAfterRemoval } from "../../utils/removalFocus";
 import { errorReason } from "../../utils/toast";
 import StatsCard from "./StatsCard.vue";
@@ -26,14 +27,13 @@ const chosen = ref<boolean | null>(null);
 const open = computed(() => chosen.value ?? props.games.length < FOLDED_FROM);
 const error = ref("");
 const root = useTemplateRef<HTMLElement>("root");
-const FINAL = "This cannot be undone and applies to all your synced computers.";
 
 const forget = async (question: { title: string; message: string }, index: number, call: () => Promise<{ success?: boolean; error?: string; error_code?: string }>) => {
   if (busy.value) return;
   busy.value = true;
   error.value = "";
   try {
-    if (!(await confirmAction({ ...question, confirmLabel: "Forget", danger: true }))) return;
+    if (!(await confirmAction({ ...question, confirmLabel: t("stats.forget.confirm_button"), danger: true }))) return;
     const result = await call();
     // Gone already, for example after a sync: the new list shows it.
     if (result.success === false && result.error_code !== "not_found") throw new Error(result.error || "");
@@ -47,35 +47,35 @@ const forget = async (question: { title: string; message: string }, index: numbe
   }
 };
 const forgetOne = (game: StatsRemovedGame, index: number) => forget(
-  { title: `Forget ${game.title}?`, message: `Its play history (${timeText(game.seconds)}) is deleted and no longer counts in Stats. ${FINAL}` },
+  { title: t("stats.forget.title", { title: game.title }), message: t("stats.forget.message", { time: timeText(game.seconds) }) },
   index, () => api.forgetRemovedGame(game.uid),
 );
 const forgetAll = () => forget(
-  { title: `Forget ${plural(props.games.length, "removed game")}?`, message: `The play history of all removed games is deleted and no longer counts in Stats. ${FINAL}` },
+  { title: tCount("stats.forget_all.title", props.games.length), message: t("stats.forget_all.message") },
   0, () => api.forgetRemovedGames(),
 );
 </script>
 
 <template>
   <div v-if="games.length" ref="root">
-    <StatsCard title="Removed games" :icon="IconArchive" data-testid="stats-removed"
-      note="wLib keeps the play history of games that you remove, so your numbers stay right. Add such a game again and it gets its history back.">
+    <StatsCard :title="t('stats.removed.title')" :icon="IconArchive" data-testid="stats-removed"
+      :note="t('stats.removed.note')">
       <template #actions>
         <button type="button" class="ui-card-btn" :aria-expanded="open" :aria-controls="listId" data-testid="stats-removed-toggle" @click="chosen = !open">
-          {{ open ? "Hide" : `Show ${games.length}` }}
+          {{ open ? t("stats.removed.hide") : t("stats.removed.show", { number: games.length }) }}
           <IconChevronDown class="stats-chevron w-4 h-4" :class="{ 'stats-chevron--open': open }" aria-hidden="true" />
         </button>
       </template>
-      <div v-if="error" role="alert" class="ui-callout ui-callout--danger mb-4"><IconAlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" /><span>Not forgotten. {{ error }}</span></div>
+      <div v-if="error" role="alert" class="ui-callout ui-callout--danger mb-4"><IconAlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" /><span>{{ t('stats.removed.failed', { reason: error }) }}</span></div>
       <div v-show="open" :id="listId">
         <ul class="stats-removed">
           <li v-for="(game, index) in games" :key="game.uid" :data-removed="game.uid">
             <span class="stats-removed-name">{{ game.title }}</span>
-            <span class="stats-removed-facts">{{ timeText(game.seconds) }} · Removed {{ dayText(game.removed_at) }}</span>
-            <button type="button" class="ui-card-btn ui-card-btn--danger" :aria-label="`Forget ${game.title}`" :aria-disabled="busy || undefined" data-forget @click="forgetOne(game, index)">Forget</button>
+            <span class="stats-removed-facts">{{ t('stats.removed.facts', { time: timeText(game.seconds), day: dayText(game.removed_at) }) }}</span>
+            <button type="button" class="ui-card-btn ui-card-btn--danger" :aria-label="t('stats.removed.forget_label', { title: game.title })" :aria-disabled="busy || undefined" data-forget @click="forgetOne(game, index)">{{ t('stats.removed.forget') }}</button>
           </li>
         </ul>
-        <button v-if="games.length > 1" type="button" class="ui-card-btn ui-card-btn--danger mt-4" :aria-disabled="busy || undefined" data-testid="stats-forget-all" @click="forgetAll">Forget all</button>
+        <button v-if="games.length > 1" type="button" class="ui-card-btn ui-card-btn--danger mt-4" :aria-disabled="busy || undefined" data-testid="stats-forget-all" @click="forgetAll">{{ t('stats.removed.forget_all') }}</button>
       </div>
     </StatsCard>
   </div>

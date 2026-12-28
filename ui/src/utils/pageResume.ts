@@ -35,12 +35,14 @@ export interface PageFacts {
   holds: readonly string[];
 }
 
+/** The first answer of each page. */
+export const PAGE_STARTS = "the page still starts";
 /** core/page_unload.py knows this text: the page may answer again later. */
-const REQUEST_OPEN = "a request has no answer yet";
+export const REQUEST_OPEN = "a request has no answer yet";
 
 /** Why the page must stay loaded, or "". */
 export const unloadBlocker = (facts: PageFacts): string => {
-  if (!facts.started) return "the page still starts";
+  if (!facts.started) return PAGE_STARTS;
   if (!facts.view) return "the view does not say that it can come back";
   if (facts.setup) return "the setup is open";
   if (facts.dialogs > 0 || facts.questions > 0 || facts.layer) return "a dialog or menu is open";
@@ -294,6 +296,14 @@ export const restoreScroll = async (
     for (const name of USER_MOVES) target.removeEventListener(name, onMove, { capture: true });
   }
 };
+
+// --- the page right now ------------------------------------------------------
+
+let page: { facts: () => PageFacts; state: () => PageState } | null = null;
+/** App.vue says how to read the page, for a visible page that wants to load again. */
+export const describePage = (facts: () => PageFacts, state: () => PageState): void => { page = { facts, state }; };
+export const pageBlocker = (): string => (page ? unloadBlocker(page.facts()) : PAGE_STARTS);
+export const currentPageState = (): PageState => page?.state() ?? { path: "", values: {}, scroll: {} };
 
 // --- the reports ------------------------------------------------------------
 
