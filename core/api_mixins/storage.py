@@ -7,6 +7,7 @@ import os
 
 from core.api_mixins.base import ApiBase
 from core.host_platform import get_data_dir, get_default_wine_prefix, get_proton_dir
+from core.messages import msg
 
 
 class StorageMixin(ApiBase):
@@ -22,7 +23,8 @@ class StorageMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not load storage state",
+                "error": str(exc)
+                or msg("storage.message.could_not_load_storage_state"),
             }
 
     def start_storage_scan(self) -> dict[str, object]:
@@ -31,7 +33,8 @@ class StorageMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not start storage scan",
+                "error": str(exc)
+                or msg("storage.message.could_not_start_storage_scan"),
             }
 
     def stop_storage_scan(self) -> dict[str, object]:
@@ -40,27 +43,37 @@ class StorageMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not stop storage scan",
+                "error": str(exc) or msg("storage.message.could_not_stop_storage_scan"),
             }
 
     def preview_storage_cleanup(self, action: object = "") -> dict[str, object]:
         if not isinstance(action, str) or not action.strip():
-            return {"success": False, "error": "Choose a cleanup action."}
+            return {
+                "success": False,
+                "error": msg("storage.message.choose_cleanup_action"),
+            }
         try:
             return self._storage_cleanup.preview(action.strip())
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not prepare cleanup preview",
+                "error": str(exc)
+                or msg("storage.message.could_not_prepare_cleanup_preview"),
             }
 
     def run_storage_cleanup(self, preview_id: object = "") -> dict[str, object]:
         if not isinstance(preview_id, str) or not preview_id.strip():
-            return {"success": False, "error": "Cleanup preview token is missing."}
+            return {
+                "success": False,
+                "error": msg("internal.storage.cleanup_preview_token_missing"),
+            }
         try:
             return self._storage_cleanup.run(preview_id.strip())
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Cleanup failed"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("storage.message.cleanup_failed"),
+            }
 
     def set_storage_game_folder(
         self, game_id: object = None, path: object = ""
@@ -83,18 +96,18 @@ class StorageMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if not isinstance(path, str) or not path.strip():
-            return {"success": False, "error": "Choose a folder."}
+            return {"success": False, "error": msg("common.message.choose_folder")}
 
         try:
             game = get_game(coerced_id)
             if game is None:
                 return {
                     "success": False,
-                    "error": "Game was not found",
+                    "error": msg("common.message.game_not_found"),
                     "error_code": "game_not_found",
                 }
             games = get_all_games()
@@ -126,7 +139,10 @@ class StorageMixin(ApiBase):
                     self._storage.replace_report(report)
             return {"success": True, "root": normalized}
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not save game folder"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("storage.message.could_not_save_game_folder"),
+            }
 
     def clear_storage_game_folder(self, game_id: object = None) -> dict[str, object]:
         from core.database import get_game
@@ -136,7 +152,7 @@ class StorageMixin(ApiBase):
         if coerced_id is None or get_game(coerced_id) is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -152,7 +168,7 @@ class StorageMixin(ApiBase):
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not clear game folder",
+                "error": str(exc) or msg("storage.message.could_not_clear_game_folder"),
             }
 
     def open_storage_location(self, target: object = "") -> dict[str, object]:
@@ -160,7 +176,10 @@ class StorageMixin(ApiBase):
         from core.database import get_game, get_setting
 
         if not isinstance(target, str) or not target.strip():
-            return {"success": False, "error": "Choose a location to open."}
+            return {
+                "success": False,
+                "error": msg("storage.message.choose_location_to_open"),
+            }
         raw = target.strip()
         resolved = ""
 
@@ -181,14 +200,17 @@ class StorageMixin(ApiBase):
                     "",
                 )
             if not resolved:
-                return {"success": False, "error": "Version not found."}
+                return {
+                    "success": False,
+                    "error": msg("common.message.version_not_found"),
+                }
         elif raw.startswith("game:"):
             gid = self._coerce_db_id(raw[5:])
             if gid is None:
-                return {"success": False, "error": "Game was not found"}
+                return {"success": False, "error": msg("common.message.game_not_found")}
             game = get_game(gid)
             if game is None:
-                return {"success": False, "error": "Game was not found"}
+                return {"success": False, "error": msg("common.message.game_not_found")}
             report = self._storage.get_report()
             if report is not None:
                 row = report["games"].get(str(gid))
@@ -230,6 +252,8 @@ class StorageMixin(ApiBase):
         if not resolved or not os.path.isdir(resolved):
             return {
                 "success": False,
-                "error": f"Folder does not exist: {resolved or raw}",
+                "error": msg(
+                    "storage.message.folder_does_not_exist", folder=resolved or raw
+                ),
             }
         return dict(self._open_path_with_system_handler(resolved))

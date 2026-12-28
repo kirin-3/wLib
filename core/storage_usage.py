@@ -16,6 +16,7 @@ Device-local files stored in the data folder (never exported or synced):
 from __future__ import annotations
 
 import ctypes
+import copy
 import json
 import logging
 import ntpath
@@ -54,6 +55,7 @@ from core.host_platform import (
     is_linux,
     is_windows,
 )
+from core.messages import Message, msg, read_message, to_record
 
 _log = logging.getLogger(__name__)
 
@@ -67,25 +69,28 @@ MARKER_SUBDIRS = frozenset(
     {"bin", "bin64", "binaries", "win64", "win32", "x64", "x86", "x86_64", "lib"}
 )
 
-USER_FILES_LABEL = "Your covers, screenshots and attachments"
-
-CATEGORY_ORDER: tuple[tuple[str, str], ...] = (
-    ("games", "Games"),
-    ("download_archives", "Download archives"),
-    ("torrent_data", "Torrent data"),
-    ("proton_builds", "Proton builds"),
-    ("wine_prefixes", "Wine prefixes"),
-    ("shared_wine_prefix", "Shared Wine prefix"),
-    ("save_backups", "Save backups"),
-    ("web_player", "Built-in player data"),
-    ("sandboxes", "Sandboxes"),
-    ("removed_game_data", "Data of removed games"),
-    ("cover_cache", "Cover cache"),
-    ("user_files", USER_FILES_LABEL),
-    ("other_caches", "Other caches"),
-    ("catalog", "Catalog"),
-    ("catalog_optional", "Optional catalog data"),
-    ("logs_and_backups", "Logs and database backups"),
+# The page has its own text for each id, also for a report that a wLib in another
+# language wrote. The labels in `storage-report.json` stay English.
+CATEGORY_ORDER: tuple[tuple[str, str], ...] = tuple(
+    (category, msg(f"storage.category.{category}"))
+    for category in (
+        "games",
+        "download_archives",
+        "torrent_data",
+        "proton_builds",
+        "wine_prefixes",
+        "shared_wine_prefix",
+        "save_backups",
+        "web_player",
+        "sandboxes",
+        "removed_game_data",
+        "cover_cache",
+        "user_files",
+        "other_caches",
+        "catalog",
+        "catalog_optional",
+        "logs_and_backups",
+    )
 )
 
 CATEGORY_LABELS: dict[str, str] = dict(CATEGORY_ORDER)
@@ -759,20 +764,20 @@ def _guard_reason(
 ) -> str:
     """Return why `candidate` cannot be used as a game's storage root, or ""."""
     if not candidate:
-        return "The folder is unknown."
+        return msg("storage.message.folder_unknown")
     cand_real = real_path(candidate)
     if _is_fs_or_drive_root(cand_real):
-        return "A file system or drive root cannot be used as a game folder."
+        return msg("storage.message.file_system_or_drive_root")
     if home_real and (cand_real == home_real or is_within_real(home_real, cand_real)):
-        return "Your home folder cannot be used as a game folder."
+        return msg("storage.message.home_folder_cannot_used_as_game")
     for lib_real in library_reals:
         if cand_real == lib_real or is_within_real(lib_real, cand_real):
-            return "A library folder cannot be used as a game folder."
+            return msg("storage.message.library_folder_cannot_used_as_game")
     for other_real in other_exe_reals:
         # Another game pointing at the exact same executable shares the game folder
         # rather than being a different game in a shared parent container.
         if other_real != exe_real and is_within_real(other_real, cand_real):
-            return "This folder holds another game's executable."
+            return msg("storage.message.folder_holds_another_games_executable")
     return ""
 
 
@@ -1005,19 +1010,19 @@ def validate_picked_folder(
     """Validate a user-picked folder for `game`. Returns `(normalized_path, error)`."""
     exe = absolute_game_path(game.get("exe_path"))
     if not exe:
-        return "", "This game has no executable path."
+        return "", msg("storage.message.game_has_no_executable_path")
     raw = folder.strip()
     if not raw:
-        return "", "Choose a folder."
+        return "", msg("common.message.choose_folder")
     normalized = os.path.abspath(os.path.expanduser(raw))
     if not os.path.isdir(normalized):
-        return "", "The chosen folder does not exist."
+        return "", msg("storage.message.chosen_folder_does_not_exist")
 
     game_id = _game_id_of(game)
     exe_real = real_path(exe)
     cand_real = real_path(normalized)
     if not is_within_real(exe_real, cand_real):
-        return "", "The chosen folder does not hold this game's executable."
+        return "", msg("storage.message.chosen_folder_does_not_hold_games")
 
     library_reals = [real_path(item) for item in ctx.library_folders if item]
     home_real = real_path(ctx.home_dir)
@@ -1193,7 +1198,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
     def add_unit(
         category: str,
         path: str,
-        label: str,
+        label: str = "",
         owner: tuple[int, GamePart] | None = None,
     ) -> ScanUnit | None:
         if not path:
@@ -1208,7 +1213,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             category=category,
             path=path,
             real_key=key,
-            label=label,
+            label=label or CATEGORY_LABELS[category],
             owners=[owner] if owner is not None else [],
         )
         units_by_key[key] = unit
@@ -1265,7 +1270,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         gid = _game_id_of(game)
         if gid is None:
             continue
-        title = str(game.get("title") or f"Game {gid}")
+        title = str(game.get("title") or msg("common.message.game_2", number=gid))
         exe = absolute_game_path(game.get("exe_path"))
         root_res = storage_root(game, ctx)
         versions: list[VersionReport] = []
@@ -1332,7 +1337,12 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
 
         saves_dir = save_folders.get(gid, "")
         if saves_dir and os.path.isdir(saves_dir) and not os.path.islink(saves_dir):
-            _ = add_unit("save_backups", saves_dir, f"{title} (saves)", (gid, "saves"))
+            _ = add_unit(
+                "save_backups",
+                saves_dir,
+                msg("storage.item.saves", title=title),
+                (gid, "saves"),
+            )
             has_any_part = True
 
         player_dir = os.path.join(data_dir, "web-player", str(gid))
@@ -1364,9 +1374,16 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         if len(user_ids) == 1:
             gid = user_ids[0]
             game = games_by_id.get(gid)
-            title = str(game.get("title") or f"Game {gid}") if game else f"Game {gid}"
+            title = (
+                str(game.get("title") or msg("common.message.game_2", number=gid))
+                if game
+                else msg("common.message.game_2", number=gid)
+            )
             _ = add_unit(
-                "wine_prefixes", prefix_path, f"{title} (Wine prefix)", (gid, "prefix")
+                "wine_prefixes",
+                prefix_path,
+                msg("storage.item.wine_prefix", title=title),
+                (gid, "prefix"),
             )
             if gid not in game_entries and game is not None:
                 game_entries[gid] = GamePlanEntry(
@@ -1380,7 +1397,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             _ = add_unit(
                 "wine_prefixes",
                 prefix_path,
-                f"Shared prefix ({os.path.basename(prefix_path)})",
+                msg("storage.item.shared_prefix", name=os.path.basename(prefix_path)),
             )
 
     # Populate shared_with for games whose game folder resolved to the same real path.
@@ -1394,7 +1411,9 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             other_ids = [oid for oid in owner_ids if oid != gid]
             entry.shared_with_ids = other_ids
             entry.shared_with = [
-                game_entries[oid].title if oid in game_entries else f"Game {oid}"
+                game_entries[oid].title
+                if oid in game_entries
+                else msg("common.message.game_2", number=oid)
                 for oid in other_ids
             ]
 
@@ -1408,11 +1427,14 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         if not os.path.isdir(folder):
             continue
         owner: tuple[int, GamePart] | None = None
-        label = "Torrent data"
+        label = CATEGORY_LABELS["torrent_data"]
         if gid > 0 and gid in games_by_id:
             owner = (gid, "torrent")
-            title = str(games_by_id[gid].get("title") or f"Game {gid}")
-            label = f"{title} (torrent)"
+            title = str(
+                games_by_id[gid].get("title")
+                or msg("common.message.game_2", number=gid)
+            )
+            label = msg("storage.item.torrent", title=title)
             if gid not in game_entries:
                 game_entries[gid] = GamePlanEntry(
                     game_id=gid,
@@ -1430,13 +1452,13 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
                 if entry.is_symlink():
                     continue
                 if _norm_real_key(entry.path) not in units_by_key:
-                    _ = add_unit("save_backups", entry.path, "Save backups")
+                    _ = add_unit("save_backups", entry.path)
         except OSError:
             pass
 
     # 4. Shared Wine prefix.
     if os.path.isdir(shared_prefix):
-        _ = add_unit("shared_wine_prefix", shared_prefix, "Shared Wine prefix")
+        _ = add_unit("shared_wine_prefix", shared_prefix)
 
     # 5. Proton builds in wLib's proton folder.
     proton_root = os.path.join(data_dir, "proton")
@@ -1445,7 +1467,11 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             for entry in sorted(os.scandir(proton_root), key=lambda e: e.name):
                 if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
                     continue
-                _ = add_unit("proton_builds", entry.path, f"Proton ({entry.name})")
+                _ = add_unit(
+                    "proton_builds",
+                    entry.path,
+                    msg("storage.item.proton", name=entry.name),
+                )
         except OSError:
             pass
 
@@ -1460,7 +1486,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
                         continue
                     if entry.is_symlink():
                         continue
-                    _ = add_unit("download_archives", entry.path, "Download archives")
+                    _ = add_unit("download_archives", entry.path)
             except OSError:
                 pass
 
@@ -1468,13 +1494,13 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
     for sub in ("sandbox", "web-player"):
         removed = os.path.join(data_dir, sub, "removed")
         if os.path.isdir(removed) and not os.path.islink(removed):
-            _ = add_unit("removed_game_data", removed, "Data of removed games")
+            _ = add_unit("removed_game_data", removed)
 
     # 8. Cover cache (`covers/cache/`, `covers/cards/`).
     for sub in ("cache", "cards"):
         folder = os.path.join(data_dir, "covers", sub)
         if os.path.isdir(folder) and not os.path.islink(folder):
-            _ = add_unit("cover_cache", folder, "Cover cache")
+            _ = add_unit("cover_cache", folder)
 
     # 8b. The user's own files, on Linux and Windows: local covers directly in
     # `covers/` and all of `attachments/` (added screenshots and held files
@@ -1484,18 +1510,18 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         try:
             for entry in sorted(os.scandir(covers), key=lambda e: e.name):
                 if entry.is_file(follow_symlinks=False):
-                    _ = add_unit("user_files", entry.path, USER_FILES_LABEL)
+                    _ = add_unit("user_files", entry.path)
         except OSError:
             pass
     attachments = os.path.join(data_dir, "attachments")
     if os.path.isdir(attachments) and not os.path.islink(attachments):
-        _ = add_unit("user_files", attachments, USER_FILES_LABEL)
+        _ = add_unit("user_files", attachments)
 
     # 9. Other caches (`bepinex-cache/`, `install-scratch/`, `webview/`).
     for name in ("bepinex-cache", "install-scratch", "webview"):
         folder = os.path.join(data_dir, name)
         if os.path.isdir(folder) and not os.path.islink(folder):
-            _ = add_unit("other_caches", folder, "Other caches")
+            _ = add_unit("other_caches", folder)
 
     # 10. Catalog (`catalog.db`, `discover-index.db` plus WAL/SHM).
     for name in (
@@ -1508,18 +1534,18 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
     ):
         file_path = os.path.join(data_dir, name)
         if os.path.lexists(file_path) and not os.path.islink(file_path):
-            _ = add_unit("catalog", file_path, "Catalog")
+            _ = add_unit("catalog", file_path)
 
     # 10b. Optional catalog data (`catalog-packages/`): device-local packages
     # the user turned on, apart from the core catalog so they can go alone.
     for package in package_data_files(data_dir):
-        _ = add_unit("catalog_optional", package, "Optional catalog data")
+        _ = add_unit("catalog_optional", package)
 
     # 11. Logs and database backups (`logs/`, `db-backups/`).
     for name in ("logs", "db-backups"):
         folder = os.path.join(data_dir, name)
         if os.path.isdir(folder) and not os.path.islink(folder):
-            _ = add_unit("logs_and_backups", folder, "Logs and database backups")
+            _ = add_unit("logs_and_backups", folder)
 
     return ScanPlan(
         units=units_order,
@@ -1611,11 +1637,26 @@ def load_saved_report(data_dir: str | None = None) -> StorageReport | None:
         data.get("games"), dict
     ):
         return None
+    for row in cast(dict[str, object], data["games"]).values():
+        if isinstance(row, dict):
+            entry = cast(dict[str, object], row)
+            entry["unsafe_reason"] = read_message(
+                str(entry.get("unsafe_reason") or ""),
+                entry.pop("unsafe_message", None),
+            )
     return cast(StorageReport, cast(object, data))
 
 
 def save_report(report: StorageReport, data_dir: str | None = None) -> None:
-    _write_json_atomic(storage_report_path(data_dir), report)
+    """Write the report, all in English. A game's `unsafe_message` holds the name
+    and the values of its `unsafe_reason`, for another language."""
+    games = {
+        key: {**row, "unsafe_message": to_record(row["unsafe_reason"])}
+        if isinstance(row.get("unsafe_reason"), Message)
+        else row
+        for key, row in report["games"].items()
+    }
+    _write_json_atomic(storage_report_path(data_dir), {**report, "games": games})
 
 
 # ── Scan service ─────────────────────────────────────────────────────────
@@ -1705,7 +1746,7 @@ class StorageScanService:
                 self._report = load_saved_report(self._data_dir())
             if self._report is None:
                 return None
-            return cast(StorageReport, json.loads(json.dumps(self._report)))
+            return copy.deepcopy(self._report)
 
     def replace_report(self, report: StorageReport) -> None:
         """Persist an updated report (used by cleanup after deleting targets)."""
@@ -1727,10 +1768,10 @@ class StorageScanService:
         with self._state_lock:
             if self._task != "idle":
                 if self._task in ("scan", "recount"):
-                    raise RuntimeError(
-                        "A storage scan is running. Wait for it to finish."
-                    )
-                raise RuntimeError("Another cleanup is already running.")
+                    raise RuntimeError(msg("storage.message.wait_for_storage_scan"))
+                raise RuntimeError(
+                    msg("storage.message.another_cleanup_already_running")
+                )
             self._task = "cleanup"
         try:
             with self.task_lock:
@@ -1745,11 +1786,7 @@ class StorageScanService:
         with self._state_lock:
             if self._report is None:
                 self._report = load_saved_report(self._data_dir())
-            report_copy = (
-                cast(dict[str, object], json.loads(json.dumps(self._report)))
-                if self._report is not None
-                else None
-            )
+            report_copy = copy.deepcopy(self._report)
             return {
                 "task": self._task,
                 "scanning": self._task in ("scan", "recount"),
@@ -1772,14 +1809,14 @@ class StorageScanService:
             return {
                 "success": False,
                 "code": "game_running",
-                "error": "Close the running game before scanning storage.",
+                "error": msg("storage.page.close_the_running_game_before"),
             }
         with self._state_lock:
             if self._task != "idle":
                 return {
                     "success": False,
                     "code": "task_running",
-                    "error": "A storage task is already running.",
+                    "error": msg("storage.message.storage_task_already_running"),
                 }
             self._task = "scan"
             self._cancel = threading.Event()
@@ -1787,7 +1824,7 @@ class StorageScanService:
             self._total_units = 0
             self._files_counted = 0
             self._bytes_counted = 0
-            self._current_label = "Preparing scan"
+            self._current_label = msg("storage.message.preparing_scan")
             self._stopped_reason = ""
             self._last_error = ""
             cancel = self._cancel
@@ -1848,7 +1885,9 @@ class StorageScanService:
         except Exception as exc:
             _log.exception("Storage scan failed")
             with self._state_lock:
-                self._last_error = str(exc) or "Storage scan failed"
+                self._last_error = str(exc) or msg(
+                    "storage.message.storage_scan_failed"
+                )
         finally:
             with self._state_lock:
                 if self._task == "scan":
@@ -1952,7 +1991,7 @@ class StorageScanService:
         if self._measure_actions is not None:
             budget.check_cancelled()
             with self._state_lock:
-                self._current_label = "Checking cleanup actions"
+                self._current_label = msg("storage.message.checking_cleanup_actions")
             actions = self._measure_actions(budget)
 
         now_epoch = time.time()
@@ -2028,7 +2067,11 @@ class StorageScanService:
                 save_report(report, self._data_dir())
             if kind == "uninstall":
                 return False
-            label = row["title"] if row is not None else f"Game {game_id}"
+            label = (
+                row["title"]
+                if row is not None
+                else msg("common.message.game_2", number=game_id)
+            )
 
         # Read the recount conditions without the state lock: they take other
         # locks (settings, the launcher) that a game launch may hold.
@@ -2263,7 +2306,7 @@ class StorageScanService:
         except Exception as exc:
             _log.exception("Single-game recount failed for game %s", game_id)
             with self._state_lock:
-                self._last_error = str(exc) or "Recount failed"
+                self._last_error = str(exc) or msg("storage.message.recount_failed")
         finally:
             with self._state_lock:
                 if self._task == "recount":

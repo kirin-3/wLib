@@ -20,6 +20,7 @@ from core import database
 from core.api import Api
 from core.library_backup import build_sync_backup, encrypt_library_backup
 from core.library_sync import (
+    _folder_error,
     DropboxLocation,
     FolderLocation,
     GoogleDriveLocation,
@@ -3348,3 +3349,20 @@ def test_a_sync_from_another_device_keeps_added_screenshot_files(tmp_path, monke
     stored = database.get_own_screenshots(game_id)
     assert stored is not None
     assert [own.item_id for own in own_items(game_id, *stored)] == [c, item, b, a]
+
+
+def test_the_last_error_is_kept_in_every_language(in_language):
+    class Full(MemoryLocation):
+        def revision(self):
+            raise _folder_error(OSError(errno.ENOSPC, "full"))
+
+    database.update_setting("sync_location", "folder")
+    english = "The disk with the sync folder is full."
+    assert SyncManager(Full(None)).run()["error"] == english
+    assert database.get_setting("sync_last_error") == english
+    shown = in_language()
+    # As after a restart of wLib.
+    assert shown(SyncManager(Full(None)).status())["last_error"] == f"⟦{english}⟧"
+    # An older wLib wrote another error and knows no record.
+    database.update_setting("sync_last_error", "Something else.")
+    assert shown(SyncManager(Full(None)).status())["last_error"] == "Something else."

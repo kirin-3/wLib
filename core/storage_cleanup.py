@@ -36,6 +36,7 @@ from core.game_saves import (
     excess_backups,
 )
 from core.host_platform import get_data_dir
+from core.messages import msg, msg_count
 from core.storage_usage import (
     ActionSummary,
     MeasureBudget,
@@ -76,14 +77,7 @@ ACTION_ORDER: tuple[CleanupActionId, ...] = (
 )
 
 ACTION_LABELS: dict[CleanupActionId, str] = {
-    "download_archives": "Finished download archives",
-    "unpack_leftovers": "Temporary install files",
-    "removed_game_data": "Data of removed games",
-    "save_backups": "Old save backups",
-    "proton_builds": "Unused Proton builds",
-    "cover_cache": "Cover cache",
-    "bepinex_cache": "BepInEx download cache",
-    "catalog_optional": "Optional catalog data",
+    action: msg(f"storage.action.{action}") for action in ACTION_ORDER
 }
 
 CleanupTier = Literal["safe", "review", "risky"]
@@ -231,71 +225,72 @@ def _allowed_roots(action: CleanupActionId, ctx: CleanupContext) -> list[str]:
 def action_blocked_reason(action: CleanupActionId, ctx: CleanupContext) -> str | None:
     if action == "unpack_leftovers":
         if ctx.archive_install_running():
-            return "An archive install is running."
+            return msg("storage.message.archive_install_running")
         if ctx.rpgm_runner_preparing():
-            return "The RPG Maker runner is being set up."
+            return msg("storage.message.rpg_maker_runner_set_up")
     elif action == "save_backups":
         if ctx.save_backups_moving():
-            return f"{save_backup_folder.MSG_MOVING}."
+            return msg("storage.message.save_backups_being_moved")
         if not save_backup_folder.is_available(_save_backups_root(ctx)):
-            return f"{save_backup_folder.MSG_UNAVAILABLE}."
+            return msg("storage.message.save_backup_folder_not_available")
         if ctx.save_backup_keep() is None and ctx.auto_save_backup_keep() is None:
-            return (
-                '"Save backups to keep per game" and "Automatic backups to keep'
-                ' per game" are set to Keep all.'
-            )
+            return msg("storage.message.kept_backups_unlimited")
     elif action == "proton_builds":
         if ctx.running_games():
-            return "A game started by wLib is running."
+            return msg("storage.message.game_started_by_wlib_running")
     elif action == "bepinex_cache":
         if ctx.bepinex_running():
-            return "A BepInEx install or update is running."
+            return msg("storage.message.bepinex_install_or_update_running")
     return None
 
 
-def _kept_backups(keep: int | None, kind: str) -> str:
+def _kept_backups(keep: int | None, kind: Literal["automatic", "other"]) -> str:
     if keep is None:
-        return f"all {kind} backups"
-    if keep == 1:
-        return f"the newest {kind} backup"
-    return f"the newest {keep} {kind} backups"
+        return msg(f"storage.all_backups.{kind}")
+    return msg_count(f"storage.newest_backups.{kind}", keep)
 
 
 def _action_copy(action: CleanupActionId, ctx: CleanupContext) -> tuple[str, str]:
     """Return `(what_stays, warning)` copy for the confirmation dialog."""
     if action == "download_archives":
         return (
-            "Partial downloads, downloads waiting to be installed, open archives, and torrent data stay.",
+            msg("storage.message.partial_downloads_downloads_waiting_to_installed"),
             "",
         )
     if action == "unpack_leftovers":
-        return ("Installed games and downloads stay.", "")
+        return (msg("storage.message.installed_games_and_downloads_stay"), "")
     if action == "removed_game_data":
         return (
-            "Active games, their sandboxes, and save backups stay.",
-            "Removed game sandboxes and built-in player storage can hold game saves.",
+            msg("storage.message.active_games_their_sandboxes_and_save"),
+            msg("storage.message.removed_game_sandboxes_and_built"),
         )
     if action == "save_backups":
         auto_keep, keep = ctx.auto_save_backup_keep(), ctx.save_backup_keep()
         if auto_keep is None and keep is None:
-            return ("All save backups stay.", "")
+            return (msg("storage.message.all_save_backups_stay"), "")
         automatic = _kept_backups(auto_keep, "automatic")
         others = _kept_backups(keep, "other")
-        return (f"For each game, {automatic} and {others} stay.", "")
+        return (
+            msg(
+                "storage.message.for_each_game_backups_stay",
+                automatic=automatic,
+                others=others,
+            ),
+            "",
+        )
     if action == "proton_builds":
         return (
-            "Proton builds used by any game, the default runner, and Steam, Lutris or umu builds stay.",
+            msg("storage.message.proton_builds_used_by_any_game"),
             "",
         )
     if action == "cover_cache":
-        return ("User-chosen local covers stay.", "")
+        return (msg("storage.message.user_chosen_local_covers_stay"), "")
     if action == "catalog_optional":
         return (
-            "The game catalog, Discover, your covers and your screenshots stay. "
-            + "Optional catalog downloads turn off until you turn them on again.",
+            msg("storage.message.game_catalog_discover_covers_and_screenshots"),
             "",
         )
-    return ("Installed BepInEx files inside game folders stay.", "")
+    return (msg("storage.message.installed_bepinex_files_inside_game_folders"), "")
 
 
 def _stamp_text(stamp: str) -> str:
@@ -314,21 +309,32 @@ def _target_item_label(
     name = target.label or os.path.basename(target.path)
     if action == "removed_game_data":
         # `<game id>_<removal time>`, made by `game_sandbox._retire_folder`.
-        kind = (
-            "Built-in player data"
-            if os.path.basename(os.path.dirname(os.path.dirname(target.path)))
-            == "web-player"
-            else "Sandbox"
-        )
+        folder = os.path.basename(os.path.dirname(os.path.dirname(target.path)))
+        player = folder == "web-player"
         _gid, _sep, stamp = name.partition("_")
-        when = _stamp_text(stamp)
-        return f"{kind} of a game removed {when}" if when else f"{kind}: {name}"
+        date = _stamp_text(stamp)
+        if not date:
+            return msg(
+                "common.named_reason",
+                name=msg("storage.category.web_player")
+                if player
+                else msg("storage.part.sandbox"),
+                reason=name,
+            )
+        if player:
+            return msg("storage.item.player_of_removed", date=date)
+        return msg("storage.item.sandbox_of_removed", date=date)
     if action == "save_backups":
         title = ctx.game_title(target.game_id) if target.game_id is not None else ""
         match = BACKUP_NAME_PATTERN.match(name)
-        when = _stamp_text(match.group(1)) if match else ""
-        backup = f"backup from {when}" if when else f"backup {name}"
-        return f"{title}: {backup}" if title else backup.capitalize()
+        date = _stamp_text(match.group(1)) if match else ""
+        if title and date:
+            return msg("storage.item.game_backup_from", title=title, date=date)
+        if title:
+            return msg("storage.item.game_backup", title=title, name=name)
+        if date:
+            return msg("storage.item.backup_from", date=date)
+        return msg("storage.item.backup", name=name)
     return name
 
 
@@ -600,7 +606,7 @@ def list_action_targets(
             CleanupTarget(
                 path=os.path.dirname(packages[0]),
                 bytes=size,
-                label="Gallery references",
+                label=msg("storage.message.gallery_references"),
             )
         ]
     return _list_children_targets(
@@ -663,9 +669,9 @@ class StorageCleanupService:
         if self._scan.is_busy():
             task = self._scan.current_task()
             busy_reason = (
-                "A storage scan is running."
+                msg("storage.message.scan_running")
                 if task in ("scan", "recount")
-                else "A cleanup is running."
+                else msg("storage.message.cleanup_running")
             )
         saved_actions = report.get("actions", {}) if report is not None else {}
         result: list[dict[str, object]] = []
@@ -689,13 +695,18 @@ class StorageCleanupService:
 
     def preview(self, action: str) -> dict[str, object]:
         if action not in ACTION_LABELS:
-            return {"success": False, "error": f"Unknown cleanup action: {action}"}
+            return {
+                "success": False,
+                "error": msg(
+                    "internal.storage_cleanup.unknown_cleanup_action", action=action
+                ),
+            }
         action_id: CleanupActionId = action  # type: ignore[assignment]
         if self._scan.is_busy():
             return {
                 "success": False,
                 "code": "task_running",
-                "error": "A storage task is already running. Wait for it to finish.",
+                "error": msg("storage.message.wait_for_storage_task"),
             }
         ctx = self._context_factory()
         blocked = action_blocked_reason(action_id, ctx)
@@ -744,7 +755,7 @@ class StorageCleanupService:
             return {
                 "success": False,
                 "code": "preview_expired",
-                "error": "This cleanup preview has expired. Choose the action again.",
+                "error": msg("storage.message.cleanup_preview_has_expired"),
             }
 
         try:
@@ -785,7 +796,10 @@ class StorageCleanupService:
             return {"success": False, "code": "task_running", "error": str(exc)}
         except Exception as exc:
             _log.exception("Cleanup action %s failed", entry.action)
-            return {"success": False, "error": str(exc) or "Cleanup failed"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("storage.message.cleanup_failed"),
+            }
 
     def _run_cover_cache(
         self, entry: PreviewEntry, ctx: CleanupContext
@@ -801,7 +815,12 @@ class StorageCleanupService:
         if ctx.purge_cover_cache is not None:
             res = ctx.purge_cover_cache()
             if res.get("success") is False:
-                raise OSError(str(res.get("error") or "Failed to purge cover cache"))
+                raise OSError(
+                    str(
+                        res.get("error")
+                        or msg("storage.message.failed_to_purge_cover_cache")
+                    )
+                )
         else:
             # Fallback when invoked in isolation without Api: delete validated targets.
             allowed = _allowed_roots("cover_cache", ctx)
@@ -828,7 +847,11 @@ class StorageCleanupService:
         if ctx.remove_catalog_optional is not None:
             res = ctx.remove_catalog_optional()
             if res.get("success") is False:
-                raise OSError(str(res.get("error") or "Could not remove the data"))
+                raise OSError(
+                    str(
+                        res.get("error") or msg("storage.message.could_not_remove_data")
+                    )
+                )
         else:
             allowed = _allowed_roots("catalog_optional", ctx)
             for path in package_data_files(ctx.data_dir()):

@@ -75,7 +75,7 @@ Everything between passes the message on. `t()` in Python is only for text that 
 | Several messages in a row | `msg_join(warnings)`, as one message |
 | "Name: reason" | `msg("common.named_reason", name=name, reason=exc)` |
 
-**A saved message** keeps its name in a record beside its English text: `to_record()` or `record_text()` when it is written, `read_message(english, record)` when it is read. The English text stays the main one, because an older wLib reads and writes it. When it is not the text of the record any more, or the record is missing or broken, the English text shows. Failed downloads do this (column `error_message`), and the results of a data folder move and of a portable update.
+**A saved message** keeps its name in a record beside its English text: `to_record()` or `record_text()` when it is written, `read_message(english, record)` when it is read. The English text stays the main one, because an older wLib reads and writes it. When it is not the text of the record any more, or the record is missing or broken, the English text shows. Failed downloads do this (column `error_message`), the results of a data folder move and of a portable update, the last errors of the sync and of the catalog check, and the reasons in `storage-report.json`.
 
 **Another process** of wLib sends its messages the same way, as English and a record. One that opens a window of its own gets the language from `language_arguments()`.
 

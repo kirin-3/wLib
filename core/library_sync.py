@@ -42,6 +42,7 @@ from core.library_backup import (
     sync_snapshot_path,
     validate_library_backup,
 )
+from core.messages import msg, read_message, record_text
 
 SYNC_FILENAME = "wlib-library.json"
 RESTORE_SECTIONS = (
@@ -55,9 +56,7 @@ DROPBOX_APP_KEY = "l5ybaj3u18tq492"
 DROPBOX_REDIRECT_URI = "http://127.0.0.1:8183/dropbox/callback"
 # App-folder tokens already root paths at /Apps/wLib.
 DROPBOX_PATH = "/wlib-library.json"
-DROPBOX_SCOPES = (
-    "files.content.read files.content.write files.metadata.read account_info.read"
-)
+DROPBOX_SCOPES = "files.content.read files.content.write files.metadata.read account_info.read"  # i18n-ignore: names of the service
 DROPBOX_TOKEN_URL = "https://api.dropboxapi.com/oauth2/token"
 # Desktop client IDs are public. The matching secret is not; see _gdrive_client_secret.
 GDRIVE_CLIENT_ID = (
@@ -76,7 +75,7 @@ GDRIVE_REVISION_PAGES = 5
 # upload that worked leaves this device unsure what the remote file is.
 REQUEST_TIMEOUT = 8
 FILE_TRANSFER_TIMEOUT = 60
-CALLBACK_UNAVAILABLE = "The local callback server on port 8183 is unavailable."
+CALLBACK_UNAVAILABLE = msg("sync.message.local_callback_server_on_port_8183")
 # A Drive upload replaced another device's upload and could not restore it.
 GDRIVE_RESTORE_FAILED = "gdrive_restore_failed"
 # Runs that try to put back a replaced Drive upload before sync goes on without it.
@@ -85,9 +84,7 @@ RESTORE_ATTEMPTS = 5
 RESTORE_WAIT_ERRORS = frozenset(
     {"location_unavailable", "rate_limited", "gdrive_auth_failed"}
 )
-STALE_CHOICE_ERROR = (
-    "The sync file changed before your choice was applied. Choose again."
-)
+STALE_CHOICE_ERROR = msg("sync.message.sync_file_changed_before_choice_applied")
 # How often the watcher checks the sync file for changes from other devices.
 FULL_SYNC_INTERVAL = 300.0
 FULL_SYNC_RETRY_MAX = 1800.0
@@ -128,7 +125,7 @@ def _retry_after(exc: urllib.error.HTTPError) -> float:
 
 def _rate_limited(provider: str, exc: urllib.error.HTTPError) -> SyncError:
     return SyncError(
-        f"{provider} is limiting requests. wLib will try again later.",
+        msg("sync.message.limiting_requests", provider=provider),
         "rate_limited",
         _retry_after(exc) or 60.0,
     )
@@ -148,10 +145,7 @@ class DriveRestoreFailed(SyncError):
         if cause.error_code in ("rate_limited", "gdrive_auth_failed"):
             message, code = str(cause), cause.error_code
         else:
-            message = (
-                "This upload replaced another device's Google Drive upload and "
-                + "wLib could not put it back yet. wLib tries again at the next sync."
-            )
+            message = msg("sync.message.upload_replaced_another_devices_google_drive")
             code = GDRIVE_RESTORE_FAILED
         super().__init__(message, code, cause.retry_after)
         self.replaced_revision: str = replaced_revision
@@ -161,7 +155,7 @@ class DriveRestoreFailed(SyncError):
 class SyncConflict(SyncError):
     def __init__(self) -> None:
         super().__init__(
-            "The sync file changed during this sync. Try again.", "sync_conflict"
+            msg("sync.message.sync_file_changed_during_sync"), "sync_conflict"
         )
 
 
@@ -181,11 +175,11 @@ def timestamp(value: str) -> float:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if parsed.tzinfo is None:
-            raise ValueError("Missing timezone")
+            raise ValueError("Missing timezone")  # i18n-ignore: never shown
         return parsed.timestamp()
     except ValueError as exc:
         raise SyncError(
-            "The sync file has an invalid change time.", "invalid_sync_file"
+            msg("sync.message.sync_file_has_invalid_change_time"), "invalid_sync_file"
         ) from exc
 
 
@@ -214,7 +208,7 @@ def _folder_write_lock(folder: Path) -> threading.Lock:
         return existing
 
 
-FOLDER_UNAVAILABLE = "The sync folder is unavailable. wLib will try again."
+FOLDER_UNAVAILABLE = msg("sync.message.sync_folder_unavailable")
 # EDQUOT is missing on Windows.
 _FOLDER_FULL_ERRNOS = frozenset({errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)})
 _FOLDER_NOT_WRITABLE_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
@@ -227,10 +221,10 @@ def _folder_error(exc: OSError) -> SyncError:
     EHOSTDOWN; those and every other errno mean the folder cannot be reached.
     """
     if exc.errno in _FOLDER_FULL_ERRNOS:
-        return SyncError("The disk with the sync folder is full.", "folder_full")
+        return SyncError(msg("sync.message.disk_with_sync_folder_full"), "folder_full")
     if exc.errno in _FOLDER_NOT_WRITABLE_ERRNOS:
         return SyncError(
-            "wLib cannot write to the sync folder. Check its permissions.",
+            msg("sync.message.wlib_cannot_write_to_sync_folder"),
             "folder_not_writable",
         )
     return SyncError(FOLDER_UNAVAILABLE, "location_unavailable")
@@ -374,11 +368,12 @@ def _json_object(data: bytes) -> dict[str, object]:
     try:
         value = cast(object, json.loads(data))
         if not isinstance(value, dict):
-            raise ValueError("Expected object")
+            raise ValueError("Expected object")  # i18n-ignore: never shown
         return cast(dict[str, object], value)
     except (ValueError, UnicodeError) as exc:
         raise SyncError(
-            "The server or sync file returned invalid JSON.", "invalid_sync_file"
+            msg("sync.message.server_or_sync_file_returned_invalid"),
+            "invalid_sync_file",
         ) from exc
 
 
@@ -430,22 +425,26 @@ def _token_request(
             raise _rate_limited(provider, exc) from exc
         if exc.code >= 500:
             raise SyncError(
-                f"{provider} is unavailable. wLib will try again later."
+                msg(
+                    "sync.message.unavailable_wlib_will_try_again_later",
+                    provider=provider,
+                )
             ) from exc
         # 400/401: the grant was refused or revoked; only a new sign-in helps.
         raise SyncError(
-            f"{provider} sign-in could not be completed. Sign in again.", error_code
+            msg("sync.message.sign_in_could_not_completed", provider=provider),
+            error_code,
         ) from exc
     except (OSError, urllib.error.URLError) as exc:
         # Offline or a timeout: the sign-in may still be fine.
         raise SyncError(
-            f"{provider} could not be reached. wLib will try again later."
+            msg("sync.message.could_not_reached", provider=provider)
         ) from exc
     except SyncError as exc:
         # A non-JSON reply (an HTML page from a captive portal or proxy) says
         # nothing about the sign-in.
         raise SyncError(
-            f"{provider} sent an unexpected reply. wLib will try again later."
+            msg("sync.message.sent_unexpected_reply", provider=provider)
         ) from exc
 
 
@@ -469,12 +468,16 @@ class _OAuthLocation:
             )
         except ValueError as exc:
             raise SyncError(
-                f"{self.provider} returned an invalid token response.",
+                msg(
+                    "sync.message.returned_invalid_token_response",
+                    provider=self.provider,
+                ),
                 self.auth_error,
             ) from exc
         if not self._access_token:
             raise SyncError(
-                f"{self.provider} returned no access token.", self.auth_error
+                msg("sync.message.returned_no_access_token", provider=self.provider),
+                self.auth_error,
             )
 
 
@@ -513,7 +516,9 @@ class DropboxLocation(_OAuthLocation):
                 if content
                 else "https://api.dropboxapi.com/2/"
             )
-            headers = {"Authorization": f"Bearer {self._access_token}"}
+            headers = {
+                "Authorization": f"Bearer {self._access_token}"  # i18n-ignore: for the service
+            }
             if content:
                 headers["Dropbox-API-Arg"] = json.dumps(
                     arguments or {}, ensure_ascii=True
@@ -547,15 +552,13 @@ class DropboxLocation(_OAuthLocation):
                     # The refresh itself was rejected: the grant is gone, so a
                     # generic request error would mislead. Report auth failure.
                     raise SyncError(
-                        f"{self.provider} sign-in expired. Connect again.",
+                        msg("sync.message.sign_in_expired", provider=self.provider),
                         self.auth_error,
                     ) from exc
                 if exc.code == 429 or exc.code == 503:
                     raise _rate_limited(self.provider, exc) from exc
                 if exc.code >= 500:
-                    raise SyncError(
-                        "Dropbox is unavailable. wLib will try again later."
-                    ) from exc
+                    raise SyncError(msg("sync.message.dropbox_unavailable")) from exc
                 if exc.code == 409:
                     try:
                         error = _json_object(exc.read())
@@ -564,14 +567,14 @@ class DropboxLocation(_OAuthLocation):
                     summary = str(error.get("error_summary", ""))
                     if "insufficient_space" in summary:
                         raise SyncError(
-                            "Your Dropbox is full. Free up space, then sync again.",
+                            msg("sync.message.dropbox_full"),
                             "dropbox_full",
                         ) from exc
                     if endpoint == "files/upload":
                         if "conflict" in summary or not summary:
                             raise SyncConflict() from exc
                         raise SyncError(
-                            "Dropbox refused the upload. Check the app folder and permissions.",
+                            msg("sync.message.dropbox_refused_upload"),
                             "dropbox_request_failed",
                         ) from exc
                     if summary.startswith("path/not_found"):
@@ -582,15 +585,13 @@ class DropboxLocation(_OAuthLocation):
                             # the next attempt sees a missing file and pushes.
                             raise SyncConflict() from exc
                 raise SyncError(
-                    "Dropbox rejected the request. Check the connection and permissions.",
+                    msg("sync.message.dropbox_rejected_request"),
                     "dropbox_request_failed",
                 ) from exc
             except (OSError, urllib.error.URLError) as exc:
-                raise SyncError(
-                    "Dropbox could not be reached. wLib will try again later."
-                ) from exc
+                raise SyncError(msg("sync.message.dropbox_could_not_reached")) from exc
         raise SyncError(
-            "Dropbox sign-in expired. Connect again.", "dropbox_auth_failed"
+            msg("sync.message.dropbox_sign_in_expired"), "dropbox_auth_failed"
         )
 
     def revision(self) -> str | None:
@@ -600,7 +601,8 @@ class DropboxLocation(_OAuthLocation):
         revision = str(_json_object(data).get("rev") or "")
         if not revision:
             raise SyncError(
-                "Dropbox returned no file revision.", "dropbox_request_failed"
+                msg("sync.message.dropbox_returned_no_file_revision"),
+                "dropbox_request_failed",
             )
         return revision
 
@@ -611,7 +613,8 @@ class DropboxLocation(_OAuthLocation):
         revision = str(_json_object(metadata.encode("utf-8")).get("rev") or "")
         if not revision:
             raise SyncError(
-                "Dropbox returned no file revision.", "dropbox_request_failed"
+                msg("sync.message.dropbox_returned_no_file_revision"),
+                "dropbox_request_failed",
             )
         return data, revision
 
@@ -635,7 +638,8 @@ class DropboxLocation(_OAuthLocation):
         revision = str(_json_object(result).get("rev") or "")
         if not revision:
             raise SyncError(
-                "Dropbox returned no upload revision.", "dropbox_request_failed"
+                msg("sync.message.dropbox_returned_no_upload_revision"),
+                "dropbox_request_failed",
             )
         return revision
 
@@ -693,7 +697,9 @@ class GoogleDriveLocation(_OAuthLocation):
         for attempt in range(2):
             if not self._access_token or time.monotonic() >= self._expires_at:
                 self._refresh()
-            headers = {"Authorization": f"Bearer {self._access_token}"}
+            headers = {
+                "Authorization": f"Bearer {self._access_token}"  # i18n-ignore: for the service
+            }
             if data is not None:
                 headers["Content-Type"] = content_type
             request = urllib.request.Request(
@@ -721,7 +727,7 @@ class GoogleDriveLocation(_OAuthLocation):
                     # The refresh itself was rejected: the grant is gone, so a
                     # generic request error would mislead. Report auth failure.
                     raise SyncError(
-                        f"{self.provider} sign-in expired. Connect again.",
+                        msg("sync.message.sign_in_expired", provider=self.provider),
                         self.auth_error,
                     ) from exc
                 if exc.code == 404 and file_request:
@@ -732,7 +738,7 @@ class GoogleDriveLocation(_OAuthLocation):
                     raise _rate_limited("Google Drive", exc) from exc
                 if exc.code >= 500:
                     raise SyncError(
-                        "Google Drive is unavailable. wLib will try again later."
+                        msg("sync.message.google_drive_unavailable")
                     ) from exc
                 if exc.code == 403:
                     try:
@@ -741,20 +747,22 @@ class GoogleDriveLocation(_OAuthLocation):
                         reason = ""
                     if "storageQuotaExceeded" in reason:
                         raise SyncError(
-                            "Your Google Drive is full. Free up space, then sync again.",
+                            msg("sync.message.google_drive_full"),
                             "gdrive_full",
                         ) from exc
                     if "RateLimitExceeded" in reason or "rateLimitExceeded" in reason:
                         raise _rate_limited("Google Drive", exc) from exc
                 raise SyncError(
-                    "Google Drive rejected the request. Check the connection and permissions.",
+                    msg("sync.message.google_drive_rejected_request"),
                     "gdrive_request_failed",
                 ) from exc
             except (OSError, urllib.error.URLError) as exc:
                 raise SyncError(
-                    "Google Drive could not be reached. wLib will try again later."
+                    msg("sync.message.google_drive_could_not_reached")
                 ) from exc
-        raise SyncError("Google sign-in expired. Connect again.", "gdrive_auth_failed")
+        raise SyncError(
+            msg("sync.message.google_sign_in_expired"), "gdrive_auth_failed"
+        )
 
     def _lookup(self) -> tuple[str, str] | None:
         # Earliest-created wins so every machine agrees if duplicates exist. The
@@ -763,7 +771,7 @@ class GoogleDriveLocation(_OAuthLocation):
         query = urllib.parse.urlencode(
             {
                 "spaces": "appDataFolder",
-                "q": f"name='{SYNC_FILENAME}' and trashed=false",
+                "q": f"name='{SYNC_FILENAME}' and trashed=false",  # i18n-ignore: for the service
                 "orderBy": "createdTime",
                 "pageSize": "1",
                 "fields": "files(id,md5Checksum)",
@@ -783,7 +791,8 @@ class GoogleDriveLocation(_OAuthLocation):
         )
         if not file_id or not checksum:
             raise SyncError(
-                "Google Drive returned no file revision.", "gdrive_request_failed"
+                msg("sync.message.google_drive_returned_no_file_revision"),
+                "gdrive_request_failed",
             )
         self._file_id = file_id
         return file_id, checksum
@@ -995,7 +1004,7 @@ class GoogleDriveLocation(_OAuthLocation):
             checksum = str(updated.get("md5Checksum") or "")
             if not checksum:
                 raise SyncError(
-                    "Google Drive returned no upload revision.",
+                    msg("sync.message.google_drive_returned_no_upload_revision"),
                     "gdrive_request_failed",
                 )
             if expected_revision is not None:
@@ -1012,9 +1021,9 @@ class GoogleDriveLocation(_OAuthLocation):
         ).encode("utf-8")
         body = b"".join(
             (
-                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode(),
+                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".encode(),  # i18n-ignore: for the service
                 metadata,
-                f"\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n".encode(),
+                f"\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n".encode(),  # i18n-ignore: for the service
                 data,
                 f"\r\n--{boundary}--".encode(),
             )
@@ -1023,12 +1032,13 @@ class GoogleDriveLocation(_OAuthLocation):
             "POST",
             GDRIVE_UPLOAD + "files?uploadType=multipart&fields=md5Checksum",
             data=body,
-            content_type=f"multipart/related; boundary={boundary}",
+            content_type=f"multipart/related; boundary={boundary}",  # i18n-ignore: for the service
         )
         checksum = str(_json_object(result).get("md5Checksum") or "")
         if not checksum:
             raise SyncError(
-                "Google Drive returned no upload revision.", "gdrive_request_failed"
+                msg("sync.message.google_drive_returned_no_upload_revision"),
+                "gdrive_request_failed",
             )
         return checksum
 
@@ -1044,6 +1054,14 @@ class GoogleDriveLocation(_OAuthLocation):
 
     def revoke(self) -> None:
         _ = _form_post(GDRIVE_REVOKE_URL, {"token": self._refresh_token})
+
+
+def _save_last_error(message: str) -> None:
+    """Keep the error for the next start. The record beside it holds its name and
+    values, for another language; `read_message()` ignores one of an older error."""
+    database.update_settings(
+        {"sync_last_error": message, "sync_last_error_message": record_text(message)}
+    )
 
 
 class SyncManager:
@@ -1093,14 +1111,16 @@ class SyncManager:
 
     def _gdrive_unavailable(self) -> str:
         if not GDRIVE_CLIENT_ID or not _gdrive_client_secret():
-            return "This build of wLib has no Google Drive credentials."
+            return msg("sync.message.build_of_wlib_has_no_google")
         return "" if self.server_available else CALLBACK_UNAVAILABLE
 
     def status(self) -> dict[str, object]:
         location = self._setting("location")
         enabled = bool(location)
         gdrive_reason = self._gdrive_unavailable()
-        error = self._setting("last_error")
+        error = read_message(
+            self._setting("last_error"), self._setting("last_error_message")
+        )
         pending = self._pending
         # An expired sign-in can no longer complete, so it is not "connecting".
         connecting = pending is not None and time.monotonic() <= pending[2]
@@ -1158,7 +1178,7 @@ class SyncManager:
         message = (
             str(error)
             if isinstance(error, (SyncError, BackupValidationError))
-            else "Sync could not be completed. Check the location and try again."
+            else msg("sync.message.sync_could_not_completed")
         )
         return message, code
 
@@ -1179,7 +1199,7 @@ class SyncManager:
         if isinstance(error, SyncError) and error.retry_after:
             delay = max(delay, error.retry_after)
         self._next_full_run = time.monotonic() + delay
-        database.update_setting("sync_last_error", message)
+        _save_last_error(message)
         return {**self.status(), "success": False, "error": message, "error_code": code}
 
     def _signin_error(self, error: Exception) -> dict[str, object]:
@@ -1209,7 +1229,7 @@ class SyncManager:
                     self._setting("gdrive_refresh_token")
                 )
             return self._gdrive
-        raise SyncError("Choose a sync location first.", "sync_off")
+        raise SyncError(msg("sync.message.choose_sync_location_first"), "sync_off")
 
     def _reset_connection(self, values: Mapping[str, str]) -> None:
         database.update_settings(
@@ -1235,7 +1255,7 @@ class SyncManager:
         selected = folder if isinstance(folder, str) else ""
         rejected = {
             "success": False,
-            "error": "Choose an existing writable sync folder.",
+            "error": msg("sync.message.choose_existing_writable_sync_folder"),
             "error_code": "invalid_sync_folder",
         }
         with self._lock:
@@ -1288,7 +1308,8 @@ class SyncManager:
             stored_salt, key = b"", b""
         if salt != stored_salt or len(key) != 32:
             raise BackupValidationError(
-                "Enter the passphrase for the sync file.", "passphrase_required"
+                msg("sync.message.enter_passphrase_for_sync_file"),
+                "passphrase_required",
             )
         return decrypt_library_backup(document, key=key)
 
@@ -1302,7 +1323,7 @@ class SyncManager:
             str(cast(dict[str, object], sync).get("modified_at") or "")
         ):
             raise SyncError(
-                "This file has no valid sync change time.", "invalid_sync_file"
+                msg("sync.message.file_has_no_valid_sync_change"), "invalid_sync_file"
             )
         return backup, revision
 
@@ -1340,10 +1361,7 @@ class SyncManager:
             expected_local_modified_at=local_modified,
         )
         if result["ambiguous"]:
-            database.update_setting(
-                "sync_last_error",
-                "Some games matched more than one local game. They were kept as separate games; remove the duplicates you don't need.",
-            )
+            _save_last_error(msg("sync.message.games_kept_separate"))
         if self._on_pull is not None:
             self._on_pull()
 
@@ -1511,7 +1529,8 @@ class SyncManager:
                 "merge-once",
             ):
                 raise SyncError(
-                    "Choose one of the three library options.", "invalid_sync_choice"
+                    msg("sync.message.choose_one_of_three_library_options"),
+                    "invalid_sync_choice",
                 )
             self._state = "syncing"
             for attempt in range(2):
@@ -1547,7 +1566,9 @@ class SyncManager:
         first = not self._setting("last_synced_at")
         self._first_revision = revision if first else None
         if choice is not None and not first and self._choice_revision is None:
-            raise SyncError("No library choice is needed.", "invalid_sync_choice")
+            raise SyncError(
+                msg("sync.message.no_library_choice_needed"), "invalid_sync_choice"
+            )
         if (
             not first
             and choice is None
@@ -1649,10 +1670,7 @@ class SyncManager:
                     self._on_pull()
                 self._push(location, revision)
                 if result["ambiguous"]:
-                    database.update_setting(
-                        "sync_last_error",
-                        "Some games matched more than one local game. They were kept as separate games; remove the duplicates you don't need.",
-                    )
+                    _save_last_error(msg("sync.message.games_kept_separate"))
             elif choice == "use-local" or (
                 choice is None and local_games and not remote_games
             ):
@@ -1746,13 +1764,13 @@ class SyncManager:
         self._state = "needs_choice"
         self._first_choice_revision = revision
         if stale:
-            database.update_setting("sync_last_error", STALE_CHOICE_ERROR)
+            _save_last_error(STALE_CHOICE_ERROR)
 
     def _ask_choice(self, revision: str, reason: str, *, stale: bool = False) -> None:
         self._state = "needs_choice"
         self._choice_revision, self._choice_reason = revision, reason
         if stale:
-            database.update_setting("sync_last_error", STALE_CHOICE_ERROR)
+            _save_last_error(STALE_CHOICE_ERROR)
 
     @staticmethod
     def _removes_most_games(backup: dict[str, object]) -> bool:
@@ -1805,10 +1823,7 @@ class SyncManager:
                 self._on_pull()
             self._push(location, revision)
             if result["ambiguous"]:
-                database.update_setting(
-                    "sync_last_error",
-                    "Some games matched more than one local game. They were kept as separate games; remove the duplicates you don't need.",
-                )
+                _save_last_error(msg("sync.message.games_kept_separate"))
         self._choice_revision, self._choice_reason = None, ""
         self._newer_remote = None
 
@@ -1833,7 +1848,9 @@ class SyncManager:
                     or self._state in ("needs_choice", "needs_passphrase")
                 ):
                     raise SyncError(
-                        "Complete the first sync before changing encryption.",
+                        msg(
+                            "sync.message.complete_first_sync_before_changing_encryption"
+                        ),
                         "sync_not_ready",
                     )
                 if passphrase is None:
@@ -1905,14 +1922,14 @@ class SyncManager:
             or time.monotonic() > pending[2]
         ):
             raise SyncError(
-                f"{label} sign-in expired or did not match. Connect again.",
+                msg("sync.message.sign_in_did_not_match", provider=label),
                 "invalid_oauth_state",
             )
         self._pending = None
         if not code:
             raise SyncError(
-                f"{label} sign-in was cancelled. Connect again.",
-                provider + "_auth_failed",
+                msg("sync.message.sign_in_cancelled", provider=label),
+                provider + "_auth_failed",  # i18n-ignore: a code
             )
         return pending[1]
 
@@ -1981,7 +1998,7 @@ class SyncManager:
                 refresh = str(token.get("refresh_token") or "")
                 if not refresh:
                     raise SyncError(
-                        "Google returned no refresh token. Connect again.",
+                        msg("sync.message.google_returned_no_refresh_token"),
                         "gdrive_auth_failed",
                     )
                 location = GoogleDriveLocation(refresh)
@@ -2026,7 +2043,7 @@ class SyncManager:
                 refresh = str(token.get("refresh_token") or "")
                 if not refresh:
                     raise SyncError(
-                        "Dropbox returned no refresh token. Connect again.",
+                        msg("sync.message.dropbox_returned_no_refresh_token"),
                         "dropbox_auth_failed",
                     )
                 location = DropboxLocation(refresh)
@@ -2123,7 +2140,7 @@ class SyncManager:
         if path is None or not os.path.isfile(path):
             return {
                 "success": False,
-                "error": "That library copy no longer exists.",
+                "error": msg("sync.message.library_copy_no_longer_exists"),
                 "error_code": "snapshot_not_found",
             }
         with self._lock:

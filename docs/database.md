@@ -24,7 +24,7 @@ Local settings keys, all excluded from manual exports/imports and the sync file:
 - `sync_encryption_key`, `sync_encryption_salt`: base64 derived key and salt, never a passphrase.
 - `sync_encryption_change`: pending encryption-format change requiring a write.
 - `sync_local_modified_at`, `sync_last_synced_at`, `sync_last_revision`: change detection and successful file revision.
-- `sync_last_error`, `sync_last_device`: display status.
+- `sync_last_error`, `sync_last_device`: display status. `sync_last_error_message` holds the record of `sync_last_error` (`to_record()` in `core/messages.py`), so that it shows in the language in use.
 
 `update_settings` commits several state keys atomically. Mirror imports use one write transaction, preserve local launch data, delete unmatched games with foreign-key cascade to their targets, and protect ambiguous candidates. Pulls set the winning timestamps in that transaction to cancel self-triggered change bumps. Snapshots in `<data dir>/sync/snapshots/` (the last five, written before each pull or sync merge) contain all allowlisted backup sections for undoing a mistaken pull.
 

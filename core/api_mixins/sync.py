@@ -12,6 +12,8 @@ from core.bridge_exposure import python_only
 from core.app_version import APP_VERSION
 from core.metadata_preferences import read_field_orders
 from core.api_mixins.base import ApiBase
+from core.i18n import file_type
+from core.messages import msg
 
 
 class SyncMixin(ApiBase):
@@ -45,7 +47,7 @@ class SyncMixin(ApiBase):
                 self.library_sync.cancel_signin()
                 return {
                     "success": False,
-                    "error": f"Could not open {provider} sign-in in your browser.",
+                    "error": msg("sync.message.could_not_open_sign", provider=provider),
                     "error_code": "browser_failed",
                 }
         return result
@@ -102,13 +104,13 @@ class SyncMixin(ApiBase):
         if choice not in ("use-remote", "use-local", "merge-once"):
             return {
                 "success": False,
-                "error": "Choose a valid library option.",
+                "error": msg("internal.sync.choose_valid_library_option"),
                 "error_code": "invalid_sync_choice",
             }
         if self.library_sync.status().get("state") != "needs_choice":
             return {
                 "success": False,
-                "error": "No library choice is needed.",
+                "error": msg("sync.message.no_library_choice_needed"),
                 "error_code": "invalid_sync_choice",
             }
         return self.library_sync.start_run(choice)
@@ -186,7 +188,9 @@ class SyncMixin(ApiBase):
         except sqlite3.IntegrityError as exc:
             return {
                 "success": False,
-                "error": f"Import could not be applied safely: {exc}",
+                "error": msg(
+                    "sync.message.import_could_not_applied_safely", reason=exc
+                ),
                 "error_code": "import_conflict",
             }
         except Exception as exc:
@@ -244,7 +248,9 @@ class SyncMixin(ApiBase):
         except sqlite3.IntegrityError as exc:
             return {
                 "success": False,
-                "error": f"Import could not be applied safely: {exc}",
+                "error": msg(
+                    "sync.message.import_could_not_applied_safely", reason=exc
+                ),
                 "error_code": "import_conflict",
             }
         except Exception as exc:
@@ -276,7 +282,7 @@ class SyncMixin(ApiBase):
         from core.network_policy import require_explicit_network_action
 
         if blocked := require_explicit_network_action(
-            action="F95Zone account read",
+            action=msg("sync.message.f95zone_account_read"),
             site="f95",
             allow_network_once=allow_network_once,
         ):
@@ -311,7 +317,9 @@ class SyncMixin(ApiBase):
             self.f95_account_reader.restore_result(read_id, taken)
             return {
                 "success": False,
-                "error": f"The import could not be saved, and the library was not changed: {exc}",
+                "error": msg(
+                    "add.dlsite.import_could_not_saved_and_library", reason=exc
+                ),
                 "error_code": "import_failed",
             }
         self.f95_account_reader.finish_import(read_id)
@@ -374,8 +382,8 @@ class SyncMixin(ApiBase):
     def browse_backup_file(self, start_path: str = "") -> str:
         """Opens a native file dialog to select a wLib JSON backup."""
         file_types = (
-            "wLib JSON Backups (*.json)",
-            "All files (*.*)",
+            file_type("backup.message.json_backups", "*.json"),
+            file_type("common.file_type.all_files", "*.*"),
         )
 
         if sys.platform.startswith("linux"):
