@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import type { LaunchTarget, PlaySession, VersionEvent } from "../services/api.ts";
 import { normalizeVersion } from "./versionOrder.ts";
 
@@ -21,15 +22,15 @@ export interface JournalVersionGroup {
 }
 
 const EVENT_KIND_LABELS: Record<string, string> = {
-  installed: "Installed",
-  kept: "Kept",
-  added: "Added",
-  made_default: "Made default",
-  removed: "Removed",
+  installed: t("game.journal.installed"),
+  kept: t("game.journal.kept"),
+  added: t("game.journal.added"),
+  made_default: t("game.journal.made_default"),
+  removed: t("game.journal.removed"),
 };
 
 export const versionEventLabel = (kind: string): string =>
-  EVENT_KIND_LABELS[kind] ?? "Changed";
+  EVENT_KIND_LABELS[kind] ?? t("game.journal.changed");
 
 // Synced sessions and local events can carry time-zone offsets, so compare moments.
 export const timestampMs = (value: string | null | undefined): number => {

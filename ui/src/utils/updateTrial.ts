@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Pure text and skip-offer helpers for the update-trial question. */
+import { t, tEnglish } from "../i18n/index.ts";
 import type { UpdateTrial } from "../services/api";
 import { sameVersion } from "./versionOrder.ts";
 
@@ -32,45 +33,45 @@ export const formatVersionTag = (version: string | null | undefined): string => 
   return /^v(?=\d)/i.test(clean) ? `v${clean.slice(1)}` : `v${clean}`;
 };
 
-const oldVersionNames = (
-  oldLabel: string | null | undefined,
-  oldVersion: string | null | undefined,
-): { subject: string; actionName: string } => {
+/** The name of the old version, or "" when it has none of its own. */
+const oldVersionName = (oldLabel: string | null | undefined, oldVersion: string | null | undefined): string => {
   const label = String(oldLabel || "").trim();
-  if (label && label.toLowerCase() !== "previous version") {
-    return { subject: label, actionName: label };
-  }
-  const tag = formatVersionTag(oldVersion);
-  if (tag) {
-    return { subject: tag, actionName: tag };
-  }
-  return { subject: "The previous version", actionName: "previous version" };
+  // wLib saves this label in English when the user gave none.
+  return label && label.toLowerCase() !== tEnglish("common.version.previous").toLowerCase() ? label : formatVersionTag(oldVersion);
 };
 
 export const updateTrialCardText = (trial: UpdateTrial): UpdateTrialCardText => {
-  const newTag = formatVersionTag(trial.version);
-  const newDisplay = newTag || "the new version";
-  const { subject, actionName } = oldVersionNames(trial.old_label, trial.old_version);
+  const version = formatVersionTag(trial.version);
+  const old = oldVersionName(trial.old_label, trial.old_version);
   return {
-    heading: `Does ${newDisplay} work?`,
-    body: `${subject} is still kept on disk while you try ${newDisplay}.`,
-    savesNote: "Saves made inside the new version's folder do not move back if you go back.",
-    removeLabel: `Remove ${actionName}…`,
-    rollbackLabel: `Go back to ${actionName}`,
-    keepBothLabel: "Keep both",
+    heading: version ? t("game.update_trial.question", { version }) : t("game.update_trial.question_unnamed"),
+    body: old
+      ? version
+        ? t("game.update_trial.kept", { old, version })
+        : t("game.update_trial.kept_new_unnamed", { old })
+      : version
+        ? t("game.update_trial.kept_old_unnamed", { version })
+        : t("game.update_trial.kept_unnamed"),
+    savesNote: t("game.update_trial.saves_note"),
+    removeLabel: old ? t("game.update_trial.remove", { old }) : t("game.update_trial.remove_unnamed"),
+    rollbackLabel: old ? t("game.update_trial.go_back", { old }) : t("game.update_trial.go_back_unnamed"),
+    keepBothLabel: t("game.update_trial.keep_both"),
   };
 };
 
 export const updateTrialToastText = (input: UpdateTrialToastInput): UpdateTrialToastText => {
-  const title = String(input.title || "").trim();
-  const newTag = formatVersionTag(input.version);
-  const newDisplay = newTag || "the new version";
-  const { subject, actionName } = oldVersionNames(input.oldLabel, input.oldVersion);
-  const oldInSentence = subject === "The previous version" ? "the previous version" : actionName;
+  const version = formatVersionTag(input.version);
+  const old = oldVersionName(input.oldLabel, input.oldVersion);
   return {
-    title,
-    message: `Does ${newDisplay} work? You can remove ${oldInSentence}, go back to it, or keep both.`,
-    actionLabel: "Open game",
+    title: String(input.title || "").trim(),
+    message: old
+      ? version
+        ? t("game.update_trial.toast", { version, old })
+        : t("game.update_trial.toast_new_unnamed", { old })
+      : version
+        ? t("game.update_trial.toast_old_unnamed", { version })
+        : t("game.update_trial.toast_unnamed"),
+    actionLabel: t("game.update_trial.open_game"),
   };
 };
 
@@ -95,6 +96,6 @@ export const rollbackSkipCandidate = (
   if (skipped && sameVersion(left, skipped)) return null;
   return {
     version: left,
-    label: `Skip ${formatVersionTag(left)}`,
+    label: t("game.update_trial.skip", { version_tag: formatVersionTag(left) }),
   };
 };

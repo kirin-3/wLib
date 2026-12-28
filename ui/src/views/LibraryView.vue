@@ -4262,7 +4262,7 @@ const markAsUpdated = async (game: GameRecord) => {
   try {
     const result = await runBulk([game], (item) => api.markGameUpdated(item),
       (item) => versionSnapshot(item, (id, fields) => api.updateGame(id, fields)));
-    if (result.failed || !result.changed) throw new Error("Could not mark game as updated");
+    if (result.failed || !result.changed) throw new Error(t("library.update_check.not_marked"));
     notifyUndo(t("library.update_check.installed_version_set", { title: game.title, trim: game.latest_version?.trim() }), result.undo);
   } catch (error) {
     notifyError(String(error));
@@ -4279,7 +4279,7 @@ const toggleSkippedVersion = async (game: GameRecord) => {
     const previous = item.skipped_version || "";
     return () => api.updateGame(item.id, { skipped_version: previous });
   });
-  if (result.failed) throw new Error("Could not change skipped version");
+  if (result.failed) throw new Error(t("library.update_check.skip_not_changed"));
   notifyUndo(skipped ? t("library.update_check.stopped_skipping", { title: game.title, skipped_version: game.skipped_version })
     : t("library.update_check.skipping_version", { title: game.title, latest_version: game.latest_version }), result.undo, { key: `skip-version:${game.id}` });
 };
@@ -6863,7 +6863,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
         :title="t('library.suggested_matches')"
         :description="t('library.game_catalog_found_these_games')"
         :submit-label="t('library.link_selected')"
-        cancel-label="Later"
+        :cancel-label="t('library.later')"
         @apply="applyMatchReview"
         @reject="rejectMatchSuggestion"
         @exclude="excludeFromMatchReview"

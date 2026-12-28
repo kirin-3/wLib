@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Portable user-authored game details, validation and attribution helpers.
+import { formatFixed, t } from "../i18n/index.ts";
 
 export const TRANSLATION_STATUS_VALUES = [
   "original",
@@ -13,12 +14,12 @@ export const TRANSLATION_STATUS_VALUES = [
 export type TranslationStatus = (typeof TRANSLATION_STATUS_VALUES)[number];
 
 export const TRANSLATION_STATUS_LABELS: Readonly<Record<TranslationStatus, string>> = {
-  original: "Original",
-  official: "Official translation",
-  fan: "Fan translation",
-  machine: "Machine translation",
-  partial: "Partial translation",
-  untranslated: "Untranslated",
+  original: t("game.details.original"),
+  official: t("game.details.official_translation"),
+  fan: t("game.details.fan_translation"),
+  machine: t("game.details.machine_translation"),
+  partial: t("game.details.partial_translation"),
+  untranslated: t("game.details.untranslated"),
 };
 
 export const DEVELOPMENT_STATUS_VALUES = [
@@ -31,10 +32,10 @@ export const DEVELOPMENT_STATUS_VALUES = [
 export type DevelopmentStatus = (typeof DEVELOPMENT_STATUS_VALUES)[number];
 
 export const DEVELOPMENT_STATUS_LABELS: Readonly<Record<DevelopmentStatus, string>> = {
-  ongoing: "Ongoing",
-  completed: "Completed",
-  on_hold: "On hold",
-  abandoned: "Abandoned",
+  ongoing: t("game.details.ongoing"),
+  completed: t("game.details.completed"),
+  on_hold: t("game.details.on_hold"),
+  abandoned: t("game.details.abandoned"),
 };
 
 const TRANSLATION_SET = new Set<string>(TRANSLATION_STATUS_VALUES);
@@ -56,7 +57,7 @@ export function parseDevelopmentStatus(value: unknown): DevelopmentStatus | "" {
 }
 
 export function publisherError(value: string): string {
-  return [...value.trim()].length > 200 ? "Publisher must be at most 200 characters." : "";
+  return [...value.trim()].length > 200 ? t("game.details.publisher_must_be_at_most") : "";
 }
 
 /** Validate an optional YYYY-MM-DD release date; returns "" when valid or blank. */
@@ -64,12 +65,12 @@ export function releaseDateError(value: string): string {
   const text = value.trim();
   if (!text) return "";
   const match = ISO_DATE_RE.exec(text);
-  if (!match) return "Enter a valid date as YYYY-MM-DD.";
+  if (!match) return t("game.details.enter_a_valid_date");
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
   if (year < 1 || month < 1 || month > 12 || day < 1 || day > 31) {
-    return "Enter a real calendar date as YYYY-MM-DD.";
+    return t("game.details.enter_a_real_calendar_date");
   }
   // Date.UTC maps years 0–99 into the twentieth century.
   const date = new Date(0);
@@ -79,7 +80,7 @@ export function releaseDateError(value: string): string {
     || date.getUTCMonth() !== month - 1
     || date.getUTCDate() !== day
   ) {
-    return "Enter a real calendar date as YYYY-MM-DD.";
+    return t("game.details.enter_a_real_calendar_date");
   }
   return "";
 }
@@ -109,10 +110,10 @@ export function parseUserScreenshotLines(text: string): string[] {
 /** Validate newline-separated screenshot web URLs; returns "" when all non-empty lines are valid. */
 export function userScreenshotLinesError(text: string): string {
   const urls = parseUserScreenshotLines(text);
-  if (urls.length > MAX_USER_SCREENSHOTS) return `Enter at most ${MAX_USER_SCREENSHOTS} screenshot links.`;
+  if (urls.length > MAX_USER_SCREENSHOTS) return t("game.details.enter_at_most_screenshot_links", { max: MAX_USER_SCREENSHOTS });
   for (const url of urls) {
     if (!isValidWebScreenshotUrl(url)) {
-      return "Screenshot links must be http:// or https:// web URLs.";
+      return t("game.details.screenshot_links_must_be_http");
     }
   }
   return "";
@@ -152,34 +153,34 @@ export function resolveDisplayedDevelopmentStatus(game: {
       label: DEVELOPMENT_STATUS_LABELS[manual],
       tone: TONE_BY_DEV_STATUS[manual],
       origin: "manual",
-      attribution: "Your status",
+      attribution: t("game.details.your_status"),
     };
   }
   if (game.thread_abandoned === 1) {
     return {
       status: "abandoned",
-      label: "Abandoned",
+      label: t("game.details.abandoned"),
       tone: "abandoned",
       origin: "observed",
-      attribution: "Observed from source",
+      attribution: t("game.details.observed_from_source"),
     };
   }
   if (game.thread_onhold === 1) {
     return {
       status: "on_hold",
-      label: "On hold",
+      label: t("game.details.on_hold"),
       tone: "onhold",
       origin: "observed",
-      attribution: "Observed from source",
+      attribution: t("game.details.observed_from_source"),
     };
   }
   if (game.thread_completed) {
     return {
       status: "completed",
-      label: "Completed",
+      label: t("game.details.completed"),
       tone: "finished",
       origin: "observed",
-      attribution: "Observed from source",
+      attribution: t("game.details.observed_from_source"),
     };
   }
   return null;
@@ -206,7 +207,7 @@ export function summarizePersonalRating(ratings: {
   if (!values.length) return null;
   const mean = values.reduce((sum, n) => sum + n, 0) / values.length;
   return {
-    average: `${(Math.round(mean * 10) / 10).toFixed(1)}/5`,
+    average: `${formatFixed(Math.round(mean * 10) / 10, 1)}/5`,
     ratedCount: values.length,
   };
 }

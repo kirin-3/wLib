@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from '../i18n/index.ts';
 import type { SandboxStatus } from '../services/api';
 import type { WebPlayer } from './webPlayer';
 
 export const sandboxStatusMessage = (status: SandboxStatus | null): string => {
-  if (!status) return 'Checking sandbox tool…';
-  if (status.status === 'ready') return `Ready — ${status.path}${status.version ? ` (${status.version})` : ''}`;
-  if (status.status === 'missing') return `Not installed. ${status.reason}`;
-  return `Unusable. ${status.reason}`;
+  if (!status) return t('game.sandbox.checking_sandbox_tool');
+  if (status.status === 'ready') return status.version ? t('game.sandbox.ready', { path: status.path, version: status.version }) : t('game.sandbox.ready_at', { path: status.path });
+  if (status.status === 'missing') return t('game.sandbox.not_installed', { reason: status.reason });
+  return t('game.sandbox.unusable', { reason: status.reason });
 };
 
 export const sandboxSwitchState = (player: WebPlayer, status: SandboxStatus | null) => {
@@ -14,28 +15,28 @@ export const sandboxSwitchState = (player: WebPlayer, status: SandboxStatus | nu
   return {
     disabled: browser,
     needsSettings: !browser && status !== null && status.status !== 'ready',
-    note: browser ? 'Games that open in your system browser cannot be sandboxed.'
-      : status === null ? 'Checking sandbox tool…'
-      : status.status !== 'ready' ? 'Sandbox tool not installed'
-      : 'Each game has separate sandbox storage. Its game folder stays writable.',
+    note: browser ? t('game.sandbox.games_that_open')
+      : status === null ? t('game.sandbox.checking_sandbox_tool')
+      : status.status !== 'ready' ? t('game.sandbox.sandbox_tool_not_installed')
+      : t('game.sandbox.each_game_has_separate_sandbox'),
   };
 };
 
 export const networkSwitchState = (player: WebPlayer, platform: string, sandboxEnabled: boolean, blockNetwork: boolean) => {
-  if (player === 'browser') return { disabled: true, note: 'Games that open in your system browser cannot be blocked from the network.' };
-  if (platform === 'windows' && !sandboxEnabled) return { disabled: !blockNetwork, note: 'No internet needs Run in sandbox on Windows.' };
-  return { disabled: false, note: 'In-game online features, including online translation, stop working.' };
+  if (player === 'browser') return { disabled: true, note: t('game.sandbox.games_that_open_in_your_system') };
+  if (platform === 'windows' && !sandboxEnabled) return { disabled: !blockNetwork, note: t('game.sandbox.no_internet_needs_run') };
+  return { disabled: false, note: t('game.sandbox.in_game_online_features_including') };
 };
 
 export const networkDefaultSwitchState = (platform: string, sandboxNewGames: boolean, blockNetworkNewGames: boolean) => {
   if (platform === 'windows' && !sandboxNewGames) {
-    return { disabled: !blockNetworkNewGames, help: 'No internet for new games needs Sandbox new games on Windows.' };
+    return { disabled: !blockNetworkNewGames, help: t('game.sandbox.network_default_switch_state.help') };
   }
   return {
     disabled: false,
     help: platform === 'linux'
-      ? 'Games you add from now on start with No internet turned on. Proton games need an installed Proton build.'
-      : 'Games you add from now on start with No internet turned on.',
+      ? t('game.sandbox.network_default_switch_state.games_you_add_from_now')
+      : t('game.sandbox.network_default_switch_state.games_you_add_from_now_on_start'),
   };
 };
 
@@ -44,5 +45,5 @@ const SANDBOX_INFO_CODES = ['prefix_in_use', 'rpgmaker_cicpoffs_sandbox', 'rpgma
 
 export const sandboxLaunchError = (code: string | undefined, message: string | undefined) => {
   if (!code || (!SANDBOX_SETTINGS_CODES.includes(code) && !SANDBOX_INFO_CODES.includes(code))) return null;
-  return { message: message || 'The game could not be launched.', openSettings: SANDBOX_SETTINGS_CODES.includes(code) };
+  return { message: message || t('game.sandbox.game_could_not_be_launched'), openSettings: SANDBOX_SETTINGS_CODES.includes(code) };
 };

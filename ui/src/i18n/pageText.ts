@@ -17,7 +17,9 @@ export const NAMES = [
   // File hosts
   "Pixeldrain", "Gofile", "Buzzheavier", "Dropbox", "Google Drive",
 ];
-const TEXT_ATTRIBUTES = new Set(["title", "label", "placeholder", "alt", "help", "note", "aria-label", "aria-description", "aria-roledescription", "aria-valuetext"]);
+const TEXT_ATTRIBUTES = new Set(["title", "label", "placeholder", "alt", "help", "note", "aria-label", "aria-description", "aria-roledescription", "aria-valuetext", "topic"]);
+/** Also what our components take: `menu-label`, `button-title`. */
+const isTextAttribute = (name: string) => TEXT_ATTRIBUTES.has(name) || /-(label|title|text|note|help|hint)$/.test(name);
 const TEXT_FIELDS = new Set([...TEXT_ATTRIBUTES, "message", "text", "confirmLabel", "cancelLabel", "ariaLabel", "description", "heading"]);
 
 export interface PageText {
@@ -38,6 +40,7 @@ const looksLikeSentence = (text: string) => /^\s*(\p{Lu}|wLib)/u.test(text) && /
 const looksLikeWord = (text: string) => /^\p{Lu}\p{Ll}+(-\p{L}+)*[.!?…:]?$/u.test(text) && hasLetters(text);
 /** Two words in a row ("needs you"), which no key or class name has. */
 const hasTwoWords = (text: string) => /(?<![\p{L}\d_-])\p{L}[\p{Ll}'’]+ \p{L}[\p{Ll}'’]*(?![\p{L}\d_-])/u.test(text) && !/[;{}<>=]|var\(|\bsolid\b/.test(text) && hasLetters(text);
+const isStyle = (text: string) => /\b(color-mix|rgba?|var|calc)\(/.test(text);
 /** A value and a word: `${count} games`, `by ${name}`. */
 const hasWordAtValue = (parts: readonly string[]) => parts.length > 1 && /\0 \p{L}[\p{Ll}'’]+(?=[.,!?:]?$| \0)|^\p{L}[\p{Ll}'’]+:? \0(?![\p{L}\d_-])/u.test(parts.join("\0"));
 
@@ -108,7 +111,7 @@ const textInCode = (code: string, offset: number): PageText[] => {
       const isField = TEXT_FIELDS.has(fieldOf(node)) && parts.some(hasLetters) && !/^[\w-]+(\.[\w-]+)+$/.test(text);
       const isWord = parts.length === 1 && looksLikeWord(text);
       const isText = isField || isWord || looksLikeSentence(text) || parts.some(hasTwoWords) || hasWordAtValue(parts);
-      if (isText && !isCompared(node) && !forDevelopers(node) && !isMarked(node, lineAt)) {
+      if (isText && !isStyle(text) && !isCompared(node) && !forDevelopers(node) && !isMarked(node, lineAt)) {
         found.push({ text: node.getText(), start: offset + node.getStart(), end: offset + node.getEnd() });
       }
     }
@@ -159,10 +162,10 @@ const textInTemplate = (node: TemplateNode): PageText[] => {
   for (const prop of node.props ?? []) {
     if (prop.type === ATTRIBUTE) {
       const text = prop.value?.content ?? "";
-      if (TEXT_ATTRIBUTES.has(prop.name) ? hasLetters(text) : looksLikeSentence(text) && !/^(class|style|d|data-.*|content)$/.test(prop.name)) found.push({ text: `${prop.name}="${text}"`, ...place(prop.loc) });
+      if (isTextAttribute(prop.name) ? hasLetters(text) : looksLikeSentence(text) && !/^(class|style|d|data-.*|content)$/.test(prop.name)) found.push({ text: `${prop.name}="${text}"`, ...place(prop.loc) });
     } else if (prop.exp?.content && !/^(class|style|key|id|data-.*)$/.test(prop.arg?.content ?? "")) {
       found.push(...textInCode(...inBrackets(prop.exp.content, prop.exp.loc)));
-      if (TEXT_ATTRIBUTES.has(prop.arg?.content ?? "")) found.push(...shownText(...inBrackets(prop.exp.content, prop.exp.loc)));
+      if (isTextAttribute(prop.arg?.content ?? "")) found.push(...shownText(...inBrackets(prop.exp.content, prop.exp.loc)));
     }
   }
   return [...found, ...(node.children ?? []).flatMap(textInTemplate)];

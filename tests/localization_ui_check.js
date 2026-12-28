@@ -235,6 +235,45 @@ async page => {
       path: '/', store: { 'wlib-mock-games': [] },
       steps: [['first run', () => page.locator('#library-first-run-title').waitFor()]],
     }],
+    game: [{
+      path: '/', store: {
+        'wlib-mock-games': [{
+          ...libraryGames[1], id: 1, title: 'Qame', original_title: 'Qriginal', publisher: 'Qublisher', overview: 'Qoverview', skipped_version: '', language: 'English', release_date: '2026-02-03', personal_bookmarks: [{ url: 'https://example.com/a', label: 'Qlabel' }],
+          note_links: [{ url: 'https://example.com/w', label: 'Qguide' }], progress: '', lc_url: 'https://lewdcorner.com/threads/2/', command_line_args: '',
+          launch_targets: [{ id: 5, label: 'Qart 2', exe_path: '/g/1/two.sh', version: '1.0', version_kind: 'part' }],
+        }],
+      },
+      own: ['Qame', 'Qriginal', 'Qublisher', 'Qoverview', 'Qlabel', 'Qguide', 'Qart 2', 'Qev', 'Qeries', 'sandbox', 'romance', 'English', 'game.sh', 'two.sh', 'example.com', 'f95zone.to', '/g/1/', 'QA', 'Alt+U', 'mount-saves.sh', 'backup.sh', 'game_dir', '/home/me/'],
+      steps: [
+        ['overview', async () => {
+          await page.locator('[data-game-id]').first().click();
+          await page.locator('#game-detail-panel-Overview').waitFor();
+        }],
+        ...['Journal', 'Launch', 'Compatibility', 'Info', 'Notes', 'Tools', 'Mods'].map(tab => [tab, async () => {
+          await page.locator(`#game-detail-tab-${tab}`).click();
+          await page.locator(`#game-detail-panel-${tab}`).waitFor();
+          for (const closed of await page.locator(`#game-detail-panel-${tab} details:not([open]) > summary`).all()) await closed.click().catch(() => {});
+        }]),
+        ['more menu', async () => {
+          await press('game.header.more_actions');
+          await page.getByRole('menu').waitFor();
+        }],
+        ['move', async () => {
+          await press('game.action.move', {}, 'menuitem');
+          await page.getByRole('dialog', { name: say('game.move.title_game', { title: 'Qame' }) }).waitFor();
+        }],
+        ['uninstall', async () => {
+          await page.keyboard.press('Escape');
+          await press('game.header.more_actions');
+          await press('game.action.uninstall', {}, 'menuitem');
+          await page.getByRole('dialog', { name: say('game.uninstall.title_game', { title: 'Qame' }) }).waitFor();
+        }],
+        ['collections', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('.collection-chip').click();
+        }],
+      ],
+    }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {

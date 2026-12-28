@@ -15,18 +15,6 @@ const OWN_TEXT: Record<string, string> = {
 };
 // Files that still have text of their own. Take a file out when its text moves.
 const WAITING: Record<string, string[]> = {
-  "4. Game window": [
-    "utils/threadDetails.ts",
-    "components/AddedFilesSection.vue", "components/GameCoverPicker.vue", "components/GameDownloadSources.vue", "components/GameFieldSources.vue",
-    "components/GameGallerySources.vue", "components/GameMetadataLocks.vue", "components/GameRunnerOptions.vue", "components/GameScreenshots.vue",
-    "components/GameTagSources.vue", "components/GameTrackingSources.vue", "components/MoveGameDialog.vue", "components/ScreenshotLightbox.vue",
-    "components/UninstallDialog.vue", "components/library/GameLaunchCommands.vue", "components/modals/GameDetailModal.vue",
-    "composables/useOwnScreenshots.ts", "composables/useVersionDefault.ts", "utils/addedFiles.ts", "utils/detailActions.ts", "utils/detailFacts.ts",
-    "utils/easyrpg.ts", "utils/galleryChoice.ts", "utils/gameDetailPending.ts", "utils/gamescope.ts", "utils/launchCommands.ts",
-    "utils/launchIntegrations.ts", "utils/manualDetails.ts", "utils/ownScreenshots.ts", "utils/pendingUninstalls.ts", "utils/performanceTools.ts",
-    "utils/personalBookmarks.ts", "utils/playJournal.ts", "utils/removedTags.ts", "utils/runnerOptions.ts", "utils/sandbox.ts",
-    "utils/sourceListings.ts", "utils/tagPolicy.ts", "utils/updateTrial.ts", "utils/webPlayer.ts",
-  ],
   "5. Game tools: mods, saves, recipes, RPG Maker, Unity": [
     "components/GameCompanionTools.vue", "components/GameModRow.vue", "components/GameModsTab.vue", "components/GameRecipes.vue",
     "components/GameSavesSection.vue", "components/GameToolsTab.vue", "components/ModPreviewDialog.vue", "components/NwjsVersionsDialog.vue",
@@ -107,6 +95,7 @@ const page = (template: string, script = "") => `<script setup lang="ts">\n${scr
 const SAMPLES: [string, string, boolean][] = [
   ["a text", page("<button>Export</button>"), true],
   ["a text in an attribute", page('<button title="Export" />'), true],
+  ["one word for a component", page('<MenuButton menu-label="Ownership" />'), true],
   ["a text in a bound attribute", page('<button :aria-label="open ? \'Close\' : name" />'), true],
   ["a text between braces", page("<p>{{ busy ? 'Loading' : t('stats.title') }}</p>"), true],
   ["a template string between braces", page("<p>{{ `${count} games` }}</p>"), true],

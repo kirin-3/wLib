@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { tCountPlain } from "../i18n/index.ts";
+
 /** Undo for tags removed in Game details: each Undo brings back the last removed tag. */
 
 export interface RemovedTag {
@@ -24,7 +26,5 @@ export const restoreTag = (current: readonly string[], removed: RemovedTag): str
 export const removedTagsMessage = (removed: readonly Pick<RemovedTag, "tag">[]): string => {
   const last = removed[removed.length - 1];
   if (!last) return "";
-  return removed.length === 1
-    ? `Removed the tag “${last.tag}”.`
-    : `Removed ${removed.length} tags. Undo brings back “${last.tag}” first.`;
+  return tCountPlain("game.tags.removed_tags_undo_brings_back", removed.length, { tag: last.tag });
 };

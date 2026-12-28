@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref } from "vue";
+import { t } from "../i18n/index.ts";
 import { api, type LaunchTarget, type LaunchTargetVersionKind, type MakeVersionDefaultResponse } from "../services/api";
 import { isPartLaunchTarget, launchTargetDisplayLabel } from "../utils/libraryGames";
 import { notifyError, notifyUndo, type ToastAction } from "../utils/toast";
@@ -37,7 +38,7 @@ async function makeVersionTargetDefault(
   try {
     const result = await api.makeVersionDefault(gameId, target.id, previous);
     if (!result?.success) {
-      notifyError(result?.error || "Could not change the default version.");
+      notifyError(result?.error || t("game.version.could_not_change_the_default"));
       return;
     }
     const game = result.game;
@@ -55,14 +56,14 @@ async function makeVersionTargetDefault(
       const before: PreviousDefault = { kind: result.previous_kind ?? "", defaultLabel: result.previous_default_label ?? "" };
       notifyUndo(
         isPartLaunchTarget(target)
-          ? `Play now starts ${launchTargetDisplayLabel(target)}.`
-          : `Default version switched to ${launchTargetDisplayLabel(target)}.`,
+          ? t("game.version.play_now_starts", { launch_target_display: launchTargetDisplayLabel(target) })
+          : t("game.version.default_version_switched", { launch_target_display: launchTargetDisplayLabel(target) }),
         () => makeVersionTargetDefault(target, before),
         options?.action ? { action: options.action } : {},
       );
     }
   } catch (error) {
-    notifyError("Error changing default version: " + String(error));
+    notifyError(t("game.version.default_failed", { reason: String(error) }));
   } finally {
     makingDefaultTargetId.value = null;
   }

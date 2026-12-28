@@ -9,6 +9,7 @@ import { computed, nextTick, ref, useTemplateRef } from "vue";
 import FieldSaveFeedback from "./FieldSaveFeedback.vue";
 import type { FieldSaveState } from "../composables/useFieldAutosave";
 import type { SaveRetry } from "../composables/useSaveStatus";
+import { t } from "../i18n";
 import {
   LOCKABLE_FIELDS,
   fieldLockButtonLabel,
@@ -56,7 +57,7 @@ defineExpose({ show, close: () => { open.value = false; } });
       <button type="button" class="source-disclosure" :aria-expanded="open" aria-controls="metadata-locks-body"
         data-testid="metadata-locks-toggle" @click="open = !open">
         <span class="source-disclosure-text">
-          <span class="source-disclosure-title">Metadata protection</span>
+          <span class="source-disclosure-title">{{ t("game.locks.metadata_protection") }}</span>
           <span class="source-disclosure-summary" data-testid="metadata-locks-summary">{{ lockListSummary(metadataLocked, lockedFields) }}</span>
         </span>
         <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
@@ -79,13 +80,13 @@ defineExpose({ show, close: () => { open.value = false; } });
           >
             <IconLock v-if="metadataLocked" class="lock-icon" aria-hidden="true" />
             <IconLockOpen2 v-else class="lock-icon" aria-hidden="true" />
-            {{ metadataLocked ? "All metadata locked" : "Lock all metadata" }}
+            {{ metadataLocked ? t("game.locks.all_metadata_locked") : t("game.locks.lock_all_metadata") }}
           </button>
           <FieldSaveFeedback part="status" v-bind="feedback.metadata_locked" data-testid="lock-feedback-metadata_locked" />
         </div>
         <FieldSaveFeedback part="error" v-bind="feedback.metadata_locked" class="mt-1" data-testid="lock-error-metadata_locked" />
       </div>
-      <ul class="lock-list" aria-label="Field locks">
+      <ul class="lock-list" :aria-label="t('game.locks.field_locks')">
         <li v-for="{ field, state } in rows" :key="field" class="lock-row">
           <button
             type="button"
@@ -104,7 +105,7 @@ defineExpose({ show, close: () => { open.value = false; } });
             <IconLock v-if="state.locked" class="lock-icon" aria-hidden="true" />
             <IconLockOpen2 v-else class="lock-icon" aria-hidden="true" />
             <span class="lock-name">{{ lockFieldLabel(field) }}</span>
-            <span class="lock-state">{{ state.locked ? "Locked" : "Not locked" }}</span>
+            <span class="lock-state">{{ state.locked ? t("game.locks.locked") : t("game.locks.not_locked") }}</span>
           </button>
           <p :id="`lock-row-desc-${field}`" class="sr-only">{{ fieldLockDescription(field, state) }}</p>
           <FieldSaveFeedback

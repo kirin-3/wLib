@@ -11,6 +11,7 @@
 <script setup lang="ts">
 import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, nextTick, ref, watch } from "vue";
+import { formatFixed, lowerInEnglish, t, tCountPlain } from "../i18n";
 import {
   api,
   type GameGalleryChoiceResponse,
@@ -84,9 +85,8 @@ const showsOnly = (row: GameGallerySource) =>
   (choice.value.mode === "provider" && choice.value.sources[0] === row.id) ||
   (row.shown && !rows.value.some((other) => other.id !== row.id && other.shown));
 const countText = (row: GameGallerySource): string => {
-  const count = `${row.count} ${row.count === 1 ? "image" : "images"}`;
-  if (!row.count) return row.id === "stored" ? "No saved screenshots" : "No images now";
-  return row.shown ? `${count} · shown` : count;
+  if (!row.count) return row.id === "stored" ? t("game.gallery.none_saved") : t("game.gallery.none_now");
+  return row.shown ? tCountPlain("game.gallery.images_shown", row.count) : tCountPlain("game.gallery.images", row.count);
 };
 
 const save = async (next: GalleryChoice | null, message: string) => {
@@ -97,7 +97,7 @@ const save = async (next: GalleryChoice | null, message: string) => {
   try {
     const result: GameGalleryChoiceResponse = await api.setGameGalleryChoice(gameId, next);
     if (!result.success) {
-      if (props.gameId === gameId) actionError.value = result.error || "Could not change the gallery.";
+      if (props.gameId === gameId) actionError.value = result.error || t("game.gallery.could_not_change_the_gallery");
       return;
     }
     if (props.gameId === gameId && result.changed) emit("changed", result);
@@ -105,7 +105,7 @@ const save = async (next: GalleryChoice | null, message: string) => {
     if (result.changed && token) {
       notifyUndo(message, async () => {
         const undone = await api.undoGameGalleryChoice(token);
-        if (!undone.success) throw new Error(undone.error || "Could not undo the change");
+        if (!undone.success) throw new Error(undone.error || t("frame.undo_change_failed"));
         if (props.gameId === gameId) emit("changed", undone);
       });
     }
@@ -118,20 +118,20 @@ const save = async (next: GalleryChoice | null, message: string) => {
 
 const setMode = (mode: GalleryMode) => {
   if (mode === choice.value.mode) return;
-  void save(withMode(choice.value, mode, available.value), `Screenshots now use: ${GALLERY_MODE_LABELS[mode].toLowerCase()}.`);
+  void save(withMode(choice.value, mode, available.value), t("game.gallery.screenshots_now_use", { choice: lowerInEnglish(GALLERY_MODE_LABELS[mode]) }));
 };
 const pick = (row: GameGallerySource) =>
-  void save(withSource(choice.value, row.id), `Screenshots now come from ${row.display_name}.`);
+  void save(withSource(choice.value, row.id), t("game.gallery.screenshots_now_come", { display_name: row.display_name }));
 const toggle = (row: GameGallerySource, on: boolean) =>
   void save(
     toggleCombined(choice.value, row.id, on),
-    on ? `${row.display_name} adds screenshots.` : `${row.display_name} no longer adds screenshots.`,
+    on ? t("game.gallery.adds_screenshots", { display_name: row.display_name }) : t("game.gallery.no_longer_adds_screenshots", { display_name: row.display_name }),
   );
 const move = (row: GameGallerySource, delta: -1 | 1) =>
-  void save(moveCombined(choice.value, row.id, delta), `${row.display_name} moved in the screenshot order.`);
-const reset = () => void save({ mode: "auto", sources: [] }, "Screenshots follow the automatic order again.");
+  void save(moveCombined(choice.value, row.id, delta), t("game.gallery.moved_in_the_screenshot_order", { display_name: row.display_name }));
+const reset = () => void save({ mode: "auto", sources: [] }, t("game.gallery.screenshots_follow_the_automatic_order"));
 const showOnly = (row: GameGallerySource) =>
-  void save({ mode: "provider", sources: [row.id] }, `Screenshots now come only from ${row.display_name}.`);
+  void save({ mode: "provider", sources: [row.id] }, t("game.gallery.screenshots_now_come_only", { display_name: row.display_name }));
 </script>
 
 <template>
@@ -140,28 +140,27 @@ const showOnly = (row: GameGallerySource) =>
       <button type="button" class="gallery-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="gallery-sources-body"
         data-testid="gallery-sources-toggle" @click="open = !open">
         <span class="source-disclosure-text">
-          <span class="source-disclosure-title">Where screenshots come from</span>
-          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+          <span class="source-disclosure-title">{{ t("game.gallery.where_screenshots_come") }}</span>
+          <span class="source-disclosure-summary">{{ summaryText || t("game.gallery.same_as_the_library_setting") }}</span>
         </span>
         <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="gallery-sources-body" class="space-y-3">
       <p class="text-xs" style="color: var(--text-muted)">
-        Choose which sources make this game's screenshots. Your screenshot links always show first.
+        {{ t("game.gallery.choose_which_sources_make") }}
       </p>
-      <p v-if="!gallery" class="text-xs" style="color: var(--text-muted)">Loading…</p>
+      <p v-if="!gallery" class="text-xs" style="color: var(--text-muted)">{{ t("game.gallery.loading") }}</p>
       <template v-else>
         <p v-if="gallery.locked" class="gallery-sources-note" data-testid="gallery-sources-locked">
-          The screenshots are locked. Your choice is saved now and changes the screenshots after you unlock them.
+          {{ t("game.gallery.screenshots_are_locked_your_choice") }}
         </p>
         <p v-if="(gallery.hidden_count ?? 0) > 0" class="gallery-sources-note" data-testid="gallery-sources-hidden">
-          {{ gallery.hidden_count }} {{ gallery.hidden_count === 1 ? "image is" : "images are" }} hidden by the artwork
-          content settings of this device (Settings → Sources).
+          {{ tCountPlain("game.gallery.images_are_hidden", gallery.hidden_count ?? 0) }}
         </p>
 
         <fieldset class="gallery-sources-modes">
-          <legend class="gallery-sources-label">Screenshot sources</legend>
+          <legend class="gallery-sources-label">{{ t("game.gallery.screenshot_sources") }}</legend>
           <label v-for="mode in GALLERY_MODES" :key="mode" class="gallery-sources-mode">
             <input type="radio" name="gallery-sources-mode" :value="mode" :checked="choice.mode === mode"
               :disabled="disabled || (mode !== 'auto' && !available.length)" :data-testid="`gallery-mode-${mode}`"
@@ -173,18 +172,18 @@ const showOnly = (row: GameGallerySource) =>
           </label>
         </fieldset>
 
-        <ul class="gallery-sources-list" aria-label="Screenshot sources">
+        <ul class="gallery-sources-list" :aria-label="t('game.gallery.screenshot_sources')">
           <li v-for="(row, index) in rows" :key="row.id" class="gallery-sources-row" :data-site="row.id"
             :data-empty="row.count ? undefined : 'true'">
             <label v-if="choice.mode === 'provider'" class="gallery-sources-check">
               <input type="radio" name="gallery-sources-provider" :checked="choice.sources[0] === row.id"
-                :disabled="disabled || !row.count" :aria-label="`Show screenshots from ${row.display_name}`"
+                :disabled="disabled || !row.count" :aria-label="t('game.gallery.show_screenshots', { display_name: row.display_name })"
                 :data-testid="`gallery-pick-${row.id}`" @change="pick(row)" />
             </label>
             <label v-else-if="choice.mode === 'combine'" class="gallery-sources-check">
               <input type="checkbox" :checked="choice.sources.includes(row.id)"
                 :disabled="disabled || (!row.count && !choice.sources.includes(row.id))"
-                :aria-label="`${row.display_name} adds screenshots`" :data-testid="`gallery-source-${row.id}`"
+                :aria-label="t('game.gallery.adds_screenshots_label', { display_name: row.display_name })" :data-testid="`gallery-source-${row.id}`"
                 @change="toggle(row, ($event.target as HTMLInputElement).checked)" />
             </label>
             <div class="min-w-0 flex-1 space-y-2">
@@ -193,25 +192,25 @@ const showOnly = (row: GameGallerySource) =>
                 <p class="gallery-sources-detail">{{ countText(row) }}</p>
               </div>
               <div v-if="previewOf(row).length" class="gallery-sources-previews" role="group"
-                :aria-label="`${row.display_name} screenshots`" :data-testid="`gallery-preview-${row.id}`">
+                :aria-label="t('game.gallery.screenshots', { display_name: row.display_name })" :data-testid="`gallery-preview-${row.id}`">
                 <button v-for="(image, i) in previewOf(row)" :key="image.thumb" type="button" class="gallery-sources-thumb"
                   :data-content="image.content || undefined"
-                  :aria-label="`Open ${row.display_name} screenshot ${i + 1} of ${previewOf(row).length}`"
+                  :aria-label="t('game.gallery.open_screenshot', { display_name: row.display_name, value: i + 1, number: formatFixed(previewOf(row).length) })"
                   @click="openPreview(row, i, $event)">
                   <img :src="image.thumb" alt="" loading="lazy" decoding="async" @error="previewFailed(image)" />
                 </button>
               </div>
               <button v-if="row.count && !showsOnly(row)" type="button" class="ui-card-btn" :disabled="disabled"
-                :aria-label="`Show only the ${row.display_name} screenshots`" :data-testid="`gallery-only-${row.id}`"
-                @click="showOnly(row)">Show only these</button>
+                :aria-label="t('game.gallery.show_only_the_screenshots', { display_name: row.display_name })" :data-testid="`gallery-only-${row.id}`"
+                @click="showOnly(row)">{{ t("game.gallery.show_only_these") }}</button>
             </div>
             <div v-if="choice.mode === 'combine' && choice.sources.includes(row.id)" class="gallery-sources-actions">
               <button type="button" class="ui-card-btn" :disabled="disabled || index === 0"
-                :aria-label="`Move ${row.display_name} up`" :data-testid="`gallery-source-up-${row.id}`"
-                @click="move(row, -1)">Up</button>
+                :aria-label="t('game.gallery.move_up', { display_name: row.display_name })" :data-testid="`gallery-source-up-${row.id}`"
+                @click="move(row, -1)">{{ t("game.gallery.up") }}</button>
               <button type="button" class="ui-card-btn" :disabled="disabled || index >= choice.sources.length - 1"
-                :aria-label="`Move ${row.display_name} down`" :data-testid="`gallery-source-down-${row.id}`"
-                @click="move(row, 1)">Down</button>
+                :aria-label="t('game.gallery.move_down', { display_name: row.display_name })" :data-testid="`gallery-source-down-${row.id}`"
+                @click="move(row, 1)">{{ t("game.gallery.down") }}</button>
             </div>
           </li>
         </ul>
@@ -220,7 +219,7 @@ const showOnly = (row: GameGallerySource) =>
           {{ actionError }}
         </p>
         <button v-if="gallery.gallery_choice_default === false" type="button" class="ui-card-btn" :disabled="disabled"
-          data-testid="gallery-sources-reset" @click="reset">Use the automatic order</button>
+          data-testid="gallery-sources-reset" @click="reset">{{ t("game.gallery.use_the_automatic_order") }}</button>
       </template>
       <ScreenshotLightbox :images="lightbox?.images ?? []" :start-index="lightbox ? lightbox.index : null"
         @close="closePreview" />

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import { formatPlaytime } from "./libraryGames.ts";
 
 /** The short facts at the top of a game's Overview. A fact without a value is left out. */
@@ -32,20 +33,20 @@ export interface DetailFactValues {
 /** "2.5 hrs" as in the library; "" for a game that was never played, never "0.0 hrs". */
 export const playtimeText = (seconds: number | null | undefined): string => {
   if (!seconds || seconds < 0) return "";
-  return seconds < 180 ? "Under 0.1 hrs" : formatPlaytime(seconds);
+  return seconds < 180 ? t("game.facts.under_0_1_hrs") : formatPlaytime(seconds);
 };
 
 export const detailFacts = (values: DetailFactValues): DetailFact[] => {
   const facts: DetailFact[] = [
     { id: "rating", label: values.rating.label, value: values.rating.value, note: values.rating.note },
-    { id: "playtime", label: "Playtime", value: playtimeText(values.playtimeSeconds) },
-    { id: "last-played", label: "Last played", value: values.lastPlayed },
-    { id: "release-date", label: "Release date", value: values.releaseDate },
-    { id: "languages", label: "Languages", value: values.languages },
-    { id: "translation", label: "Translation", value: values.translation },
-    { id: "development", label: "Development", value: values.development.value, note: values.development.note },
-    { id: "exe-modified", label: "Exe modified", value: values.exeModified, wideOnly: true },
-    { id: "thread-updated", label: "Thread updated", value: values.threadUpdated, wideOnly: true },
+    { id: "playtime", label: t("game.facts.playtime"), value: playtimeText(values.playtimeSeconds) },
+    { id: "last-played", label: t("game.facts.last_played"), value: values.lastPlayed },
+    { id: "release-date", label: t("game.facts.release_date"), value: values.releaseDate },
+    { id: "languages", label: t("game.facts.languages"), value: values.languages },
+    { id: "translation", label: t("game.facts.translation"), value: values.translation },
+    { id: "development", label: t("game.facts.development"), value: values.development.value, note: values.development.note },
+    { id: "exe-modified", label: t("game.facts.exe_modified"), value: values.exeModified, wideOnly: true },
+    { id: "thread-updated", label: t("game.facts.thread_updated"), value: values.threadUpdated, wideOnly: true },
   ];
   return facts.filter((fact) => fact.value.trim());
 };

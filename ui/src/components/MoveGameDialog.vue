@@ -2,12 +2,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconFolderShare } from "@tabler/icons-vue";
+import { formatFixed, t } from "../i18n";
 import { api, type GameFilePlanEntry, type GameRecord, type LibraryFolder } from "../services/api";
 import { actionableEntries, canCheckAgain, confirmLabel, confirmReason, footerReason, formatBytes, hasInUseWarning, planProblem } from "../utils/gameFiles";
 import { hiddenSelectionNote } from "../utils/librarySelectionSummary";
 import PathText from "./PathText.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { notifyError } from "../utils/toast";
+import TText from "./TText.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
 const props = defineProps<{ games: GameRecord[]; hiddenIds?: ReadonlySet<number> | undefined }>();
@@ -43,7 +45,7 @@ const hiddenNote = computed(() => {
 // Before a folder is chosen there is no plan yet, so the button counts the selected games.
 const buttonCount = computed(() => (entries.value.length ? goingCount.value : props.games.length));
 const reason = computed(() => {
-  if (!destination.value) return "Choose a destination folder.";
+  if (!destination.value) return t("game.move.choose_a_destination_folder");
   return confirmReason(entries.value, loading.value, "move");
 });
 const footerNote = computed(() => footerReason(entries.value, reason.value));
@@ -59,7 +61,7 @@ const plan = async () => {
   try {
     const res = await api.planGameMove(props.games.map((game) => game.id), destination.value, overrides.value);
     if (current !== request) return;
-    if (!res.success) notifyError(res.error || "Could not check the move.");
+    if (!res.success) notifyError(res.error || t("game.move.could_not_check_the_move"));
     entries.value = res.games ?? [];
   } catch (error) {
     if (current === request) {
@@ -117,7 +119,7 @@ const start = async () => {
   const rootOverrides = Object.fromEntries(Object.entries(overrides.value).filter(([id]) => ids.includes(Number(id))));
   try {
     const res = await api.startGameMove(ids, destination.value, rootOverrides);
-    if (!res.success) { notifyError(res.error || "Could not start the move."); return; }
+    if (!res.success) { notifyError(res.error || t("game.move.could_not_start_the_move")); return; }
     emit("started", res.queued?.length ?? 0);
     close();
   } catch (error) {
@@ -137,52 +139,52 @@ const start = async () => {
           <div class="flex gap-4">
             <span class="files-icon" aria-hidden="true"><IconFolderShare class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
-              <h3 id="move-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ single ? `Move ${games[0]?.title ?? ""}` : `Move ${games.length} games` }}</h3>
-              <p class="mt-1 text-sm" style="color: var(--text-secondary)">Each game folder keeps its name under the new folder. Moves run in the background, one game at a time.</p>
+              <h3 id="move-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ single ? t("game.move.title_game", { title: games[0]?.title }) : t("game.move.move_games", { number: formatFixed(games.length) }) }}</h3>
+              <p class="mt-1 text-sm" style="color: var(--text-secondary)">{{ t("game.move.each_game_folder_keeps") }}</p>
               <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
           </div>
 
           <div>
-            <label for="move-destination" class="files-label">Move to</label>
+            <label for="move-destination" class="files-label">{{ t("game.move.move") }}</label>
             <select id="move-destination" v-model="choice" class="files-input w-full text-sm" @change="onChoice">
-              <option value="">Choose a folder</option>
-              <option v-for="folder in folders" :key="folder.path" :value="folder.path">{{ folder.path }}{{ folder.free_bytes !== null ? ` (${formatBytes(folder.free_bytes)} free)` : "" }}</option>
-              <option :value="OTHER">{{ otherFolder ? `Other folder: ${otherFolder}` : "Other folder…" }}</option>
+              <option value="">{{ t("game.move.choose_a_folder") }}</option>
+              <option v-for="folder in folders" :key="folder.path" :value="folder.path">{{ folder.free_bytes !== null ? t("game.move.folder_free", { path: folder.path, size: formatBytes(folder.free_bytes) }) : folder.path }}</option>
+              <option :value="OTHER">{{ otherFolder ? t("game.move.other_folder", { other_folder: otherFolder }) : t("game.move.pick_other_folder") }}</option>
             </select>
-            <button v-if="choice === OTHER" type="button" class="ui-action-btn files-btn mt-2 px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="pickOther">Browse…</button>
+            <button v-if="choice === OTHER" type="button" class="ui-action-btn files-btn mt-2 px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="pickOther">{{ t("common.button.browse_ellipsis") }}</button>
           </div>
 
-          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders…</p>
-          <ul v-else-if="entries.length" class="space-y-2" aria-label="Games to move">
+          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">{{ t("game.move.checking_the_game_folders") }}</p>
+          <ul v-else-if="entries.length" class="space-y-2" :aria-label="t('game.move.games_to_move')">
             <li v-for="entry in entries" :key="entry.game_id" class="files-row rounded-lg p-3" :class="{ 'files-row--skipped': planProblem(entry) }">
               <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1">
                   <div class="flex items-baseline gap-2">
                     <span class="files-title text-sm font-semibold truncate">{{ entry.title }}</span>
-                    <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">Hidden by filters</span>
-                    <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">Skipped</span>
+                    <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">{{ t("game.move.hidden_by_filters") }}</span>
+                    <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">{{ t("game.move.skipped") }}</span>
                     <span v-if="entry.size_bytes !== null && entry.size_bytes !== undefined" class="text-xs shrink-0" style="color: var(--text-muted)">{{ formatBytes(entry.size_bytes) }}</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
                   <div v-for="version in entry.versions" :key="version.target_id ?? version.root" class="files-path mt-1 text-xs">
                     {{ version.label }} · <PathText :path="version.root" />
-                    <span v-if="version.saves_inside_root">Saves are inside this folder.</span>
+                    <span v-if="version.saves_inside_root">{{ t("game.move.saves_are_inside_this_folder") }}</span>
                   </div>
                   <div v-if="entry.in_use_warning" class="mt-1 text-xs" style="color: var(--warning-text)" role="note">{{ entry.in_use_warning }}</div>
-                  <div v-if="entry.target && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">To <PathText :path="entry.target" />{{ entry.same_device ? " (same drive)" : " (copied to another drive)" }}</div>
+                  <div v-if="entry.target && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)"><TText :name="entry.same_device ? 'game.move.to_same_drive' : 'game.move.to_other_drive'" :values="{ path: entry.target }"><template #path="{ text }"><PathText :path="text" /></template></TText></div>
                   <div v-if="planProblem(entry)" class="files-reason mt-1 text-xs" role="note">{{ planProblem(entry) }}</div>
                 </div>
-                <button v-if="entry.root && !entry.blocked_reason" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface shrink-0" :aria-label="`Change the folder of ${entry.title}`" @click="changeRoot(entry)">Change…</button>
+                <button v-if="entry.root && !entry.blocked_reason" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface shrink-0" :aria-label="t('game.move.change_the_folder', { title: entry.title })" @click="changeRoot(entry)">{{ t("game.move.change") }}</button>
               </div>
             </li>
           </ul>
         </div>
         <div data-toast-floor class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <span v-if="footerNote && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ footerNote }}</span>
-          <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
-          <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading || starting" @click="plan()">Check again</button>
-          <button class="ui-cancel-btn files-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">Cancel</button>
+          <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ t("game.move.some_skipped", { going_count: formatFixed(entries.length - goingCount) }) }}</span>
+          <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading || starting" @click="plan()">{{ t("game.move.check_again") }}</button>
+          <button class="ui-cancel-btn files-cancel px-5 py-2.5 rounded-lg text-sm" @click="close">{{ t("common.button.cancel") }}</button>
           <button class="files-primary ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason || starting" :title="footerNote" @click="start">{{ confirmLabel("move", buttonCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>

@@ -139,6 +139,9 @@ export const searchWords = (keywords: TextName | "", ...titles: TextName[]): str
 /** The English text of a name, for what is recognized in every language. */
 export const tEnglish = (name: TextName): string => read(english, name);
 
+/** A label inside an English sentence is in lower case. Other languages have rules of their own (German nouns), so there it stays. */
+export const lowerInEnglish = (label: string): string => (code === ENGLISH ? label.toLowerCase() : label);
+
 /** Lower case, without accents, and with the Turkish "ı" as "i", to compare what a user typed. */
 export const foldForSearch = (text: string): string =>
   text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i").normalize("NFC");

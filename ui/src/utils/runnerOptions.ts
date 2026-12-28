@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Scripts and NW.js version for RPG Maker MV and MZ games that start through
 // the RPG Maker Linux runner (core/runner_scripts.py, core/nwjs_versions.py).
+import { t } from "../i18n/index.ts";
 import type { NwjsDownloadStatus, RunnerOptions, RunnerScriptId } from "../services/api";
 
 export interface RunnerScript {
@@ -11,11 +12,11 @@ export interface RunnerScript {
 
 /** The scripts in the order of the backend. */
 export const RUNNER_SCRIPTS: readonly RunnerScript[] = [
-  { id: "cheat_menu", label: "Cheat menu", help: "Press 1 in the game to open it: gold, items, stats and more." },
-  { id: "cheat_buttons", label: "Cheat buttons", help: "Buttons that stay on the screen: gold, speed, win a battle, save and load." },
-  { id: "message_skip", label: "Message skip", help: "Hold Ctrl to skip messages." },
-  { id: "text_hooker", label: "Text hooker", help: "Copies each message to the clipboard, for translation tools." },
-  { id: "save_slots", label: "500 save slots", help: "More slots on the save screen. MV games only." },
+  { id: "cheat_menu", label: t("game.runner.cheat_menu"), help: t("game.runner.press_1_in_the_game") },
+  { id: "cheat_buttons", label: t("game.runner.cheat_buttons"), help: t("game.runner.buttons_that_stay") },
+  { id: "message_skip", label: t("game.runner.message_skip"), help: t("game.runner.hold_ctrl_to_skip_messages") },
+  { id: "text_hooker", label: t("game.runner.text_hooker"), help: t("game.runner.copies_each_message") },
+  { id: "save_slots", label: t("game.runner.500_save_slots"), help: t("game.runner.more_slots_on_the_save") },
 ];
 export const NO_SCRIPTS = "none";
 /** The wiki page about these options. */
@@ -51,7 +52,7 @@ export const withScript = (value: unknown, id: RunnerScriptId, on: boolean): str
 const LABELS = new Map(RUNNER_SCRIPTS.map((script) => [script.id, script.label]));
 /** "Cheat menu, Message skip", or "no scripts". */
 export const scriptNames = (ids: readonly RunnerScriptId[]): string =>
-  ids.map((id) => LABELS.get(id)).join(", ") || "no scripts";
+  ids.map((id) => LABELS.get(id)).join(t("common.list_separator")) || t("game.runner.no_scripts");
 
 /** "0.90.0" for a version number, "" for anything else. */
 export const normalizeNwjsVersion = (value: unknown): string => {
@@ -93,8 +94,8 @@ export interface VersionChoice {
 
 /** The options of the version select. A chosen version that is not installed stays in the list. */
 export const versionChoices = (installed: readonly string[], chosen: string): VersionChoice[] => [
-  { value: "", label: installed[0] ? `Default (${installed[0]}, the newest installed)` : "Default (none installed)" },
-  ...(chosen && !installed.includes(chosen) ? [{ value: chosen, label: `${chosen} (not installed)` }] : []),
+  { value: "", label: installed[0] ? t("game.runner.default_the_newest_installed", { value: installed[0] }) : t("game.runner.default_none_installed") },
+  ...(chosen && !installed.includes(chosen) ? [{ value: chosen, label: t("game.runner.not_installed", { chosen }) }] : []),
   ...installed.map((version) => ({ value: version, label: version })),
 ];
 
@@ -102,4 +103,4 @@ type DownloadProgress = Pick<NwjsDownloadStatus, "stage" | "done" | "total" | "c
 export const downloadPercent = (job: DownloadProgress): number => (job.total > 0 ? Math.min(100, Math.round((job.done / job.total) * 100)) : 0);
 /** "Downloading NW.js 0.90.0… 40 %" */
 export const downloadText = (job: DownloadProgress): string =>
-  job.cancelling ? "Cancelling…" : job.total > 0 ? `${job.stage} ${downloadPercent(job)} %` : job.stage;
+  job.cancelling ? t("game.runner.cancelling") : job.total > 0 ? t("game.runner.stage_percent", { stage: job.stage, percent: downloadPercent(job) }) : job.stage;

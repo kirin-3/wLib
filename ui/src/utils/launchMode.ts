@@ -181,6 +181,6 @@ export const launchModeHelp = (options: readonly { value: LaunchMode }[]): strin
 
 /** An example for the command-line arguments field; `gamemoderun` exists only on Linux. */
 export const commandLineArgsPlaceholder = (mode: LaunchMode, platform: string): string => {
-  if (mode === "custom") return "e.g. onscripter %command% or xsystem35";
+  if (mode === "custom") return t("game.launch_tab.example_custom_command");
   return platform === "windows" ? "e.g. --fullscreen" : "e.g. gamemoderun %command% --fullscreen";
 };

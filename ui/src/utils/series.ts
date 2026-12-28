@@ -68,10 +68,10 @@ export const compareBySeries = (left: SeriesGame, right: SeriesGame, direction: 
 
 /** Text to show for a series name the user typed; "" when it is fine. */
 export const seriesNameError = (value: string): string =>
-  value.trim().length > SERIES_NAME_MAX ? t("library.series.series_name_is_too_long", { series_name_max: SERIES_NAME_MAX }) : "";
+  value.trim().length > SERIES_NAME_MAX ? t("library.series.series_name_is_too_long", { max: SERIES_NAME_MAX }) : "";
 
 export const seriesOrderError = (value: string): string =>
-  value.trim().length > SERIES_ORDER_MAX ? t("library.series.position_is_too_long_characters", { series_order_max: SERIES_ORDER_MAX }) : "";
+  value.trim().length > SERIES_ORDER_MAX ? t("library.series.position_is_too_long_characters", { max: SERIES_ORDER_MAX }) : "";
 
 /** The filter value of "No series". A series name never holds a control
  *  character (core/series.py removes them), so this value is never a name. */

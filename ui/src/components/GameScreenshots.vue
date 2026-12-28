@@ -5,6 +5,7 @@
 // removed. The dialog keeps the gallery and the lightbox (useOwnScreenshots.ts).
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconArrowLeft, IconArrowRight, IconPhotoOff, IconTrash } from "@tabler/icons-vue";
+import { lowerInEnglish, t } from "../i18n";
 import type { GameScreenshot } from "../services/api";
 import { contentLabel } from "../utils/galleryChoice";
 import { focusAfterRemoval } from "../utils/removalFocus";
@@ -48,7 +49,7 @@ const visible = (image: GameScreenshot) => !failed.value.has(image.full) || mova
 
 const viewLabel = (image: GameScreenshot, index: number): string => {
   const label = contentLabel(image.content);
-  return label ? `View screenshot ${index + 1} (${label.toLowerCase()})` : `View screenshot ${index + 1}`;
+  return label ? t("game.screenshots.view_screenshot", { value: index + 1, choice: lowerInEnglish(label) }) : t("game.screenshots.view_unlabeled", { value: index + 1 });
 };
 
 // The moved image keeps the focus: on the same button, or on the other one at an end of the list.
@@ -94,7 +95,7 @@ const endDrag = () => {
 <template>
   <div ref="root" data-testid="overview-screenshots">
     <div class="shots-heading">
-      <h3 class="detail-group-heading">Screenshots</h3>
+      <h3 class="detail-group-heading">{{ t("game.screenshots.screenshots") }}</h3>
       <slot name="heading" />
       <span class="shots-heading-end">
         <slot name="link" />
@@ -105,20 +106,20 @@ const endDrag = () => {
           :aria-pressed="editing"
           data-testid="screenshots-edit"
           @click="editing = !editing"
-        >{{ editing ? "Done" : "Edit" }}</button>
+        >{{ editing ? t("common.button.done") : t("common.button.edit") }}</button>
         <button
           type="button"
           class="shots-btn"
           data-add-shot
           data-testid="screenshots-add"
-          title="Add your own image files. You can also paste an image or drop it on this window."
-          :aria-label="adding ? undefined : 'Add screenshots'"
+          :title="t('game.screenshots.add_your_own_image_files')"
+          :aria-label="adding ? undefined : t('game.screenshots.add_screenshots')"
           :aria-disabled="adding"
           @click="adding || emit('add')"
-        >{{ adding ? "Adding…" : "Add" }}</button>
+        >{{ adding ? t("game.screenshots.adding") : t("common.button.add") }}</button>
       </span>
     </div>
-    <div v-if="images.length" class="screenshot-strip" role="group" aria-label="Game screenshots">
+    <div v-if="images.length" class="screenshot-strip" role="group" :aria-label="t('game.screenshots.game_screenshots')">
       <div
         v-for="(image, index) in images"
         v-show="visible(image)"
@@ -140,12 +141,12 @@ const endDrag = () => {
           :data-content="image.content || undefined"
           @click="editing || emit('open', index)"
         >
-          <span v-if="failed.has(image.full)" class="shot-broken"><IconPhotoOff class="h-5 w-5" aria-hidden="true" />Cannot be shown</span>
+          <span v-if="failed.has(image.full)" class="shot-broken"><IconPhotoOff class="h-5 w-5" aria-hidden="true" />{{ t("game.screenshots.cannot_be_shown") }}</span>
           <!-- Not draggable: a drag of the image itself would offer it as a file. -->
           <img
             v-else
             :src="fullFallbacks.has(image.full) ? image.full : image.thumb"
-            :alt="`Screenshot ${index + 1}`"
+            :alt="t('game.screenshots.screenshot', { value: index + 1 })"
             loading="lazy"
             draggable="false"
             class="screenshot-thumb"
@@ -155,14 +156,14 @@ const endDrag = () => {
             {{ contentLabel(image.content) }}
           </span>
         </component>
-        <div v-if="movable(image) && image.item" class="shot-actions" role="group" :aria-label="`Order and remove screenshot ${index + 1}`">
-          <button type="button" class="shot-action" data-move="-1" :disabled="index === 0" :aria-label="`Move screenshot ${index + 1} left`" title="Move left" @click="move(image.item, -1)">
+        <div v-if="movable(image) && image.item" class="shot-actions" role="group" :aria-label="t('game.screenshots.order_and_remove_screenshot', { value: index + 1 })">
+          <button type="button" class="shot-action" data-move="-1" :disabled="index === 0" :aria-label="t('game.screenshots.move_screenshot_left', { value: index + 1 })" :title="t('game.screenshots.move_left')" @click="move(image.item, -1)">
             <IconArrowLeft class="h-4 w-4" aria-hidden="true" />
           </button>
-          <button type="button" class="shot-action shot-action--remove" data-remove-shot :aria-label="`Remove screenshot ${index + 1}`" title="Remove" @click="remove(image.item)">
+          <button type="button" class="shot-action shot-action--remove" data-remove-shot :aria-label="t('game.screenshots.remove_screenshot', { value: index + 1 })" :title="t('common.button.remove')" @click="remove(image.item)">
             <IconTrash class="h-4 w-4" aria-hidden="true" />
           </button>
-          <button type="button" class="shot-action" data-move="1" :disabled="index === own.length - 1" :aria-label="`Move screenshot ${index + 1} right`" title="Move right" @click="move(image.item, 1)">
+          <button type="button" class="shot-action" data-move="1" :disabled="index === own.length - 1" :aria-label="t('game.screenshots.move_screenshot_right', { value: index + 1 })" :title="t('game.screenshots.move_right')" @click="move(image.item, 1)">
             <IconArrowRight class="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
