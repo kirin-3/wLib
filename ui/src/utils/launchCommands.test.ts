@@ -34,7 +34,7 @@ test("a refused launch names where to review the commands", () => {
   assert.deepEqual(launchCommandLaunchError("launch_command_failed", "Before launch command failed (exit code 2)"), {
     message: "Before launch command failed (exit code 2)", open: null,
   });
-  assert.equal(launchCommandLaunchError("launch_commands_review", "Review them in Game Detail → Launch.")?.open, "game");
+  assert.equal(launchCommandLaunchError("launch_commands_review", "Review them in the game's Launch tab.")?.open, "game");
   assert.equal(launchCommandLaunchError("launch_commands_review", "Launch commands for every game came from a backup. Review them in Settings → Running games → Launch commands.")?.open, "settings");
 });
 

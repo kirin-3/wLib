@@ -40,7 +40,7 @@ async page => {
     await openGame('Imported Commands');
     await dialog.getByRole('button', { name: 'Play', exact: true }).first().click();
     await closeDialog().catch(() => {});
-    await toast('Review them in Game Detail').waitFor();
+    await toast('Review them in the game').waitFor();
     await page.getByRole('button', { name: 'Review commands' }).first().click();
     const banner = dialog.getByTestId('launch-commands-review');
     await banner.waitFor();

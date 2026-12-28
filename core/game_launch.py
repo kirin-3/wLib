@@ -429,7 +429,7 @@ def _maybe_backup_saves_before_switch(
 
 
 REVIEW_GAME_ERROR = (
-    "This game has launch commands from a backup. Review them in Game Detail → Launch."
+    "This game has launch commands from a backup. Review them in the game's Launch tab."
 )
 REVIEW_GLOBAL_ERROR = (
     "Launch commands for every game came from a backup. "
