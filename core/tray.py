@@ -15,8 +15,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, final
 
-from core import main_window
+from core import i18n, main_window
 from core.host_platform import is_linux, is_windows
+from core.i18n import format_number, t, t_count
 from core.running_work import WorkItem
 
 if TYPE_CHECKING:
@@ -74,41 +75,46 @@ class TrayItem:
     children: tuple[TrayItem, ...] = ()
 
 
+_UNITS = ("b", "kib", "mib", "gib", "tib")
+
+
 def _size(value: float) -> str:
-    units = ("B", "KiB", "MiB", "GiB", "TiB")
     unit = 0
-    while value >= 1024 and unit < len(units) - 1:
+    while value >= 1024 and unit < len(_UNITS) - 1:
         value /= 1024
         unit += 1
-    if unit == 0:
-        return f"{round(value)} B"
-    return (
-        f"{value:.0f} {units[unit]}" if value >= 100 else f"{value:.1f} {units[unit]}"
-    )
+    decimals = 0 if unit == 0 or value >= 100 else 1
+    return t(f"common.size.{_UNITS[unit]}", number=format_number(value, decimals))
 
 
 def _time_left(seconds: int) -> str:
     if seconds < 60:
-        return "under a minute left"
+        return t("tray.status.under_minute_left")
     minutes = round(seconds / 60)
     if minutes < 60:
-        return f"{minutes} min left"
+        return t("tray.status.minutes_left", minutes=minutes)
     hours, rest = divmod(minutes, 60)
-    return f"{hours} h {rest} min left" if rest else f"{hours} h left"
+    if rest:
+        return t(
+            "tray.status.hours_minutes_left", hours=format_number(hours), minutes=rest
+        )
+    return t("tray.status.hours_left", hours=format_number(hours))
 
 
-def _counted(count: int, one: str, many: str) -> str:
-    return f"{count} {one if count == 1 else many}"
-
-
-_FILE_JOBS = {
-    "install": "Installing a game",
-    "move": "Moving files",
-    "copy": "Copying games",
-    "uninstall": "Uninstalling a game",
-    "tool": "Changing game files",
-    "saves": "Backing up saves",
-}
+def _file_job(job: str) -> str:
+    match job:
+        case "install":
+            return t("tray.status.installing")
+        case "move":
+            return t("tray.status.moving")
+        case "copy":
+            return t("tray.status.copying")
+        case "uninstall":
+            return t("tray.status.uninstalling")
+        case "saves":
+            return t("tray.status.backing_up")
+        case _:
+            return t("tray.status.changing_files")
 
 
 def status_text(state: TrayState) -> str:
@@ -118,21 +124,21 @@ def status_text(state: TrayState) -> str:
     if waiting is not None:
         running = state.downloads.get("running", 0)
         if not running:
-            return _counted(waiting.count, "download is", "downloads are") + " waiting"
-        parts = [_counted(running, "download", "downloads")]
+            return t_count("tray.status.downloads_waiting", waiting.count)
+        parts = [t_count("tray.status.downloads", running)]
         if speed := state.downloads.get("speed", 0):
-            parts.append(f"{_size(speed)}/s")
+            parts.append(t("common.speed", size=_size(speed)))
         if (eta := state.downloads.get("eta", -1)) >= 0:
             parts.append(_time_left(eta))
         return " · ".join(parts)
     if (files := kinds.get("files")) is not None:
-        return _FILE_JOBS.get(files.job, "Changing game files")
+        return _file_job(files.job)
     if "import" in kinds:
-        return "Importing games"
+        return t("tray.status.importing")
     if (games := kinds.get("game")) is not None:
-        return _counted(games.count, "game is", "games are") + " running"
+        return t_count("tray.status.games_running", games.count)
     if "ui" in kinds:
-        return "Changing the library"
+        return t("tray.status.changing_library")
     return ""
 
 
@@ -145,29 +151,29 @@ def build_menu(state: TrayState) -> list[TrayItem]:
     status = status_text(state)
     if status:
         items.append(TrayItem(STATUS, status, enabled=False))
-    items.append(TrayItem(OPEN, "Open wLib"))
+    items.append(TrayItem(OPEN, t("tray.open")))
     if state.release:
-        items.append(TrayItem(RELEASE, f"wLib {state.release} is available"))
+        items.append(TrayItem(RELEASE, t("tray.release", version=state.release)))
     if state.downloads.get("pausable", 0):
-        items.append(TrayItem(PAUSE, "Pause all downloads"))
+        items.append(TrayItem(PAUSE, t("tray.pause")))
     elif state.downloads.get("paused", 0):
-        items.append(TrayItem(RESUME, "Resume all downloads"))
+        items.append(TrayItem(RESUME, t("tray.resume")))
     if state.checking:
-        items.append(TrayItem(CHECK, "Checking for game updates…", enabled=False))
+        items.append(TrayItem(CHECK, t("tray.checking"), enabled=False))
     elif state.can_check:
-        items.append(TrayItem(CHECK, "Check for game updates"))
+        items.append(TrayItem(CHECK, t("tray.check")))
     games = tuple(
         TrayItem(
             GAME,
-            f"{game.title} (running)" if game.running else game.title,
+            t("tray.game_running", title=game.title) if game.running else game.title,
             enabled=not game.running,
             game_id=game.id,
         )
         for game in state.recent[:MAX_RECENT_GAMES]
     )
     if games:
-        items.append(TrayItem(RECENT, "Recent games", children=games))
-    items.append(TrayItem(QUIT, "Quit wLib"))
+        items.append(TrayItem(RECENT, t("tray.recent"), children=games))
+    items.append(TrayItem(QUIT, t("tray.quit")))
     return items
 
 
@@ -243,6 +249,8 @@ class TrayIcon:
         self._gui_thread = 0
         self._available = False
         self._state = TrayState()
+        # The texts that the menu shows, see i18n.revision().
+        self._texts = i18n.revision()
         self._route = ""
         # Until this message's icon may go again; 0: no message.
         self._message = 0
@@ -437,8 +445,10 @@ class TrayIcon:
         except Exception as exc:
             print(f"[wLib] Could not read the tray menu: {type(exc).__name__}: {exc}")
             return
-        if state != self._state:
+        texts = i18n.revision()
+        if state != self._state or texts != self._texts:
             self._state = state
+            self._texts = texts
             _ = main_window.run_on_gui(lambda: self._apply(state))
 
     def notify(self, title: str, body: str, route: str) -> None:

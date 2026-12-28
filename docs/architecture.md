@@ -105,6 +105,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Notifications | `desktop_notify.py`, `download_notifications.py` |
 | Updates of wLib itself | `app_update.py` (pure steps), `api_mixins/app_update.py` |
 | Diagnostics and logs | `app_log.py`, `diagnostics.py` |
+| Language ([Localization](localization.md)) | `i18n.py` (the language in use and its texts), `translation_files.py` (the files in `locales/`, their check and the plural forms), `api_mixins/language.py` |
 
 ### Library
 
@@ -296,11 +297,12 @@ The app itself runs in two contexts that never directly share memory. The other 
    - Runs purely inside the WebView constraint and lacks direct Node.js or native filesystem access.
    - Interacts with Python backend purely through async calls routed strictly via `window.pywebview.api`.
    - Python also sends events to the page on its own: `post_event(name, detail)` (`core/ui_events.py`; in `Api` code `self._post_ui_event()`) dispatches a window `Event` or `CustomEvent` (JSON `detail`) such as `wlib-playtime-tick` or `wlib-extension-add`, which the Vue code listens for.
+   - Starts in two steps: `ui/src/main.ts` loads the styles, the error reporter and the texts of the language that the address names (`lang`), then `startApp.ts` with everything else ([Localization](localization.md#the-language-in-use)).
 
 ### UI event flow
 
 1. A sender on any thread (game monitor, extension server request, background job) calls `post_event()`. It returns at once: it never waits for the page.
-2. Before the page has loaded, the script waits in a queue (at most 200, the oldest is dropped first). The window's first `shown` event (it fires at each show) creates a `UiEventDispatcher` (a `QObject` moved to the Qt GUI thread); its `loaded` event sends the queue in order.
+2. Before the page has loaded, the script waits in a queue (at most 200, the oldest is dropped first). The window's first `shown` event (it fires at each show) creates a `UiEventDispatcher` (a `QObject` moved to the Qt GUI thread); its `loaded` event sends the queue in order. The app itself mounts a moment after `loaded`, so the page holds these events until then (`utils/earlyEvents.ts`).
 3. After that, `post_event()` emits a queued Qt signal. The dispatcher's slot runs on the GUI thread and calls `page.runJavaScript(script)` with no result callback.
 4. After the window's `closed` event, events are dropped.
 
@@ -323,6 +325,8 @@ The same dispatcher keeps the page's visibility in step with minimize. KDE Wayla
 - `running_work()` is empty, no wLib update downloads or waits for its restart, and no close question is open.
 
 From then on events wait as before the first load. Events that only say "read again" (`wlib-refresh-library`, playtime ticks without the end of an update test, and a few more, `_READ_AGAIN` in `core/ui_events.py`) are dropped, because a page that loads reads everything. Showing the window sets the page Active first, and Qt loads it again at the same address; one that has not loaded after 20 s is loaded once more. `take_page_resume()` tells the new page that it continues an old one. `loaded` stays set for the whole run, so the work of a start (`run_loaded_services()`) runs once.
+
+**A page in use loads again for another language.** The page asks with `load_page_again(state)` when nothing in it would be lost. `ui_events.load_page()` marks it as not loaded from that moment, so events wait, and sets the same address with another `lang`. The time limit and `take_page_resume()` are the same as above.
 
 ## Process Lifetime
 

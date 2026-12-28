@@ -6,6 +6,7 @@ import { computed, type Component } from "vue";
 import {
   IconAward, IconBooks, IconCalendarCheck, IconFlame, IconFlag, IconHeart, IconHourglassHigh, IconLock, IconMoonStars, IconRefresh, IconSwords, IconTimeline,
 } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import type { StatsBadge, StatsBadgeId } from "../../services/api";
 import { badgeView } from "../../utils/playStats";
 import StatsCard from "./StatsCard.vue";
@@ -20,7 +21,7 @@ const earned = computed(() => views.value.filter((badge) => badge.earned).length
 </script>
 
 <template>
-  <StatsCard title="Badges" :icon="IconAward" :note="`${earned} of ${views.length} earned. They count your play of all time, also of removed games.`" data-testid="stats-badges">
+  <StatsCard :title="t('stats.badges.title')" :icon="IconAward" :note="t('stats.badges.note', { earned, total: views.length })" data-testid="stats-badges">
     <ul class="stats-badges">
       <li v-for="badge in views" :key="badge.id" class="stats-badge" :class="{ 'stats-badge--earned': badge.earned }" :data-stats-badge="badge.id">
         <span class="stats-badge-icon" aria-hidden="true"><component :is="badge.earned ? ICONS[badge.id] : IconLock" /></span>

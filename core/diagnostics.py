@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable
 from typing import cast
 
-from core import database
+from core import database, i18n
 from core.host_platform import (
     get_data_dir,
     host_which,
@@ -201,6 +201,7 @@ def collect_basic(app_version: str, extension_version: str) -> dict[str, object]
         "packaging": packaging_label(),
         "os": os_name,
         "platform": sys.platform,
+        "language": i18n.language(),
         "python": platform.python_version(),
         "qt": qt_version,
         "webengine": webengine_version,
@@ -266,6 +267,7 @@ def build_report(
         "packaging",
         "os",
         "platform",
+        "language",
         "python",
         "qt",
         "webengine",

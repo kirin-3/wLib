@@ -39,6 +39,10 @@ reads everything. Showing the window sets the page Active, which loads it at
 the same address; one that has not loaded after `LOAD_LIMIT_MS` is loaded once
 more.
 
+A visible page can also load again with another part in its address
+(`load_page()`, for a new language). Events wait for the new page from the
+moment of the request, and the time limit is the same.
+
 Event names and detail shapes stay what the UI listens for. The helper is a
 module function, not an `Api` method, so the bridge listing does not change.
 """
@@ -48,8 +52,11 @@ from __future__ import annotations
 import json
 import threading
 from collections import deque
-from collections.abc import Callable
-from typing import Protocol, cast, final, override
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Protocol, cast, final, override
+
+if TYPE_CHECKING:
+    from PyQt6.QtCore import QUrl
 
 MAX_QUEUED_EVENTS = 200
 FREEZE_AFTER_MS = 60_000
@@ -86,6 +93,10 @@ class _Page(Protocol):
 
     def triggerAction(self, action: object) -> None: ...  # noqa: N802
 
+    def url(self) -> QUrl: ...
+
+    def setUrl(self, url: QUrl) -> None: ...  # noqa: N802
+
 
 class _Exposable(Protocol):
     def isExposed(self) -> bool: ...  # noqa: N802
@@ -111,6 +122,10 @@ class _WatchEmitter(Protocol):
     def emit(self) -> None: ...
 
 
+class _QueryEmitter(Protocol):
+    def emit(self, query: object) -> None: ...
+
+
 class PageUnloadRule(Protocol):
     """core/page_unload.py"""
 
@@ -127,6 +142,7 @@ class _Dispatcher(Protocol):
     script_ready: _Emitter
     watch_ready: _WatchEmitter
     wake_ready: _WatchEmitter
+    load_ready: _QueryEmitter
 
 
 EVENT_DETAIL = "{detail: "
@@ -151,6 +167,21 @@ def event_script(name: str, detail: object = None) -> str:
     )
 
 
+def url_with_query(url: QUrl, query: Mapping[str, str]) -> QUrl:
+    """`url` with other values for some parts of its query; "" removes one.
+    The rest and the route stay."""
+    from PyQt6.QtCore import QUrl, QUrlQuery
+
+    parts = QUrlQuery(url)
+    for name, value in query.items():
+        parts.removeAllQueryItems(name)
+        if value:
+            parts.addQueryItem(name, value)
+    changed = QUrl(url)
+    changed.setQuery(parts)
+    return changed
+
+
 _dispatcher_type: type | None = None
 
 
@@ -170,6 +201,7 @@ def _dispatcher_class() -> type:
         watch_ready = pyqtSignal()
         wake_ready = pyqtSignal()
         unload_answer = pyqtSignal(bool)
+        load_ready = pyqtSignal(object)
 
         def __init__(
             self,
@@ -399,6 +431,32 @@ def _dispatcher_class() -> type:
             if self._load_timer is not None:
                 self._load_timer.start(LOAD_LIMIT_MS)
 
+        def load_page(self, query: object) -> None:
+            """Load the page with these parts in its address, on the same
+            route. `UiEvents.load_page()` has marked it as not loaded."""
+            try:
+                page = self._page()
+                if page is None:
+                    raise RuntimeError("there is no page")
+                view = cast(_Page, page)
+                self._state.queue_first(list(self._held))
+                self._held.clear()
+                if self._is_frozen(view):
+                    view.setLifecycleState(lifecycle.Active)
+                old = view.url()
+                new = url_with_query(old, cast(Mapping[str, str], query))
+                if new == old:
+                    # The same address with a route is no new page for Chromium.
+                    view.triggerAction(QWebEnginePage.WebAction.Reload)
+                else:
+                    view.setUrl(new)
+                print("[wLib] Page loads again for the language.")
+                if self._load_timer is not None:
+                    self._load_timer.start(LOAD_LIMIT_MS)
+            except Exception as exc:
+                print(f"[wLib] Could not load the page again: {exc}")
+                self._state.mark_loaded()
+
         def _check_loaded(self) -> None:
             page = self._page()
             if page is None or self._state.loaded():
@@ -526,6 +584,26 @@ class UiEvents:
         with self._lock:
             self._unloaded = False
 
+    def load_page(self, query: Mapping[str, str]) -> bool:
+        """Load the page again with `query` in its address ("" removes a
+        part). False when there is no page. From now on events wait for the
+        new one."""
+        with self._lock:
+            dispatcher = self._dispatcher
+            if self._closed or dispatcher is None:
+                return False
+            self._loaded = False
+            self._unloaded = False
+        dispatcher.load_ready.emit(dict(query))
+        return True
+
+    def queue_first(self, scripts: list[str]) -> None:
+        """What the old page has not got goes to the new one, in order."""
+        with self._lock:
+            waiting = [*scripts, *self._queue]
+            self._queue.clear()
+            self._queue.extend(waiting)
+
     def queue_again(self, script: str) -> None:
         with self._lock:
             if not self._closed and not _reads_again(script):
@@ -560,6 +638,8 @@ class UiEvents:
         _ = watch.connect(cast(object, getattr(dispatcher, "watch_window")))
         wake = cast("_Signal", getattr(dispatcher, "wake_ready"))
         _ = wake.connect(cast(object, getattr(dispatcher, "wake")))
+        load = cast("_Signal", getattr(dispatcher, "load_ready"))
+        _ = load.connect(cast(object, getattr(dispatcher, "load_page")))
         answer = cast("_Signal", getattr(dispatcher, "unload_answer"))
         _ = answer.connect(cast(object, getattr(dispatcher, "finish_unload")))
         with self._lock:
@@ -647,6 +727,11 @@ def wake_page() -> None:
     """The window shows in a moment: an unloaded page loads again. On the GUI
     thread this happens at once."""
     _events.wake()
+
+
+def load_page(query: Mapping[str, str]) -> bool:
+    """Load the page again with other parts in its address."""
+    return _events.load_page(query)
 
 
 def ui_busy() -> bool:

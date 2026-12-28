@@ -341,3 +341,14 @@ def test_diagnostics_source_status_registry_order_and_privacy(monkeypatch):
     assert "DLsite: on, not read by update checks" in report
     assert "Secret Private Title" not in report
     assert "lewdcorner.com/threads" not in report
+
+
+def test_the_report_is_english_and_names_the_language(test_languages):
+    from core import i18n
+
+    i18n.start("en", "")
+    english = diagnostics.build_report(diagnostics.collect_basic("1.0", "2.0"))
+    i18n.start("de", "")
+    german = diagnostics.build_report(diagnostics.collect_basic("1.0", "2.0"))
+    assert "language: en" in english
+    assert german == english.replace("language: en", "language: de")

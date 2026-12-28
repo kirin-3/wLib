@@ -7,9 +7,16 @@ Thanks for helping! Pick what fits:
 | Report a bug | [Bug report form](https://github.com/kirin-3/wLib/issues/new?template=bug_report.yml) |
 | Suggest a feature | [Roadmap](https://github.com/users/kirin-3/projects/2) first, then the [feature form](https://github.com/kirin-3/wLib/issues/new?template=feature_request.yml) |
 | Report a security problem | [SECURITY.md](SECURITY.md), not a public issue |
+| Translate wLib | [Translate wLib](#translate-wlib), below |
 | Change the code | [Set up](#set-up), below |
 
 Planning a big change? Open an issue first, so we can agree on it before you spend time on it.
+
+## Translate wLib
+
+The text of wLib is moving into [`locales/`](locales/), one file for each language. You can edit a file on the GitHub website, without any code or setup. The [translator guide](locales/README.md) shows how, what the marks in a text mean, and how to see your translation in wLib.
+
+Other languages are still hidden in wLib until all of its text has moved.
 
 ## Set up
 
@@ -61,6 +68,7 @@ With `DEV_MODE=1`, changes in `ui/src` show up at once. Without it, the app uses
 | `ui/` | Vue 3 and TypeScript interface | [Frontend](docs/frontend.md) |
 | `extension/` | Browser extension | [Extension API](docs/extension_api.md) |
 | `catalog_server/` | Builds the public game catalog; not part of the app | |
+| `locales/` | The text of wLib in each language | [Localization](docs/localization.md) |
 | `scripts/`, `packaging/`, `nix/` | Builds and packages | [Build](docs/build.md) |
 
 Start with the [architecture overview](docs/architecture.md). It has a map of the backend modules and lists where wLib keeps its files and logs.
@@ -73,6 +81,7 @@ Start with the [architecture overview](docs/architecture.md). It has a map of th
 | The database | Add a migration in `core/database.py` that is safe to run twice, and a test |
 | Backups or the sync file | Only add keys. Never rename, remove or reuse one, because older wLib versions read these files |
 | Requests to a game site | Use the existing paced requests. Tests must not contact real sites |
+| Text that comes from `locales/en.json` | Change it there, then run `python3 scripts/locales.py fill` |
 | The interface | Check light and dark theme, and use it with only the keyboard |
 | A frontend test file | Add new files to `test:unit` in `ui/package.json`, or they don't run |
 | The extension | Raise `version` in `extension/manifest.json`, or wLib doesn't install the new files |

@@ -524,6 +524,18 @@
  "appearance": {
   "scope": "device",
   "rows": {
+   "appearance-language": {
+    "scope": "device",
+    "keys": [
+     "language"
+    ]
+   },
+   "appearance-translation-file": {
+    "scope": "device",
+    "keys": [
+     "translation_file"
+    ]
+   },
    "appearance-static-8": {
     "scope": "device",
     "kept": "browser storage"

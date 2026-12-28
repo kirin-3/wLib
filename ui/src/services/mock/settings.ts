@@ -121,6 +121,8 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   link_browser: "",
   link_browser_name: "",
   link_private_window: false,
+  language: "",
+  languages: [],
   graphics_rendering: "auto",
   graphics_fallback: null,
   close_behavior: "ask",
@@ -224,6 +226,9 @@ export const isActionableVersion = (value: unknown): boolean => {
   const normalized = String(value ?? "").trim().toLowerCase();
   return !["", "unknown", "n/a", "na", "none", "null"].includes(normalized);
 };
+
+// `wlib-mock-languages` holds a list of { code, name }: without it languages are hidden, as in the app.
+const mockLanguages = (): SettingsResponse["languages"] => JSON.parse(localStorage.getItem("wlib-mock-languages") || "[]") as SettingsResponse["languages"];
 
 export const normalizeMockSettings = (value: unknown): SettingsResponse => {
   const source = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -381,6 +386,8 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     link_browser: typeof source.link_browser === "string" ? source.link_browser.trim() : "",
     link_browser_name: typeof source.link_browser_name === "string" ? source.link_browser_name.trim() : "",
     link_private_window: source.link_private_window === true || source.link_private_window === "true",
+    language: typeof source.language === "string" ? source.language : "",
+    languages: mockLanguages(),
     graphics_rendering: normalizeGraphicsRendering(source.graphics_rendering),
     graphics_fallback: normalizeGraphicsFallback(source.graphics_fallback),
   };
@@ -491,7 +498,7 @@ export const readMockSettings = (): SettingsResponse => {
     const raw = localStorage.getItem(MOCK_SETTINGS_STORAGE_KEY);
     if (raw) return normalizeMockSettings(JSON.parse(raw) as unknown);
     const fixture = smartCollectionsMockFixture(localStorage.getItem("wlib-mock-smart-collections"));
-    return fixture ?? DEFAULT_MOCK_SETTINGS;
+    return { ...(fixture ?? DEFAULT_MOCK_SETTINGS), languages: mockLanguages() };
   } catch (_error) {
     return DEFAULT_MOCK_SETTINGS;
   }

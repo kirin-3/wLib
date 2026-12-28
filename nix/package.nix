@@ -34,8 +34,8 @@ let
     pname = "wlib-ui";
     inherit version;
 
-    # The UI bundles ../release-notes (vite alias @release-notes), so the
-    # source holds both folders and the build runs in ui/.
+    # The UI bundles ../release-notes (vite alias @release-notes) and
+    # ../locales, so the source holds them too and the build runs in ui/.
     src = fs.toSource {
       root = ../.;
       fileset = fs.unions [
@@ -46,6 +46,7 @@ let
           ]
         ))
         ../release-notes
+        ../locales
       ];
     };
     sourceRoot = "source/ui";
@@ -101,6 +102,7 @@ stdenv.mkDerivation {
       ../main.py
       ../core
       ../extension
+      ../locales
       ../packaging/wlib-launcher
       ../wlib.desktop
       ../wlib.png
@@ -129,7 +131,7 @@ stdenv.mkDerivation {
 
     app=$out/share/wlib
     mkdir -p $app/ui
-    cp -r main.py core extension wlib.png wlib-tray.png icon.svg LICENSE $app/
+    cp -r main.py core extension locales wlib.png wlib-tray.png icon.svg LICENSE $app/
     cp -r ${frontend} $app/ui/dist
     install -m755 packaging/wlib-launcher $app/wlib
     ${pythonEnv.interpreter} -m compileall -q $app/main.py $app/core

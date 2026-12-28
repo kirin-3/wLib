@@ -279,6 +279,11 @@ class Background:
         if self.tray is not None:
             self.tray.update()
 
+    def language_changed(self) -> None:
+        """The tray has other texts (core/i18n.py)."""
+        if self.tray is not None:
+            self.tray.update()
+
     def tray_available(self) -> bool:
         return self.tray is not None and self.tray.available_now()
 

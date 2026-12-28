@@ -894,6 +894,72 @@ def windows_known_folder(folder_id: str) -> str:
         return ""
 
 
+def _posix_language(locale: str) -> str:
+    """ "de-AT" for "de_AT.UTF-8@euro"."""
+    name, _, variant = locale.partition("@")
+    language, *region = name.partition(".")[0].replace("-", "_").split("_")
+    script = {"latin": "Latn", "cyrillic": "Cyrl"}.get(variant.lower())
+    return "-".join([language, *([script] if script else []), *region])
+
+
+def _windows_languages() -> list[str]:
+    """The preferred display languages of the user, the first one first."""
+    import ctypes
+
+    load_dll = cast(type[ctypes.CDLL], getattr(ctypes, "WinDLL"))
+    kernel32 = load_dll("kernel32")
+    names_like_en_us = 0x8  # MUI_LANGUAGE_NAME
+    count, size = ctypes.c_ulong(), ctypes.c_ulong()
+    arguments = (names_like_en_us, ctypes.byref(count))
+    if not cast(
+        int,
+        kernel32.GetUserPreferredUILanguages(*arguments, None, ctypes.byref(size)),
+    ):
+        return []
+    # Names with a zero after each, and one more zero at the end.
+    names = ctypes.create_unicode_buffer(size.value)
+    if not cast(
+        int,
+        kernel32.GetUserPreferredUILanguages(*arguments, names, ctypes.byref(size)),
+    ):
+        return []
+    return [name for name in ctypes.wstring_at(names, size.value).split("\0") if name]
+
+
+def preferred_languages(
+    *, platform: str | None = None, environ: Mapping[str, str] | None = None
+) -> list[str]:
+    """The languages that the user chose for this computer, like "de-AT", the
+    first one first. Empty when the computer names none."""
+    if is_windows(platform):
+        try:
+            return _windows_languages()
+        except Exception as exc:
+            print(f"[wLib] Could not read the languages of Windows: {exc}")
+            return []
+    env = _environment(environ)
+    # The order of gettext: the first variable that is set is the locale, and
+    # LANGUAGE is a list that goes first, but not for the locale C.
+    names = ("LC_ALL", "LC_MESSAGES", "LANG")
+    locale = next((value for name in names if (value := env.get(name))), "")
+    if _is_c_locale(locale):
+        return []
+    found: list[str] = []
+    for entry in [*env.get("LANGUAGE", "").split(":"), locale]:
+        if not entry.strip():
+            continue
+        if _is_c_locale(entry):
+            # The user wants untranslated text before what follows.
+            found.append("en")
+            break
+        found.append(_posix_language(entry.strip()))
+    return list(dict.fromkeys(found))
+
+
+def _is_c_locale(locale: str) -> bool:
+    return locale.strip().partition(".")[0].upper() in {"", "C", "POSIX"}
+
+
 def open_windows_system_target(
     target: str, *, platform: str | None = None
 ) -> tuple[bool, str]:

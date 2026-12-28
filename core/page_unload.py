@@ -22,6 +22,13 @@ MAX_STATE_BYTES = 256 * 1024
 REQUEST_OPEN = "a request has no answer yet"
 
 
+def _fits(state: object) -> bool:
+    try:
+        return len(json.dumps(state)) <= MAX_STATE_BYTES
+    except (TypeError, ValueError):
+        return False
+
+
 @final
 class PageUnload:
     """The methods may be called from any thread."""
@@ -36,23 +43,43 @@ class PageUnload:
         self._state: object = None
         # A page was unloaded, and the next one continues it.
         self._resume = False
+        # The page loads again, and the next one has not asked for its state.
+        self._loads = False
         self._told = ""
 
     # --- the page ---------------------------------------------------------
 
     def report(self, allowed: bool, reason: str, state: object) -> None:
-        if allowed:
-            try:
-                size = len(json.dumps(state))
-            except (TypeError, ValueError):
-                size = MAX_STATE_BYTES + 1
-            if size > MAX_STATE_BYTES:
-                allowed, reason = False, "its state is too large"
+        if allowed and not _fits(state):
+            allowed, reason = False, "its state is too large"
         with self._lock:
+            if self._loads:
+                # Chromium hides a page before it goes, so the old one still
+                # says what it says in the tray.
+                return
             self._allowed = allowed
             self._reason = reason or "the page says no"
             self._state = state if allowed else None
             self._resume = False
+
+    def load_again(self, state: object) -> None:
+        """The visible page loads once more, for example in another language.
+        It said before that nothing would be lost. Without a state that fits,
+        the next page is a fresh one."""
+        if state is not None and not _fits(state):
+            state = None
+        with self._lock:
+            self._allowed = False
+            self._reason = "the page has not answered"
+            self._resume = state is not None
+            self._state = state
+            self._loads = True
+
+    def stays(self) -> None:
+        """The page could not load again after all."""
+        with self._lock:
+            self._resume = self._loads = False
+            self._state = None
 
     def window_shown(self) -> None:
         """The user can use the page again: its answer is worth nothing now."""
@@ -67,6 +94,7 @@ class PageUnload:
         """For a page that loads. The state stays until the new page reports,
         so a page that had to load twice still gets it."""
         with self._lock:
+            self._loads = False
             return {
                 "success": True,
                 "resumed": self._resume,

@@ -22,6 +22,7 @@ from core.api_mixins.downloads import DownloadsMixin
 from core.api_mixins.extension import ExtensionMixin
 from core.api_mixins.field_preferences import FieldPreferencesMixin
 from core.api_mixins.game_tools import GameToolsMixin
+from core.api_mixins.language import LanguageMixin
 from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.login import LoginMixin
@@ -62,6 +63,7 @@ class Api(
     LibraryMixin,
     SyncMixin,
     ClosingMixin,
+    LanguageMixin,
     LoginMixin,
     ExtensionMixin,
     LaunchMixin,

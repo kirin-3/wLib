@@ -1,0 +1,10 @@
+{
+  "language.code": "pl",
+  "language.name": "Polski",
+  "tray.open": "Otwórz wLib",
+  "tray.status.downloads_one": "{{count}} pobieranie",
+  "tray.status.downloads_few": "{{count}} pobierania",
+  "tray.status.downloads_many": "",
+  "stats.sessions_one": "{{count}} sesja",
+  "stats.sessions_few": "{{count}} sesje"
+}

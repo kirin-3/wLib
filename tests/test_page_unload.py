@@ -316,3 +316,40 @@ def test_what_the_backend_needs_the_page_for(api, monkeypatch):
 
     monkeypatch.setattr(background, "running_work", broken)
     assert page.may_unload() is False
+
+
+# --- another language -----------------------------------------------------------
+
+
+def test_a_visible_page_loads_again_and_continues(api, monkeypatch):
+    from core import i18n
+
+    queries = []
+    works = True
+    monkeypatch.setattr(
+        ui_events, "load_page", lambda query: queries.append(query) or works
+    )
+    old = {"path": "/settings", "values": {"a": 1}, "scroll": {"main": 40}}
+    assert api.load_page_again(old) == {"success": True}
+    assert queries == [i18n.page_query()]
+    # Chromium hides the old page before it goes, so that one still reports.
+    api.report_page_state(True, "", {"path": "/settings"})
+    assert api._background.page.may_unload() is False
+    answer = api.take_page_resume()
+    assert (answer["resumed"], answer["state"]) == (True, old)
+    # The next answer of the new page ends it.
+    api.report_page_state(False, "x", {})
+    assert api.take_page_resume()["resumed"] is False
+
+    works = False
+    assert api.load_page_again(old)["success"] is False
+    assert api.take_page_resume()["resumed"] is False
+    api.report_page_state(True, "", {"path": "/"})
+    assert api._background.page.may_unload() is True
+
+
+@pytest.mark.parametrize("wrong", [None, [1], "x", {"a": "x" * MAX_STATE_BYTES}])
+def test_a_state_that_is_none_loads_a_fresh_page(api, monkeypatch, wrong):
+    monkeypatch.setattr(ui_events, "load_page", lambda _query: True)
+    assert api.load_page_again(wrong)["success"] is True
+    assert api.take_page_resume()["resumed"] is False

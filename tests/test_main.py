@@ -618,6 +618,9 @@ class _StartApi:
     def __init__(self, *, hidden_start: bool = False) -> None:
         self.hidden_start = hidden_start
 
+    def start_language(self) -> None:
+        pass
+
     def setup_unfinished(self) -> bool:
         return False
 
@@ -981,11 +984,14 @@ def test_packaged_smoke_does_not_create_logs(tmp_path, monkeypatch):
         "extension/manifest.json",
         "wlib.png",
         "wlib-tray.png",
+        "locales/en.json",
     ):
         asset = tmp_path / relative
         asset.parent.mkdir(parents=True, exist_ok=True)
         asset.write_text("fixture")
     assert main.run_packaged_smoke_test() == 0
+    (tmp_path / "locales" / "en.json").unlink()
+    assert main.run_packaged_smoke_test() == 1
     assert not (tmp_path / "logs").exists()
 
 
@@ -1390,6 +1396,26 @@ def test_build_keyed_start_url_gives_each_build_its_own_page_url():
     assert main.gaming_mode_start_url(url, True) == url + "&gamingMode=1"
     assert main.build_keyed_start_url("/a/index.html?x=1", "1.0") == (
         "/a/index.html?x=1&build=1.0"
+    )
+
+
+def test_the_page_address_names_the_language(test_languages):
+    from core import i18n
+
+    url = main.gaming_mode_start_url(
+        main.build_keyed_start_url("/a/index.html", "1.0"), True
+    )
+    i18n.start("en", "")
+    assert main.language_start_url(url, i18n.page_query()) == url
+    i18n.start("de", "")
+    assert main.language_start_url(url, i18n.page_query()) == url + "&lang=de"
+    assert (
+        main.language_start_url("/a/index.html", i18n.page_query())
+        == "/a/index.html?lang=de"
+    )
+    i18n.start("", str(test_languages / "pl.json"))
+    assert main.language_start_url(url, i18n.page_query()) == (
+        url + "&lang=pl&langFile=1"
     )
 
 

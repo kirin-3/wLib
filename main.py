@@ -18,7 +18,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
-from collections.abc import Buffer, Callable, MutableMapping
+from collections.abc import Buffer, Callable, Mapping, MutableMapping
 from urllib.parse import quote
 
 # Windows writes redirected output in the system code page. A path with other
@@ -1692,6 +1692,16 @@ def gaming_mode_start_url(url: str, gaming_mode: bool) -> str:
     return f"{url}{separator}gamingMode=1"
 
 
+def language_start_url(url: str, query: Mapping[str, str]) -> str:
+    """Tell the page its language before it draws text (core/i18n.py). An
+    English page has no part for it."""
+    for name, value in query.items():
+        if value:
+            separator = "&" if "?" in url else "?"
+            url = f"{url}{separator}{name}={quote(value, safe='')}"
+    return url
+
+
 def start_vite_dev_server() -> subprocess.Popen[bytes] | None:
     print("Starting Vite dev server...")
     # Change dir to the 'ui' folder relative to main.py
@@ -1794,6 +1804,7 @@ def run_packaged_smoke_test() -> int:
             os.path.join(bundle_root, "extension", "manifest.json"),
             os.path.join(bundle_root, "wlib.png"),
             os.path.join(bundle_root, "wlib-tray.png"),
+            os.path.join(bundle_root, "locales", "en.json"),
         )
         missing_assets = [path for path in required_assets if not os.path.isfile(path)]
         if missing_assets:
@@ -2110,7 +2121,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
 
     from core.database import DatabaseDamagedError
 
-    from core import app_update, steam_env
+    from core import app_update, i18n, steam_env
 
     restart = app_update.take_hidden_restart(
         app_update.default_paths().hidden_restart, APP_VERSION, time.time()
@@ -2123,6 +2134,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             extension_server.server_close()
         show_fatal_startup_error(str(exc))
         raise SystemExit(1) from exc
+    api.start_language()
     hidden = hidden and not api.setup_unfinished()
     if hidden:
         print("[wLib] Starting in the tray, without a window.")
@@ -2178,6 +2190,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         time.sleep(2)
 
     url = gaming_mode_start_url(url, steam_env.gaming_mode())
+    url = language_start_url(url, i18n.page_query())
 
     library_sync_started = False
     try:

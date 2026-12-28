@@ -42,6 +42,7 @@ def test_the_icon_files_belong_together():
         REPOSITORY_ROOT / "nix" / "package.nix",
     ):
         assert "wlib-tray.png" in build.read_text(encoding="utf-8"), build
+        assert "locales" in build.read_text(encoding="utf-8"), build
 
 
 def test_pyinstaller_spec_contains_required_windows_payload():

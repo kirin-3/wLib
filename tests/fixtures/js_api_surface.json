@@ -220,6 +220,7 @@
   "choose_game_screenshots": [
     "game_id"
   ],
+  "choose_translation_file": [],
   "classify_manual_link": [
     "url",
     "f95_url",
@@ -585,6 +586,8 @@
   "get_storage_state": [],
   "get_sync_status": [],
   "get_tracking_policy": [],
+  "get_translation_file": [],
+  "get_translation_texts": [],
   "get_umu_download_status": [],
   "get_umu_runtime_status": [],
   "get_umu_status": [],
@@ -731,10 +734,14 @@
     "game_id"
   ],
   "list_sync_snapshots": [],
+  "load_page_again": [
+    "state"
+  ],
   "load_rpgm_save": [
     "game_id",
     "file"
   ],
+  "load_translation_file_again": [],
   "log_ui_error": [
     "report"
   ],
@@ -1295,6 +1302,7 @@
     "job_id"
   ],
   "stop_storage_scan": [],
+  "stop_translation_file": [],
   "sync_now": [],
   "sync_steam_shortcuts": [],
   "take_abandoned_notices": [],

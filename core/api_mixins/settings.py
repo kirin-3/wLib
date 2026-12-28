@@ -33,6 +33,7 @@ from core.app_close import CHOICES, CLOSE_BEHAVIOR_SETTING, normalize_choice
 from core.download_notifications import DOWNLOAD_NOTIFICATIONS_SETTING
 from core.keep_awake import KEEP_AWAKE_SETTING
 from core import (
+    i18n,
     display_server,
     lewdcorner,
     play_history,
@@ -385,6 +386,14 @@ class SettingsMixin(ApiBase):
                 LINK_PRIVATE_WINDOW_SETTING: (
                     get_setting_fn(LINK_PRIVATE_WINDOW_SETTING) == "true"
                 ),
+                # Device-local (core/i18n.py): never exported or synced. The
+                # list is empty while languages are hidden, and then the page
+                # has no language row.
+                i18n.LANGUAGE_SETTING: str(get_setting_fn(i18n.LANGUAGE_SETTING) or ""),
+                "languages": [
+                    {"code": language.code, "name": language.name}
+                    for language in (i18n.languages() if i18n.languages_shown() else ())
+                ],
             }
 
     def _lc_plus_settings(
@@ -632,6 +641,16 @@ class SettingsMixin(ApiBase):
                     "field": NEW_GAME_COLLECTION_SETTING,
                     "error": f"Collection '{raw_collection.strip()}' does not exist",
                 }
+        language_choice: str | None = None
+        if i18n.LANGUAGE_SETTING in settings_map:
+            raw_language = settings_map[i18n.LANGUAGE_SETTING]
+            if raw_language != "" and raw_language not in i18n.language_codes():
+                return {
+                    "success": False,
+                    "field": i18n.LANGUAGE_SETTING,
+                    "error": "wLib does not have this language",
+                }
+            language_choice = cast(str, raw_language)
         # Device-local link browser settings (design D8): length limit, no
         # control characters, boolean/"true"/"false" for the private switch.
         link_browser_updates: dict[str, str] = {}
@@ -1281,6 +1300,8 @@ class SettingsMixin(ApiBase):
                 )
             if close_choice is not None:
                 pending[CLOSE_BEHAVIOR_SETTING] = close_choice
+            if language_choice is not None:
+                pending[i18n.LANGUAGE_SETTING] = language_choice
             if KEEP_AWAKE_SETTING in settings_map:
                 pending[KEEP_AWAKE_SETTING] = (
                     "true" if settings_map[KEEP_AWAKE_SETTING] is True else "false"
@@ -1359,10 +1380,15 @@ class SettingsMixin(ApiBase):
                 self._background.set_close_choice(close_choice)
             if KEEP_AWAKE_SETTING in pending:
                 self._background.keep_awake.setting_changed()
+            if language_choice is not None:
+                i18n.set_language(language_choice)
+                self._background.language_changed()
         except (OSError, sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             # The page shows plain words for common causes, so keep the raw one here.
             print(f"[wLib] Could not save settings: {type(exc).__name__}: {exc}")
             return {"success": False, "error": str(exc) or "Could not save settings"}
+        if language_choice is not None:
+            return {"success": True, "page_language": i18n.page_language()}
         return {"success": True}
 
     @staticmethod

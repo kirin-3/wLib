@@ -23,6 +23,7 @@ import {
 import type { LibraryFilterPreset } from "../utils/libraryViewState";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import type { MockBackend } from "./mock/backend";
+import { onWebviewReady } from "./webviewReady";
 import type { GameOwnership } from "../utils/ownership";
 import type { NativeDropKind, NativeDropTarget } from "../utils/nativeDrop";
 export type { GameOwnership } from "../utils/ownership";
@@ -32,12 +33,6 @@ import type { LockableField } from "../utils/metadataLocks";
 export type { LockableField } from "../utils/metadataLocks";
 export type { LaunchMode, TargetLaunchMode } from "../utils/launchMode";
 export { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../utils/platformPolicy";
-
-type ApiInvoker = (...args: unknown[]) => Promise<unknown> | unknown;
-
-interface PyWebViewBridge {
-  api?: Record<string, ApiInvoker>;
-}
 
 /** A gallery source: forum threads, the saved list, or a store gallery. */
 export type { GallerySourceId };
@@ -213,6 +208,35 @@ export interface NativeDropUseResponse extends ApiBasicResponse, Partial<Omit<Ow
   stage_id?: string;
   preview_url?: string;
   game_id?: number | null;
+}
+
+/** The language that the backend uses now. With `from_file` the page must ask for its texts. */
+export interface PageLanguage {
+  language: string;
+  from_file: boolean;
+}
+
+/** The file of "Try a translation file" (core/i18n.py). */
+export interface TranslationFile {
+  path: string;
+  /** False when wLib could not read it at the start: then wLib uses its own texts. */
+  in_use: boolean;
+  /** Why the last reading failed, with its line (0: none). */
+  error: string;
+  error_line: number;
+  /** Its own name for itself. */
+  language: string;
+  translated: number;
+  total: number;
+  problem_count: number;
+  /** The first ones. */
+  problems: { line: number; name: string; message: string }[];
+}
+export interface TranslationFileResponse extends ApiBasicResponse {
+  cancelled?: boolean;
+  file?: TranslationFile | null;
+  /** Only when the texts changed. */
+  page_language?: PageLanguage;
 }
 
 export interface UiErrorReport {
@@ -2891,6 +2915,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   link_browser_name?: string;
   /** Device-local: open page links in a private window. */
   link_private_window?: boolean;
+  /** Device-local: the code of a language of wLib, "" for "Same as computer". */
+  language?: string;
   /** Device-local. Applies at the next start; Automatic clears graphics_fallback. */
   graphics_rendering?: GraphicsRendering;
 }
@@ -3376,6 +3402,10 @@ export interface SettingsResponse extends GamescopeSettings {
   link_browser_name: string;
   /** Device-local: open page links in a private window. */
   link_private_window: boolean;
+  /** Device-local: the code of a language of wLib, "" for "Same as computer". */
+  language: string;
+  /** Read-only: every language of wLib, each with its own name for itself. Empty while languages are hidden. */
+  languages: { code: string; name: string }[];
   /** Device-local: Automatic (GPU) or Software. Applies at the next start. */
   graphics_rendering: GraphicsRendering;
   /** Device-local, read-only: set after a GPU failure switched to Software; null otherwise. */
@@ -4873,12 +4903,6 @@ let mockBackendPromise: Promise<MockBackend> | null = null;
 const loadMockBackend = () =>
   (mockBackendPromise ??= import("./mock/backend").then((m) => m.mockBackend));
 
-declare global {
-  interface Window {
-    pywebview?: PyWebViewBridge;
-  }
-}
-
 class ApiService {
   private gameSaves = new Map<number, Promise<void>>();
   private downloadOfferScan: { desktop: boolean; expires: number; result: Promise<DownloadOffersResponse> } | null = null;
@@ -5468,6 +5492,33 @@ class ApiService {
   }
 
   /** `resumed` when this page continues one that was unloaded. */
+  /** Load the page again in the language that the backend uses now. `state` is what the next page continues with. */
+  async loadPageAgain(state: PageState): Promise<ApiBasicResponse> {
+    return this.invoke("load_page_again", state);
+  }
+
+  /** The file of "Try a translation file", or null. */
+  async getTranslationFile(): Promise<TranslationFileResponse> {
+    return this.invoke("get_translation_file");
+  }
+
+  /** The texts of the tried file. The page asks for them in main.ts, before this module loads. */
+  async getTranslationTexts(): Promise<ApiBasicResponse & { texts?: Record<string, string> }> {
+    return this.invoke("get_translation_texts");
+  }
+
+  async chooseTranslationFile(): Promise<TranslationFileResponse> {
+    return this.invoke("choose_translation_file");
+  }
+
+  async loadTranslationFileAgain(): Promise<TranslationFileResponse> {
+    return this.invoke("load_translation_file_again");
+  }
+
+  async stopTranslationFile(): Promise<TranslationFileResponse> {
+    return this.invoke("stop_translation_file");
+  }
+
   async takePageResume(): Promise<ApiBasicResponse & { resumed: boolean; state: unknown }> {
     return this.invoke("take_page_resume");
   }
@@ -6054,8 +6105,9 @@ class ApiService {
   }
 
   /** On a failure, `field` names the setting that was refused (gamescope fields). */
-  async saveSettings(settings: SettingsPayload): Promise<ApiBasicResponse & { field?: string }> {
-    return this.invoke<ApiBasicResponse & { field?: string }>("save_settings", settings);
+  /** `page_language` is there when the language was saved. */
+  async saveSettings(settings: SettingsPayload): Promise<ApiBasicResponse & { field?: string; page_language?: PageLanguage }> {
+    return this.invoke<ApiBasicResponse & { field?: string; page_language?: PageLanguage }>("save_settings", settings);
   }
 
   async getCatalogStatus(): Promise<CatalogStatusResponse> {
@@ -7186,23 +7238,4 @@ class ApiService {
 
 export const api = new ApiService();
 
-// pywebview creates window.pywebview with an empty api object before
-// `_createApi` runs, so the object alone does not mean the bridge is ready.
-const bridgeIsReady = (): boolean => {
-  const api = window.pywebview?.api;
-  return !!api && Object.keys(api).length > 0;
-};
-
-// Let PyWebview inject before we consider it fully ready, though in Vue we usually just call it on mount
-export function onWebviewReady(callback: () => void): void {
-  if (bridgeIsReady()) {
-    callback();
-  } else if (window.pywebview || /QtWebEngine\//.test(window.navigator?.userAgent ?? "")) {
-    // Desktop shell (always gui="qt"): the API is injected after load, so wait
-    // instead of running once against mocks and again for real.
-    window.addEventListener("pywebviewready", callback, { once: true });
-  } else {
-    // Plain browser (UI-only dev): pywebviewready never fires, so use mocks now.
-    callback();
-  }
-}
+export { onWebviewReady };

@@ -14,9 +14,9 @@ export const chineseScript = (languages: readonly string[]): ChineseScript | nul
 
 export const isWindows = (userAgent: string): boolean => userAgent.includes("Windows NT");
 
-/** Runs before the app mounts. */
-export const applySystemFonts = (): void => {
+/** Runs before the app mounts. A page in Chinese has the script of its language, else the one of the computer. */
+export const applySystemFonts = (language = "en"): void => {
   document.documentElement.toggleAttribute("data-windows", isWindows(navigator.userAgent));
-  const script = chineseScript(navigator.languages ?? []);
+  const script = chineseScript([language]) ?? chineseScript(navigator.languages ?? []);
   if (script) document.documentElement.dataset.chinese = script;
 };

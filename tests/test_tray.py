@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from core import main_window
+from core import i18n, main_window
 from core.app_close import CloseController, CloseEffects
 from core.running_work import WorkItem
 from core.tray import (
@@ -585,3 +585,42 @@ def test_a_started_game_keeps_the_window_hidden(background, monkeypatch, posted_
     monkeypatch.setattr(api, "launch_saved_game", lambda _id: {"success": True})
     control._launch(1)
     assert shown == [] and posted_events == []
+
+
+# --- languages ----------------------------------------------------------------
+
+
+def test_the_menu_in_another_language(test_languages):
+    i18n.start("de", "")
+    state = TrayState(
+        [DOWNLOADS],
+        {**RUNNING, "speed": int(12.5 * 1024 * 1024)},
+        recent=[RecentGame(1, "Alpha <time>"), RecentGame(2, "Beta", running=True)],
+        release="9.9",
+    )
+    menu = build_menu(state)
+    line = "2 Downloads · 12,5 MiB/s · noch 2 Min."
+    assert [item.text for item in menu] == [
+        line,
+        "wLib öffnen",
+        "wLib 9.9 ist verfügbar",
+        "Alle Downloads anhalten",
+        "Zuletzt gespielt",
+        # No translation in the file.
+        "Quit wLib",
+    ]
+    assert [game.text for game in menu[4].children] == ["Alpha <time>", "Beta (läuft)"]
+    assert tooltip(state) == line
+
+
+def test_a_changed_language_shows_at_the_next_refresh(icon, test_languages):
+    tray, holder, _calls, desktop = icon
+    holder["wanted"] = True
+    tray.update()
+    desktop.settle(tray._icon.isVisible)
+    assert visible_texts(tray) == ["Open wLib", "Quit wLib"]
+    # The state itself stays the same.
+    i18n.start("de", "")
+    tray.update()
+    desktop.settle(lambda: "wLib öffnen" in visible_texts(tray))
+    assert visible_texts(tray) == ["wLib öffnen", "Quit wLib"]

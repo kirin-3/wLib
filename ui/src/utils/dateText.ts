@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The one date format of the game details view: "Mar 4, 2026" and
 // "Mar 4, 2026, 6:05 PM", in the user's own language and order.
+import { formatDate, formatLocale } from "../i18n/index.ts";
 
 const parse = (value: string | null | undefined): { raw: string; date: Date | null } => {
   const raw = (value ?? "").trim();
@@ -19,9 +20,9 @@ const parse = (value: string | null | undefined): { raw: string; date: Date | nu
 };
 
 /** "Mar 4, 2026". A value that is no date stays as it is; no value gives "". */
-export const dayText = (value: string | null | undefined, locale?: string): string => {
+export const dayText = (value: string | null | undefined, locale = formatLocale()): string => {
   const { raw, date } = parse(value);
-  return date ? date.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }) : raw;
+  return date ? formatDate(date, { year: "numeric", month: "short", day: "numeric" }, locale) : raw;
 };
 
 /** "Mar 4, 2026, 6:05 PM"; with `seconds` for times that can be close together. */

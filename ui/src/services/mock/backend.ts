@@ -4,7 +4,7 @@ import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/
 import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
-import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, LoginEntryState, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
+import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, LoginEntryState, PageLanguage, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, TranslationFile, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
 import { LAUNCH_MODE_OPTIONS, effectiveLaunchMode, normalizeTargetLaunchMode } from "../../utils/launchMode";
 import { hasAvailableUpdate, updatesMuted, isArchived, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
@@ -191,6 +191,14 @@ const mockLoginEntry = (): LoginEntryState => {
     ...JSON.parse(localStorage.getItem("wlib-mock-login-entry") || "{}") as Partial<LoginEntryState>,
     tray_available: tray,
   };
+};
+
+/** `wlib-mock-translation-file` holds the tried file and the `code` of its language; without it wLib uses its own texts. */
+const mockTranslationFile = (): (TranslationFile & { code?: string }) | null => JSON.parse(localStorage.getItem("wlib-mock-translation-file") || "null") as (TranslationFile & { code?: string }) | null;
+const mockPageLanguage = (): PageLanguage => {
+  const file = mockTranslationFile();
+  if (file?.in_use) return { language: file.code ?? "en", from_file: true };
+  return { language: readMockSettings().language || "en", from_file: false };
 };
 
 const mockUmuReady = (): boolean => {
@@ -1847,13 +1855,45 @@ export class MockBackend {
         if (remember === true && remembered) writeMockSettings(normalizeMockSettings({ ...readMockSettings(), close_behavior: remembered }));
         return { success: true };
       }
+      case "load_page_again": {
+        const { language, from_file } = mockPageLanguage();
+        // Only for the next page, which take_page_resume gives it to.
+        sessionStorage.setItem("wlib-mock-page-again", JSON.stringify(args[0] ?? null));
+        const address = new URL(location.href);
+        address.search = "";
+        if (language !== "en") address.searchParams.set("lang", language);
+        if (from_file) address.searchParams.set("langFile", "1");
+        // The answer reaches the old page first, as in the app.
+        setTimeout(() => { if (address.href === location.href) location.reload(); else location.replace(address); }, 0);
+        return { success: true };
+      }
+      case "get_translation_file":
+        return { success: true, file: mockTranslationFile() };
+      case "get_translation_texts":
+        return { success: true, texts: JSON.parse(localStorage.getItem("wlib-mock-language-texts") || "{}") as unknown };
+      case "choose_translation_file":
+      case "load_translation_file_again": {
+        // `wlib-mock-translation-choice` is the answer of the next call: { error } or { file }.
+        const answer = JSON.parse(localStorage.getItem("wlib-mock-translation-choice") || "null") as { error?: string; file?: TranslationFile } | null;
+        if (!answer) return { success: false, cancelled: true };
+        if (answer.error || !answer.file) return { success: false, error: answer.error, file: mockTranslationFile() };
+        localStorage.setItem("wlib-mock-translation-file", JSON.stringify(answer.file));
+        return { success: true, file: answer.file, page_language: mockPageLanguage() };
+      }
+      case "stop_translation_file":
+        localStorage.removeItem("wlib-mock-translation-file");
+        return { success: true, file: null, page_language: mockPageLanguage() };
       case "report_page_state":
         // For tests/page_resume_ui_check.js.
         localStorage.setItem("wlib-mock-page-report", JSON.stringify({ allowed: args[0], reason: args[1], state: args[2] }));
         return { success: true };
-      case "take_page_resume":
+      case "take_page_resume": {
+        const again = sessionStorage.getItem("wlib-mock-page-again");
+        sessionStorage.removeItem("wlib-mock-page-again");
+        if (again) return { success: true, resumed: true, state: JSON.parse(again) as unknown };
         // `wlib-mock-page-resume` holds the state of an unloaded page.
         return { success: true, resumed: localStorage.getItem("wlib-mock-page-resume") !== null, state: JSON.parse(localStorage.getItem("wlib-mock-page-resume") || "null") as unknown };
+      }
       case "get_login_entry":
         return { success: true, ...mockLoginEntry() };
       case "set_login_entry": {
@@ -2243,7 +2283,7 @@ export class MockBackend {
         }
         const nextSettings = normalizeMockSettings(mergedSettings);
         writeMockSettings(nextSettings);
-        return { success: true, mock: true };
+        return { success: true, mock: true, ...("language" in payload ? { page_language: mockPageLanguage() } : {}) };
       }
       case "export_library_backup": {
         const options = isRecord(args[0]) ? args[0] : {};

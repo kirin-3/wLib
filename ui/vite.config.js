@@ -33,6 +33,8 @@ function copyRuffle() {
 // Release notes live at the repo root (release-notes/<version>.md) because
 // the release workflow reads them too. The UI bundles them for "What's new".
 const releaseNotes = resolve(root, '../release-notes')
+// The texts of the page, which Python reads too (docs/localization.md).
+const locales = resolve(root, '../locales')
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -48,7 +50,7 @@ export default defineConfig({
   },
   server: {
     fs: {
-      allow: [root, releaseNotes],
+      allow: [root, releaseNotes, locales],
     },
   },
 })

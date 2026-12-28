@@ -13,6 +13,7 @@ import StatsRecap from "../components/stats/StatsRecap.vue";
 import StatsRecords from "../components/stats/StatsRecords.vue";
 import StatsRemoved from "../components/stats/StatsRemoved.vue";
 import StatsTiles, { type StatsTile } from "../components/stats/StatsTiles.vue";
+import { formatNumber, t, tCount } from "../i18n";
 import { gamesStore } from "../composables/useGamesStore";
 import { usePageResume } from "../composables/usePageResume";
 import { readStats } from "../composables/useStatsAhead";
@@ -23,7 +24,7 @@ import { moveInBands } from "../utils/bandFocus";
 import { scrollContainer, useControllerActions } from "../utils/controllerActions";
 import type { Direction } from "../utils/controllerInput";
 import { dropFilter, filterLinkHint, handOverFilter, lookupInLibrary, type FilterTarget } from "../utils/filterLinks";
-import { chooseStatsPeriod, localToday, periodText, plural, samePeriod, shareText, shownPeriod, statsPeriod, timeText, type ShownPeriod } from "../utils/playStats";
+import { chooseStatsPeriod, localToday, periodText, samePeriod, shareText, shownPeriod, statsPeriod, timeText, type ShownPeriod } from "../utils/playStats";
 import { getPlayStatusMeta } from "../utils/playStatus";
 import { onWindowActivated } from "../utils/polling";
 import { errorReason, notifyError } from "../utils/toast";
@@ -92,43 +93,43 @@ const played = computed(() => (stats.value?.totals.seconds ?? 0) > 0);
 const tiles = computed<StatsTile[]>(() => {
   const totals = stats.value?.totals;
   return totals ? [
-    { id: "playtime", label: "Playtime", value: timeText(totals.seconds) },
-    { id: "sessions", label: "Sessions", value: totals.sessions.toLocaleString() },
-    { id: "games", label: "Games played", value: totals.games.toLocaleString() },
-    { id: "completed", label: "Games finished", value: totals.completed.toLocaleString() },
+    { id: "playtime", label: t("stats.totals.playtime"), value: timeText(totals.seconds) },
+    { id: "sessions", label: t("stats.totals.sessions"), value: formatNumber(totals.sessions) },
+    { id: "games", label: t("stats.totals.games"), value: formatNumber(totals.games) },
+    { id: "completed", label: t("stats.totals.completed"), value: formatNumber(totals.completed) },
   ] : [];
 });
 const libraryTiles = computed<StatsTile[]>(() => {
   const library = stats.value?.library;
   return library ? [
-    { id: "library-games", label: "Games", value: library.games.toLocaleString() },
-    { id: "library-installed", label: "Installed", value: library.installed.toLocaleString() },
-    { id: "library-wishlisted", label: "Wishlisted", value: library.wishlisted.toLocaleString() },
-    { id: "library-never-played", label: "Never played", value: library.never_played.toLocaleString() },
+    { id: "library-games", label: t("stats.library.games"), value: formatNumber(library.games) },
+    { id: "library-installed", label: t("stats.library.installed"), value: formatNumber(library.installed) },
+    { id: "library-wishlisted", label: t("stats.library.wishlisted"), value: formatNumber(library.wishlisted) },
+    { id: "library-never-played", label: t("stats.library.never_played"), value: formatNumber(library.never_played) },
   ] : [];
 });
 const statusBars = computed<StatsBar[]>(() => {
   const statuses = stats.value?.library.statuses ?? [];
   const most = Math.max(1, ...statuses.map((item) => item.games));
-  return statuses.map(({ status, games }) => ({ key: status, label: getPlayStatusMeta(status).label, value: games.toLocaleString(), share: games / most }));
+  return statuses.map(({ status, games }) => ({ key: status, label: getPlayStatusMeta(status).label, value: formatNumber(games), share: games / most }));
 });
 const gameBars = computed<StatsBar[]>(() => {
   const games = stats.value?.games ?? [];
   const most = games[0]?.seconds || 1;
   return games.map((game, index) => ({
     key: String(index), label: game.title, value: timeText(game.seconds), share: game.seconds / most,
-    ...(game.game_id === null ? { tag: "Removed" } : { hint: "Open the game's details" }),
+    ...(game.game_id === null ? { tag: t("stats.top_games.removed") } : { hint: t("stats.open_game") }),
   }));
 });
 const tagHint = (tag: StatsTag) => (tag.in_library ? { hint: filterLinkHint("tag") } : {});
 const topTagBars = computed<StatsBar[]>(() => (stats.value?.tags.top ?? []).map((tag) => (
   { key: tag.name, label: tag.name, value: `${timeText(tag.seconds)} · ${shareText(tag.share)}`, share: tag.share, ...tagHint(tag) })));
 const standoutBars = computed<StatsBar[]>(() => (stats.value?.tags.standout ?? []).map((tag) => (
-  { key: tag.name, label: tag.name, value: `${shareText(tag.share)} of playtime, ${shareText(tag.library_share)} of library`, share: tag.share, mark: tag.library_share, ...tagHint(tag) })));
+  { key: tag.name, label: tag.name, value: t("stats.tags.standout_value", { share: shareText(tag.share), library_share: shareText(tag.library_share) }), share: tag.share, mark: tag.library_share, ...tagHint(tag) })));
 const standoutText = computed(() => {
   const missing = stats.value?.tags.games_missing ?? 0;
-  if (missing) return `Play ${missing} more ${missing === 1 ? "game" : "games"} with tags ${statsPeriod.kind === "all" ? "" : "in this period "}to see which tags stand out.`;
-  return standoutBars.value.length ? "" : "No tag stands out: your play is much like your library.";
+  if (missing) return tCount(statsPeriod.kind === "all" ? "stats.tags.standout_missing" : "stats.tags.standout_missing_in_period", missing);
+  return standoutBars.value.length ? "" : t("stats.tags.standout_none");
 });
 
 // --- links ------------------------------------------------------------------
@@ -176,7 +177,7 @@ const turnOff = async () => {
     await turnStatsOff((work) => work());
   } catch (cause) {
     console.error("Could not turn Stats off", cause);
-    notifyError(`Stats is still on. ${errorReason(cause)}`);
+    notifyError(t("stats.off.failed", { reason: errorReason(cause) }));
     // The histories can be gone although the switch was not saved.
     void load();
   } finally {
@@ -185,7 +186,7 @@ const turnOff = async () => {
 };
 
 // A page in the tray may be unloaded (utils/pageResume.ts); utils/pageAppState.ts keeps the period.
-usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" : ""));
+usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" : "")); // i18n-ignore: only for the log
 </script>
 
 <template>
@@ -195,14 +196,14 @@ usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" 
         <div class="min-w-0">
           <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)" tabindex="-1" data-stats-heading>
             <IconChartBar class="ui-page-heading-icon" />
-            <span>Stats</span>
+            <span>{{ t('stats.title') }}</span>
           </h2>
           <p class="stats-privacy text-sm" data-testid="stats-privacy">
-            Worked out on this computer and sent to nobody. With sync on, your play history goes only to your own sync location.
+            {{ t('stats.privacy') }}
           </p>
         </div>
-        <MenuButton align="end" menu-label="Stats options" button-label="Stats options" button-title="Stats options"
-          :items="[{ id: 'off', label: 'Turn off Stats…', icon: IconPower }]" :disabled="working" data-testid="stats-menu" @select="turnOff">
+        <MenuButton align="end" :menu-label="t('stats.menu.label')" :button-label="t('stats.menu.label')" :button-title="t('stats.menu.label')"
+          :items="[{ id: 'off', label: t('stats.menu.off'), icon: IconPower }]" :disabled="working" data-testid="stats-menu" @select="turnOff">
           <IconDots class="w-4 h-4" aria-hidden="true" />
         </MenuButton>
       </header>
@@ -211,20 +212,20 @@ usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" 
 
       <div v-if="error" role="alert" data-focus-band class="ui-callout ui-callout--danger stats-error" data-testid="stats-error">
         <IconAlertTriangle class="w-4 h-4 shrink-0" aria-hidden="true" />
-        <span>Could not load the numbers. {{ error }}</span>
-        <button type="button" class="ui-card-btn" @click="load">Try again</button>
+        <span>{{ t('stats.load_failed', { reason: error }) }}</span>
+        <button type="button" class="ui-card-btn" @click="load">{{ t('stats.try_again') }}</button>
       </div>
-      <p v-if="!stats && loading" role="status" class="text-sm" style="color: var(--text-secondary)">Loading…</p>
+      <p v-if="!stats && loading" role="status" class="text-sm" style="color: var(--text-secondary)">{{ t('stats.loading') }}</p>
 
       <!-- Old numbers stay while new ones load, but never as the answer for another period that failed. -->
       <div v-if="stats && (current || loading)" class="stats-content" :class="{ 'stats-content--old': !current }" :aria-busy="loading" data-testid="stats-content">
         <section v-if="!stats.played_ever" class="stats-message" data-testid="stats-never-played">
-          <h3>No play yet</h3>
-          <p>Start a game from your library. Its playtime, tags and records show here after you have played.</p>
+          <h3>{{ t('stats.never_played.title') }}</h3>
+          <p>{{ t('stats.never_played.text') }}</p>
         </section>
         <section v-else-if="!played" class="stats-message" data-testid="stats-no-play">
-          <h3>No play in {{ periodText(stats.period) }}</h3>
-          <p>Choose another period to see its numbers.</p>
+          <h3>{{ t('stats.no_play.title', { period: periodText(stats.period) }) }}</h3>
+          <p>{{ t('stats.no_play.text') }}</p>
         </section>
 
         <StatsRecap v-if="stats.recap && (played || stats.recap.completed.length)" data-focus-band :recap="stats.recap" :year="stats.period.year" :open-game="openGame" :open-tag="openTag" />
@@ -233,9 +234,9 @@ usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" 
           <div class="stats-group">
             <StatsTiles :tiles="tiles" data-testid="stats-totals" />
             <p class="stats-hint">
-              Play under 5 minutes counts in the playtime, but not as a session or a game played.
+              {{ t('stats.short_play') }}
               <span v-if="stats.totals.undated_seconds" data-testid="stats-undated">
-                {{ timeText(stats.totals.undated_seconds) }} of the playtime have no date, for example time that was imported from another app. They count only for All time.
+                {{ t('stats.undated', { time: timeText(stats.totals.undated_seconds) }) }}
               </span>
             </p>
           </div>
@@ -243,36 +244,36 @@ usePageResume("stats", () => (working.value ? "Stats asks or forgets a history" 
         </template>
 
         <div v-if="played" class="stats-columns" data-focus-band>
-          <StatsCard title="Tags" :icon="IconTags" data-testid="stats-tags">
-            <h4 class="stats-subheading">Tags that stand out</h4>
-            <p class="stats-hint">You play these more than your library would suggest. The bar is the share of your playtime, the line is the share of your library. Games without tags do not count.</p>
-            <StatsBars v-if="standoutBars.length" :bars="standoutBars" label="Tags that stand out" data-testid="stats-standout" @choose="openTag" />
+          <StatsCard :title="t('stats.tags.title')" :icon="IconTags" data-testid="stats-tags">
+            <h4 class="stats-subheading">{{ t('stats.tags.standout') }}</h4>
+            <p class="stats-hint">{{ t('stats.tags.standout_help') }}</p>
+            <StatsBars v-if="standoutBars.length" :bars="standoutBars" :label="t('stats.tags.standout')" data-testid="stats-standout" @choose="openTag" />
             <p v-if="standoutText" class="stats-empty" data-testid="stats-standout-empty">{{ standoutText }}</p>
-            <h4 class="stats-subheading stats-subheading--next">Most hours</h4>
-            <p class="stats-hint">The full time of a game counts for each of its tags, so the shares do not add up to 100 %.</p>
-            <StatsBars v-if="topTagBars.length" :bars="topTagBars" label="Tags with the most hours" data-testid="stats-top-tags" @choose="openTag" />
-            <p v-else class="stats-empty">The games you played have no tags.</p>
+            <h4 class="stats-subheading stats-subheading--next">{{ t('stats.tags.top') }}</h4>
+            <p class="stats-hint">{{ t('stats.tags.top_help') }}</p>
+            <StatsBars v-if="topTagBars.length" :bars="topTagBars" :label="t('stats.tags.top_label')" data-testid="stats-top-tags" @choose="openTag" />
+            <p v-else class="stats-empty">{{ t('stats.tags.none') }}</p>
           </StatsCard>
           <div class="stats-column">
-            <StatsCard title="Most played games" :icon="IconDeviceGamepad2" data-testid="stats-games">
-              <StatsBars v-if="gameBars.length" :bars="gameBars" label="Most played games" @choose="openRankedGame" />
-              <p v-else class="stats-empty">No game was played for 5 minutes.</p>
+            <StatsCard :title="t('stats.top_games.title')" :icon="IconDeviceGamepad2" data-testid="stats-games">
+              <StatsBars v-if="gameBars.length" :bars="gameBars" :label="t('stats.top_games.title')" @choose="openRankedGame" />
+              <p v-else class="stats-empty">{{ t('stats.top_games.none') }}</p>
             </StatsCard>
             <StatsRecords data-focus-stop tabindex="-1" :records="stats.records" />
           </div>
         </div>
 
-        <StatsCard title="Your library today" :icon="IconBooks" note="As it is now, for every period. Never played means under 5 minutes of playtime." data-focus-band data-focus-stop tabindex="-1" data-testid="stats-library">
+        <StatsCard :title="t('stats.library.title')" :icon="IconBooks" :note="t('stats.library.note')" data-focus-band data-focus-stop tabindex="-1" data-testid="stats-library">
           <StatsTiles :tiles="libraryTiles" />
           <template v-if="statusBars.length">
-            <h4 class="stats-subheading stats-subheading--next stats-subheading--bare">Play status</h4>
-            <StatsBars :bars="statusBars" label="Games by play status" data-testid="stats-statuses" />
+            <h4 class="stats-subheading stats-subheading--next stats-subheading--bare">{{ t('stats.library.play_status') }}</h4>
+            <StatsBars :bars="statusBars" :label="t('stats.library.play_status_label')" data-testid="stats-statuses" />
           </template>
         </StatsCard>
 
         <StatsBadges data-focus-band data-focus-stop tabindex="-1" :badges="stats.badges" />
         <StatsRemoved data-focus-band v-model:busy="working" :games="stats.removed" :reload="load" :page="() => page" />
-        <p class="sr-only" role="status">{{ current && !loading ? `${periodText(stats.period)}: ${timeText(stats.totals.seconds)}, ${plural(stats.totals.sessions, "session")}` : "" }}</p>
+        <p class="sr-only" role="status">{{ current && !loading ? t("stats.summary", { period: periodText(stats.period), time: timeText(stats.totals.seconds), sessions: tCount("stats.sessions", stats.totals.sessions) }) : "" }}</p>
       </div>
     </div>
   </div>
