@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The files of the page have no text in their code: it is in locales/en.json
-// (docs/localization.md, "Move the text of a file"). Names of texts are checked by
+// (docs/localization.md, "Text in code"). Names of texts are checked by
 // `npm run typecheck`; Python and unused texts by tests/test_moved_text.py.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";

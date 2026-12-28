@@ -8,7 +8,7 @@ How text gets into `locales/`, and how Python and the page read it. The guide fo
 WLIB_LANGUAGES=1 WLIB_DATA_DIR=~/wlib-dev DEV_MODE=1 uv run python main.py
 ```
 
-The text of the page moves into these files part by part. `WAITING` in `ui/src/i18n/movedFiles.test.ts` lists the files that still have text in their code; every other file of the page, also a new one, must have none. In Python only the tray menu is moved.
+All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses text in the code of every file of the page, also of a new one. In Python only the tray menu is moved; the other messages of the backend are English in every language.
 
 ## The files
 
@@ -87,15 +87,16 @@ python3 scripts/locales.py check
 python3 scripts/locales.py outdated tr --since v2.2.0
 ```
 
-## Move the text of a file
+## Text in code
 
-1. Move every text that the user can read into `en.json`, letter for letter. Attributes such as `title`, `aria-label` and `placeholder` count too.
+The page has no text of its own, so these rules hold for every change there, and for each Python file that gets its text moved.
+
+1. Put every text that the user can read into `en.json`; an old one moves letter for letter. Attributes such as `title`, `aria-label` and `placeholder` count too.
 2. Read it as above. A constant may call `t()` when its module loads, because the language is known before the app loads and never changes in an open page. Only the modules that `main.ts` imports itself run earlier and must not; a test checks them.
 3. Use the helpers above for numbers, dates and lists in it.
-4. For the page, take the file out of `WAITING` in `ui/src/i18n/movedFiles.test.ts`; for Python, add it to `MOVED` in `tests/test_moved_text.py`. From then on the tests refuse new text in its code.
-5. The existing tests must pass without a change to their English text.
-6. Run `node --experimental-strip-types scripts/moved_text_diff.mjs`. It lists the old texts that `en.json` does not have. Only sentences that were built from pieces may be left.
-7. Look at it in the test language with `tests/localization_ui_check.js`; its head says how. A new view or dialog gets a step there.
+4. For a Python file, add it to `MOVED` in `tests/test_moved_text.py`. From then on the test refuses new text in its code, as `movedFiles.test.ts` does for the whole page.
+5. When you move text, the existing tests must pass without a change to their English text.
+6. Look at it in the test language with `tests/localization_ui_check.js`; its head says how. A new view or dialog gets a step there.
 
 What the test for the page finds: every text in a template, and a string in the script with two words in a row, with a word beside a value (`${count} games`), with one word that starts with a capital letter ("Installed"), or in a field such as `label`. It leaves out what is compared, keys, types, styles, the log and errors for developers. For the rest there are
 
@@ -132,7 +133,7 @@ Python decides it, once for both sides, because the tray and the notifications h
 - When the file cannot be read, wLib keeps what it has and says why. At a start it then uses its own language.
 - wLib never writes to the file and sends it to nobody. The largest size is 4 MB.
 
-To test a part of the app, use the test language. Each text is in brackets, has accents and is about 40 % longer. Text without brackets was not moved, and a missing bracket shows text that is cut off:
+To test a part of the app, use the test language. Each text is in brackets, has accents and is about 40 % longer. Text without brackets comes from the code or from Python, and a missing bracket shows text that is cut off:
 
 ```bash
 python3 scripts/locales.py pseudo /tmp/wlib-test-language
@@ -140,4 +141,4 @@ python3 scripts/locales.py pseudo /tmp/wlib-test-language
 
 Then choose `/tmp/wlib-test-language/en-XA.json` in Settings.
 
-In the browser preview (`npm run dev`), the key `wlib-mock-languages` in `localStorage` holds the languages, for example `[{"code":"de","name":"Deutsch"}]`, and `wlib-mock-language-texts` the texts of the page. `tests/localization_ui_check.js` uses them: it opens the views in the test language and finds text that was not moved, is cut off or lies on other text.
+In the browser preview (`npm run dev`), the key `wlib-mock-languages` in `localStorage` holds the languages, for example `[{"code":"de","name":"Deutsch"}]`, and `wlib-mock-language-texts` the texts of the page. `tests/localization_ui_check.js` uses them: it opens the views in the test language and finds text that is not from `en.json`, is cut off or lies on other text.

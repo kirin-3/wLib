@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Text of the Python files that were moved to `locales/en.json` stays there
-(docs/localization.md, "Move the text of a file").
+(docs/localization.md, "Text in code").
 
 The files of the page have the same test in ui/src/i18n/movedFiles.test.ts.
 """

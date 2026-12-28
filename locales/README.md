@@ -2,7 +2,7 @@
 
 Each file here is one language. You don't need to write code, and you can do everything on the GitHub website.
 
-wLib does not show other languages yet: its text moves into these files part by part. What you translate now will be used once a language can be chosen.
+wLib does not show other languages yet: some messages are not in these files, and most texts have no translation. What you translate now will be used once a language can be chosen.
 
 - `en.json` is the English text. Please don't change it, only read it.
 - Every other file is a translation. `tr.json` is Turkish, for example.
