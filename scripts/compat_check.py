@@ -83,7 +83,7 @@ network access, and checks:
    folder and changes no file of the chosen one. This tree then opens the
    chosen library again, unchanged.
 
-Usage: python scripts/compat_check.py [--baseline v2.1.0] [--only NAME ...]
+Usage: python scripts/compat_check.py [--baseline v2.1.1] [--only NAME ...]
 """
 
 from __future__ import annotations

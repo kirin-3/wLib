@@ -33,7 +33,7 @@ EXPECTED_DIR = ROOT_DIR / "tests" / "compat" / "expected"
 #   release, and a compatibility check never uses it.
 # - DATASET_SEED: the seed of every generated benchmark library and catalog,
 #   so baseline and candidate runs measure identical inputs.
-BASELINE_TAG = "v2.1.0"
+BASELINE_TAG = "v2.1.1"
 OLDEST_TAG = "v0.4.0"
 PRE_MILESTONE_REF = "df961a554039e2dca36ccb56d4316ebba7b1ce8e"
 DATASET_SEED = 1
