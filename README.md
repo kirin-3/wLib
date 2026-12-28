@@ -123,11 +123,11 @@ The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers mo
 
 </details>
 
-With an empty library, **wLib 1.3.0 used about 170 MiB of RAM** at idle on Linux. The chart shows the median over four minutes for each app, measured on December 14–15, 2026.
+With an empty library, **wLib 2.1.1 used about 170 MiB of RAM** at idle on Linux. The chart shows the median over four minutes for each app, measured on December 28, 2026.
 
-![Idle RAM on Linux in MiB. f69 10, wLib 170, LewdCorner Launcher 174, F95zone Library 201, Atlas 244, XLibrary 276 and F95Checker 286.](docs/readme/idle-memory.svg)
+![Idle RAM on Linux in MiB. wLib 170, LewdCorner Launcher 170, F95zone Library 198, Atlas 237, F95Checker 275 and XLibrary 300.](docs/readme/idle-memory.svg)
 
-[See the test method, app versions and CPU results](https://github.com/kirin-3/wLib/wiki/Performance-Comparison)
+[See all tested apps, their versions, CPU results and the test method](https://github.com/kirin-3/wLib/wiki/Performance-Comparison)
 
 ## Installing
 
