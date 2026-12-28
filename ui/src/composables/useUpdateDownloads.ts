@@ -4,6 +4,7 @@
 // the Updates view and the game details read it.
 import {computed, ref} from 'vue';
 import {useRouter} from 'vue-router';
+import { t } from '../i18n/index.ts';
 import {
   api,
   type DownloadQueueJob,
@@ -71,7 +72,7 @@ function toastActions(job: DownloadQueueJob) {
 async function install(job: DownloadQueueJob): Promise<void> {
   const request = installRequestForJob(job);
   if (!request) {
-    notify('The downloaded files are gone. Remove the download and start it again.', 'error');
+    notify(t('downloads.toast.downloaded_files_are_gone_remove'), 'error');
     return;
   }
   if (isModJob(job)) {
@@ -79,11 +80,11 @@ async function install(job: DownloadQueueJob): Promise<void> {
     return;
   }
   if ((await api.getRunningGames()).includes(job.game_id)) {
-    notify('Close the game before installing its update.', 'error');
+    notify(t('downloads.toast.close_the_game_before_installing'), 'error');
     return;
   }
   if (installDialogOpen) {
-    notify('Finish or close the open install dialog first.', 'info', '', toastActions(job));
+    notify(t('downloads.toast.finish_or_close_the_open'), 'info', '', toastActions(job));
     return;
   }
   installDialogOpen = true;
@@ -99,7 +100,7 @@ async function askSeedThenInstall(job: DownloadQueueJob): Promise<void> {
     ratio_target: job.details.ratio_target ?? 0, payload_kind: job.details.payload_kind ?? '',
   }));
   const result = await api.answerSeedPrompt(job.job_id, answer.confirmed, answer.checked);
-  if (!result.success) notify(result.error || 'Could not save the seeding answer.', 'error');
+  if (!result.success) notify(result.error || t('downloads.toast.could_not_save_the_seeding'), 'error');
   await install(job);
 }
 
@@ -110,15 +111,15 @@ function offerFinished(job: DownloadQueueJob, running: number[]): void {
     else void install(job);
     return;
   }
-  const open = {label: 'Open Downloads', run: () => { openDownloadsPage?.(); }};
+  const open = {label: t('downloads.toast.open_downloads'), run: () => { openDownloadsPage?.(); }};
   if (isModJob(job)) {
-    notify(`The mod ${job.source.label || 'download'} for ${job.title || 'the game'} is ready.`, 'info', '', toastActions(job));
+    notify(t("downloads.toast.mod_ready", { mod: job.source.label || t("downloads.toast.a_mod"), game: job.title || t("downloads.toast.the_game") }), 'info', '', toastActions(job));
   } else if (awaitsSeedAnswer(job)) {
-    notify(`${jobName(job, 'A torrent')} finished. Choose whether to keep seeding on the Downloads page.`, 'info', '', open);
+    notify(t("downloads.toast.torrent_finished", { name: jobName(job, t("downloads.toast.a_torrent")) }), 'info', '', open);
   } else if (running.includes(job.game_id)) {
-    notify(`Download complete. Close the game to install ${jobPart(job) || 'the update'}.`, 'info', '', toastActions(job));
+    notify(t("downloads.toast.close_the_game", { name: jobPart(job) || t("downloads.toast.the_update") }), 'info', '', toastActions(job));
   } else {
-    notify(`${jobName(job, 'A download')} is ready to install.`, 'info', '', toastActions(job));
+    notify(t("downloads.announce.ready", { name: jobName(job, t("downloads.announce.a_download")) }), 'info', '', toastActions(job));
   }
 }
 
@@ -176,8 +177,8 @@ export function useUpdateDownloads() {
         offered = null;
         if (jobs.value.some((item) => item.job_id === job.job_id)) {
           const message = job.game_wishlisted
-            ? 'The downloaded game is still in Downloads.'
-            : `The downloaded ${job.installs_part ? 'part' : 'update'} was not installed. It stays in Downloads.`;
+            ? t('downloads.toast.downloaded_game_is_still')
+            : job.installs_part ? t("downloads.toast.part_not_installed") : t("downloads.toast.update_not_installed");
           notify(message, 'info', '', toastActions(job));
         }
       }

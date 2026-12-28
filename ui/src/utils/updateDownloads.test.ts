@@ -292,7 +292,7 @@ test('pathless Owned game and installed Wishlist game follow installation for pi
 // --- configure-game-download-sources: review before an uncertain download ---
 
 test('bulk download skips a site that needs review and keeps the reason', async () => {
-  const {rankDownloadSites, effectivePolicy} = await import('./downloadPolicy.ts');
+  const {rankDownloadSites, effectivePolicy} = await import('../services/mock/downloadRanking.ts');
   const forums = [{site: 'f95' as const, version: '1.2', older: false}, {site: 'lc' as const, version: '1.1', older: false}];
   // LC 1.1 is tracked; with LC gone only F95 1.2 is left: a different version.
   const {sites, ranking} = rankDownloadSites({latest_site: 'lc', latest_version: '1.1'}, forums.slice(0, 1), effectivePolicy(null, null));
@@ -306,7 +306,8 @@ test('bulk download skips a site that needs review and keeps the reason', async 
 });
 
 test('older, uncertain and incompatible alternatives each need review', async () => {
-  const {reviewOf, reviewChip, reviewMessage, reviewConfirmation} = await import('./downloadPolicy.ts');
+  const {reviewOf, reviewChip, reviewConfirmation} = await import('./downloadPolicy.ts');
+  const {reviewMessage} = await import('../services/mock/downloadRanking.ts');
   const cases: Array<[string, string, string, boolean, string, string]> = [
     // site, version, tracked site, older, review, chip
     ['f95', '1.0', 'lc', true, 'older_version', 'Older'],

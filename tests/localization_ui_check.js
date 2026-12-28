@@ -12,7 +12,8 @@ async page => {
   const url = page.url();
   const LANGUAGES = 'wlib-mock-languages', TEXTS = 'wlib-mock-language-texts', FILE = 'wlib-mock-translation-file', CHOICE = 'wlib-mock-translation-choice';
   const SETTINGS = 'wlib-mock-settings', SAVE_FAIL = 'wlib-mock-save-settings-fail';
-  const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-mock-smart-collections', 'wlib-library-view-state', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion'];
+  const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-mock-smart-collections', 'wlib-library-view-state', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion',
+    'wlib-mock-platform', 'wlib-mock-decensor', 'wlib-mock-mods', 'wlib-mock-recipes', 'wlib-mock-scan-games', 'wlib-mock-dlsite', 'wlib-mock-update-errors', 'wlib-mock-changelog', 'wlib-mock-rpdl', 'wlib-mock-app-version', 'wlib-mock-app-release', 'wlib-mock-app-update', 'wlib-mock-browser-download-rows', 'wlib-mock-download-demo'];
   const wanted = new URL(url).searchParams.get('check')?.split(',') ?? null;
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
@@ -119,7 +120,7 @@ async page => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), shown = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const text = node.textContent.trim(), parent = node.parentElement;
-      if (!text || !isShown(parent) || parent.closest('svg, style, textarea')) continue;
+      if (!text || !isShown(parent) || parent.closest('svg, style, textarea, .release-notes-md')) continue;
       count += 1;
       if (notMoved(text)) add('not from locales', parent, text);
       if (parent.closest('.sr-only, .stats-grid, option')) continue;
@@ -131,7 +132,8 @@ async page => {
       for (let box = parent; box && box !== root; box = box.parentElement) {
         const style = getComputedStyle(box);
         if (style.overflowX === 'visible') continue;
-        if (!/auto|scroll/.test(style.overflowX) && box.scrollWidth > box.clientWidth + 1 && !hinted(box, text)) add(style.textOverflow === 'ellipsis' ? 'shortened' : 'cut', parent, text);
+        const area = box.getBoundingClientRect();
+        if (!/auto|scroll/.test(style.overflowX) && boxes.some(({ left, right }) => right > area.right + 1 || left < area.left - 1) && !hinted(box, text)) add(style.textOverflow === 'ellipsis' ? 'shortened' : 'cut', parent, text);
         break;
       }
       if (boxes.some(box => box.right > innerWidth + 1) && !scrolls(parent)) add('outside', parent, text);
@@ -400,6 +402,58 @@ async page => {
         }],
       ],
     }],
+    updates: [{
+      path: '/updates', store: {
+        'wlib-mock-games': libraryGames, 'wlib-mock-update-errors': '1', 'wlib-mock-changelog': '', 'wlib-mock-rpdl': 'qev', 'wlib-mock-app-version': '1.0.0', 'wlib-mock-app-release': 'newer', 'wlib-mock-app-update': '',
+        [SETTINGS]: { onboarding: 'done', whats_new_seen_version: '1.0.0', catalog_enabled: true, lc_enabled: true },
+      },
+      own: ['Windows/Linux', 'Temporary failure in name resolution', 'Update it with your AUR helper, for example paru -Syu.'],
+      steps: [
+        ['updates', () => id('updates-bulk-bar').waitFor()],
+        ['selection', () => page.locator('.bulk-select input').check()],
+        ['menu of a row', async () => {
+          await press('updates.page.more_update_actions');
+          await page.getByRole('menu').waitFor();
+        }],
+        ['settings', async () => {
+          await page.keyboard.press('Escape');
+          await press('updates.page.update_settings');
+          await page.getByRole('dialog').waitFor();
+        }],
+        ['changelog', async () => {
+          await page.keyboard.press('Escape');
+          await id('update-changelog-btn').first().click();
+          await page.getByRole('dialog').waitFor();
+          await page.waitForTimeout(700);
+        }],
+        ['choose a build', async () => {
+          await page.keyboard.press('Escape');
+          await press('updates.page.download_update');
+          await page.getByRole('dialog').getByText('Windows/Linux').first().waitFor();
+          await page.waitForTimeout(600);
+          await page.evaluate(() => { for (const closed of document.querySelectorAll('[role="dialog"] details:not([open]) > summary')) closed.click(); });
+        }],
+        ['after a check', async () => {
+          await page.keyboard.press('Escape');
+          await press('updates.page.check_all_games');
+          await id('update-check-summary').waitFor({ timeout: 30000 });
+        }],
+      ],
+    }, {
+      path: '/updates', store: { 'wlib-mock-games': [] }, steps: [['not checked yet', () => page.locator('main h2').first().waitFor()]],
+    }],
+    downloads: [{
+      path: '/downloads', own: ['MEGA · Win/Linux'], store: { 'wlib-mock-games': Array.from({ length: 10 }, (_, i) => ({ ...libraryGames[1], id: 71 + i, title: `Qame ${i + 1}` })), 'wlib-mock-browser-download-rows': '1', 'wlib-mock-download-demo': '1' },
+      steps: [
+        ['downloads', () => id('section-seeding').waitFor()],
+        ['settings', async () => {
+          await press('downloads.page.settings');
+          await page.getByRole('dialog').waitFor();
+        }],
+      ],
+    }, {
+      path: '/downloads', store: { 'wlib-mock-games': [] }, steps: [['no downloads', () => page.locator('main h2').first().waitFor()]],
+    }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {
@@ -470,7 +524,7 @@ async page => {
       const field = document.getElementById('settings-search-desktop'), missing = [];
       for (const [row, words] of Object.entries(rows)) for (const typed of words) {
         if (!typed) continue;
-        field.value = typed.replace(':', ''); field.dispatchEvent(new Event('input'));
+        field.value = typed.replace(/:.*/, ''); field.dispatchEvent(new Event('input'));
         await new Promise(done => setTimeout(done, 30));
         const found = document.querySelector(`[data-settings-row="${CSS.escape(row)}"]`);
         if (!found?.checkVisibility()) missing.push(`${row}: ${typed}`);

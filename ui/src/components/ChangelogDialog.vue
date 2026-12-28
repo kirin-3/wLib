@@ -8,6 +8,7 @@ import {
   IconRefresh,
   IconX,
 } from "@tabler/icons-vue";
+import { t } from "../i18n";
 import {
   api,
   type GameChangelogView,
@@ -21,6 +22,7 @@ import {
   changelogTarget,
 } from "../utils/gameChangelog";
 import GameChangelogText from "./GameChangelogText.vue";
+import TText from "./TText.vue";
 
 const props = defineProps<{
   game: GameRecord | null;
@@ -44,7 +46,7 @@ let requestCounter = 0;
 const target = computed(() => (props.game ? changelogTarget(props.game) : null));
 
 const openPageLabel = computed(() =>
-  target.value ? `Open ${target.value.pageLabel}` : "",
+  target.value ? t("updates.changelog.open", { page_label: target.value.pageLabel }) : "",
 );
 
 const close = () => {
@@ -68,14 +70,14 @@ async function load() {
   if (!currentGame || !currentTarget) {
     loading.value = false;
     loaded.value = true;
-    errorMessage.value = "No changelog source is available for this game.";
+    errorMessage.value = t("updates.changelog.no_changelog_source_is_available");
     liveAnnouncement.value = errorMessage.value;
     return;
   }
 
   installedVersion.value = isInstalled(currentGame) ? (currentGame.version || "") : "";
   latestVersion.value = currentGame.latest_version || "";
-  liveAnnouncement.value = "Loading changelog…";
+  liveAnnouncement.value = t("updates.changelog.loading_changelog");
 
   try {
     const response = await api.getGameChangelog(currentGame.id, currentTarget.site);
@@ -89,19 +91,19 @@ async function load() {
         code,
         response.error,
       );
-      liveAnnouncement.value = `Could not load changelog: ${errorMessage.value}`;
+      liveAnnouncement.value = t("updates.changelog.could_not_load_changelog", { error_message: errorMessage.value });
       return;
     }
     changelog.value = response.changelog ?? null;
     loaded.value = true;
     liveAnnouncement.value = changelog.value
-      ? "Changelog loaded."
-      : "This thread has no changelog.";
+      ? t("updates.changelog.changelog_loaded")
+      : t("updates.changelog.this_thread_has_no_changelog");
   } catch (err) {
     if (currentRequest !== requestCounter) return;
     const message = err instanceof Error ? err.message : String(err);
     errorMessage.value = changelogFailureMessage(currentTarget.site, null, message);
-    liveAnnouncement.value = `Could not load changelog: ${errorMessage.value}`;
+    liveAnnouncement.value = t("updates.changelog.could_not_load_changelog", { error_message: errorMessage.value });
   } finally {
     if (currentRequest === requestCounter) {
       loading.value = false;
@@ -138,10 +140,10 @@ const openThread = async () => {
   try {
     const res = await api.openInBrowser(url);
     if (res && res.success === false) {
-      notifyError(res.error || "Could not open page in browser.");
+      notifyError(res.error || t("updates.changelog.could_not_open_page"));
     }
   } catch {
-    notifyError("Could not open page in browser.");
+    notifyError(t("updates.changelog.could_not_open_page"));
   }
 };
 </script>
@@ -165,7 +167,7 @@ const openThread = async () => {
 
         <header class="px-6 pt-5 pb-4 flex items-start justify-between gap-3 shrink-0" style="border-bottom: 1px solid var(--border)">
           <div class="min-w-0">
-            <h3 id="game-changelog-title" class="ui-dialog-title" style="color: var(--text-primary)">Changelog</h3>
+            <h3 id="game-changelog-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ t("updates.changelog.changelog") }}</h3>
             <p class="mt-0.5 text-sm font-medium truncate" style="color: var(--text-primary)" data-testid="changelog-game-title">
               {{ game.title }}
             </p>
@@ -173,11 +175,11 @@ const openThread = async () => {
               <span v-if="installedVersion && latestVersion" class="font-mono">
                 {{ installedVersion }}
                 <span aria-hidden="true">→</span>
-                <span class="sr-only">to</span>{{ " " }}
+                <span class="sr-only">{{ t("updates.changelog.to") }}</span>{{ " " }}
                 <span class="font-semibold" style="color: var(--success-text)">{{ latestVersion }}</span>
               </span>
               <span v-else-if="latestVersion" class="font-mono">
-                Latest: <span class="font-semibold" style="color: var(--success-text)">{{ latestVersion }}</span>
+                <TText name="updates.changelog.latest" :values="{ version: latestVersion }"><template #version="{ text }"><span class="font-semibold" style="color: var(--success-text)">{{ text }}</span></template></TText>
               </span>
               <span v-if="target" class="changelog-source-badge" data-testid="changelog-source">{{ target.siteName }}</span>
             </p>
@@ -185,8 +187,8 @@ const openThread = async () => {
           <button
             type="button"
             class="dialog-close ui-icon-btn p-1.5 rounded-lg shrink-0"
-            aria-label="Close"
-            title="Close"
+            :aria-label="t('common.button.close')"
+            :title="t('common.button.close')"
             @click="close"
           >
             <IconX class="w-5 h-5" aria-hidden="true" />
@@ -197,7 +199,7 @@ const openThread = async () => {
           class="changelog-body px-6 py-5 overflow-y-auto min-h-0 flex-1"
           tabindex="0"
           role="region"
-          aria-label="Changelog text"
+          :aria-label="t('updates.changelog.changelog_text')"
           data-controller-scroll
           data-testid="changelog-body"
         >
@@ -208,7 +210,7 @@ const openThread = async () => {
             data-testid="changelog-loading"
           >
             <IconLoader2 class="w-5 h-5 animate-spin" aria-hidden="true" />
-            <span>Loading changelog…</span>
+            <span>{{ t("updates.changelog.loading_changelog") }}</span>
           </div>
 
           <div
@@ -223,7 +225,7 @@ const openThread = async () => {
               <div class="flex flex-wrap gap-2">
                 <button type="button" class="ui-card-btn modal-btn" data-testid="changelog-retry" @click="retry">
                   <IconRefresh class="w-4 h-4" aria-hidden="true" />
-                  Try again
+                  {{ t("common.button.try_again") }}
                 </button>
                 <button
                   v-if="target?.url"
@@ -244,7 +246,7 @@ const openThread = async () => {
             class="py-8 text-center space-y-3"
             data-testid="changelog-empty"
           >
-            <p class="text-sm" style="color: var(--text-secondary)">This thread has no changelog.</p>
+            <p class="text-sm" style="color: var(--text-secondary)">{{ t("updates.changelog.this_thread_has_no_changelog") }}</p>
             <button
               v-if="target?.url"
               type="button"
@@ -283,7 +285,7 @@ const openThread = async () => {
             data-testid="changelog-close"
             @click="close"
           >
-            Close
+            {{ t("common.button.close") }}
           </button>
         </footer>
       </section>

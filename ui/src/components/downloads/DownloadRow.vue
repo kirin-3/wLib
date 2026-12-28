@@ -7,6 +7,7 @@ import {
   IconPlayerPause, IconPlayerPlay, IconPuzzle, IconRefresh, IconSettings, IconSwitchHorizontal, IconTrash, IconBolt,
   IconExternalLink, IconFolderOpen, IconCheck, IconX,
 } from '@tabler/icons-vue';
+import { formatDateTime, formatFixed, t } from '../../i18n';
 import type {DownloadQueueJob, GameRecord} from '../../services/api';
 import RowCover from '../RowCover.vue';
 import {
@@ -50,7 +51,7 @@ const finished = computed(() => props.job.kind === 'browser' && props.job.finish
 const sourceLine = computed(() => {
   const parts = [sourceLabel(props.job)];
   if (props.job.source.label) parts.push(props.job.source.label);
-  if (props.job.source.part) parts.push(`Part ${props.job.source.part}`);
+  if (props.job.source.part) parts.push(t('downloads.row.part', { part: props.job.source.part }));
   return parts.join(' · ');
 });
 const indeterminate = computed(() => props.job.state === 'running' && (percent.value === null || !!props.job.details.hint));
@@ -58,7 +59,7 @@ const barShown = computed(() => ['running', 'paused', 'queued', 'held', 'retry_w
 
 const LABELS: Record<Exclude<RowAction, "install">, string> = {
   ...FAILURE_ACTION_LABELS,
-  pause: 'Pause', resume: 'Resume', now: 'Download now', up: 'Move up', down: 'Move down', top: 'To the top',
+  pause: t('downloads.row.pause'), resume: t('downloads.row.resume'), now: t('downloads.row.download_now'), up: t('downloads.row.move_up'), down: t('downloads.row.move_down'), top: t('downloads.row.to_the_top'),
 };
 const ICONS = {
   pause: IconPlayerPause, resume: IconPlayerPlay, now: IconBolt, up: IconArrowUp, down: IconArrowDown,
@@ -90,7 +91,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
       <RowCover :game="game" :title="job.title" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap min-w-0">
-          <span class="font-semibold truncate" style="color: var(--text-primary)" :title="job.title">{{ job.title || 'Unknown game' }}</span>
+          <span class="font-semibold truncate" style="color: var(--text-primary)" :title="job.title">{{ job.title || t("downloads.row.unknown_game") }}</span>
           <span v-if="jobPart(job)" class="chip shrink-0" data-testid="download-part">{{ jobPart(job) }}</span>
           <span v-if="job.version && !isOlderPartJob(job)" class="chip font-mono shrink-0">{{ job.version }}</span>
         </div>
@@ -100,22 +101,22 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
           {{ stateText(job) }}
         </p>
         <p v-if="failure?.sentence" class="text-sm mt-1" style="color: var(--text-secondary)" data-testid="download-failure">{{ failure.sentence }}</p>
-        <p v-if="job.state === 'paused' && !job.can_continue && job.bytes_done === 0 && job.kind === 'host'" class="text-xs mt-1" style="color: var(--text-muted)">This host cannot continue a download. Resume starts it over.</p>
-        <div v-if="barShown" class="bar mt-2" role="progressbar" :aria-label="`${jobName(job)} progress`" :aria-valuenow="percent ?? undefined" aria-valuemin="0" aria-valuemax="100">
+        <p v-if="job.state === 'paused' && !job.can_continue && job.bytes_done === 0 && job.kind === 'host'" class="text-xs mt-1" style="color: var(--text-muted)">{{ t("downloads.row.this_host_cannot_continue") }}</p>
+        <div v-if="barShown" class="bar mt-2" role="progressbar" :aria-label="t('downloads.row.progress', { job: jobName(job) })" :aria-valuenow="percent ?? undefined" aria-valuemin="0" aria-valuemax="100">
           <div class="bar-fill" :class="{ indeterminate, idle: job.state !== 'running' }" :style="!indeterminate && percent !== null ? { width: percent + '%' } : undefined"></div>
         </div>
         <p v-if="progress || finished" class="text-xs mt-1.5 font-mono" style="color: var(--text-muted)">
-          {{ progress }}<template v-if="progress && finished"> · </template><time v-if="finished" :datetime="finished.toISOString()">{{ finished.toLocaleString() }}</time>
+          {{ progress }}<template v-if="progress && finished"> · </template><time v-if="finished" :datetime="finished.toISOString()">{{ formatDateTime(finished) }}</time>
         </p>
-        <p v-if="job.state === 'ready' && gameRunning && !seedQuestion" class="text-xs mt-1.5" style="color: var(--text-muted)">Close the game to install {{ job.installs_part ? 'the part' : 'the update' }}.</p>
+        <p v-if="job.state === 'ready' && gameRunning && !seedQuestion" class="text-xs mt-1.5" style="color: var(--text-muted)">{{ job.installs_part ? t("downloads.row.close_the_game_to_install") : t("downloads.row.close_the_game_to_install_the_update") }}</p>
 
         <div v-if="seedQuestion" class="mt-2 space-y-2" data-testid="seed-question">
-          <p class="text-sm" style="color: var(--text-primary)">Keep seeding this torrent{{ job.details.ratio_target ? ` until ratio ${job.details.ratio_target.toFixed(1)}` : '' }}?</p>
+          <p class="text-sm" style="color: var(--text-primary)">{{ job.details.ratio_target ? t("downloads.row.keep_seeding_this_torrent_until", { ratio_target: formatFixed(job.details.ratio_target, 1) }) : t("downloads.row.keep_seeding_this_torrent") }}</p>
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" class="row-btn" @click="emit('seed', true, rememberSeed)">Seed</button>
-            <button type="button" class="row-btn" @click="emit('seed', false, rememberSeed)">Don't seed</button>
+            <button type="button" class="row-btn" @click="emit('seed', true, rememberSeed)">{{ t("downloads.row.seed") }}</button>
+            <button type="button" class="row-btn" @click="emit('seed', false, rememberSeed)">{{ t("downloads.row.dont_seed") }}</button>
             <label class="flex items-center gap-1.5 text-xs" style="color: var(--text-secondary)">
-              <input v-model="rememberSeed" type="checkbox" />Don't ask again
+              <input v-model="rememberSeed" type="checkbox" />{{ t("downloads.row.dont_ask_again") }}
             </label>
           </div>
         </div>
@@ -131,7 +132,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
         :data-action="action"
         :data-controller-primary="isPrimary(action) && !disabled(action) ? '' : undefined"
         :aria-label="iconOnly(action) ? `${actionLabel(action)}: ${jobName(job)}` : actionLabel(action)"
-        :title="disabled(action) ? `Close the game to install the ${job.installs_part ? 'part' : 'update'}` : actionLabel(action)"
+        :title="disabled(action) ? (job.installs_part ? t('downloads.row.close_the_game_to_install_the_part') : t('downloads.row.close_the_game_to_install_hint')) : actionLabel(action)"
         :disabled="disabled(action)"
         @click="emit('action', action)"
       >

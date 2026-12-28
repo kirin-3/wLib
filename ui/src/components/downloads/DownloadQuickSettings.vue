@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import {ref, useTemplateRef, watch} from 'vue';
 import {IconX} from '@tabler/icons-vue';
+import { t } from '../../i18n';
 import {useModalKeyboard} from '../../utils/modalKeyboard';
 import {api, type DownloadQueueSettings, type SettingsPayload} from '../../services/api';
 import {MAX_ACTIVE_DOWNLOADS, clampLimitKib} from '../../utils/downloadQueue';
@@ -35,9 +36,9 @@ async function save(payload: SettingsPayload) {
   saving = true;
   try {
     const result = await api.saveSettings(payload);
-    if (!result.success) notify(result.error || 'Could not save the download settings.', 'error');
+    if (!result.success) notify(result.error || t('downloads.settings.could_not_save_the_download'), 'error');
   } catch (error) {
-    notify(error instanceof Error ? error.message : 'Could not save the download settings.', 'error');
+    notify(error instanceof Error ? error.message : t('downloads.settings.could_not_save_the_download'), 'error');
   } finally {
     saving = false;
     emit('saved');
@@ -58,21 +59,21 @@ const saveOnBattery = () => { void save({download_pause_on_battery: onBattery.va
         <div class="px-6 pt-5 pb-5 overflow-y-auto min-h-0">
           <div class="flex items-start justify-between gap-3">
             <div>
-              <h3 id="download-settings-title" class="ui-dialog-title" style="color: var(--text-primary)">Download settings</h3>
-              <p class="mt-0.5 text-xs" style="color: var(--text-muted)">Changes save automatically.</p>
+              <h3 id="download-settings-title" class="ui-dialog-title" style="color: var(--text-primary)">{{ t("downloads.settings.download_settings") }}</h3>
+              <p class="mt-0.5 text-xs" style="color: var(--text-muted)">{{ t("downloads.settings.changes_save_automatically") }}</p>
             </div>
-            <button type="button" class="dialog-close ui-icon-btn p-1.5 rounded-lg" aria-label="Close" title="Close" @click="close">
+            <button type="button" class="dialog-close ui-icon-btn p-1.5 rounded-lg" :aria-label="t('common.button.close')" :title="t('common.button.close')" @click="close">
               <IconX class="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
           <div class="grid gap-3 mt-4 sm:grid-cols-2">
             <label class="field">
-              <span>Speed limit (KiB/s)</span>
+              <span>{{ t("downloads.settings.speed_limit_ki_b_s") }}</span>
               <input v-model.number="limit" type="number" min="0" step="64" class="input" data-testid="quick-limit" aria-describedby="quick-limit-help" @change="saveLimit" />
-              <small id="quick-limit-help" class="help">0 means no limit. The limit is for file hosts and torrents together.</small>
+              <small id="quick-limit-help" class="help">{{ t("downloads.settings.0_means_no_limit") }}</small>
             </label>
             <label class="field">
-              <span>Downloads at the same time</span>
+              <span>{{ t("downloads.settings.downloads_at_the_same_time") }}</span>
               <select v-model.number="slots" class="input" data-testid="quick-slots" @change="saveSlots">
                 <option v-for="count in MAX_ACTIVE_DOWNLOADS" :key="count" :value="count">{{ count }}</option>
               </select>
@@ -81,18 +82,18 @@ const saveOnBattery = () => { void save({download_pause_on_battery: onBattery.va
           <div class="mt-4 space-y-2">
             <label class="check">
               <input v-model="whilePlaying" type="checkbox" @change="saveWhilePlaying" />
-              <span>Pause downloads while a game runs</span>
+              <span>{{ t("downloads.settings.pause_downloads_while_a_game") }}</span>
             </label>
             <label class="check">
               <input v-model="onBattery" type="checkbox" @change="saveOnBattery" />
-              <span>Pause downloads on battery power</span>
+              <span>{{ t("downloads.settings.pause_downloads_on_battery_power") }}</span>
             </label>
-            <p class="help" style="padding-left: calc(13px + 0.5rem)">A paused download that cannot continue keeps running.</p>
+            <p class="help" style="padding-left: calc(13px + 0.5rem)">{{ t("downloads.settings.paused_download_that_cannot_continue") }}</p>
           </div>
         </div>
         <div class="px-6 py-3 flex items-center gap-3 text-sm" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <RouterLink to="/settings#downloads" class="settings-link" @click="close">More download settings</RouterLink>
-          <button type="button" class="dialog-done ml-auto px-5 py-2 rounded-lg text-sm font-semibold" @click="close">Done</button>
+          <RouterLink to="/settings#downloads" class="settings-link" @click="close">{{ t("downloads.settings.more_download_settings") }}</RouterLink>
+          <button type="button" class="dialog-done ml-auto px-5 py-2 rounded-lg text-sm font-semibold" @click="close">{{ t("common.button.done") }}</button>
         </div>
       </section>
     </div>

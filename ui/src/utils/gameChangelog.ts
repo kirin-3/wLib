@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { t } from "../i18n/index.ts";
 import { gamePage } from "./storeLinks.ts";
 import type { ChangelogSite, GameRecord } from "../services/api";
 
@@ -45,17 +46,17 @@ export function changelogNoteSentence(
   if (code === "latest_missing") {
     const target = latest.trim();
     return target
-      ? `The changelog has no entry for ${target}.`
-      : "The changelog has no entry for the latest version.";
+      ? t("updates.changelog.latest_missing", { version: target })
+      : t("updates.changelog.changelog_has_no_entry");
   }
   if (code === "installed_missing") {
     const current = installed.trim();
     return current
-      ? `The changelog does not name version ${current}. Showing the newest entry.`
-      : "The changelog does not name the installed version. Showing the newest entry.";
+      ? t("updates.changelog.installed_missing", { version: current })
+      : t("updates.changelog.changelog_does_not_name");
   }
   if (code === "unsplit") {
-    return "Could not tell which changes belong to the update. Showing the changelog as written.";
+    return t("updates.changelog.could_not_tell_which_changes");
   }
   return null;
 }
@@ -76,13 +77,13 @@ export function changelogNoteSentences(
 }
 
 export const CHANGELOG_TRUNCATED_NOTE =
-  "This changelog was longer than 200,000 characters, so the rest was left out.";
+  t("updates.changelog.this_changelog_was_longer");
 
 /** The changelog names both versions and lists nothing between them. */
-export const CHANGELOG_NOTHING_NEWER = "The changelog lists nothing newer than your version.";
+export const CHANGELOG_NOTHING_NEWER = t("updates.changelog.changelog_lists_nothing_newer");
 
 export function olderEntriesLabel(count: number): string {
-  return `Show older entries (${count})`;
+  return t("updates.changelog.show_older", { number: count });
 }
 
 export function changelogFailureMessage(
@@ -91,21 +92,21 @@ export function changelogFailureMessage(
   error?: string | null,
 ): string {
   if (code === "login_required") {
-    return "Sign in to F95Zone in your browser to view this changelog.";
+    return t("updates.changelog.sign_in_to_f95zone");
   }
   if (code === "lc_login_required") {
-    return "Sign in to LewdCorner in your browser to view this changelog.";
+    return t("updates.changelog.sign_in_to_lewdcorner");
   }
   if (code === "extension_unavailable") {
-    return "Open a browser with the wLib extension to view this changelog.";
+    return t("updates.changelog.open_a_browser");
   }
   if (code === "lc_extension_unavailable") {
-    return "Open a browser with the wLib extension and turn on its LewdCorner switch to view this changelog.";
+    return t("updates.changelog.open_a_browser_with_the_wlib");
   }
   if (code === "local_only_declined") {
-    return "Network access was declined while Local only is on.";
+    return t("updates.changelog.network_access_was_declined_while");
   }
   const fallback = (error || "").trim();
   if (fallback) return fallback;
-  return `Could not load the changelog from ${changelogSiteName(site)}.`;
+  return t("updates.changelog.not_loaded", { site: changelogSiteName(site) });
 }

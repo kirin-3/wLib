@@ -4,16 +4,15 @@ import { test } from "node:test";
 import type { DownloadSiteOption } from "../services/api.ts";
 import {
   editableOrder,
-  effectivePolicy,
   gameOrderChoice,
   gamePolicySummary,
   gamePurchaseChoice,
   inheritOrderLabel,
   normalizeOrder,
   orderSummary,
-  rankDownloadSites,
   reviewOf,
 } from "./downloadPolicy.ts";
+import { effectivePolicy, rankDownloadSites } from "../services/mock/downloadRanking.ts";
 
 const option = (site: DownloadSiteOption["site"], version = ""): DownloadSiteOption => ({ site, version, older: false });
 
