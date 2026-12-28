@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { IconFolder, IconFolderOpen, IconFolderX, IconStack2, IconTrash } from "@tabler/icons-vue";
+import { formatFixed, t, tCountPlain } from "../../i18n";
 import type { StorageGameRow } from "../../services/api";
 import MenuButton, { type MenuButtonItem } from "../MenuButton.vue";
 import PathText from "../PathText.vue";
@@ -13,6 +14,7 @@ import {
   sortedStorageGames,
   splitLargestGames,
 } from "../../utils/storage";
+import TText from "../TText.vue";
 
 const props = defineProps<{
   games: Record<string, StorageGameRow>;
@@ -27,8 +29,8 @@ const emit = defineEmits<{
 }>();
 
 const TOP_GAMES = 10;
-const BUSY_REASON = "Wait for the scan or cleanup to finish.";
-const NO_EXE_REASON = "This game has no executable set.";
+const BUSY_REASON = t("storage.games.wait_for_the_scan");
+const NO_EXE_REASON = t("storage.games.this_game_has_no_executable");
 
 const orderedGames = computed(() => sortedStorageGames(props.games));
 const split = computed(() => splitLargestGames(orderedGames.value, TOP_GAMES));
@@ -55,7 +57,7 @@ function mainDisabledReason(row: StorageGameRow): string {
     if (!row.exe_path) return NO_EXE_REASON;
     return "";
   }
-  return !row.root && !row.exe_path ? "wLib does not know a folder for this game." : "";
+  return !row.root && !row.exe_path ? t("storage.games.wlib_does_not_know") : "";
 }
 
 /** The other actions, in the row's menu. Uninstall stays last. */
@@ -65,16 +67,16 @@ function menuItems(row: StorageGameRow): MenuButtonItem[] {
     const noFolder = !row.root && !row.exe_path;
     items.push({
       id: "open-folder",
-      label: "Open folder",
+      label: t("storage.games.open_folder"),
       icon: IconFolderOpen,
       disabled: noFolder,
-      disabledReason: noFolder ? "wLib does not know a folder for this game." : "",
+      disabledReason: noFolder ? t("storage.games.wlib_does_not_know") : "",
     });
   }
   if (mainAction(row) !== "pick-folder") {
     items.push({
       id: "pick-folder",
-      label: "Pick folder",
+      label: t("storage.games.pick_folder"),
       icon: IconFolder,
       disabled: Boolean(props.busy) || !row.exe_path,
       disabledReason: props.busy ? BUSY_REASON : !row.exe_path ? NO_EXE_REASON : "",
@@ -83,7 +85,7 @@ function menuItems(row: StorageGameRow): MenuButtonItem[] {
   if (row.picked) {
     items.push({
       id: "clear-folder",
-      label: "Reset folder",
+      label: t("storage.games.reset_folder"),
       icon: IconFolderX,
       disabled: Boolean(props.busy),
       disabledReason: props.busy ? BUSY_REASON : "",
@@ -91,7 +93,7 @@ function menuItems(row: StorageGameRow): MenuButtonItem[] {
   }
   items.push({
     id: "uninstall",
-    label: "Uninstall...",
+    label: t("storage.games.uninstall"),
     icon: IconTrash,
     disabled: !row.exe_path,
     disabledReason: !row.exe_path ? NO_EXE_REASON : "",
@@ -130,18 +132,18 @@ function onMenuSelect(row: StorageGameRow, id: string) {
     <div class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
       <h3 id="storage-games-heading" class="ui-section-heading text-base font-semibold" tabindex="-1">
         <IconStack2 class="ui-section-icon" />
-        <span>Largest games</span>
+        <span>{{ t("storage.games.largest_games") }}</span>
       </h3>
       <span class="text-xs" style="color: var(--text-muted)">
-        {{ orderedGames.length }} {{ orderedGames.length === 1 ? "game" : "games" }}
+        {{ tCountPlain("common.count.games", orderedGames.length) }}
       </span>
     </div>
 
     <p v-if="!orderedGames.length" class="text-sm" style="color: var(--text-muted)">
-      No games with measured data were found in this report.
+      {{ t("storage.games.no_games_with_measured_data") }}
     </p>
 
-    <ul v-else class="space-y-2.5" aria-label="Games by disk usage">
+    <ul v-else class="space-y-2.5" :aria-label="t('storage.games.games_by_disk_usage')">
       <li
         v-for="row in visibleGames"
         :key="row.game_id"
@@ -167,7 +169,7 @@ function onMenuSelect(row: StorageGameRow, id: string) {
                 v-if="row.picked"
                 class="storage-flag storage-flag--info text-xs font-medium px-2 py-0.5 rounded-(--radius-full)"
               >
-                folder you picked
+                {{ t("storage.games.folder_you_picked") }}
               </span>
             </div>
 
@@ -192,18 +194,17 @@ function onMenuSelect(row: StorageGameRow, id: string) {
                 {{ part.label }}: <strong style="color: var(--text-primary)">{{ formatStorageBytes(part.bytes) }}</strong>
               </span>
               <span v-if="row.torrent_bytes > 0" class="tabular-nums torrent-note">
-                Torrent data: <strong>{{ formatStorageBytes(row.torrent_bytes) }}</strong>
-                (not in the game total; wLib deletes it once the game is installed and seeding has stopped)
+                <TText name="storage.games.torrent_data" :values="{ size: formatStorageBytes(row.torrent_bytes) }"><template #strong="{ text }"><strong>{{ text }}</strong></template></TText>
               </span>
             </div>
             <details v-if="row.versions?.length" class="text-xs">
-              <summary class="cursor-pointer py-1" data-controller-focusable>{{ row.versions.some((version) => version.part) ? 'Other parts and versions' : 'Other versions' }} · {{ formatStorageBytes(otherVersionBytes(row)) }}</summary>
+              <summary class="cursor-pointer py-1" data-controller-focusable>{{ row.versions.some((version) => version.part) ? t("storage.games.other_parts_and_versions") : t("storage.games.other_versions") }} · {{ formatStorageBytes(otherVersionBytes(row)) }}</summary>
               <div v-for="version in row.versions" :key="version.target_id" class="flex flex-wrap items-center gap-2 py-1">
                 <strong>{{ version.label }}</strong>
                 {{ formatStorageBytes(version.bytes) }}
-                <button class="ui-card-btn" type="button" @click="emit('open-folder', row, version.target_id)">Open folder</button>
+                <button class="ui-card-btn" type="button" @click="emit('open-folder', row, version.target_id)">{{ t("storage.games.open_folder") }}</button>
                 <span v-if="version.nested">{{ version.nested }}</span>
-                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">Uninstall this {{ version.part ? 'part' : 'version' }}…</button>
+                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">{{ version.part ? t("storage.games.uninstall_this_part") : t("storage.games.uninstall_this_version") }}</button>
               </div>
             </details>
           </div>
@@ -217,9 +218,9 @@ function onMenuSelect(row: StorageGameRow, id: string) {
               split
               align="end"
               :items="menuItems(row)"
-              :menu-label="`More actions for ${row.title}`"
-              :button-label="`More actions for ${row.title}`"
-              :main-label="`${mainAction(row) === 'pick-folder' ? 'Pick folder' : 'Open folder'} for ${row.title}`"
+              :menu-label="t('storage.games.more_actions', { title: row.title })"
+              :button-label="t('storage.games.more_actions', { title: row.title })"
+              :main-label="(mainAction(row) === 'pick-folder' ? t('storage.games.pick_folder_for', { title: row.title }) : t('storage.games.open_folder_for', { title: row.title }))"
               :main-disabled="Boolean(mainDisabledReason(row))"
               :main-disabled-reason="mainDisabledReason(row) || undefined"
               :main-title="mainDisabledReason(row) || undefined"
@@ -230,7 +231,7 @@ function onMenuSelect(row: StorageGameRow, id: string) {
               <template #main>
                 <IconFolder v-if="mainAction(row) === 'pick-folder'" class="ui-action-icon" aria-hidden="true" />
                 <IconFolderOpen v-else class="ui-action-icon" aria-hidden="true" />
-                {{ mainAction(row) === "pick-folder" ? "Pick folder" : "Open folder" }}
+                {{ mainAction(row) === "pick-folder" ? t("storage.games.pick_folder") : t("storage.games.open_folder") }}
               </template>
             </MenuButton>
           </div>
@@ -246,12 +247,12 @@ function onMenuSelect(row: StorageGameRow, id: string) {
       data-games-show-all
       @click="showAll = !showAll"
     >
-      <template v-if="showAll">Show the largest {{ split.top.length }}</template>
+      <template v-if="showAll">{{ t("storage.games.show_the_largest", { number: formatFixed(split.top.length) }) }}</template>
       <template v-else>
-        Show all ({{ orderedGames.length }})<span
+        {{ t("storage.games.show_all", { number: orderedGames.length }) }}<span
           v-if="split.restNotCounted"
           style="color: var(--text-muted); font-weight: 500"
-        > · {{ split.restNotCounted }} not counted</span>
+        >{{ " " }}{{ t("storage.games.not_counted", { number: split.restNotCounted }) }}</span>
       </template>
     </button>
   </section>

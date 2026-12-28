@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import TText from "../components/TText.vue";
 import { usePageResume } from "../composables/usePageResume";
+import { formatDate, t } from "../i18n";
 import { computed, onMounted, ref } from "vue";
 import { IconCircleCheck, IconDownload, IconSparkles } from "@tabler/icons-vue";
 import { api, onWebviewReady, type AppReleaseNotes } from "../services/api";
@@ -22,10 +24,10 @@ interface RenderedEntry extends Omit<ReleaseEntry, "sections"> {
 }
 
 const SECTION_TITLES: Record<ReleaseNotesSectionName, string> = {
-  New: "New",
-  Performance: "Performance",
-  Fixes: "Fixes and improvements",
-  Updating: "Updating",
+  New: t("news.page.new"),
+  Performance: t("news.page.performance"),
+  Fixes: t("news.page.fixes_and_improvements"),
+  Updating: t("news.page.updating"),
 };
 
 const REVIEW_URL = "https://f95zone.to/threads/288927/reviews/";
@@ -51,11 +53,11 @@ const entries = computed<RenderedEntry[]>(() =>
   }),
 );
 
-const formatDate = (date: string): string => {
+const releaseDate = (date: string): string => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
   const parsed = new Date(`${date}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return date;
-  return parsed.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  return formatDate(parsed, { year: "numeric", month: "long", day: "numeric" });
 };
 
 const openNotesLink = async (event: MouseEvent) => {
@@ -66,7 +68,7 @@ const openNotesLink = async (event: MouseEvent) => {
   if (!url) return;
   try {
     const result = await api.openInBrowser(url);
-    if (result && result.success === false) notifyError(result.error || "Could not open the link");
+    if (result && result.success === false) notifyError(result.error || t("news.page.could_not_open_the_link"));
   } catch (error) {
     notifyError(String(error));
   }
@@ -89,7 +91,7 @@ onMounted(async () => {
     bundled.value = await loadBundledReleaseNotes();
   } catch (error) {
     console.error("Could not load release notes", error);
-    loadError.value = "The release notes could not be loaded.";
+    loadError.value = t("news.page.release_notes_could");
   } finally {
     loading.value = false;
   }
@@ -112,21 +114,19 @@ usePageResume("whats-new");
     <header class="mb-8">
       <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)">
         <IconSparkles class="ui-page-heading-icon" aria-hidden="true" />
-        <span>What's new</span>
+        <span>{{ t("news.page.whats_new") }}</span>
       </h2>
       <p class="text-sm" style="color: var(--text-secondary)">
-        Release notes for each wLib version, newest first.
+        {{ t("news.page.release_notes_for_each_wlib") }}
       </p>
       <p class="text-sm mt-1" style="color: var(--text-secondary)" @click="openNotesLink">
-        Do you like wLib?
-        <a :href="REVIEW_URL" class="review-link" data-testid="whats-new-review">Write a review on F95Zone</a>
-        to help other people find it.
+        <TText name="news.page.do_you_like_wlib_write"><template #link="{ text }"><a :href="REVIEW_URL" class="review-link" data-testid="whats-new-review">{{ text }}</a></template></TText>
       </p>
     </header>
 
-    <p v-if="loading" class="text-sm" style="color: var(--text-muted)" role="status">Loading release notes…</p>
+    <p v-if="loading" class="text-sm" style="color: var(--text-muted)" role="status">{{ t("news.page.loading_release_notes") }}</p>
     <p v-else-if="loadError" class="text-sm" style="color: var(--danger-text)" role="alert">{{ loadError }}</p>
-    <p v-else-if="!entries.length" class="text-sm" style="color: var(--text-muted)">No release notes yet.</p>
+    <p v-else-if="!entries.length" class="text-sm" style="color: var(--text-muted)">{{ t("news.page.no_release_notes_yet") }}</p>
 
     <div v-else class="space-y-6" data-testid="whats-new-list" @click="openNotesLink">
       <article
@@ -149,7 +149,7 @@ usePageResume("whats-new");
             style="color: var(--text-primary)"
           >wLib {{ entry.version }}</h3>
           <time v-if="entry.date" :datetime="entry.date" class="text-sm" style="color: var(--text-muted)">
-            {{ formatDate(entry.date) }}
+            {{ releaseDate(entry.date) }}
           </time>
           <span
             v-if="entry.status === 'installed'"
@@ -157,15 +157,15 @@ usePageResume("whats-new");
             data-testid="whats-new-installed"
           >
             <IconCircleCheck class="w-3.5 h-3.5" aria-hidden="true" />
-            Installed
+            {{ t("news.page.installed") }}
           </span>
           <template v-else-if="entry.status === 'newer'">
             <span class="release-badge release-badge--newer" data-testid="whats-new-not-installed">
-              Not installed yet
+              {{ t("news.page.not_installed_yet") }}
             </span>
             <router-link to="/updates" class="ui-card-btn ui-card-btn--primary ml-auto" data-testid="whats-new-open-updates">
               <IconDownload class="ui-action-icon" aria-hidden="true" />
-              Open Updates
+              {{ t("news.page.open_updates") }}
             </router-link>
           </template>
         </div>

@@ -6,6 +6,7 @@ import { IconAlertCircle, IconArrowLeft, IconArrowRight } from "@tabler/icons-vu
 import type { OnboardingStepId } from "../../services/api";
 import { useOnboarding, type LibraryAction } from "../../composables/useOnboarding";
 import { openModalCount } from "../../composables/useNativeDrop";
+import { t } from "../../i18n";
 import { stepAnnouncement, compactRailFor } from "../../utils/onboarding";
 import { waitForRelease, type HandoffEnv } from "../../utils/setupHandoff";
 import { notify } from "../../utils/toast";
@@ -183,7 +184,7 @@ const handOff = async (action: LibraryAction | null, firstRun: boolean) => {
   };
   if (action) await waitForRelease(action.release, action.target.path, env);
   await onboarding.drainExtensionRequests((request) => {
-    notify(`${request.title} from the browser extension did not open: its site is turned off now.`, "info");
+    notify(t("setup.window.from_the_browser_extension_did", { title: request.title }), "info");
   }, () => waitForRelease("dialog", "/", env));
 };
 
@@ -230,26 +231,26 @@ useControllerActions(panelRef, {
     if (!onboarding.busy.value && !selectOpen() && !isLast.value) void onboarding.next();
   },
   hints: (): ControllerHint[] => {
-    const scroll: ControllerHint[] = bodyEdges.value.scrollable ? [{ button: "RS", label: "Scroll" }] : [];
+    const scroll: ControllerHint[] = bodyEdges.value.scrollable ? [{ button: "RS", label: t("frame.controller.scroll") }] : [];
     if (isWelcome.value) {
       return [
-        { button: "A", label: "Select" },
-        { button: "RB", label: "Next" },
+        { button: "A", label: t("frame.controller.select") },
+        { button: "RB", label: t("frame.controller.next") },
         ...scroll,
       ];
     }
     if (isLast.value) {
       return [
-        { button: "A", label: "Select" },
-        { button: "B", label: "Back" },
-        { button: "LB", label: "Previous" },
+        { button: "A", label: t("frame.controller.select") },
+        { button: "B", label: t("frame.controller.back") },
+        { button: "LB", label: t("frame.controller.previous") },
         ...scroll,
       ];
     }
     return [
-      { button: "A", label: "Select" },
-      { button: "B", label: "Back" },
-      { button: "LB / RB", label: "Step" },
+      { button: "A", label: t("frame.controller.select") },
+      { button: "B", label: t("frame.controller.back") },
+      { button: t("setup.window.lb_rb"), label: t("frame.controller.step") },
       ...scroll,
     ];
   },
@@ -362,7 +363,7 @@ watch(
             :disabled="onboarding.busy.value"
             @click="handleRetry"
           >
-            Retry
+            {{ t("common.button.retry") }}
           </button>
         </div>
 
@@ -378,7 +379,7 @@ watch(
               @click="handleBack"
             >
               <IconArrowLeft class="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Back</span>
+              <span>{{ t("common.button.back") }}</span>
             </button>
 
             <button
@@ -389,7 +390,7 @@ watch(
               data-testid="onboarding-next"
               @click="handleNext"
             >
-              <span>Next</span>
+              <span>{{ t("common.button.next") }}</span>
               <IconArrowRight class="w-4 h-4 shrink-0" aria-hidden="true" />
             </button>
           </div>
@@ -401,7 +402,7 @@ watch(
             data-testid="onboarding-skip"
             @click="handleSkip"
           >
-            Skip setup
+            {{ t("setup.window.skip_setup") }}
           </button>
         </footer>
       </div>

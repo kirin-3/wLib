@@ -11,6 +11,7 @@ import { useSaveStatus } from "../../composables/useSaveStatus";
 import { repeatChange } from "../../utils/saveError";
 import { useOnboarding } from "../../composables/useOnboarding";
 import { setNetworkPolicy } from "../../composables/useSitesOff";
+import { t } from "../../i18n";
 import { confirmAction } from "../../utils/confirm";
 import { PROVIDER_ORDER } from "../../utils/gameSources";
 import { F95_OFF_CONFIRM, siteSwitches, withSiteOn } from "../../utils/sourceSites";
@@ -62,8 +63,8 @@ const onCatalog = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
   const again = repeatChange(event, onCatalog);
-  return change("The game catalog", async () => {
-    const ok = await catalogStatus.run(() => save({ catalog_enabled: next }, "Could not save the catalog setting."), again);
+  return change(t("setup.sources.game_catalog"), async () => {
+    const ok = await catalogStatus.run(() => save({ catalog_enabled: next }, t("setup.sources.could_not_save_the_catalog")), again);
     if (ok) {
       onboarding.catalogEnabled.value = next;
       // Turning the catalog off deletes the local copy.
@@ -86,11 +87,11 @@ const onSite = async (site: string, label: string, event: Event, confirmed = fal
   }
   const again = repeatChange(event, (e) => onSite(site, label, e, true));
   const device = onboarding.overrideEnabled.value;
-  await change(device ? `${label} on this device` : label, async () => {
+  await change(device ? t("setup.sources.on_this_device", { label }) : label, async () => {
     const list = device ? onboarding.sitesOffOverride : onboarding.sitesOff;
     const next = withSiteOn(list.value, site, on);
     const ok = await siteStatusOf(site).run(() =>
-      save(device ? { sources_off_override: next } : { sources_off: next }, "Could not save the site setting."),
+      save(device ? { sources_off_override: next } : { sources_off: next }, t("setup.sources.could_not_save_the_site")),
       again,
     );
     if (ok) {
@@ -107,8 +108,8 @@ const onLcThreads = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
   const again = repeatChange(event, onLcThreads);
-  return change("Find LewdCorner threads", async () => {
-    const ok = await lcStatus.run(() => save({ lc_enabled: next }, "Could not save the LewdCorner setting."), again);
+  return change(t("setup.sources.find_lewdcorner_threads"), async () => {
+    const ok = await lcStatus.run(() => save({ lc_enabled: next }, t("setup.sources.could_not_save_the_lewdcorner")), again);
     if (ok) onboarding.lcEnabled.value = next;
     else input.checked = onboarding.lcEnabled.value;
     return ok;
@@ -119,9 +120,9 @@ const onOverride = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
   const again = repeatChange(event, onOverride);
-  return change("Use different sites on this device", async () => {
+  return change(t("setup.sources.use_different_sites"), async () => {
     const ok = await overrideStatus.run(() =>
-      save({ sources_override_enabled: next }, "Could not save the device sites setting."),
+      save({ sources_override_enabled: next }, t("setup.sources.could_not_save_the_device")),
       again,
     );
     if (ok) {
@@ -138,8 +139,8 @@ const onLocalOnly = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
   const again = repeatChange(event, onLocalOnly);
-  return change("Local only", async () => {
-    const ok = await localOnlyStatus.run(() => save({ local_only: next }, "Could not save Local only."), again);
+  return change(t("setup.sources.local_only"), async () => {
+    const ok = await localOnlyStatus.run(() => save({ local_only: next }, t("setup.sources.could_not_save_local_only")), again);
     if (ok) {
       onboarding.localOnly.value = next;
       syncUiPolicy();
@@ -155,17 +156,17 @@ const onLocalOnly = (event: Event) => {
 <template>
   <StepShell
     :icon="IconWorld"
-    title="Information sources"
-    lead="Choose where wLib gets game details, versions and covers. You can change all of this later in Settings → Sources."
+    :title="t('setup.sources.information_sources')"
+    :lead="t('setup.sources.choose_where_wlib_gets_game')"
   >
     <!-- Game catalog -->
     <section class="step-card" aria-labelledby="onboarding-catalog-heading" data-testid="onboarding-catalog-section">
       <div class="step-card-head">
-        <h3 id="onboarding-catalog-heading" class="step-card-title">Game catalog</h3>
+        <h3 id="onboarding-catalog-heading" class="step-card-title">{{ t("setup.sources.game_catalog_title") }}</h3>
         <SettingsScopeMark scope="device" data-testid="onboarding-scope-catalog" />
       </div>
       <SettingRow
-        label="Download the game catalog"
+        :label="t('setup.sources.download_the_game_catalog')"
         label-id="onboarding-catalog-enabled-label"
         control-id="onboarding-catalog-enabled"
         help-id="onboarding-catalog-help"
@@ -210,7 +211,7 @@ const onLocalOnly = (event: Event) => {
           </ul>
         </div>
         <div class="explain-card">
-          <p class="explain-heading">What wLib sends</p>
+          <p class="explain-heading">{{ t("setup.sources.what_wlib_sends") }}</p>
           <ul class="explain-list">
             <li v-for="item in CATALOG_SENDS" :key="item">
               <IconShieldCheck class="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
@@ -224,7 +225,7 @@ const onLocalOnly = (event: Event) => {
     <!-- Sites -->
     <section class="step-card" aria-labelledby="onboarding-sites-heading" data-testid="onboarding-sites-section">
       <div class="step-card-head">
-        <h3 id="onboarding-sites-heading" class="step-card-title">Sites</h3>
+        <h3 id="onboarding-sites-heading" class="step-card-title">{{ t("setup.sources.sites") }}</h3>
         <SettingsScopeMark :scope="scope" data-testid="onboarding-scope-sites" />
       </div>
       <template v-for="site in sites" :key="site.id">
@@ -258,7 +259,7 @@ const onLocalOnly = (event: Event) => {
         <SettingRow
           v-if="site.id === 'lc'"
           class="sub-row"
-          label="Find LewdCorner threads"
+          :label="t('setup.sources.find_lewdcorner_threads')"
           label-id="onboarding-lc-enabled-label"
           control-id="onboarding-lc-enabled"
           help-id="onboarding-lc-help"
@@ -269,7 +270,7 @@ const onLocalOnly = (event: Event) => {
         >
           <template #help>
             {{ lcThreads.help }}
-            <span v-if="onboarding.overrideEnabled.value">This choice applies to all your devices.</span>
+            <span v-if="onboarding.overrideEnabled.value">{{ t("setup.sources.this_choice_applies_to_all") }}</span>
             <span v-if="lcThreads.catalogNote" class="block mt-1" data-testid="lc-catalog-off-note">{{ lcThreads.catalogNote }}</span>
           </template>
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
@@ -293,15 +294,15 @@ const onLocalOnly = (event: Event) => {
     <!-- This device -->
     <section class="step-card" aria-labelledby="onboarding-device-heading" data-testid="onboarding-device-section">
       <div class="step-card-head">
-        <h3 id="onboarding-device-heading" class="step-card-title">Network</h3>
+        <h3 id="onboarding-device-heading" class="step-card-title">{{ t("setup.sources.network") }}</h3>
         <SettingsScopeMark scope="device" data-testid="onboarding-scope-device" />
       </div>
       <SettingRow
-        label="Use different sites on this device"
+        :label="t('setup.sources.use_different_sites')"
         label-id="onboarding-override-label"
         control-id="onboarding-override"
         help-id="onboarding-override-help"
-        help="The site switches above then change this device only. Turn it off to use the synced list again."
+        :help="t('setup.sources.site_switches_above_then_change')"
         layout="inline"
         data-testid="onboarding-override"
         :save-state="overrideStatus.state.value"
@@ -323,11 +324,11 @@ const onLocalOnly = (event: Event) => {
         </label>
       </SettingRow>
       <SettingRow
-        label="Local only"
+        :label="t('setup.sources.local_only')"
         label-id="onboarding-local-only-label"
         control-id="onboarding-local-only"
         help-id="onboarding-local-only-help"
-        help="Stop automatic game network requests on this device: catalog and update checks, covers and downloads. Local games, imports and launching still work."
+        :help="t('setup.sources.stop_automatic_game_network_requests')"
         layout="inline"
         data-testid="onboarding-local-only"
         :save-state="localOnlyStatus.state.value"

@@ -14,7 +14,8 @@ async page => {
   const SETTINGS = 'wlib-mock-settings', SAVE_FAIL = 'wlib-mock-save-settings-fail';
   const keys = [LANGUAGES, TEXTS, FILE, CHOICE, SETTINGS, SAVE_FAIL, 'wlib-mock-games', 'wlib-mock-stats', 'wlib-mock-smart-collections', 'wlib-library-view-state', 'wlib-stats-enabled', 'wlib-theme', 'wlib-interface-scale', 'wlib-text-size', 'wlib-tv-mode', 'wlib-nav-collapsed', 'wlib-ui-motion',
     'wlib-mock-platform', 'wlib-mock-decensor', 'wlib-mock-mods', 'wlib-mock-recipes', 'wlib-mock-scan-games', 'wlib-mock-dlsite', 'wlib-mock-update-errors', 'wlib-mock-changelog', 'wlib-mock-rpdl', 'wlib-mock-app-version', 'wlib-mock-app-release', 'wlib-mock-app-update', 'wlib-mock-browser-download-rows', 'wlib-mock-download-demo',
-    'wlib-mock-discover-languages', 'wlib-mock-discover-searches', 'wlib-mock-discover-hidden', 'wlib-mock-discover-taste', 'discover.view'];
+    'wlib-mock-discover-languages', 'wlib-mock-discover-searches', 'wlib-mock-discover-hidden', 'wlib-mock-discover-taste', 'discover.view',
+    'wlib-mock-storage-mode', 'wlib-mock-sync', 'wlib-mock-onboarding'];
   const wanted = new URL(url).searchParams.get('check')?.split(',') ?? null;
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
@@ -506,6 +507,88 @@ async page => {
         }],
       ],
     }],
+    storage: [{
+      path: '/storage', store: { 'wlib-mock-games': libraryGames, 'wlib-mock-storage-mode': 'report' }, own: ['LanternDistrict', 'Library/', 'Studio North/', 'data/'],
+      steps: [
+        ['report', async () => {
+          await page.locator('[data-storage-summary]').waitFor();
+          await page.evaluate(() => {
+            for (const closed of document.querySelectorAll('.storage-page details:not([open]) > summary')) closed.click();
+            for (const closed of document.querySelectorAll('.storage-other-toggle[aria-expanded="false"], [data-games-show-all][aria-expanded="false"]')) closed.click();
+          });
+        }],
+        ['menu of a game', async () => {
+          await page.locator('[data-game-actions] .menu-button-toggle').first().click();
+          await page.getByRole('menu').waitFor();
+        }],
+        ['clean the safe items', async () => {
+          await page.keyboard.press('Escape');
+          await page.locator('[data-storage-summary-clean]').click();
+          await page.getByRole('alertdialog').or(page.getByRole('dialog')).first().waitFor();
+        }],
+      ],
+    }, {
+      path: '/storage', store: { 'wlib-mock-games': [] },
+      steps: [
+        ['no report yet', () => page.locator('[data-storage-empty]').waitFor()],
+        ['scan', () => page.locator('[data-storage-scan-now]').click()],
+      ],
+    }],
+    sync: [
+      { path: '/sync', steps: [['sync is off', () => page.locator('.sync-panel').waitFor()]] },
+      ...[
+        { state: 'idle', location: 'folder', folder_path: '/home/me/Sync', last_synced_at: '2026-12-01T12:00:00Z', last_device: 'Qdevice' },
+        { state: 'needs_choice', location: 'dropbox', choice_reason: 'conflict' },
+        { state: 'needs_passphrase', location: 'gdrive', encrypted: true },
+        { state: 'offline', location: 'folder', folder_path: '/home/me/Sync', paused: true },
+      ].map(status => ({
+        path: '/sync', store: { 'wlib-mock-sync': { success: true, mock: true, ...status } }, own: ['Qdevice', '/home/me/Sync', 'wlib-library.json'],
+        steps: [
+          [status.state, () => page.locator('.sync-panel').waitFor()],
+          ...(status.state === 'idle' ? [['encrypt', async () => {
+            await page.locator('.sync-encryption input').click();
+            await page.getByRole('dialog').waitFor();
+          }]] : []),
+        ],
+      })),
+    ],
+    backup: [{
+      path: '/import-export', store: { 'wlib-mock-games': libraryGames }, own: ['/path/to/wlib-export.json'],
+      steps: [
+        ['export', async () => {
+          await page.locator('.backup-tab').first().click();
+          await page.evaluate(() => { for (const box of document.querySelectorAll('main input[type="checkbox"]:not(:checked):not(:disabled)')) box.click(); });
+        }],
+        ['import', async () => {
+          await page.locator('.backup-tab').nth(1).click();
+          await page.locator('main input[type="text"]').first().fill('/home/me/wlib-export.json');
+          await press('backup.page.inspect_backup');
+          await page.waitForTimeout(600);
+        }],
+        ['F95 account', async () => {
+          await id('backup-tab-f95').or(page.locator('.backup-tab').nth(3)).first().click();
+          await press('backup.page.read_my_f95_lists');
+          await page.waitForTimeout(1500);
+        }],
+      ],
+    }],
+    setup: [{
+      path: '/', store: { 'wlib-mock-games': [], 'wlib-mock-onboarding': {}, [SETTINGS]: { catalog_enabled: true, lc_enabled: true } },
+      steps: [
+        ['welcome', () => id('onboarding-overlay').getByRole('dialog').waitFor()],
+        ['information sources', () => press('setup.welcome.get_started')],
+        ['library', () => press('common.button.next')],
+      ],
+    }],
+    extension: [{ path: '/extension', own: ['chrome', 'firefox/wLib.xpi'], steps: [['page', () => page.locator('.ext-card').first().waitFor()]] }],
+    diagnostics: [{
+      path: '/diagnostics', own: ['7-Zip (7z)', '7-Zip (7za)', '7-Zip (7zz)', 'bsdtar', 'unrar', 'GPU'],
+      steps: [['page', async () => {
+        await id('diagnostics-sources').waitFor();
+        await page.waitForTimeout(800);
+      }]],
+    }],
+    news: [{ path: '/whats-new', store: { 'wlib-mock-app-version': '1.0.0', 'wlib-mock-app-release': 'newer' }, steps: [['page', () => id('whats-new-list').waitFor()]] }],
     stats: [{
       path: '/stats', store: { 'wlib-mock-games': statsGames },
       steps: ['all', 'year', 'month'].map(kind => [kind, async () => {

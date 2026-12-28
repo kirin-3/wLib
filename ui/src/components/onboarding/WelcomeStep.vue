@@ -5,6 +5,7 @@ import { IconArrowRight, IconFolderPlus, IconWorld } from "@tabler/icons-vue";
 import AppLogo from "../AppLogo.vue";
 import girl from "../../assets/girl.webp";
 import { useOnboarding } from "../../composables/useOnboarding";
+import { t } from "../../i18n";
 import { stylePreference } from "../../utils/stylePreference";
 
 const onboarding = useOnboarding();
@@ -14,8 +15,8 @@ const drawn = computed(() => stylePreference.value === "ink");
 const emit = defineEmits<{ skip: [] }>();
 
 const previewChips = [
-  { id: "catalog", label: "Information sources", icon: IconWorld },
-  { id: "import", label: "Build your library", icon: IconFolderPlus },
+  { id: "catalog", label: t("setup.welcome.information_sources"), icon: IconWorld },
+  { id: "import", label: t("setup.welcome.build_your_library"), icon: IconFolderPlus },
 ];
 </script>
 
@@ -31,15 +32,14 @@ const previewChips = [
       </div>
 
       <h2 id="onboarding-step-title" tabindex="-1" class="welcome-title">
-        Welcome to wLib
+        {{ t("setup.welcome.welcome_to_wlib") }}
       </h2>
 
       <p class="welcome-lead">
-        Choose where wLib gets game information, then add your first games.
-        It takes two short steps.
+        {{ t("setup.welcome.choose_where_wlib_gets_game") }}
       </p>
 
-      <ul class="welcome-chips" aria-label="What setup covers">
+      <ul class="welcome-chips" :aria-label="t('setup.welcome.what_setup_covers')">
         <li v-for="chip in previewChips" :key="chip.id" class="welcome-chip">
           <component :is="chip.icon" class="welcome-chip-icon" aria-hidden="true" />
           <span>{{ chip.label }}</span>
@@ -54,7 +54,7 @@ const previewChips = [
           :disabled="onboarding.busy.value"
           @click="onboarding.next()"
         >
-          <span>Get started</span>
+          <span>{{ t("setup.welcome.get_started") }}</span>
           <IconArrowRight class="w-4 h-4 shrink-0" aria-hidden="true" />
         </button>
 
@@ -64,7 +64,7 @@ const previewChips = [
           :disabled="onboarding.busy.value"
           @click="emit('skip')"
         >
-          Skip setup
+          {{ t("setup.welcome.skip_setup") }}
         </button>
       </div>
     </div>

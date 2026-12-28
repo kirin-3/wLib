@@ -24,6 +24,8 @@ import {
 } from "../services/api";
 import { confirmAction } from "../utils/confirm";
 import ExtensionInstallSteps from "../components/ExtensionInstallSteps.vue";
+import TText from "../components/TText.vue";
+import { formatTime, t } from "../i18n";
 import {
   EXTENSION_HIDDEN_GROUND,
   EXTENSION_ICON_GUIDE,
@@ -58,7 +60,7 @@ const platformCapabilities = ref<PlatformCapabilities>({
   ...CONSERVATIVE_PLATFORM_CAPABILITIES,
 });
 const extensionDirectory = computed(
-  () => platformCapabilities.value.extension_dir || "the wLib extension data folder",
+  () => platformCapabilities.value.extension_dir || t("extension.page.wlib_extension_data_folder"),
 );
 const extensionPath = (child: string) => {
   const root = platformCapabilities.value.extension_dir;
@@ -82,7 +84,7 @@ const checkConnection = async () => {
   } catch {
     connectionStatus.value = "disconnected";
   }
-  lastCheck.value = new Date().toLocaleTimeString();
+  lastCheck.value = formatTime(new Date());
   void loadPairedExtensions();
 };
 
@@ -139,17 +141,17 @@ const loadPairedExtensions = async () => {
 
 const removePairedExtension = async (entry: ExtensionPairingEntry) => {
   const confirmed = await confirmAction({
-    title: "Remove browser extension",
-    message: `Remove the ${entry.browser} extension with code ${entry.id}? It must ask again before it can connect.`,
-    confirmLabel: "Remove",
+    title: t("extension.page.remove_paired_extension.title"),
+    message: t("extension.page.remove_paired_extension.message", { browser: entry.browser, id: entry.id }),
+    confirmLabel: t("common.button.remove"),
     danger: true,
   });
   if (!confirmed) return;
   try {
     const result = await api.revokeExtensionPairing(entry.id);
-    if (result.success === false) notifyError(result.error || "Could not remove the extension");
+    if (result.success === false) notifyError(result.error || t("extension.page.could_not_remove_it"));
   } catch (error) {
-    notifyError("Could not remove the extension: " + String(error));
+    notifyError(t("extension.page.could_not_remove_the_extension", { reason: String(error) }));
   }
   await loadPairedExtensions();
 };
@@ -158,11 +160,11 @@ const openExtensionFolder = async () => {
   try {
     const res = await api.openExtensionFolder();
     if (res && res.success === false) {
-      notifyError("Failed to open extension folder: " + (res.error || "Unknown error"));
+      notifyError(t("extension.page.failed_to_open_extension_folder", { reason: res.error || t("frame.unknown_error") }));
     }
   } catch (e) {
     console.error("Could not open extension folder via API", e);
-    notifyError("Error opening extension folder: " + String(e));
+    notifyError(t("extension.page.error_opening_extension_folder", { reason: String(e) }));
   }
 };
 
@@ -201,13 +203,13 @@ usePageResume("extension");
         style="color: var(--text-primary)"
       >
         <IconPuzzle class="ui-page-heading-icon" />
-        <span>Browser Extension</span>
+        <span>{{ t("extension.page.browser_extension") }}</span>
       </h2>
       <p
         class="text-sm"
         style="color: var(--text-secondary)"
       >
-        Use the optional extension to add games from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames and Steam.
+        {{ t("extension.page.use_the_optional_extension") }}
       </p>
     </header>
 
@@ -219,7 +221,7 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconActivityHeartbeat class="ui-section-icon" />
-          Local Service Status
+          {{ t("extension.page.local_service_status") }}
         </h3>
 
         <div class="flex items-center gap-4">
@@ -248,23 +250,21 @@ usePageResume("extension");
               >
                 {{
                   connectionStatus === "connected"
-                    ? "Connected"
+                    ? t("extension.page.connected")
                     : connectionStatus === "checking"
-                      ? "Checking..."
-                      : "Disconnected"
+                      ? t("extension.page.checking")
+                      : t("extension.page.disconnected")
                 }}
               </p>
               <p class="text-xs" style="color: var(--text-muted)">
-                Checks whether wLib's local HTTP service on port 8183 is reachable.
-                It does not verify whether the browser addon is installed. Last checked:
-                {{ lastCheck || "-" }}
+                {{ t("extension.page.service_help", { time: lastCheck || "-" }) }}
               </p>
             </div>
           </div>
 
           <button @click="checkConnection" class="ext-btn ui-action-btn ml-auto">
             <IconRefresh class="ui-action-icon" />
-            Refresh
+            {{ t("common.button.refresh") }}
           </button>
         </div>
       </section>
@@ -276,18 +276,15 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconFolderOpen class="ui-section-icon" />
-          Extension Files
+          {{ t("extension.page.extension_files") }}
         </h3>
 
         <p class="text-sm mb-4" style="color: var(--text-secondary)">
-          The browser extension is synced into
-          <code class="ext-code" style="color: var(--brand)">{{
-            extensionDirectory
-          }}</code>
-          on app startup and again when you use
-          <span style="color: var(--text-primary)">Open Extension Folder</span>.
-          Use the synced files there, not the repo-root
-          <code class="ext-code">extension/</code> folder.
+          <TText name="extension.page.files_help" :values="{ folder: extensionDirectory }">
+            <template #folder="{ text }"><code class="ext-code" style="color: var(--brand)">{{ text }}</code></template>
+            <template #button="{ text }"><span style="color: var(--text-primary)">{{ text }}</span></template>
+            <template #code="{ text }"><code class="ext-code">{{ text }}</code></template>
+          </TText>
         </p>
 
         <button
@@ -296,7 +293,7 @@ usePageResume("extension");
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
           <IconFolderOpen class="ui-action-icon" />
-          Open Extension Folder
+          {{ t("extension.page.open_extension_folder") }}
         </button>
       </section>
 
@@ -307,18 +304,17 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconPuzzle class="ui-section-icon" />
-          Allowed Browser Extensions
+          {{ t("extension.page.allowed_browser_extensions") }}
         </h3>
         <p class="text-sm mb-3" style="color: var(--text-secondary)">
-          wLib asks you once before a browser extension can connect. The code
-          matches the one on the extension's options page.
+          {{ t("extension.page.wlib_asks_you_once_before") }}
         </p>
         <p
           v-if="!pairedExtensions.length"
           class="text-sm"
           style="color: var(--text-muted)"
         >
-          No browser extension is allowed yet.
+          {{ t("extension.page.no_browser_extension_is_allowed") }}
         </p>
         <ul v-else class="space-y-2">
           <li
@@ -333,7 +329,7 @@ usePageResume("extension");
               class="ext-btn ui-action-btn ml-auto"
               @click="removePairedExtension(entry)"
             >
-              Remove
+              {{ t("common.button.remove") }}
             </button>
           </li>
         </ul>
@@ -346,7 +342,7 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconInfoCircle class="ui-section-icon" />
-          How to Install
+          {{ t("extension.page.how_to_install") }}
         </h3>
 
         <ExtensionInstallSteps
@@ -365,22 +361,18 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconPuzzle class="ui-section-icon" />
-          Turn on more sites
+          {{ t("extension.page.turn_on_more_sites") }}
         </h3>
         <div class="space-y-4 text-sm" style="color: var(--text-secondary)">
           <p>
-            F95Zone works right away. Other sites stay off until you turn them on in the extension settings.
-            Your browser asks for permission once for each site.
+            {{ t("extension.page.f95zone_works_right_away") }}
           </p>
           <ol class="list-decimal pl-5 space-y-2">
             <li>
-              Click the wLib icon in your browser toolbar to open the extension settings.
-              You can also right-click the icon and choose <code class="ext-code">Options</code>
-              in Chrome or <code class="ext-code">Manage Extension</code> then
-              <code class="ext-code">Preferences</code> in Firefox.
+              <TText name="extension.page.click_the_wlib_icon"><template #code="{ text }"><code class="ext-code">{{ text }}</code></template><template #code2="{ text }"><code class="ext-code">{{ text }}</code></template><template #code3="{ text }"><code class="ext-code">{{ text }}</code></template></TText>
             </li>
-            <li>Turn on the switches for the sites and downloads you use.</li>
-            <li>Click <code class="ext-code">Allow</code> when your browser asks for permission.</li>
+            <li>{{ t("extension.page.turn_on_the_switches") }}</li>
+            <li><TText name="extension.page.click_allow_when_your_browser"><template #code="{ text }"><code class="ext-code">{{ text }}</code></template></TText></li>
           </ol>
           <dl class="space-y-2">
             <div v-for="site in EXTENSION_SITE_SWITCHES" :key="site.name" class="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-4">
@@ -388,7 +380,7 @@ usePageResume("extension");
               <dd>{{ site.description }}</dd>
             </div>
           </dl>
-          <p>The pairing code is on the same settings page.</p>
+          <p>{{ t("extension.page.pairing_code") }}</p>
         </div>
       </section>
 
@@ -400,12 +392,11 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconTags class="ui-section-icon" />
-          Icons and tag colors
+          {{ t("extension.page.icons_and_tag_colors") }}
         </h3>
         <div class="space-y-4 text-sm" style="color: var(--text-secondary)">
           <p>
-            On F95Zone and LewdCorner, the extension puts a small icon next to links to games you know:
-            in posts, signatures, forum lists and search, and on the Latest Updates covers. Point to an icon to read what it means.
+            {{ t("extension.page.on_f95zone_and_lewdcorner") }}
           </p>
           <dl class="space-y-4">
             <div v-for="entry in EXTENSION_ICON_GUIDE" :key="entry.setting" class="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-4">
@@ -431,10 +422,10 @@ usePageResume("extension");
             </div>
           </dl>
           <p>
-            Tags on these pages show the colors that you gave them in wLib. Tags on your Hidden list in Discover are bright red with a crossed eye.
+            {{ t("extension.page.tags_on_these_pages_show") }}
           </p>
           <p>
-            You can turn off each part in the extension settings. Click the wLib icon in your browser toolbar to open them.
+            {{ t("extension.page.you_can_turn_off_each") }}
           </p>
         </div>
       </section>
@@ -446,35 +437,26 @@ usePageResume("extension");
           style="color: var(--text-primary)"
         >
           <IconHelpCircle class="ui-section-icon" />
-          How It Works
+          {{ t("extension.page.how_it_works") }}
         </h3>
         <div class="space-y-3 text-sm" style="color: var(--text-secondary)">
           <p>
-            When you visit an F95Zone game thread, the extension automatically:
+            {{ t("extension.page.when_you_visit_an_f95zone") }}
           </p>
           <ul class="space-y-1.5 list-disc list-inside ml-2">
             <li>
-              Extracts the game title, version, developer, engine, cover image,
-              tags, and rating
+              {{ t("extension.page.extracts_the_game_title_version") }}
             </li>
             <li>
-              Shows an
-              <span class="text-green-400 font-medium">"Add to wLib"</span>
-              button on the page
+              <TText name="extension.page.shows_add_button"><template #button="{ text }"><span class="text-green-400 font-medium">{{ text }}</span></template></TText>
             </li>
             <li>
-              If the game is already in your library, shows
-              <span class="font-medium" style="color: var(--brand)"
-                >"Open in wLib"</span
-              >
-              instead
+              <TText name="extension.page.shows_open_button"><template #button="{ text }"><span class="font-medium" style="color: var(--brand)">{{ text }}</span></template></TText>
             </li>
           </ul>
           <p class="text-xs mt-2" style="color: var(--text-muted)">
-            Communication happens via a local HTTP server on
-            <code class="ext-code" style="color: var(--brand)"
-              >localhost:8183</code
-            >. wLib must be running for the extension to work.
+            <TText name="extension.page.communication_happens_via_a_local"><template #code="{ text }"><code class="ext-code" style="color: var(--brand)"
+              >{{ text }}</code></template></TText>
           </p>
         </div>
       </section>

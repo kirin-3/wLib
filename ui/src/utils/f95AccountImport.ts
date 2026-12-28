@@ -185,7 +185,7 @@ export class F95AccountImport {
       this.phase = "preview";
       return false;
     }
-    this.fail(status, t("add.f95.reading_your_f95_lists_failed_2"));
+    this.fail(status, t("add.f95.reading_your_f95_lists_failed_notice"));
     return false;
   }
 

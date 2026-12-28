@@ -12,6 +12,7 @@ import {
   IconPlus,
 } from "@tabler/icons-vue";
 import { useOnboarding, type LibraryAction } from "../../composables/useOnboarding";
+import { t } from "../../i18n";
 import { libraryActions, type LibraryActionId } from "../../utils/onboarding";
 import StepShell from "./StepShell.vue";
 
@@ -32,10 +33,10 @@ const actions = computed(() => libraryActions({ catalogEnabled: onboarding.catal
 <template>
   <StepShell
     :icon="IconFolderPlus"
-    title="Build your library"
-    lead="Choose how to add your first games. Setup ends and the choice opens as usual, so you can cancel it there."
+    :title="t('setup.library.build_your_library')"
+    :lead="t('setup.library.choose_how_to_add')"
   >
-    <ul class="library-actions" aria-label="Ways to add games">
+    <ul class="library-actions" :aria-label="t('setup.library.ways_to_add_games')">
       <li v-for="(action, index) in actions" :key="action.id">
         <button
           type="button"
@@ -58,7 +59,7 @@ const actions = computed(() => libraryActions({ catalogEnabled: onboarding.catal
       </li>
     </ul>
     <p class="library-later" data-testid="onboarding-extension-later">
-      The browser extension is optional. You can pair it at any time on the Extension page.
+      {{ t("setup.library.browser_extension_is_optional") }}
     </p>
   </StepShell>
 </template>

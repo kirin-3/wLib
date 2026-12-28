@@ -10,6 +10,7 @@ import {
   IconShieldCheck,
   IconSparkles,
 } from "@tabler/icons-vue";
+import { t } from "../../i18n";
 import type {
   StorageCategoryReport,
   StorageCleanupAction,
@@ -70,10 +71,10 @@ function onClean(action: StorageCleanupAction) {
     <div class="mb-4">
       <h3 id="storage-cleanup-heading" class="ui-section-heading text-lg font-semibold">
         <IconSparkles class="ui-section-icon" />
-        <span>Free up space</span>
+        <span>{{ t("storage.cleanup.free_up_space") }}</span>
       </h3>
       <p class="text-xs mt-1" style="color: var(--text-muted)">
-        Each action checks its files again and asks you before it deletes anything.
+        {{ t("storage.cleanup.each_action_checks_its_files") }}
       </p>
     </div>
 
@@ -118,7 +119,7 @@ function onClean(action: StorageCleanupAction) {
           <p class="text-xs mt-1.5" style="color: var(--text-muted)">{{ group.description }}</p>
         </div>
 
-        <ul class="space-y-2.5" :aria-label="`${group.label} cleanup actions`">
+        <ul class="space-y-2.5" :aria-label="t('storage.cleanup.cleanup_actions', { group: group.label })">
           <li
             v-for="action in group.actions"
             :key="action.id"
@@ -137,7 +138,7 @@ function onClean(action: StorageCleanupAction) {
                   {{ formatStorageBytes(action.bytes) }}
                 </span>
                 <span v-else class="text-xs" style="color: var(--text-muted)">
-                  Nothing to free
+                  {{ t("storage.cleanup.nothing_to_free_chip") }}
                 </span>
               </div>
               <p
@@ -165,7 +166,7 @@ function onClean(action: StorageCleanupAction) {
               class="cleanup-btn px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
               :aria-disabled="Boolean(cleanupActionBlockedReason(action, busyAction)) || undefined"
               :aria-busy="busyAction === action.id || undefined"
-              :aria-label="`Clean ${action.label}`"
+              :aria-label="t('storage.cleanup.clean', { action: action.label })"
               :aria-describedby="[
                 rowWarning(action) ? `storage-cleanup-warning-${action.id}` : '',
                 cleanupActionBlockedReason(action, busyAction) ? `storage-cleanup-reason-${action.id}` : '',
@@ -175,7 +176,7 @@ function onClean(action: StorageCleanupAction) {
               @click="onClean(action)"
             >
               <IconLoader2 v-if="busyAction === action.id" class="w-3.5 h-3.5 animate-spin" />
-              <span>{{ busyAction === action.id ? busyLabel : "Clean..." }}</span>
+              <span>{{ busyAction === action.id ? busyLabel : t("storage.cleanup.clean_button") }}</span>
             </button>
             <span
               v-if="cleanupActionBlockedReason(action, busyAction)"

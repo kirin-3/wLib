@@ -1,12 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { usePageHold } from "../composables/usePageResume";
+import { formatDateTime, t, tCountPlain } from "../i18n";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconArrowsExchange, IconCloud, IconEye, IconEyeOff, IconHistory, IconLock, IconLockOpen, IconRefresh } from "@tabler/icons-vue";
 import { api, type LibrarySyncChoice, type LibrarySyncStatus, type SyncSnapshot } from "../services/api";
 import { takeSuggestedSyncFolder } from "../utils/dataFolder";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { startPoller, type Poller } from "../utils/polling";
+import TText from "./TText.vue";
 
 const status = ref<LibrarySyncStatus>({ state: "off" });
 const loading = ref(true);
@@ -39,12 +41,12 @@ let browsing = false;
 const disabled = computed(() => loading.value || busy.value || status.value.state === "syncing");
 const connected = computed(() => Boolean(status.value.location));
 const choiceMessage = computed(() => ({
-  conflict: "This machine and the sync file both changed since the last sync.",
-  removal: "The sync file would remove most of the games on this machine.",
-})[status.value.choice_reason as "conflict" | "removal"] ?? "Both this machine and the sync file have games.");
-const stateLabel = computed(() => ({ off: "Sync is off", idle: "Ready to sync", syncing: "Syncing your library...", needs_choice: "Choose which library to use", needs_passphrase: "Passphrase required", error: "Sync needs attention", offline: "Sync location is offline", paused: "Sync is paused" })[status.value.state || "off"]);
+  conflict: t("sync.panel.this_machine_and_the_sync"),
+  removal: t("sync.panel.sync_file_would_remove_most"),
+})[status.value.choice_reason as "conflict" | "removal"] ?? t("sync.panel.both_this_machine"));
+const stateLabel = computed(() => ({ off: t("sync.panel.sync_is_off"), idle: t("sync.panel.ready_to_sync"), syncing: t("sync.panel.syncing_your_library"), needs_choice: t("sync.panel.choose_which_library_to_use"), needs_passphrase: t("sync.panel.passphrase_required"), error: t("sync.panel.sync_needs_attention"), offline: t("sync.panel.sync_location_is_offline"), paused: t("sync.panel.sync_is_paused") })[status.value.state || "off"]);
 const paused = computed(() => Boolean(status.value.paused));
-const lastSynced = computed(() => status.value.last_synced_at ? new Date(status.value.last_synced_at).toLocaleString() : "Not synced yet");
+const lastSynced = computed(() => status.value.last_synced_at ? formatDateTime(new Date(status.value.last_synced_at)) : t("sync.panel.not_synced_yet"));
 
 function closeDialog() {
   dialog.value = null;
@@ -53,7 +55,7 @@ function closeDialog() {
   showPassphrase.value = false;
 }
 const snapshotLabel = (snapshot: SyncSnapshot) =>
-  `${new Date(snapshot.created_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} · ${snapshot.games} ${snapshot.games === 1 ? "game" : "games"}`;
+  `${formatDateTime(new Date(snapshot.created_at), { dateStyle: "medium", timeStyle: "short" })} · ${tCountPlain("common.count.games", snapshot.games)}`;
 async function loadSnapshots() {
   try {
     const result = await api.listSyncSnapshots();
@@ -78,13 +80,13 @@ async function restoreSnapshot() {
   try {
     const result = await api.restoreSyncSnapshot(target.name);
     if (result.success === false) {
-      dialogError.value = result.error || "Could not restore that library.";
+      dialogError.value = result.error || t("sync.panel.could_not_restore_that_library");
       return;
     }
     closeDialog();
-    restoreMessage.value = `Restored the library from ${new Date(target.created_at).toLocaleString()}. It will be uploaded on the next sync.`;
+    restoreMessage.value = t("sync.panel.restored_the_library", { time: formatDateTime(new Date(target.created_at)) });
   } catch {
-    dialogError.value = "Could not restore that library.";
+    dialogError.value = t("sync.panel.could_not_restore_that_library");
   } finally {
     busy.value = false;
     await loadSnapshots();
@@ -115,7 +117,7 @@ async function refreshStatus() {
     if (version === requestVersion) {
       acceptStatus(result);
       if (result.success === false) {
-        error.value = result.error || "Could not read sync status.";
+        error.value = result.error || t("sync.panel.could_not_read_sync_status");
         errorFromStatus = true;
       } else if (errorFromStatus) {
         error.value = "";
@@ -123,7 +125,7 @@ async function refreshStatus() {
       }
     }
   } catch {
-    error.value = "Could not read sync status. Try again.";
+    error.value = t("sync.panel.could_not_read_sync_status_try");
     errorFromStatus = true;
   } finally {
     loading.value = false;
@@ -140,16 +142,16 @@ async function act(action: () => Promise<LibrarySyncStatus>, closeOnSuccess = fa
   try {
     const result = await action();
     if (result.success === false) {
-      if (dialog.value) dialogError.value = result.error || "Sync failed. Try again.";
-      else error.value = result.error || "Sync failed. Try again.";
+      if (dialog.value) dialogError.value = result.error || t("sync.panel.sync_failed_try_again");
+      else error.value = result.error || t("sync.panel.sync_failed_try_again");
       acceptStatus(result, true);
     } else {
       if (closeOnSuccess) closeDialog();
       acceptStatus(result, true);
     }
   } catch {
-    if (dialog.value) dialogError.value = "Sync failed. Try again.";
-    else error.value = "Sync failed. Try again.";
+    if (dialog.value) dialogError.value = t("sync.panel.sync_failed_try_again");
+    else error.value = t("sync.panel.sync_failed_try_again");
   } finally {
     busy.value = false;
     await refreshStatus();
@@ -166,7 +168,7 @@ async function browseFolder() {
   try {
     folder = await api.browseDirectory(status.value.folder_path || "");
   } catch {
-    error.value = "Could not open the folder picker.";
+    error.value = t("sync.panel.could_not_open_the_folder");
   } finally {
     browsing = false;
   }
@@ -188,16 +190,16 @@ function toggleEncryption(event: Event) {
   else { closeDialog(); dialog.value = "encrypt"; }
 }
 async function submitPassphrase() {
-  if (!passphrase.value) { dialogError.value = "Enter a passphrase."; return; }
-  if (dialog.value === "encrypt" && passphrase.value !== confirmation.value) { dialogError.value = "The passphrases do not match."; return; }
+  if (!passphrase.value) { dialogError.value = t("sync.panel.enter_a_passphrase"); return; }
+  if (dialog.value === "encrypt" && passphrase.value !== confirmation.value) { dialogError.value = t("sync.panel.passphrases_do_not_match"); return; }
   const value = passphrase.value;
   await act(() => dialog.value === "unlock" ? api.unlockSync(value) : api.setSyncPassphrase(value), true);
 }
 async function openPrivacy() {
   try {
     const result = await api.openInBrowser("https://github.com/kirin-3/wLib/blob/master/PRIVACY.md");
-    if (result.success === false) error.value = result.error || "Could not open the privacy policy.";
-  } catch { error.value = "Could not open the privacy policy."; }
+    if (result.success === false) error.value = result.error || t("sync.panel.could_not_open_the_privacy");
+  } catch { error.value = t("sync.panel.could_not_open_the_privacy"); }
 }
 onMounted(async () => {
   await Promise.all([refreshStatus(), loadSnapshots()]);
@@ -222,60 +224,60 @@ usePageHold(() => {
 <template>
   <section class="sync-panel" aria-labelledby="sync-heading" :aria-busy="loading || status.state === 'syncing'">
     <div class="sync-card">
-      <h3 id="sync-heading" class="ui-section-heading text-lg font-semibold"><IconCloud class="ui-section-icon" />Library sync</h3>
-      <p class="sync-description">Keep one library across your machines in a folder, your Dropbox app folder, or Google Drive.</p>
-      <p v-if="status.mock" class="sync-description">Browser preview with mock data. No files are synced.</p>
-      <p class="sync-description sync-note">Sync shares game metadata, ratings, notes, playtime, and general settings. Executable paths and launch options stay on this machine. Use one machine at a time; a newer library replaces the older one, including deletions. If both changed, you choose which to keep.</p>
+      <h3 id="sync-heading" class="ui-section-heading text-lg font-semibold"><IconCloud class="ui-section-icon" />{{ t("sync.panel.library_sync") }}</h3>
+      <p class="sync-description">{{ t("sync.panel.keep_one_library_across") }}</p>
+      <p v-if="status.mock" class="sync-description">{{ t("sync.panel.browser_preview_with_mock_data") }}</p>
+      <p class="sync-description sync-note">{{ t("sync.panel.sync_shares_game_metadata_ratings") }}</p>
       <div class="sync-field">
-        <label for="sync-location">Sync location</label>
+        <label for="sync-location">{{ t("sync.panel.sync_location") }}</label>
         <div class="sync-controls">
           <select id="sync-location" v-model="location" class="sync-input" :disabled="disabled" @change="changeLocation">
-            <option value="">None</option><option value="folder">Folder</option><option value="dropbox">Dropbox</option><option value="gdrive">Google Drive</option>
+            <option value="">{{ t("sync.panel.none") }}</option><option value="folder">{{ t("sync.panel.folder") }}</option><option value="dropbox">Dropbox</option><option value="gdrive">Google Drive</option>
           </select>
-          <button v-if="location === 'folder'" type="button" :class="connected ? 'sync-btn' : 'sync-primary'" :disabled="disabled" @click="browseFolder">Choose folder</button>
-          <button v-if="location === 'dropbox' && (status.location !== 'dropbox' || status.error_code === 'dropbox_auth_failed')" type="button" :class="connected && status.location !== 'dropbox' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || !status.dropbox_available" @click="act(() => api.connectDropbox())">{{ status.location === 'dropbox' ? 'Sign in again' : 'Connect Dropbox' }}</button>
-          <button v-if="location === 'gdrive' && (status.location !== 'gdrive' || status.error_code === 'gdrive_auth_failed')" type="button" :class="connected && status.location !== 'gdrive' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || !status.gdrive_available" @click="act(() => api.connectGdrive())">{{ status.location === 'gdrive' ? 'Sign in again' : 'Connect Google Drive' }}</button>
-          <button v-if="connected" type="button" class="sync-btn" :disabled="disabled" @click="act(() => api.disconnectSync())">Disconnect</button>
+          <button v-if="location === 'folder'" type="button" :class="connected ? 'sync-btn' : 'sync-primary'" :disabled="disabled" @click="browseFolder">{{ t("sync.panel.choose_folder") }}</button>
+          <button v-if="location === 'dropbox' && (status.location !== 'dropbox' || status.error_code === 'dropbox_auth_failed')" type="button" :class="connected && status.location !== 'dropbox' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || !status.dropbox_available" @click="act(() => api.connectDropbox())">{{ status.location === 'dropbox' ? t("sync.panel.sign_in_again") : t("sync.panel.connect_dropbox") }}</button>
+          <button v-if="location === 'gdrive' && (status.location !== 'gdrive' || status.error_code === 'gdrive_auth_failed')" type="button" :class="connected && status.location !== 'gdrive' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || !status.gdrive_available" @click="act(() => api.connectGdrive())">{{ status.location === 'gdrive' ? t("sync.panel.sign_in_again") : t("sync.panel.connect_google_drive") }}</button>
+          <button v-if="connected" type="button" class="sync-btn" :disabled="disabled" @click="act(() => api.disconnectSync())">{{ t("sync.panel.disconnect") }}</button>
         </div>
       </div>
       <div v-if="suggestedFolder" class="sync-suggestion" role="group" aria-labelledby="sync-suggestion-text" data-testid="sync-suggestion">
-        <p id="sync-suggestion-text">Sync your library with <span class="sync-path">{{ suggestedFolder }}</span>?{{ connected ? " It replaces the current sync location." : "" }} Nothing is synced until you confirm.</p>
+        <p id="sync-suggestion-text"><TText :name="connected ? 'sync.panel.suggestion_replaces' : 'sync.panel.suggestion'" :values="{ folder: suggestedFolder }"><template #folder="{ text }"><span class="sync-path">{{ text }}</span></template></TText></p>
         <div class="sync-controls">
-          <button type="button" class="sync-primary" :disabled="disabled" @click="useSuggestedFolder">Use this folder</button>
-          <button type="button" class="sync-btn" :disabled="busy" @click="dropSuggestedFolder">Not now</button>
+          <button type="button" class="sync-primary" :disabled="disabled" @click="useSuggestedFolder">{{ t("sync.panel.use_this_folder") }}</button>
+          <button type="button" class="sync-btn" :disabled="busy" @click="dropSuggestedFolder">{{ t("sync.panel.not_now") }}</button>
         </div>
       </div>
-      <p v-if="location === 'folder'" class="sync-description">Choose a folder kept in sync by your preferred tool. wLib writes wlib-library.json there.</p>
+      <p v-if="location === 'folder'" class="sync-description">{{ t("sync.panel.choose_a_folder_kept") }}</p>
       <p v-if="location === 'dropbox' && !status.dropbox_available" class="sync-description">{{ status.dropbox_unavailable_reason }}</p>
       <p v-if="location === 'gdrive' && !status.gdrive_available" class="sync-description">{{ status.gdrive_unavailable_reason }}</p>
-      <p v-if="status.connecting" role="status">Finish {{ location === 'gdrive' ? 'Google' : 'Dropbox' }} sign-in in your browser.</p>
+      <p v-if="status.connecting" role="status">{{ location === 'gdrive' ? t("sync.panel.finish_google_sign") : t("sync.panel.finish_dropbox_sign") }}</p>
       <p v-if="!status.connecting && status.signin_error" class="sync-error" role="alert">{{ status.signin_error }}</p>
       <p v-if="status.folder_path" class="sync-path">{{ status.folder_path }}</p>
-      <p v-if="status.account" class="sync-description">Connected account: {{ status.account }}</p>
+      <p v-if="status.account" class="sync-description">{{ t("sync.panel.connected_account", { account: status.account }) }}</p>
     </div>
     <div class="sync-card">
-      <h3 id="sync-status-heading" class="ui-section-heading text-lg font-semibold"><IconRefresh class="ui-section-icon" />Status</h3>
+      <h3 id="sync-status-heading" class="ui-section-heading text-lg font-semibold"><IconRefresh class="ui-section-icon" />{{ t("sync.panel.status") }}</h3>
       <div class="sync-status" role="status" aria-live="polite">
-        <strong>{{ loading ? "Loading sync status..." : stateLabel }}</strong>
-        <dl v-if="connected"><div><dt>Last synced</dt><dd>{{ lastSynced }}</dd></div><div><dt>Last device</dt><dd>{{ status.last_device || "Not synced yet" }}</dd></div></dl>
+        <strong>{{ loading ? t("sync.panel.loading_sync_status") : stateLabel }}</strong>
+        <dl v-if="connected"><div><dt>{{ t("sync.panel.last_synced") }}</dt><dd>{{ lastSynced }}</dd></div><div><dt>{{ t("sync.panel.last_device") }}</dt><dd>{{ status.last_device || t("sync.panel.not_synced_yet") }}</dd></div></dl>
       </div>
       <p v-if="error || (status.last_error && !['syncing', 'offline', 'paused'].includes(status.state || ''))" class="sync-error" role="alert">{{ error || status.last_error }}</p>
-      <p v-if="!error && status.state === 'offline'" class="sync-description">{{ status.last_error || "The sync location cannot be reached. wLib will try again." }}</p>
-      <p v-if="paused" class="sync-description">Changes on this machine are not synced until you click Resume.</p>
+      <p v-if="!error && status.state === 'offline'" class="sync-description">{{ status.last_error || t("sync.panel.sync_location_cannot_be_reached") }}</p>
+      <p v-if="paused" class="sync-description">{{ t("sync.panel.changes_on_this_machine") }}</p>
       <div class="sync-controls">
-        <button v-if="connected" type="button" :class="paused || status.state === 'needs_choice' || status.state === 'needs_passphrase' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || paused" @click="act(() => api.syncNow())">{{ status.state === 'syncing' ? 'Syncing...' : 'Sync now' }}</button>
-        <button v-if="connected && paused" type="button" class="sync-primary" :disabled="loading || busy" @click="act(() => api.resumeSync())">Resume</button>
-        <button v-else-if="connected" type="button" class="sync-btn" :disabled="loading || busy" @click="act(() => api.pauseSync())">Pause sync</button>
-        <button v-if="status.state === 'needs_choice'" type="button" class="sync-primary" :disabled="disabled" @click="dialog = 'choice'">Choose library</button>
-        <button v-if="status.state === 'needs_passphrase'" type="button" class="sync-primary" :disabled="disabled" @click="dialog = 'unlock'">Enter passphrase</button>
+        <button v-if="connected" type="button" :class="paused || status.state === 'needs_choice' || status.state === 'needs_passphrase' ? 'sync-btn' : 'sync-primary'" :disabled="disabled || paused" @click="act(() => api.syncNow())">{{ status.state === 'syncing' ? t("sync.panel.syncing") : t("sync.panel.sync_now") }}</button>
+        <button v-if="connected && paused" type="button" class="sync-primary" :disabled="loading || busy" @click="act(() => api.resumeSync())">{{ t("common.button.resume") }}</button>
+        <button v-else-if="connected" type="button" class="sync-btn" :disabled="loading || busy" @click="act(() => api.pauseSync())">{{ t("sync.panel.pause_sync") }}</button>
+        <button v-if="status.state === 'needs_choice'" type="button" class="sync-primary" :disabled="disabled" @click="dialog = 'choice'">{{ t("sync.panel.choose_library") }}</button>
+        <button v-if="status.state === 'needs_passphrase'" type="button" class="sync-primary" :disabled="disabled" @click="dialog = 'unlock'">{{ t("sync.panel.enter_passphrase") }}</button>
       </div>
       <div v-if="snapshots.length" class="sync-controls">
-        <button type="button" class="sync-btn" :disabled="disabled" @click="openRestore">Restore an earlier library</button>
+        <button type="button" class="sync-btn" :disabled="disabled" @click="openRestore">{{ t("sync.panel.restore_an_earlier_library") }}</button>
       </div>
       <p v-if="restoreMessage" class="sync-description" role="status">{{ restoreMessage }}</p>
-      <label v-if="connected" class="sync-encryption"><span>Encrypt the sync file with a passphrase</span><input type="checkbox" :checked="status.encrypted" :disabled="disabled || !status.last_synced_at || status.state === 'needs_choice' || status.state === 'needs_passphrase'" @change="toggleEncryption" /></label>
+      <label v-if="connected" class="sync-encryption"><span>{{ t("sync.panel.encrypt_the_sync_file") }}</span><input type="checkbox" :checked="status.encrypted" :disabled="disabled || !status.last_synced_at || status.state === 'needs_choice' || status.state === 'needs_passphrase'" @change="toggleEncryption" /></label>
     </div>
-    <footer class="sync-footer"><button type="button" class="sync-link" @click="openPrivacy">Privacy policy</button></footer>
+    <footer class="sync-footer"><button type="button" class="sync-link" @click="openPrivacy">{{ t("sync.panel.privacy_policy") }}</button></footer>
     <Teleport to="body">
       <div v-if="dialog" class="fixed inset-0 z-[100] flex items-center justify-center p-4">
         <div class="absolute inset-0 bg-black/85" @click="closeDialog"></div>
@@ -290,60 +292,60 @@ usePageHold(() => {
               </span>
               <div class="min-w-0">
                 <template v-if="dialog === 'choice'">
-                  <h3 id="sync-dialog-title">Choose which library to use</h3>
-                  <p>{{ choiceMessage }} No library has been changed yet.</p>
-                  <p data-testid="sync-choice-history">With every choice, wLib keeps the play sessions of both.</p>
+                  <h3 id="sync-dialog-title">{{ t("sync.panel.choose_which_library_to_use") }}</h3>
+                  <p>{{ t("sync.panel.no_library_has_been_changed", { choice_message: choiceMessage }) }}</p>
+                  <p data-testid="sync-choice-history">{{ t("sync.panel.with_every_choice_wlib_keeps") }}</p>
                 </template>
                 <template v-else-if="dialog === 'restore' && !restoreTarget">
-                  <h3 id="sync-dialog-title">Restore an earlier library</h3>
-                  <p>wLib saves this machine's library before each sync changes it and keeps the last five copies.</p>
+                  <h3 id="sync-dialog-title">{{ t("sync.panel.restore_an_earlier_library") }}</h3>
+                  <p>{{ t("sync.panel.wlib_saves_this_machines_library") }}</p>
                 </template>
                 <template v-else-if="dialog === 'restore'">
-                  <h3 id="sync-dialog-title">Restore this library?</h3>
-                  <p>This machine's library goes back to {{ snapshotLabel(restoreTarget!) }}, including its executable paths and launch options, and games added since are removed. The current library is saved first, so you can undo this the same way. The restored library is uploaded on the next sync.</p>
+                  <h3 id="sync-dialog-title">{{ t("sync.panel.restore_this_library") }}</h3>
+                  <p>{{ t("sync.panel.this_machines_library_goes_back", { snapshot: snapshotLabel(restoreTarget!) }) }}</p>
                 </template>
                 <template v-else>
-                  <h3 id="sync-dialog-title">{{ dialog === 'unlock' ? 'Unlock the sync file' : 'Encrypt the sync file' }}</h3>
-                  <p v-if="dialog === 'unlock'">Enter the passphrase used by the sync file. Your derived key will stay on this machine for automatic sync.</p>
-                  <p v-else>A forgotten passphrase cannot be recovered. Keep it somewhere safe; without it, the file cannot be read.</p>
+                  <h3 id="sync-dialog-title">{{ dialog === 'unlock' ? t("sync.panel.unlock_the_sync_file") : t("sync.panel.encrypt_title") }}</h3>
+                  <p v-if="dialog === 'unlock'">{{ t("sync.panel.enter_the_passphrase_used") }}</p>
+                  <p v-else>{{ t("sync.panel.forgotten_passphrase_cannot_be_recovered") }}</p>
                 </template>
               </div>
             </div>
             <div v-if="dialog === 'choice'" class="sync-options">
-              <button type="button" class="sync-option" :disabled="busy" @click="choose('use-remote')"><strong>Use sync file</strong><span>Replace this library, including deletions. Keep local launch options for matching games.</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />Games that are not in the sync file are removed from this machine.</span></button>
-              <button type="button" class="sync-option" :disabled="busy" @click="choose('use-local')"><strong>Use this machine</strong><span>Replace the sync file with this machine's library.</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />Other changes that other machines saved to the sync file are lost.</span></button>
-              <button type="button" class="sync-option" :disabled="busy" @click="choose('merge-once')"><strong>Merge once</strong><span>Combine both libraries, using sync file values for matches, then upload. Delete nothing.</span></button>
+              <button type="button" class="sync-option" :disabled="busy" @click="choose('use-remote')"><strong>{{ t("sync.panel.use_sync_file") }}</strong><span>{{ t("sync.panel.replace_this_library_including_deletions") }}</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{{ t("sync.panel.games_that_are_not_in_the_sync") }}</span></button>
+              <button type="button" class="sync-option" :disabled="busy" @click="choose('use-local')"><strong>{{ t("sync.panel.use_this_machine") }}</strong><span>{{ t("sync.panel.replace_the_sync_file") }}</span><span class="sync-option-risk"><IconAlertTriangle class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{{ t("sync.panel.other_changes_that_other_machines") }}</span></button>
+              <button type="button" class="sync-option" :disabled="busy" @click="choose('merge-once')"><strong>{{ t("sync.panel.merge_once") }}</strong><span>{{ t("sync.panel.combine_both_libraries_using_sync") }}</span></button>
             </div>
             <template v-else-if="dialog === 'restore' && !restoreTarget">
-              <p v-if="snapshotsLoaded && !snapshots.length" class="sync-dialog-note">No earlier library is saved yet.</p>
+              <p v-if="snapshotsLoaded && !snapshots.length" class="sync-dialog-note">{{ t("sync.panel.no_earlier_library_is_saved") }}</p>
               <div v-else class="sync-options">
                 <button v-for="snapshot in snapshots" :key="snapshot.name" type="button" class="sync-option" :disabled="busy" @click="restoreTarget = snapshot"><strong>{{ snapshotLabel(snapshot) }}</strong></button>
               </div>
             </template>
             <form v-else-if="dialog === 'unlock' || dialog === 'encrypt'" id="sync-passphrase-form" class="sync-fields" @submit.prevent="submitPassphrase">
-              <label for="sync-passphrase">Passphrase</label>
+              <label for="sync-passphrase">{{ t("sync.panel.passphrase") }}</label>
               <div class="sync-secret">
                 <input id="sync-passphrase" class="sync-pass" v-model="passphrase" :type="showPassphrase ? 'text' : 'password'" :autocomplete="dialog === 'unlock' ? 'current-password' : 'new-password'" spellcheck="false" :disabled="busy" />
-                <button type="button" class="sync-reveal" :aria-pressed="showPassphrase" :aria-label="showPassphrase ? 'Hide passphrase' : 'Show passphrase'" :title="showPassphrase ? 'Hide passphrase' : 'Show passphrase'" @click="showPassphrase = !showPassphrase">
+                <button type="button" class="sync-reveal" :aria-pressed="showPassphrase" :aria-label="showPassphrase ? t('sync.panel.hide_passphrase') : t('sync.panel.show_passphrase')" :title="showPassphrase ? t('sync.panel.hide_passphrase') : t('sync.panel.show_passphrase')" @click="showPassphrase = !showPassphrase">
                   <IconEyeOff v-if="showPassphrase" class="w-4 h-4" /><IconEye v-else class="w-4 h-4" />
                 </button>
               </div>
               <template v-if="dialog === 'encrypt'">
-                <label for="sync-confirmation">Confirm passphrase</label>
+                <label for="sync-confirmation">{{ t("sync.panel.confirm_passphrase") }}</label>
                 <input id="sync-confirmation" class="sync-pass" v-model="confirmation" :type="showPassphrase ? 'text' : 'password'" autocomplete="new-password" spellcheck="false" :disabled="busy" :aria-invalid="passphraseMismatch" aria-describedby="sync-match" />
-                <p id="sync-match" class="sync-match" :class="{ 'sync-match-bad': passphraseMismatch, 'sync-match-ok': canSubmitPassphrase && confirmation !== '' }" aria-live="polite">{{ passphraseMismatch ? 'The passphrases do not match.' : canSubmitPassphrase && confirmation !== '' ? 'The passphrases match.' : 'Type the passphrase again.' }}</p>
+                <p id="sync-match" class="sync-match" :class="{ 'sync-match-bad': passphraseMismatch, 'sync-match-ok': canSubmitPassphrase && confirmation !== '' }" aria-live="polite">{{ passphraseMismatch ? t("sync.panel.passphrases_do_not_match") : canSubmitPassphrase && confirmation !== '' ? t("sync.panel.passphrases_match") : t("sync.panel.type_the_passphrase_again") }}</p>
               </template>
             </form>
             <p v-if="dialogError" class="sync-error" role="alert">{{ dialogError }}</p>
           </div>
           <div class="sync-dialog-foot">
             <template v-if="dialog === 'restore' && restoreTarget">
-              <button type="button" class="sync-cancel" :disabled="busy" @click="restoreTarget = null">Back</button>
-              <button type="button" class="sync-primary ui-btn-solid" :disabled="busy" @click="restoreSnapshot">{{ busy ? 'Restoring...' : 'Restore' }}</button>
+              <button type="button" class="sync-cancel" :disabled="busy" @click="restoreTarget = null">{{ t("common.button.back") }}</button>
+              <button type="button" class="sync-primary ui-btn-solid" :disabled="busy" @click="restoreSnapshot">{{ busy ? t("sync.panel.restoring") : t("common.button.restore") }}</button>
             </template>
             <template v-else>
-              <button type="button" class="sync-cancel" :disabled="busy" @click="closeDialog">Cancel</button>
-              <button v-if="dialog === 'unlock' || dialog === 'encrypt'" type="submit" form="sync-passphrase-form" class="sync-primary ui-btn-solid" :disabled="busy || !canSubmitPassphrase">{{ busy ? 'Working...' : dialog === 'unlock' ? 'Unlock and sync' : 'Enable encryption' }}</button>
+              <button type="button" class="sync-cancel" :disabled="busy" @click="closeDialog">{{ t("common.button.cancel") }}</button>
+              <button v-if="dialog === 'unlock' || dialog === 'encrypt'" type="submit" form="sync-passphrase-form" class="sync-primary ui-btn-solid" :disabled="busy || !canSubmitPassphrase">{{ busy ? t("sync.panel.working") : dialog === 'unlock' ? t("sync.panel.unlock_and_sync") : t("sync.panel.enable_encryption") }}</button>
             </template>
           </div>
         </section>

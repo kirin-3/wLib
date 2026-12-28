@@ -13,19 +13,6 @@ const OWN_TEXT: Record<string, string> = {
   "utils/pageResume.ts": "why the page stays loaded, for the log",
   "utils/releaseNotes.ts": "the headings of the release notes, which stay English",
 };
-// Files that still have text of their own. Take a file out when its text moves.
-const WAITING: Record<string, string[]> = {
-  "10. Storage, sync, backup, setup, extension, diagnostics, what's new": [
-    "components/ExtensionInstallSteps.vue", "components/LibrarySyncPanel.vue", "components/onboarding/ImportStep.vue",
-    "components/onboarding/OnboardingOverlay.vue", "components/onboarding/OnboardingStepRail.vue", "components/onboarding/SourcesStep.vue",
-    "components/onboarding/WelcomeStep.vue", "components/storage/StorageCategoryBreakdown.vue", "components/storage/StorageCleanupSection.vue",
-    "components/storage/StorageGamesList.vue", "utils/extensionPairing.ts", "utils/onboarding.ts", "utils/storage.ts",
-    "utils/syncProblem.ts", "views/DiagnosticsView.vue", "views/ExtensionView.vue", "views/LibraryBackupView.vue", "views/StorageView.vue",
-    "views/SyncView.vue", "views/WhatsNewView.vue",
-  ],
-};
-const waiting = new Set(Object.values(WAITING).flat());
-
 // services/mock/ plays the backend, whose text is English.
 const files = readdirSync(root, { recursive: true, encoding: "utf8" }).map((name) => name.replaceAll("\\", "/"))
   .filter((name) => /\.(vue|ts)$/.test(name) && !name.includes(".test.") && !name.startsWith("services/mock/")).sort();
@@ -33,13 +20,12 @@ const textOf = (name: string): string[] => textsIn(name, readFileSync(new URL(na
 
 test("the files of the page have no text of their own", () => {
   assert.ok(files.length > 300, `Only ${files.length} files`);
-  const wrong = files.filter((name) => !waiting.has(name) && !(name in OWN_TEXT)).flatMap((name) => textOf(name).map((text) => `${name}: ${text}`));
+  const wrong = files.filter((name) => !(name in OWN_TEXT)).flatMap((name) => textOf(name).map((text) => `${name}: ${text}`));
   assert.deepEqual(wrong, [], "Put this text into locales/en.json and read it with t(), see docs/localization.md");
 });
 
-test("the lists have only files that have text", () => {
-  assert.equal(waiting.size, Object.values(WAITING).flat().length, "A file is there twice");
-  assert.deepEqual([...waiting, ...Object.keys(OWN_TEXT)].filter((name) => !files.includes(name) || !textOf(name).length), [], "Take these files off the list");
+test("the list has only files that have text", () => {
+  assert.deepEqual(Object.keys(OWN_TEXT).filter((name) => !files.includes(name) || !textOf(name).length), [], "Take these files off the list");
 });
 
 // --- the test itself ------------------------------------------------------------
