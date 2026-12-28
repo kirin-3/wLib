@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from core.host_platform import get_recipes_dir
+from core.messages import msg, msg_list
 
 RECIPE_KIND = "wlib-recipe"
 RECIPE_FORMAT = 1
@@ -46,7 +47,9 @@ class RecipeExists(RecipeError):
     """A recipe with the same ID is already stored; replacing needs a confirm."""
 
     def __init__(self, recipe: Recipe, existing: Recipe) -> None:
-        super().__init__(f'A recipe with this ID is already here: "{existing.name}".')
+        super().__init__(
+            msg("tools.message.recipe_with_id_already_here", name=existing.name)
+        )
         self.recipe: Recipe = recipe
         self.existing: Recipe = existing
 
@@ -106,7 +109,7 @@ def _mapping(value: object, what: str) -> dict[str, object]:
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise RecipeError(f"{what} is not valid.")
+        raise RecipeError(msg("internal.recipes.not_valid", name=what))
     return cast(dict[str, object], value)
 
 
@@ -114,19 +117,19 @@ def _text(value: object, what: str, *, limit: int, required: bool = False) -> st
     if value is None:
         value = ""
     if not isinstance(value, str):
-        raise RecipeError(f"{what} must be text.")
+        raise RecipeError(msg("internal.recipes.must_text", name=what))
     text = value.strip()
     if required and not text:
-        raise RecipeError(f"{what} is missing.")
+        raise RecipeError(msg("internal.recipes.is_missing", name=what))
     if len(text) > limit:
-        raise RecipeError(f"{what} is too long.")
+        raise RecipeError(msg("internal.recipes.too_long", name=what))
     return text
 
 
 def _sha256(value: object, what: str) -> str:
     text = _text(value, what, limit=64).lower()
     if text and not _SHA256.match(text):
-        raise RecipeError(f"{what} is not a SHA-256 hash.")
+        raise RecipeError(msg("internal.recipes.not_sha_256_hash", name=what))
     return text
 
 
@@ -137,19 +140,21 @@ def clean_relative_path(value: object, what: str) -> str:
     """
     text = _text(value, what, limit=MAX_PATH).replace("\\", "/")
     if _CONTROL.search(text):
-        raise RecipeError(f"{what} is not a valid path.")
+        raise RecipeError(msg("internal.recipes.not_valid_path", name=what))
     if text.startswith("/") or _DRIVE.match(text):
-        raise RecipeError(f"{what} must be a path inside the game folder.")
+        raise RecipeError(
+            msg("internal.recipes.must_path_inside_game_folder", name=what)
+        )
     parts = [part for part in text.split("/") if part not in ("", ".")]
     if any(part == ".." for part in parts):
-        raise RecipeError(f"{what} must not leave the game folder.")
+        raise RecipeError(msg("internal.recipes.must_not_leave_game_folder", name=what))
     return "/".join(parts)
 
 
 def _page(value: object, what: str) -> str:
     text = _text(value, what, limit=2000)
     if text and not re.match(r"^https?://[^\s]+$", text, re.IGNORECASE):
-        raise RecipeError(f"{what} must be an http or https link.")
+        raise RecipeError(msg("internal.recipes.must_http_or_https_link", name=what))
     return text
 
 
@@ -157,10 +162,10 @@ def _string_list(value: object, what: str, *, limit: int, item_limit: int) -> li
     if value is None:
         return []
     if not isinstance(value, list):
-        raise RecipeError(f"{what} must be a list.")
+        raise RecipeError(msg("internal.recipes.must_list", name=what))
     items = cast(list[object], value)
     if len(items) > limit:
-        raise RecipeError(f"{what} has too many entries.")
+        raise RecipeError(msg("internal.recipes.has_too_many_entries", name=what))
     result: list[str] = []
     for item in items:
         text = _text(item, what, limit=item_limit)
@@ -173,48 +178,64 @@ def parse_recipe(raw: object) -> Recipe:
     """Check a recipe (bytes, text or parsed JSON) against every format 1 rule."""
     if isinstance(raw, bytes):
         if len(raw) > MAX_RECIPE_BYTES:
-            raise RecipeError("The recipe file is larger than 256 KB.")
+            raise RecipeError(msg("tools.message.recipe_file_larger_than_256_kb"))
         try:
             raw = raw.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
-            raise RecipeError("The recipe file is not UTF-8 text.") from exc
+            raise RecipeError(
+                msg("internal.recipes.recipe_file_not_utf_8_text")
+            ) from exc
     if isinstance(raw, str):
         if len(raw.encode("utf-8")) > MAX_RECIPE_BYTES:
-            raise RecipeError("The recipe file is larger than 256 KB.")
+            raise RecipeError(msg("tools.message.recipe_file_larger_than_256_kb"))
         try:
             raw = cast(object, json.loads(raw))
         except ValueError as exc:
-            raise RecipeError("The recipe file is not valid JSON.") from exc
-    data = _mapping(raw, "The recipe")
+            raise RecipeError(
+                msg("internal.recipes.recipe_file_not_valid_json")
+            ) from exc
+    data = _mapping(raw, msg("internal.recipes.the_recipe"))
     if data.get("kind") != RECIPE_KIND:
-        raise RecipeError("This file is not a wLib install recipe.")
+        raise RecipeError(msg("tools.message.file_not_wlib_install_recipe"))
     version = data.get("format")
     if not isinstance(version, int) or isinstance(version, bool) or version < 1:
-        raise RecipeError("The recipe format is not valid.")
+        raise RecipeError(msg("internal.recipes.recipe_format_not_valid"))
     if version > RECIPE_FORMAT:
-        raise RecipeError("This recipe needs a newer wLib.")
+        raise RecipeError(msg("tools.message.recipe_needs_newer"))
     try:
         recipe_id = str(
-            uuid.UUID(_text(data.get("id"), "The recipe ID", limit=64, required=True))
+            uuid.UUID(
+                _text(
+                    data.get("id"),
+                    msg("internal.recipes.recipe_id"),
+                    limit=64,
+                    required=True,
+                )
+            )
         )
     except ValueError as exc:
         if isinstance(exc, RecipeError):
             raise
-        raise RecipeError("The recipe ID is not valid.") from exc
+        raise RecipeError(msg("internal.recipes.recipe_id_not_valid")) from exc
 
-    game_data = _mapping(data.get("game"), "The game section")
+    game_data = _mapping(data.get("game"), msg("internal.recipes.game_section"))
     game = RecipeGame(
-        title=_text(game_data.get("title"), "The game title", limit=MAX_NAME),
+        title=_text(
+            game_data.get("title"), msg("internal.recipes.game_title"), limit=MAX_NAME
+        ),
         sources=[
             source.lower()
             for source in _string_list(
-                game_data.get("sources"), "The game sources", limit=50, item_limit=200
+                game_data.get("sources"),
+                msg("internal.recipes.game_sources"),
+                limit=50,
+                item_limit=200,
             )
             if re.match(r"^[a-z0-9_]+:[^\s]+$", source, re.IGNORECASE)
         ],
         versions=_string_list(
             game_data.get("versions"),
-            "The game versions",
+            msg("internal.recipes.game_versions"),
             limit=100,
             item_limit=MAX_VERSION,
         ),
@@ -222,83 +243,115 @@ def parse_recipe(raw: object) -> Recipe:
 
     requires_raw = data.get("requires")
     if requires_raw is not None and not isinstance(requires_raw, list):
-        raise RecipeError("The required files must be a list.")
+        raise RecipeError(msg("internal.recipes.required_files_must_list"))
     requires_list = cast(list[object], requires_raw or [])
     if len(requires_list) > MAX_REQUIRES:
-        raise RecipeError(f"The recipe requires more than {MAX_REQUIRES} files.")
+        raise RecipeError(
+            msg("tools.message.recipe_requires_more_than_files", limit=MAX_REQUIRES)
+        )
     requires: list[RequiredFile] = []
     for item in requires_list:
-        entry = _mapping(item, "A required file")
-        path = clean_relative_path(entry.get("path"), "A required file path")
+        entry = _mapping(item, msg("internal.recipes.required_file"))
+        path = clean_relative_path(
+            entry.get("path"), msg("internal.recipes.required_file_path")
+        )
         if not path:
-            raise RecipeError("A required file path is empty.")
+            raise RecipeError(msg("internal.recipes.required_file_path_empty"))
         requires.append(
-            RequiredFile(path, _sha256(entry.get("sha256"), "A required file hash"))
+            RequiredFile(
+                path,
+                _sha256(
+                    entry.get("sha256"), msg("internal.recipes.required_file_hash")
+                ),
+            )
         )
 
     pieces_raw = data.get("pieces")
     if not isinstance(pieces_raw, list) or not pieces_raw:
-        raise RecipeError("The recipe has no pieces.")
+        raise RecipeError(msg("internal.recipes.recipe_has_no_pieces"))
     pieces_list = cast(list[object], pieces_raw)
     if len(pieces_list) > MAX_PIECES:
-        raise RecipeError(f"The recipe has more than {MAX_PIECES} pieces.")
+        raise RecipeError(
+            msg("tools.message.recipe_has_more_than_pieces", limit=MAX_PIECES)
+        )
     pieces: list[RecipePiece] = []
     for index, item in enumerate(pieces_list, start=1):
-        entry = _mapping(item, f"Piece {index}")
-        file_data = _mapping(entry.get("file"), f"The file of piece {index}")
+        entry = _mapping(item, msg("internal.recipes.piece", index=index))
+        file_data = _mapping(
+            entry.get("file"), msg("internal.recipes.file_of_piece", index=index)
+        )
         file_name = _text(
             file_data.get("name"),
-            f"The file name of piece {index}",
+            msg("internal.recipes.file_name_of_piece", index=index),
             limit=MAX_NAME,
             required=True,
         )
         if "/" in file_name or "\\" in file_name or _CONTROL.search(file_name):
             raise RecipeError(
-                f"The file name of piece {index} must be a name, not a path."
+                msg("internal.recipes.file_name_of_piece_must_name", index=index)
             )
         size = file_data.get("size")
         if size is not None and (
             not isinstance(size, int) or isinstance(size, bool) or size < 0
         ):
-            raise RecipeError(f"The file size of piece {index} is not valid.")
+            raise RecipeError(
+                msg("internal.recipes.file_size_of_piece_not_valid", index=index)
+            )
         pieces.append(
             RecipePiece(
                 name=_text(
-                    entry.get("name"), f"The name of piece {index}", limit=MAX_NAME
+                    entry.get("name"),
+                    msg("internal.recipes.name_of_piece", index=index),
+                    limit=MAX_NAME,
                 )
                 or file_name,
                 file=RecipeFile(
                     file_name,
                     size,
-                    _sha256(file_data.get("sha256"), f"The file hash of piece {index}"),
+                    _sha256(
+                        file_data.get("sha256"),
+                        msg("internal.recipes.file_hash_of_piece", index=index),
+                    ),
                 ),
-                page=_page(entry.get("page"), f"The page of piece {index}"),
+                page=_page(
+                    entry.get("page"),
+                    msg("internal.recipes.page_of_piece", index=index),
+                ),
                 password=_text(
                     entry.get("password"),
-                    f"The password of piece {index}",
+                    msg("internal.recipes.password_of_piece", index=index),
                     limit=MAX_NAME,
                 ),
                 root=clean_relative_path(
-                    entry.get("root"), f"The archive folder of piece {index}"
+                    entry.get("root"),
+                    msg("internal.recipes.archive_folder_of_piece", index=index),
                 ),
                 target=clean_relative_path(
-                    entry.get("target"), f"The game folder of piece {index}"
+                    entry.get("target"),
+                    msg("internal.recipes.game_folder_of_piece", index=index),
                 ),
             )
         )
 
-    launch_data = _mapping(data.get("launch"), "The launch options")
+    launch_data = _mapping(data.get("launch"), msg("internal.recipes.launch_options"))
     locale = launch_data.get("run_japanese_locale")
     launch = RecipeLaunch(
         run_japanese_locale=locale if isinstance(locale, bool) else None,
         launch_target=clean_relative_path(
-            launch_data.get("launch_target"), "The launch target"
+            launch_data.get("launch_target"), msg("internal.recipes.launch_target")
         ),
     )
     return Recipe(
         id=recipe_id,
-        name=_text(data.get("name"), "The recipe name", limit=MAX_NAME, required=True),
-        notes=_text(data.get("notes"), "The recipe notes", limit=MAX_NOTES),
+        name=_text(
+            data.get("name"),
+            msg("internal.recipes.recipe_name"),
+            limit=MAX_NAME,
+            required=True,
+        ),
+        notes=_text(
+            data.get("notes"), msg("internal.recipes.recipe_notes"), limit=MAX_NOTES
+        ),
         game=game,
         requires=requires,
         pieces=pieces,
@@ -378,7 +431,7 @@ def read_file_limited(path: str) -> bytes:
     with open(path, "rb") as handle:
         data = handle.read(MAX_RECIPE_BYTES + 1)
     if len(data) > MAX_RECIPE_BYTES:
-        raise RecipeError("The recipe file is larger than 256 KB.")
+        raise RecipeError(msg("tools.message.recipe_file_larger_than_256_kb"))
     return data
 
 
@@ -427,7 +480,7 @@ def import_recipe_file(path: str, *, replace: bool = False) -> Recipe:
         data = read_file_limited(path)
     except OSError as exc:
         raise RecipeError(
-            f"Could not read the recipe file: {exc.strerror or exc}"
+            msg("tools.message.could_not_read_recipe_file", reason=exc.strerror or exc)
         ) from exc
     return save_recipe(parse_recipe(data), replace=replace)
 
@@ -534,15 +587,18 @@ def picked_file_problem(
         try:
             size = os.path.getsize(path)
         except OSError:
-            return "The file was not found."
+            return msg("game.message.file_not_found")
     if piece.file.size is not None and size != piece.file.size:
-        return f"The file size is {size} bytes; the recipe expects {piece.file.size} bytes."
+        return msg(
+            "tools.message.recipe_file_size", size=size, expected=piece.file.size
+        )
     if piece.file.sha256:
         actual = sha256 or file_sha256(path)
         if actual != piece.file.sha256:
-            return (
-                "The file is not the one the recipe names (SHA-256 "
-                + f"{actual} ≠ {piece.file.sha256})."
+            return msg(
+                "tools.message.recipe_file_hash",
+                actual=actual,
+                expected=piece.file.sha256,
             )
     return ""
 
@@ -581,11 +637,15 @@ def check_recipe_files(
     version_match = not recipe.game.versions or clean_version in recipe.game.versions
     warnings: list[str] = []
     if not source_match:
-        warnings.append("This recipe was made for another game.")
+        warnings.append(msg("tools.message.recipe_made_for_another_game"))
     if not version_match:
-        listed = ", ".join(recipe.game.versions)
+        listed = msg_list(recipe.game.versions)
         warnings.append(
-            f"This recipe was made for version {listed}; the game is at {clean_version or 'an unknown version'}."
+            msg(
+                "tools.message.recipe_made_for_version",
+                versions=listed,
+                version=clean_version or msg("tools.message.unknown_version"),
+            )
         )
     requires = requirement_results(recipe, game_root)
     pieces: list[dict[str, object]] = []

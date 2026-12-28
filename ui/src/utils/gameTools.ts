@@ -15,6 +15,8 @@ export interface ToolProgressInput {
   done: number;
   total: number;
   current: string;
+  /** Then `done` and `total` are bytes. Every other step counts files. */
+  downloading?: boolean | undefined;
 }
 
 export interface ToolActionState {
@@ -67,15 +69,11 @@ export const toolProgressPercent = ({ done, total }: ToolProgressInput): number 
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 };
 
-/** A download reports bytes and says so in its text; every other step counts files. */
-// python-text: core/unity_tools.py and core/api_mixins/game_tools.py start the text of a download with "Downloading ".
-export const isToolDownload = (current: string): boolean => current.startsWith("Downloading ");
-
 // "12 of 100 files - bg/room.png", "0.4 MB of 0.7 MB - Downloading BepInEx ...", or a
 // plain "Working..." before the total is known.
-export const formatToolProgress = ({ done, total, current }: ToolProgressInput): string => {
+export const formatToolProgress = ({ done, total, current, downloading }: ToolProgressInput): string => {
   if (total <= 0) return t("tools.progress.working");
-  if (isToolDownload(current)) return t("tools.progress.bytes", { done: formatToolBytes(done), total: formatToolBytes(total), step: current });
+  if (downloading) return t("tools.progress.bytes", { done: formatToolBytes(done), total: formatToolBytes(total), step: current });
   return current ? t("tools.progress.files_step", { done, total, step: current }) : t("tools.progress.files", { done, total });
 };
 

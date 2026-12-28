@@ -1627,6 +1627,7 @@ export class MockBackend {
           done: run?.done ?? 0,
           total: run?.total ?? 0,
           current: run?.current ?? "",
+          downloading: false,
           cancel: run?.cancel ?? false,
         };
       }

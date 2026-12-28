@@ -33,6 +33,7 @@ from core.host_platform import (
     windows_known_folder,
 )
 from core.launcher import launch_env_overrides, proton_compat_data_path
+from core.messages import msg, msg_count, msg_join
 from core.save_backup_folder import (
     MSG_UNAVAILABLE,
     game_backup_dir as game_backup_dir,
@@ -45,8 +46,8 @@ INFOLDER_SAVE_DIRS = (
     os.path.join("www", "save"),
     "save",
     "saves",
-    "Save",
-    "Saves",
+    "Save",  # i18n-ignore: name of a folder
+    "Saves",  # i18n-ignore: name of a folder
     "SaveData",
     "savedata",
 )
@@ -447,7 +448,9 @@ def _nested_game_folders(base: str, title: str, game_name: str) -> list[str]:
 
 # AppData\LocalLow and Documents usually hold a container (developer or
 # "My Games") one level above the game's own save folder.
-_NESTED_SAVE_ROOTS = frozenset({"AppData LocalLow", "Documents", "My Documents"})
+_NESTED_SAVE_ROOTS = frozenset(
+    {"AppData LocalLow", "Documents", "My Documents"}
+)  # i18n-ignore: names of folders in Windows
 
 
 def detect_save_locations(
@@ -484,8 +487,10 @@ def detect_save_locations(
             results.append(
                 {
                     "path": storage,
-                    "type": "Web Player",
-                    "description": "Built-in web player storage (browser saves, cookies and cache)",
+                    "type": msg("tools.message.web_player"),
+                    "description": msg(
+                        "tools.message.built_in_web_player_storage_browser"
+                    ),
                     "eligible": True,
                 }
             )
@@ -533,20 +538,21 @@ def detect_save_locations(
             is_www = name == os.path.join("www", "save")
             add(
                 os.path.join(game_dir, name),
-                "RPGMaker MV/MZ" if is_www else "Game folder",
-                "RPGMaker MV/MZ web save folder"
+                msg("tools.message.rpgmaker_mv_mz")
                 if is_www
-                else f'Found "{name}/" folder next to executable',
+                else msg("tools.message.game_folder"),
+                msg("tools.message.rpgmaker_mv_mz_web_save_folder")
+                if is_www
+                else msg("tools.message.found_folder_next_to_executable", name=name),
             )
 
         # Loose save files (.dat excluded: too many games ship data as .dat)
         found = loose_save_files(game_dir)
         if found:
-            noun = "file" if len(found) == 1 else "files"
             add(
                 game_dir,
-                "Game folder",
-                f"Found {len(found)} save {noun} in the game folder",
+                msg("tools.message.game_folder"),
+                msg_count("tools.message.save_files_in_game_folder", len(found)),
             )
 
     # ── 2. Check Ren'Py native save path (~/.renpy/) ──
@@ -564,7 +570,7 @@ def detect_save_locations(
             add(
                 candidate,
                 "Ren'Py",
-                f"Ren'Py native save folder: {candidate}",
+                msg("tools.message.renpy_native_save_folder", path=candidate),
                 own=_is_own_folder(candidate, title_clean, game_name, renpy=True),
             )
 
@@ -575,24 +581,39 @@ def detect_save_locations(
                 os.path.join(user_home, "AppData", "Roaming")
                 if _profile_home
                 else str(os.environ.get("APPDATA") or ""),
-                "AppData Roaming",
+                "AppData Roaming",  # i18n-ignore: names of folders in Windows
             ),
             (
                 os.path.join(user_home, "AppData", "Local")
                 if _profile_home
                 else str(os.environ.get("LOCALAPPDATA") or ""),
-                "AppData Local",
+                "AppData Local",  # i18n-ignore: names of folders in Windows
             ),
-            (os.path.join(user_home, "AppData", "LocalLow"), "AppData LocalLow"),
-            (os.path.join(user_home, "Documents"), "Documents"),
-            (os.path.join(user_home, "Saved Games"), "Saved Games"),
+            (
+                os.path.join(user_home, "AppData", "LocalLow"),
+                "AppData LocalLow",  # i18n-ignore: names of folders in Windows
+            ),
+            (
+                os.path.join(user_home, "Documents"),
+                "Documents",  # i18n-ignore: names of folders in Windows
+            ),
+            (
+                os.path.join(user_home, "Saved Games"),
+                "Saved Games",  # i18n-ignore: names of folders in Windows
+            ),
         ]
         if not _profile_home:
             # OneDrive (and the user) can move Documents and Saved Games out
             # of the profile folder; games save to wherever they now are.
             for folder_id, label in (
-                (WINDOWS_FOLDER_DOCUMENTS, "Documents"),
-                (WINDOWS_FOLDER_SAVED_GAMES, "Saved Games"),
+                (
+                    WINDOWS_FOLDER_DOCUMENTS,
+                    "Documents",  # i18n-ignore: names of folders in Windows
+                ),
+                (
+                    WINDOWS_FOLDER_SAVED_GAMES,
+                    "Saved Games",  # i18n-ignore: names of folders in Windows
+                ),
             ):
                 moved = windows_known_folder(folder_id)
                 if moved and not any(
@@ -649,8 +670,10 @@ def detect_save_locations(
                     if os.path.isdir(candidate):
                         add(
                             candidate,
-                            "Linux Profile",
-                            f"Linux save/config folder: {candidate}",
+                            msg("tools.message.linux_profile"),
+                            msg(
+                                "tools.message.linux_save_config_folder", path=candidate
+                            ),
                             own=_is_own_profile_folder(entry, title_clean, game_name),
                         )
         except OSError:
@@ -687,12 +710,24 @@ def detect_save_locations(
     users_dir = os.path.join(actual_prefix, "drive_c", "users")
     if os.path.isdir(users_dir):
         appdata_variants = [
-            ("AppData/Roaming", "AppData Roaming"),
-            ("AppData/Local", "AppData Local"),
-            ("AppData/LocalLow", "AppData LocalLow"),
-            ("My Documents", "My Documents"),
-            ("Documents", "Documents"),
-            ("Saved Games", "Saved Games"),
+            (
+                "AppData/Roaming",
+                "AppData Roaming",  # i18n-ignore: names of folders in Windows
+            ),
+            (
+                "AppData/Local",
+                "AppData Local",  # i18n-ignore: names of folders in Windows
+            ),
+            (
+                "AppData/LocalLow",
+                "AppData LocalLow",  # i18n-ignore: names of folders in Windows
+            ),
+            (
+                "My Documents",  # i18n-ignore: names of folders in Windows
+                "My Documents",  # i18n-ignore: names of folders in Windows
+            ),
+            ("Documents", "Documents"),  # i18n-ignore: names of folders in Windows
+            ("Saved Games", "Saved Games"),  # i18n-ignore: names of folders in Windows
         ]
         try:
             user_folders = os.listdir(users_dir)
@@ -723,7 +758,10 @@ def detect_save_locations(
                                 add(
                                     child,
                                     "Ren'Py",
-                                    f"Ren'Py save folder in Wine prefix: {child}",
+                                    msg(
+                                        "tools.message.renpy_save_folder_in_wine_prefix",
+                                        path=child,
+                                    ),
                                     own=_is_own_folder(
                                         child, title_clean, game_name, renpy=True
                                     ),
@@ -739,7 +777,7 @@ def detect_save_locations(
                                 for child in children:
                                     add(
                                         child,
-                                        f"Wine Prefix ({label})",
+                                        msg("tools.message.wine_prefix", name=label),
                                         f"{label}/{entry}/{os.path.basename(child)}",
                                         own=_is_own_folder(child, title, game_name),
                                     )
@@ -749,7 +787,7 @@ def detect_save_locations(
                         if _name_matches_game(entry, title_clean, game_name):
                             add(
                                 candidate,
-                                f"Wine Prefix ({label})",
+                                msg("tools.message.wine_prefix", name=label),
                                 f"{label}/{entry}",
                                 own=_is_own_profile_folder(
                                     entry, title_clean, game_name
@@ -888,17 +926,15 @@ def validate_save_override(path: str, backups_root: str | Sequence[str]) -> str:
     if "\0" in expanded:
         # realpath() (inside is_within) raises ValueError for an embedded NUL;
         # report it as a bad path instead of letting it escape the API.
-        raise GameSavesError("The saves folder path is not valid")
+        raise GameSavesError(msg("tools.message.saves_folder_path_not_valid"))
     if not os.path.isabs(expanded):
-        raise GameSavesError("The saves folder must be an absolute path")
+        raise GameSavesError(msg("tools.message.saves_folder_must_absolute_path"))
     normalized = os.path.normpath(expanded)
     roots = [backups_root] if isinstance(backups_root, str) else backups_root
     if any(is_within(normalized, root) for root in roots):
-        raise GameSavesError(
-            "The saves folder cannot be inside wLib's save backups folder"
-        )
+        raise GameSavesError(msg("tools.message.saves_folder_cannot_inside_wlibs_save"))
     if os.path.exists(normalized) and not os.path.isdir(normalized):
-        raise GameSavesError("The saves folder path is a file, not a folder")
+        raise GameSavesError(msg("tools.message.saves_folder_path_file_not_folder"))
     return normalized
 
 
@@ -1121,7 +1157,7 @@ def resolve_backup(backups_root: str, game_id: int, backup_name: str) -> str:
     """Path of a named backup, rejecting anything outside the game's backups."""
     name = str(backup_name or "")
     if not BACKUP_NAME_PATTERN.match(name):
-        raise GameSavesError("Unknown backup")
+        raise GameSavesError(msg("tools.message.unknown_backup"))
     backup_dir = game_backup_dir(backups_root, game_id)
     path = os.path.join(backup_dir, name)
     if (
@@ -1129,7 +1165,7 @@ def resolve_backup(backups_root: str, game_id: int, backup_name: str) -> str:
         or not os.path.isdir(path)
         or not is_within(path, backup_dir)
     ):
-        raise GameSavesError("That backup no longer exists")
+        raise GameSavesError(msg("tools.message.backup_no_longer_exists"))
     return path
 
 
@@ -1236,7 +1272,7 @@ def _copy_tree(
         target = os.path.join(destination, rel)
         if not is_within(os.path.realpath(target), root_real):
             raise OSError(
-                f"'{rel}' is a symbolic link that points outside the saves folder"
+                msg("tools.message.symbolic_link_points_outside_saves_folder", path=rel)
             )
         make_dirs_below(destination, rel)
     for rel in tree.files:
@@ -1244,7 +1280,7 @@ def _copy_tree(
         parent = os.path.dirname(target)
         if not is_within(os.path.realpath(parent), root_real):
             raise OSError(
-                f"'{rel}' is under a symbolic link that points outside the saves folder"
+                msg("tools.message.under_symbolic_link_points_outside_saves", path=rel)
             )
         if os.path.dirname(rel):
             make_dirs_below(destination, os.path.dirname(rel))
@@ -1435,29 +1471,27 @@ def backup_saves(
     real one, and two processes can back up one game at the same time.
     """
     if not os.path.isdir(saves_dir):
-        raise NothingToBackUpError(
-            "The saves folder does not exist, so there is nothing to back up"
-        )
+        raise NothingToBackUpError(msg("tools.message.saves_folder_does_not_exist"))
     if not is_available(backups_root):
         raise GameSavesError(MSG_UNAVAILABLE)
     if is_within(backups_root, saves_dir):
         raise GameSavesError(
-            "The saves folder contains wLib's save backups folder, so it cannot be backed up"
+            msg("tools.message.saves_folder_contains_wlibs_save_backups")
         )
     if is_within(saves_dir, backups_root):
         raise GameSavesError(
-            "The saves folder is inside wLib's save backups folder, so it cannot be backed up"
+            msg("tools.message.saves_folder_inside_wlibs_save_backups")
         )
 
     try:
         tree = scan_tree(saves_dir) if files is None else _file_list(saves_dir, files)
     except OSError as exc:
         raise GameSavesError(
-            f"Backup failed: part of the saves folder cannot be read: {exc}"
+            msg("tools.message.backup_failed_part_of_saves_folder", reason=exc)
         ) from exc
     if not tree.files:
         raise NothingToBackUpError(
-            "The saves folder is empty, so there is nothing to back up"
+            msg("tools.message.saves_folder_empty_so_there_nothing")
         )
 
     backup_dir = game_backup_dir(backups_root, game_id, title)
@@ -1484,7 +1518,7 @@ def backup_saves(
             shutil.rmtree(partial, ignore_errors=True)
         if not is_available(backups_root):
             raise GameSavesError(MSG_UNAVAILABLE) from exc
-        raise GameSavesError(f"Backup failed: {exc}") from exc
+        raise GameSavesError(msg("tools.message.backup_failed", reason=exc)) from exc
 
     if on_created is not None:
         try:
@@ -1492,7 +1526,7 @@ def backup_saves(
         except OSError as exc:
             shutil.rmtree(final, ignore_errors=True)
             raise GameSavesError(
-                f"Backup failed: could not record its folder: {exc}"
+                msg("tools.message.backup_failed_could_not_record_folder", reason=exc)
             ) from exc
 
     if reason is not None:
@@ -1552,29 +1586,25 @@ def import_saves(
     the first write to `saves_dir`.
     """
     if not os.path.isdir(source):
-        raise GameSavesError("The folder to import does not exist")
+        raise GameSavesError(msg("tools.message.folder_to_import_does_not_exist"))
     if "\0" in saves_dir:
         # realpath() raises ValueError for an embedded NUL; keep it a clean error.
-        raise GameSavesError("The saves folder path is not valid")
+        raise GameSavesError(msg("tools.message.saves_folder_path_not_valid"))
     if paths_overlap(source, saves_dir):
-        raise GameSavesError(
-            "The folder to import cannot be the saves folder, inside it, or contain it"
-        )
+        raise GameSavesError(msg("tools.message.folder_to_import_cannot_saves_folder"))
     if os.path.lexists(saves_dir) and not os.path.isdir(saves_dir):
-        raise GameSavesError("The saves folder path is a file, not a folder")
+        raise GameSavesError(msg("tools.message.saves_folder_path_file_not_folder"))
 
     try:
         tree = scan_tree(source)
     except OSError as exc:
         raise GameSavesError(
-            f"Part of the folder to import cannot be read: {exc}"
+            msg("tools.message.part_of_folder_to_import", reason=exc)
         ) from exc
     if not tree.files:
-        raise GameSavesError("The folder to import has no files")
+        raise GameSavesError(msg("tools.message.folder_to_import_has_no_files"))
     if is_within(saves_dir, backups_root):
-        raise GameSavesError(
-            "The saves folder cannot be inside wLib's save backups folder"
-        )
+        raise GameSavesError(msg("tools.message.saves_folder_cannot_inside_wlibs_save"))
     saves_real = os.path.realpath(saves_dir)
     for rel in tree.dirs:
         target = os.path.join(saves_dir, rel)
@@ -1582,16 +1612,16 @@ def import_saves(
             os.path.realpath(target), saves_real
         ):
             raise GameSavesError(
-                f"Cannot import: '{rel}' is a symbolic link outside the saves folder"
+                msg("tools.message.cannot_import_symbolic_link_outside_saves", path=rel)
             )
         if os.path.lexists(target) and not os.path.isdir(target):
             raise GameSavesError(
-                f"Cannot import: '{rel}' is a folder in the import but a file in the saves folder"
+                msg("tools.message.cannot_import_folder_in_import_but", path=rel)
             )
     for rel in tree.files:
         if os.path.isdir(os.path.join(saves_dir, rel)):
             raise GameSavesError(
-                f"Cannot import: '{rel}' is a file in the import but a folder in the saves folder"
+                msg("tools.message.cannot_import_file_in_import_but", path=rel)
             )
 
     backup: BackupInfo | None = None
@@ -1621,16 +1651,19 @@ def import_saves(
             backup = None
         except GameSavesError as exc:
             raise GameSavesError(
-                f"Import stopped to protect the current saves: {exc}"
+                msg("tools.message.import_stopped_to_protect_current_saves", reason=exc)
             ) from exc
 
     try:
         _copy_tree(source, saves_dir, tree, touch=True)
     except (OSError, shutil.Error) as exc:
-        hint = (
-            f" Your previous saves were backed up as {backup.name}." if backup else ""
-        )
-        raise GameSavesError(f"Import failed part way: {exc}.{hint}") from exc
+        failed = msg("tools.message.import_failed_part_way", reason=exc)
+        if backup:
+            backed_up = msg(
+                "tools.message.your_previous_saves_backed_up_as", name=backup.name
+            )
+            failed = msg_join((failed, backed_up))
+        raise GameSavesError(failed) from exc
 
     return ImportInfo(
         files=len(tree.files),

@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from core.messages import msg
+
 # The UniversalUnityDemosaics keyword list ("Mozaic search strings").
 UUD_KEYWORDS: tuple[bytes, ...] = (
     b"mozaic",
@@ -56,7 +58,7 @@ IGNORED_PARTS: tuple[str, ...] = (
     "pixelsnap",
     "pixel_snap",
     "pixelperfect",
-    "pixel perfect",
+    "pixel perfect",  # i18n-ignore: words in names of files
     "pixel-perfect",
     "subpixelmorphological",
     "naninovel_transition_pixelate",
@@ -278,7 +280,7 @@ def _cstr(data: bytes, at: int) -> tuple[bytes, int]:
 
 def _lzma_raw(data: bytes, size: int) -> bytes:
     if len(data) < 5:
-        raise BundleError("LZMA block too short")
+        raise BundleError(msg("internal.unity_decensor_scan.lzma_block_too_short"))
     props = data[0]
     dict_size = struct.unpack_from("<I", data, 1)[0]
     lc, rest = props % 9, props // 9
@@ -304,18 +306,20 @@ def _decompress(kind: int, data: bytes, size: int) -> bytes:
     if kind == 0:
         return data
     if size > _MAX_BLOCK:
-        raise BundleError("Block too large")
+        raise BundleError(msg("internal.unity_decensor_scan.block_too_large"))
     try:
         if kind == 1:
             out = _lzma_raw(data, size)
         elif kind in (2, 3):
             out = lz4.block.decompress(data, uncompressed_size=size)
         else:
-            raise BundleError(f"Unsupported compression {kind}")
+            raise BundleError(
+                msg("internal.unity_decensor_scan.unsupported_compression", kind=kind)
+            )
     except (lzma.LZMAError, lz4.block.LZ4BlockError, ValueError) as exc:
         raise BundleError(str(exc)) from exc
     if len(out) != size:
-        raise BundleError("Block size mismatch")
+        raise BundleError(msg("internal.unity_decensor_scan.block_size_mismatch"))
     return out
 
 
@@ -329,23 +333,25 @@ class _Bundle:
 def _read_bundle_index(stream: _Reader) -> _Bundle:
     head = stream.read_at(0, 512)
     if not head.startswith(b"UnityFS\x00"):
-        raise BundleError("Not a UnityFS bundle")
+        raise BundleError(msg("internal.unity_decensor_scan.not_unityfs_bundle"))
     try:
         version = struct.unpack_from(">I", head, 8)[0]
         _, at = _cstr(head, 12)
         _, at = _cstr(head, at)
         _size, packed, unpacked, flags = struct.unpack_from(">qIII", head, at)
     except (ValueError, struct.error) as exc:
-        raise BundleError("Damaged bundle header") from exc
+        raise BundleError(
+            msg("internal.unity_decensor_scan.damaged_bundle_header")
+        ) from exc
     at += 20
     if version >= 7:
         at = (at + 15) & ~15
     if packed > 64 * 1024 * 1024 or unpacked > 256 * 1024 * 1024:
-        raise BundleError("Blocks info too large")
+        raise BundleError(msg("internal.unity_decensor_scan.blocks_info_too_large"))
     info_at = stream.size - packed if flags & 0x80 else at
     raw = stream.read_at(info_at, packed)
     if len(raw) != packed:
-        raise BundleError("Truncated blocks info")
+        raise BundleError(msg("internal.unity_decensor_scan.truncated_blocks_info"))
     info = _decompress(flags & 0x3F, raw, unpacked)
     data_start = at if flags & 0x80 else at + packed
     if flags & 0x200:
@@ -355,7 +361,7 @@ def _read_bundle_index(stream: _Reader) -> _Bundle:
         (count,) = struct.unpack_from(">i", info, q)
         q += 4
         if count < 0 or count > 10_000_000:
-            raise BundleError("Invalid block count")
+            raise BundleError(msg("internal.unity_decensor_scan.invalid_block_count"))
         blocks: list[tuple[int, int, int]] = []
         for _ in range(count):
             usize, csize, bflags = struct.unpack_from(">IIH", info, q)
@@ -364,7 +370,7 @@ def _read_bundle_index(stream: _Reader) -> _Bundle:
         (nodes,) = struct.unpack_from(">i", info, q)
         q += 4
         if nodes < 0 or nodes > 10_000_000:
-            raise BundleError("Invalid node count")
+            raise BundleError(msg("internal.unity_decensor_scan.invalid_node_count"))
         wanted: list[tuple[int, int]] = []
         for _ in range(nodes):
             offset, size, _node_flags = struct.unpack_from(">qqI", info, q)
@@ -376,7 +382,9 @@ def _read_bundle_index(stream: _Reader) -> _Bundle:
             ):
                 wanted.append((offset, offset + size))
     except (ValueError, struct.error) as exc:
-        raise BundleError("Damaged blocks info") from exc
+        raise BundleError(
+            msg("internal.unity_decensor_scan.damaged_blocks_info")
+        ) from exc
     return _Bundle(blocks, wanted, data_start)
 
 
@@ -430,16 +438,22 @@ def scan_bundle(path: Path, search: _Search, cancelled: Callable[[], bool]) -> N
                         size = min(_CHUNK, b - at)
                         chunk = reader.read_at(block_at + (at - lo), size)
                         if len(chunk) != size:
-                            raise BundleError("Truncated bundle data")
+                            raise BundleError(
+                                msg(
+                                    "internal.unity_decensor_scan.truncated_bundle_data"
+                                )
+                            )
                         search.feed(chunk)
                         at += size
                 continue
             raw = reader.read_at(block_at, csize)
             if len(raw) != csize:
-                raise BundleError("Truncated bundle data")
+                raise BundleError(
+                    msg("internal.unity_decensor_scan.truncated_bundle_data")
+                )
             search.feed(_decompress(kind, raw, usize))
         if offset > reader.size:
-            raise BundleError("Truncated bundle data")
+            raise BundleError(msg("internal.unity_decensor_scan.truncated_bundle_data"))
     finally:
         reader.close()
 
@@ -488,9 +502,11 @@ def _iter_asset_files(data: Path) -> Iterator[Path]:
 
 
 def _code_files(data: Path) -> list[Path]:
-    managed = data / "Managed"
+    managed = data / "Managed"  # i18n-ignore: names of folders
     files = sorted(managed.glob("Assembly-CSharp*.dll")) if managed.is_dir() else []
-    metadata = data / "il2cpp_data" / "Metadata" / "global-metadata.dat"
+    metadata = (
+        data / "il2cpp_data" / "Metadata" / "global-metadata.dat"
+    )  # i18n-ignore: names of folders
     if metadata.is_file():
         files.append(metadata)
     return [path for path in files if path.is_file() and not path.is_symlink()]
@@ -512,7 +528,7 @@ def scan(
     result = ScanResult()
     if not data.is_dir():
         return result
-    managed = data / "Managed"
+    managed = data / "Managed"  # i18n-ignore: name of a folder
     result.live2d = managed.is_dir() and any(managed.glob("Live2D*.dll"))
     assets = list(_iter_asset_files(data))
     code = _code_files(data)

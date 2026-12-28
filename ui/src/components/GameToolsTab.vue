@@ -20,7 +20,6 @@ import {
   consoleHint,
   formatToolBytes,
   formatToolProgress,
-  isToolDownload,
   getDecryptState,
   getExtractState,
   getResumableToolAction,
@@ -433,11 +432,9 @@ const decensorRunning = computed(() => isDecensorAction(busy.value));
 const decensorState = computed(() => decensorButtons(decensor.value, isBusy.value, decensorNoneLeft.value));
 const decensorInstalled = computed(() => decensor.value?.installed ?? null);
 const decensorLog = computed(() => (decensorInstalled.value ? logText(decensorInstalled.value) : null));
-const decensorProgressText = computed(() =>
-  decensorProgress(busy.value, progress.value?.done ?? 0, progress.value?.total ?? 0, progress.value?.current ?? ""),
-);
+const decensorProgressText = computed(() => decensorProgress(busy.value, progressInput.value));
 const decensorPercent = computed(() =>
-  busy.value === "decensor_scan" || isToolDownload(progress.value?.current ?? "") ? toolProgressPercent(progressInput.value) : 0,
+  busy.value === "decensor_scan" || progressInput.value.downloading ? toolProgressPercent(progressInput.value) : 0,
 );
 const repoLabel = (url: string): string => url.replace(/^https:\/\/github\.com\//, "");
 
@@ -484,6 +481,7 @@ const progressInput = computed(() => ({
   done: progress.value?.done ?? 0,
   total: progress.value?.total ?? 0,
   current: progress.value?.current ?? "",
+  downloading: !!progress.value?.downloading,
 }));
 
 // Runs one tool call; the tab stays locked until it returns, and a response for a game

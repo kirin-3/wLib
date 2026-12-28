@@ -26,7 +26,9 @@ from core._save_io import (
     read_fingerprint,
     reject_symlink,
     revision_of,
+    unknown_name,
 )
+from core.messages import msg
 from core.rpgm_saves import (
     MAX_BONUS,
     MAX_COUNT,
@@ -76,8 +78,13 @@ EXT_TO_FORMAT = {
 FORMAT_TO_EXT = {fmt: ext for ext, fmt in EXT_TO_FORMAT.items()}
 
 SLOT_NAME = re.compile(r"^save(\d+)\.(rxdata|rvdata|rvdata2)$", re.IGNORECASE)
-ALLOWED_RELATIVES = ("", "Save", "Saves", "savedata")
-_SUBFOLDERS = ("Save", "Saves", "savedata")
+ALLOWED_RELATIVES = (
+    "",
+    "Save",
+    "Saves",
+    "savedata",
+)  # i18n-ignore: names of files and folders
+_SUBFOLDERS = ("Save", "Saves", "savedata")  # i18n-ignore: names of files and folders
 
 
 def format_for_name(name: str) -> str:
@@ -85,7 +92,9 @@ def format_for_name(name: str) -> str:
     for ext, fmt in EXT_TO_FORMAT.items():
         if lower.endswith(ext):
             return fmt
-    raise RpgmSaveError("Unknown RGSS save format", "unsupported_format")
+    raise RpgmSaveError(
+        msg("internal.rgss_saves.unknown_rgss_save_format"), "unsupported_format"
+    )
 
 
 # ----------------------------------------------------------------------- slots
@@ -228,24 +237,48 @@ def resolve_slot(
         or os.sep in name
         or SLOT_NAME.match(name) is None
     ):
-        raise RpgmSaveError("That save file is not available", "not_found")
+        raise RpgmSaveError(msg("tools.message.save_file_not_available"), "not_found")
     for slot in list_slots(exe_folder, effective):
         if slot["file"] == name:
             folder = cast(str, slot["folder"])
             relative = cast("str | None", slot["relative"])
             return os.path.join(folder, name), folder, relative
-    raise RpgmSaveError("That save file is not available", "not_found")
+    raise RpgmSaveError(msg("tools.message.save_file_not_available"), "not_found")
 
 
 # ----------------------------------------------------------------------- names
 
-_XP_DEFAULT_PARAMS = ("Max HP", "Max SP", "STR", "DEX", "AGI", "INT")
+_ID = msg("tools.save_editor.id_field")
+_XP_DEFAULT_PARAMS = (
+    msg("tools.save_editor.max_hp"),
+    msg("tools.save_editor.max_sp"),
+    "STR",
+    "DEX",
+    "AGI",
+    "INT",
+)
 _XP_PARAM_IVARS = (b"@hp", b"@sp", b"@str", b"@dex", b"@agi", b"@int")
 
-_VX_DEFAULT_PARAMS = ("Max HP", "Max MP", "ATK", "DEF", "SPI", "AGI")
+_VX_DEFAULT_PARAMS = (
+    msg("tools.save_editor.max_hp"),
+    msg("tools.save_editor.max_mp"),
+    "ATK",
+    "DEF",
+    "SPI",
+    "AGI",
+)
 _VX_PARAM_IVARS = (b"@hp", b"@mp", b"@atk", b"@def", b"@spi", b"@agi")
 
-_VXACE_DEFAULT_PARAMS = ("Max HP", "Max MP", "ATK", "DEF", "MAT", "MDF", "AGI", "LUK")
+_VXACE_DEFAULT_PARAMS = (
+    msg("tools.save_editor.max_hp"),
+    msg("tools.save_editor.max_mp"),
+    "ATK",
+    "DEF",
+    "MAT",
+    "MDF",
+    "AGI",
+    "LUK",
+)
 
 
 def _unwrap_link(node: MarshalNode | None) -> MarshalNode | None:
@@ -371,14 +404,24 @@ def load_rgss_names(folder: str, fmt: str) -> JsonDict:
     """Load database names from `<folder>/Data/*.<ext>` or the RGSS archive."""
     ext = FORMAT_TO_EXT.get(fmt)
     if ext is None:
-        raise RpgmSaveError("Unknown RGSS save format", "unsupported_format")
+        raise RpgmSaveError(
+            msg("internal.rgss_saves.unknown_rgss_save_format"), "unsupported_format"
+        )
 
-    items = _db_entries(_read_data_root(folder, "Items", ext), "item", fmt)
-    weapons = _db_entries(_read_data_root(folder, "Weapons", ext), "weapon", fmt)
-    armors = _db_entries(_read_data_root(folder, "Armors", ext), "armor", fmt)
+    items = _db_entries(
+        _read_data_root(folder, "Items", ext), "item", fmt
+    )  # i18n-ignore: names of files and folders
+    weapons = _db_entries(
+        _read_data_root(folder, "Weapons", ext), "weapon", fmt
+    )  # i18n-ignore: names of files and folders
+    armors = _db_entries(
+        _read_data_root(folder, "Armors", ext), "armor", fmt
+    )  # i18n-ignore: names of files and folders
 
     actors: dict[str, str] = {}
-    actors_root = _unwrap_link(_read_data_root(folder, "Actors", ext))
+    actors_root = _unwrap_link(
+        _read_data_root(folder, "Actors", ext)
+    )  # i18n-ignore: names of files and folders
     if isinstance(actors_root, ArrayNode):
         for index, raw_row in enumerate(actors_root.items):
             if index == 0:
@@ -387,7 +430,9 @@ def load_rgss_names(folder: str, fmt: str) -> JsonDict:
             if isinstance(row, ObjectNode):
                 actors[str(index)] = strip_escapes(_node_text(_ivar(row, b"@name")))
 
-    system = _unwrap_link(_read_data_root(folder, "System", ext))
+    system = _unwrap_link(
+        _read_data_root(folder, "System", ext)
+    )  # i18n-ignore: names of files and folders
     switches = _name_list(_ivar(system, b"@switches"))
     variables = _name_list(_ivar(system, b"@variables"))
 
@@ -786,7 +831,7 @@ def build_view(
                 {
                     "id": ident,
                     "count": count_node.value,
-                    "name": known if known else f"Unknown {category} #{ident}",
+                    "name": known if known else unknown_name(category, ident),
                     "known": known is not None,
                     "ref": _node_ref(count_node, editable_ids),
                 }
@@ -834,7 +879,7 @@ def decode_save(data: bytes) -> list[MarshalNode]:
         return load_all(data)
     except MarshalUnsupported as exc:
         raise UnsupportedSaveFormat(
-            "This save format is not supported (it may be encrypted or compressed by a script)"
+            msg("tools.message.save_format_not_supported_may_encrypted")
         ) from exc
 
 
@@ -844,14 +889,18 @@ def load_save(path: str, names: Mapping[str, object]) -> JsonDict:
         with open(path, "rb") as handle:
             st = os.fstat(handle.fileno())
             if st.st_size > MAX_BYTES:
-                raise UnsupportedSaveFormat("This save file is too large to open")
+                raise UnsupportedSaveFormat(
+                    msg("tools.message.save_file_too_large_to_open")
+                )
             data = handle.read(MAX_BYTES + 1)
     except UnsupportedSaveFormat:
         raise
     except OSError as exc:
-        raise RpgmSaveError("The save file could not be read", "read_failed") from exc
+        raise RpgmSaveError(
+            msg("tools.message.save_file_could_not_read"), "read_failed"
+        ) from exc
     if len(data) > MAX_BYTES:
-        raise UnsupportedSaveFormat("This save file is too large to open")
+        raise UnsupportedSaveFormat(msg("tools.message.save_file_too_large_to_open"))
     fmt = format_for_name(os.path.basename(path))
     dumps = decode_save(data)
     raw, _nodes_by_id, editable_ids = project_dumps(dumps)
@@ -881,14 +930,16 @@ def _plain_int(value: object) -> bool:
 
 def _check_int(value: object, low: int, high: int, label: str) -> int:
     if not _plain_int(value):
-        raise InvalidPatch(f"{label} must be a whole number")
+        raise InvalidPatch(msg("internal.rgss_saves.must_whole_number", name=label))
     number = int(cast(int, value))
     if number < low or number > high:
-        raise InvalidPatch(f"{label} must be from {low} to {high}")
+        raise InvalidPatch(
+            msg("tools.save_editor.must_be_from_to", field=label, low=low, high=high)
+        )
     return number
 
 
-def _check_id(value: object, label: str = "Id") -> int:
+def _check_id(value: object, label: str = _ID) -> int:
     return _check_int(value, 1, MAX_ID, label)
 
 
@@ -904,7 +955,7 @@ def _set_int_ivar(obj: ObjectNode, name: bytes, value: int) -> None:
             else:
                 obj.attributes[idx] = (sym, IntNode(value))
             return
-    raise InvalidPatch("That value does not exist in the save")
+    raise InvalidPatch(msg("tools.message.value_does_not_exist_in_save"))
 
 
 def _set_string(node: StringNode, value: str) -> None:
@@ -912,8 +963,8 @@ def _set_string(node: StringNode, value: str) -> None:
     its marker, so it takes only ASCII text)."""
     if node.encode_text(value) is None:
         if node.edit_codec() == "ascii":
-            raise InvalidPatch("This text can only hold ASCII characters")
-        raise InvalidPatch("This text cannot be edited")
+            raise InvalidPatch(msg("tools.message.text_can_only_hold_ascii_characters"))
+        raise InvalidPatch(msg("tools.message.text_cannot_edited"))
     node.set_text(value)
 
 
@@ -930,63 +981,65 @@ def _apply_set_node(
 ) -> None:
     raw_id = patch.get("node")
     if not isinstance(raw_id, int) or isinstance(raw_id, bool):
-        raise InvalidPatch("A node id is required")
+        raise InvalidPatch(msg("internal.rgss_saves.node_id_required"))
     target = nodes_by_id.get(raw_id)
     if target is None:
-        raise InvalidPatch("That value does not exist in the save")
+        raise InvalidPatch(msg("tools.message.value_does_not_exist_in_save"))
     if raw_id not in editable_ids:
-        raise InvalidPatch("This value is read-only")
+        raise InvalidPatch(msg("tools.message.value_read_only"))
     value = patch.get("value")
     if isinstance(target, BoolNode):
         if not isinstance(value, bool):
-            raise InvalidPatch("The new value must keep the type of the old one")
+            raise InvalidPatch(msg("tools.message.new_value_must_keep_type"))
         target.value = value
         return
     if isinstance(target, IntNode):
         if target is gold_node:
-            number = _check_int(value, 0, MAX_GOLD, "Gold")
+            number = _check_int(value, 0, MAX_GOLD, msg("tools.save_editor.gold_field"))
         else:
             if not _plain_int(value):
-                raise InvalidPatch("This value must be a whole number")
+                raise InvalidPatch(msg("internal.rgss_saves.value_must_whole_number"))
             number = int(cast(int, value))
             if abs(number) > MAX_VARIABLE:
-                raise InvalidPatch("The number is too large")
+                raise InvalidPatch(msg("tools.save_editor.number_too_large"))
         target.set_value(number)
         return
     if isinstance(target, FloatNode):
         if not _is_number(value):
-            raise InvalidPatch("The new value must keep the type of the old one")
+            raise InvalidPatch(msg("tools.message.new_value_must_keep_type"))
         number_f = float(cast(float, value))
         if not math.isfinite(number_f):
-            raise InvalidPatch("The number is not valid")
+            raise InvalidPatch(msg("tools.message.number_not_valid"))
         if abs(number_f) > MAX_VARIABLE:
-            raise InvalidPatch("The number is too large")
+            raise InvalidPatch(msg("tools.save_editor.number_too_large"))
         target.set_value(number_f)
         return
     if isinstance(target, StringNode):
         if not isinstance(value, str):
-            raise InvalidPatch("The new value must keep the type of the old one")
+            raise InvalidPatch(msg("tools.message.new_value_must_keep_type"))
         if len(value) > MAX_STRING:
-            raise InvalidPatch("The text is too long")
+            raise InvalidPatch(msg("tools.message.text_too_long"))
         if not target.is_editable_utf8():
-            raise InvalidPatch("This text cannot be edited")
+            raise InvalidPatch(msg("tools.message.text_cannot_edited"))
         _set_string(target, value)
         return
-    raise InvalidPatch("This value is read-only")
+    raise InvalidPatch(msg("tools.message.value_read_only"))
 
 
 def _apply_set_count(sections: _Sections, patch: Mapping[str, object]) -> None:
     kind = patch.get("kind")
     ivar_map = {"item": b"@items", "weapon": b"@weapons", "armor": b"@armors"}
     if not isinstance(kind, str) or kind not in ivar_map:
-        raise InvalidPatch("Unknown inventory kind")
+        raise InvalidPatch(msg("internal.rgss_saves.unknown_inventory_kind"))
     ident = _check_id(patch.get("id"))
-    count = _check_int(patch.get("count"), 0, MAX_COUNT, "Count")
+    count = _check_int(
+        patch.get("count"), 0, MAX_COUNT, msg("tools.save_editor.count_field")
+    )
     if sections.party is None:
-        raise InvalidPatch("This save has no party")
+        raise InvalidPatch(msg("tools.message.save_has_no_party"))
     held = _unwrap_link(_raw_ivar(sections.party, ivar_map[kind]))
     if not isinstance(held, HashNode):
-        raise InvalidPatch("This save's inventory has an unexpected layout")
+        raise InvalidPatch(msg("tools.message.saves_inventory_has_unexpected_layout"))
     for idx, (k, v) in enumerate(held.pairs):
         if isinstance(k, IntNode) and k.value == ident:
             if count == 0:
@@ -1004,10 +1057,10 @@ def _apply_set_switch(sections: _Sections, patch: Mapping[str, object]) -> None:
     ident = _check_id(patch.get("id"))
     value = patch.get("value")
     if not isinstance(value, bool):
-        raise InvalidPatch("A switch is on or off")
+        raise InvalidPatch(msg("tools.message.switch_on_or_off"))
     arr = _unwrap_link(_raw_ivar(sections.switches, b"@data"))
     if not isinstance(arr, ArrayNode):
-        raise InvalidPatch("This save has no switches data")
+        raise InvalidPatch(msg("tools.message.save_has_no_switches_data"))
     _pad_nil(arr.items, ident)
     existing = arr.items[ident]
     if isinstance(existing, BoolNode):
@@ -1023,7 +1076,7 @@ def _apply_set_variable(
     value = patch.get("value")
     arr = _unwrap_link(_raw_ivar(sections.variables, b"@data"))
     if not isinstance(arr, ArrayNode):
-        raise InvalidPatch("This save has no variables data")
+        raise InvalidPatch(msg("tools.message.save_has_no_variables_data"))
     old = arr.items[ident] if ident < len(arr.items) else None
     is_nil = old is None or isinstance(old, NilNode)
     is_num = (isinstance(old, IntNode) and abs(old.value) <= MAX_SAFE_JS_INT) or (
@@ -1031,13 +1084,13 @@ def _apply_set_variable(
     )
     is_str = isinstance(old, StringNode) and old.is_editable_utf8()
     if not (is_nil or is_num or is_str):
-        raise InvalidPatch("This variable holds a value that cannot be edited")
+        raise InvalidPatch(msg("tools.message.variable_holds_value_cannot_edited"))
 
     if isinstance(value, str):
         if not is_nil and not is_str:
-            raise InvalidPatch("This variable holds a number")
+            raise InvalidPatch(msg("tools.message.variable_holds_number"))
         if len(value) > MAX_STRING:
-            raise InvalidPatch("The text is too long")
+            raise InvalidPatch(msg("tools.message.text_too_long"))
         _pad_nil(arr.items, ident)
         if isinstance(old, StringNode):
             _set_string(old, value)
@@ -1050,16 +1103,16 @@ def _apply_set_variable(
 
     if _is_number(value):
         if is_str:
-            raise InvalidPatch("This variable holds text")
+            raise InvalidPatch(msg("tools.message.variable_holds_text"))
         number = float(cast(float, value))
         if not math.isfinite(number):
-            raise InvalidPatch("The number is not valid")
+            raise InvalidPatch(msg("tools.message.number_not_valid"))
         if abs(number) > MAX_VARIABLE:
-            raise InvalidPatch("The number is too large")
+            raise InvalidPatch(msg("tools.save_editor.number_too_large"))
         if isinstance(old, IntNode) and not _plain_int(number):
             # A game script may use the value as an index or a count, where a
             # decimal number would fail, so a whole number stays whole.
-            raise InvalidPatch("This variable holds a whole number")
+            raise InvalidPatch(msg("tools.message.variable_holds_whole_number"))
         _pad_nil(arr.items, ident)
         if _plain_int(number) and not isinstance(old, FloatNode):
             if isinstance(old, IntNode):
@@ -1072,35 +1125,35 @@ def _apply_set_variable(
             arr.items[ident] = FloatNode(number)
         return
 
-    raise InvalidPatch("A variable holds a number or text")
+    raise InvalidPatch(msg("tools.message.variable_holds_number_or_text"))
 
 
 def _apply_set_actor(
     sections: _Sections, fmt: str, patch: Mapping[str, object]
 ) -> None:
-    ident = _check_id(patch.get("id"), "Actor")
+    ident = _check_id(patch.get("id"), msg("tools.save_editor.actor_field"))
     arr = _unwrap_link(_raw_ivar(sections.actors, b"@data"))
     if not isinstance(arr, ArrayNode):
-        raise InvalidPatch("This save has no actors data")
+        raise InvalidPatch(msg("tools.message.save_has_no_actors_data"))
     raw_actor = arr.items[ident] if ident < len(arr.items) else None
     actor = _expect_class(raw_actor, "Game_Actor")
     if actor is None:
-        raise InvalidPatch("That actor is not in the save")
+        raise InvalidPatch(msg("tools.message.actor_not_in_save"))
 
     field = patch.get("field")
     value = patch.get("value")
 
     if field == "name":
         if not isinstance(value, str) or not value.strip() or len(value) > MAX_NAME:
-            raise InvalidPatch("The name must be text of 1 to 200 characters")
+            raise InvalidPatch(msg("internal.rgss_saves.name_must_text_of_1"))
         name_node = _raw_ivar(actor, b"@name")
         if not isinstance(name_node, StringNode) or not name_node.is_editable_utf8():
-            raise InvalidPatch("This actor's name cannot be edited")
+            raise InvalidPatch(msg("tools.message.actors_name_cannot_edited"))
         _set_string(name_node, value)
         return
 
     if field == "level":
-        level = _check_int(value, 1, MAX_LEVEL, "Level")
+        level = _check_int(value, 1, MAX_LEVEL, msg("tools.save_editor.level_field"))
         _set_int_ivar(actor, b"@level", level)
         if fmt in (FORMAT_XP, FORMAT_VX):
             exp_list = _unwrap_link(_raw_ivar(actor, b"@exp_list"))
@@ -1112,17 +1165,17 @@ def _apply_set_actor(
         return
 
     if field == "exp":
-        exp = _check_int(value, 0, MAX_EXP, "Experience")
+        exp = _check_int(value, 0, MAX_EXP, msg("tools.save_editor.experience_field"))
         if fmt in (FORMAT_XP, FORMAT_VX):
             exp_node = _raw_ivar(actor, b"@exp")
             if not isinstance(exp_node, IntNode):
-                raise InvalidPatch("This actor has no experience data")
+                raise InvalidPatch(msg("tools.message.actor_has_no_experience_data"))
             exp_node.set_value(exp)
             return
         class_node = _raw_ivar(actor, b"@class_id")
         exp_map = _unwrap_link(_raw_ivar(actor, b"@exp"))
         if not isinstance(class_node, IntNode) or not isinstance(exp_map, HashNode):
-            raise InvalidPatch("This actor has no experience data")
+            raise InvalidPatch(msg("tools.message.actor_has_no_experience_data"))
         class_id = class_node.value
         for idx, (k, v) in enumerate(exp_map.pairs):
             if isinstance(k, IntNode) and k.value == class_id:
@@ -1146,16 +1199,24 @@ def _apply_set_actor(
 
     if field == "paramPlus":
         if fmt in (FORMAT_XP, FORMAT_VX):
-            index = _check_int(patch.get("index"), 0, 5, "Parameter index")
-            bonus = _check_int(value, -MAX_BONUS, MAX_BONUS, "Bonus")
+            index = _check_int(
+                patch.get("index"), 0, 5, msg("tools.save_editor.parameter_index_field")
+            )
+            bonus = _check_int(
+                value, -MAX_BONUS, MAX_BONUS, msg("tools.save_editor.bonus_field")
+            )
             ivars = _XP_BONUS_IVARS if fmt == FORMAT_XP else _VX_BONUS_IVARS
             _set_int_ivar(actor, ivars[index], bonus)
             return
-        index = _check_int(patch.get("index"), 0, 7, "Parameter index")
-        bonus = _check_int(value, -MAX_BONUS, MAX_BONUS, "Bonus")
+        index = _check_int(
+            patch.get("index"), 0, 7, msg("tools.save_editor.parameter_index_field")
+        )
+        bonus = _check_int(
+            value, -MAX_BONUS, MAX_BONUS, msg("tools.save_editor.bonus_field")
+        )
         plus_arr = _unwrap_link(_raw_ivar(actor, b"@param_plus"))
         if not isinstance(plus_arr, ArrayNode):
-            raise InvalidPatch("This actor has no parameter bonuses")
+            raise InvalidPatch(msg("tools.message.actor_has_no_parameter_bonuses"))
         while len(plus_arr.items) <= index:
             plus_arr.items.append(IntNode(0))
         existing = plus_arr.items[index]
@@ -1165,7 +1226,7 @@ def _apply_set_actor(
             plus_arr.items[index] = IntNode(bonus)
         return
 
-    raise InvalidPatch("Unknown actor field")
+    raise InvalidPatch(msg("internal.rgss_saves.unknown_actor_field"))
 
 
 def apply_patches(
@@ -1177,12 +1238,12 @@ def apply_patches(
 ) -> None:
     """Validate and apply `patches` in order, in place. Raises InvalidPatch."""
     if len(patches) > 20_000:
-        raise InvalidPatch("Too many edits at once")
+        raise InvalidPatch(msg("internal.rgss_saves.too_many_edits_at_once"))
     sections = _extract_sections(dumps, fmt)
     gold_node = _raw_ivar(sections.party, b"@gold")
     for raw in patches:
         if not isinstance(raw, dict):
-            raise InvalidPatch("An edit is not valid")
+            raise InvalidPatch(msg("internal.rgss_saves.edit_not_valid"))
         patch = cast(JsonDict, raw)
         op = patch.get("op")
         if op == "set_node":
@@ -1196,7 +1257,7 @@ def apply_patches(
         elif op == "set_actor":
             _apply_set_actor(sections, fmt, patch)
         else:
-            raise InvalidPatch("Unknown edit")
+            raise InvalidPatch(msg("internal.rgss_saves.unknown_edit"))
 
 
 def encode_save(dumps: list[MarshalNode]) -> bytes:
@@ -1204,7 +1265,7 @@ def encode_save(dumps: list[MarshalNode]) -> bytes:
         return dump_all(dumps)
     except MarshalUnsupported as exc:
         raise RpgmSaveError(
-            "The edited save could not be encoded, nothing was written"
+            msg("tools.message.edited_save_could_not_encoded_nothing")
         ) from exc
 
 
@@ -1238,6 +1299,8 @@ def write_save(
     backup_name = backup()
     encoded = encode_save(dumps)
     if not trees_equal(decode_save(encoded), dumps):
-        raise RpgmSaveError("The edited save failed its check, nothing was written")
+        raise RpgmSaveError(
+            msg("tools.message.edited_save_failed_check_nothing_written")
+        )
     atomic_replace_checked(path, encoded, fingerprint)
     return backup_name

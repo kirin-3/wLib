@@ -29,6 +29,7 @@ from core.game_tools import (
     is_inside,
     safe_relative_parts,
 )
+from core.messages import msg
 
 _log = logging.getLogger("wlib.rpgm_plugins")
 
@@ -133,7 +134,9 @@ class PluginInfo:
 
 
 def _reject_constant(value: str) -> object:
-    raise PluginListError(f"The $plugins array uses {value}, which is not JSON")
+    raise PluginListError(
+        msg("internal.rpgm_plugins.plugins_array_uses_which_not_json", value=value)
+    )
 
 
 _DECODER = json.JSONDecoder(parse_constant=_reject_constant)
@@ -151,7 +154,9 @@ def _skip_js_space(text: str, pos: int) -> int:
         elif text.startswith("/*", pos):
             end = text.find("*/", pos + 2)
             if end < 0:
-                raise PluginListError("A comment in the plugin list is not closed")
+                raise PluginListError(
+                    msg("internal.rpgm_plugins.comment_in_plugin_list_not_closed")
+                )
             pos = end + 2
         else:
             break
@@ -168,19 +173,25 @@ def _decode(text: str, pos: int) -> tuple[object, int]:
     try:
         value, end = cast(tuple[object, int], _DECODER.raw_decode(text, pos))
     except json.JSONDecodeError as exc:
-        raise PluginListError(f"The $plugins array is not valid JSON: {exc}") from exc
+        raise PluginListError(
+            msg("internal.rpgm_plugins.plugins_array_not_valid_json_2", reason=exc)
+        ) from exc
     return value, end
 
 
 def _invalid(text: str, pos: int, expected: str) -> PluginListError:
     line = text.count("\n", 0, pos) + 1
     return PluginListError(
-        f"The $plugins array is not valid JSON: expected {expected} (line {line})"
+        msg(
+            "internal.rpgm_plugins.plugins_array_not_valid_json",
+            expected=expected,
+            line=line,
+        )
     )
 
 
 def _parse_entry(text: str, pos: int, index: int) -> tuple[PluginEntry, int]:
-    label = f"Entry {index + 1}"
+    label = msg("internal.rpgm_plugins.entry", index=index + 1)
     obj_start = pos
     pos = _skip_json_space(text, pos + 1)
     names: list[object] = []
@@ -191,7 +202,7 @@ def _parse_entry(text: str, pos: int, index: int) -> tuple[PluginEntry, int]:
     else:
         while True:
             if pos >= len(text) or text[pos] != '"':
-                raise _invalid(text, pos, "a key")
+                raise _invalid(text, pos, msg("internal.rpgm_plugins.a_key"))
             key, pos = _decode(text, pos)
             pos = _skip_json_space(text, pos)
             if pos >= len(text) or text[pos] != ":":
@@ -213,14 +224,22 @@ def _parse_entry(text: str, pos: int, index: int) -> tuple[PluginEntry, int]:
                 break
             raise _invalid(text, pos, "',' or '}'")
     if len(names) != 1 or not isinstance(names[0], str):
-        raise PluginListError(f"{label} has no single text name")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.has_no_single_text_name", name=label)
+        )
     if not statuses:
-        raise PluginListError(f"{label} has no true/false status")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.has_no_true_false_status", name=label)
+        )
     if len(statuses) > 1:
-        raise PluginListError(f"{label} has more than one status")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.has_more_than_one_status", name=label)
+        )
     status, start, end = statuses[0]
     if type(status) is not bool:
-        raise PluginListError(f"{label} has a status that is not true or false")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.has_status_not_true_or_false", name=label)
+        )
     return (
         PluginEntry(
             index,
@@ -244,7 +263,9 @@ def _parse_array(text: str, pos: int) -> tuple[list[PluginEntry], int, int]:
     while True:
         if pos >= len(text) or text[pos] != "{":
             _value, _end = _decode(text, pos)
-            raise PluginListError(f"Entry {len(entries) + 1} is not an object")
+            raise PluginListError(
+                msg("internal.rpgm_plugins.entry_not_object", number=len(entries) + 1)
+            )
         entry, pos = _parse_entry(text, pos, len(entries))
         entries.append(entry)
         pos = _skip_json_space(text, pos)
@@ -268,37 +289,41 @@ def parse_text(text: str) -> PluginList:
     if not text.startswith("$plugins", pos) or (
         pos + 8 < len(text) and _IDENTIFIER_CHAR.match(text, pos + 8)
     ):
-        raise PluginListError(
-            "The plugin list does not start with a $plugins assignment"
-        )
+        raise PluginListError(msg("internal.rpgm_plugins.plugin_list_does_not_start"))
     pos = _skip_js_space(text, pos + 8)
     if not text.startswith("=", pos) or text.startswith("==", pos):
-        raise PluginListError(
-            "The plugin list does not start with a $plugins assignment"
-        )
+        raise PluginListError(msg("internal.rpgm_plugins.plugin_list_does_not_start"))
     pos = _skip_js_space(text, pos + 1)
     if not text.startswith("[", pos):
-        raise PluginListError("$plugins is not set to an array")
+        raise PluginListError(msg("internal.rpgm_plugins.plugins_not_set_to_array"))
     array_start = pos
     try:
         entries, pos, array_end = _parse_array(text, pos)
     except RecursionError as exc:
-        raise PluginListError("The $plugins array is nested too deeply") from exc
+        raise PluginListError(
+            msg("internal.rpgm_plugins.plugins_array_nested_too_deeply")
+        ) from exc
     pos = _skip_js_space(text, pos)
     if text.startswith(";", pos):
         pos = _skip_js_space(text, pos + 1)
     if pos != len(text):
-        raise PluginListError("The plugin list has code after the $plugins array")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.plugin_list_has_code_after_plugins")
+        )
     return PluginList(text, tuple(entries), array_start, array_end)
 
 
 def parse_bytes(data: bytes) -> PluginList:
     if len(data) > LIST_LIMIT:
-        raise PluginListError("The plugin list is larger than 4 MiB")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.plugin_list_larger_than_4_mib")
+        )
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise PluginListError("The plugin list is not UTF-8 text") from exc
+        raise PluginListError(
+            msg("internal.rpgm_plugins.plugin_list_not_utf_8_text")
+        ) from exc
     return parse_text(text)
 
 
@@ -378,13 +403,19 @@ def inserted_text(plugins: PluginList, entry_json: str) -> str:
         )
     check = parse_text(new_text)
     if len(check.entries) != len(plugins.entries) + 1:
-        raise PluginListError("Adding the plugin changed the entry count unexpectedly")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.adding_plugin_changed_entry_count_unexpectedly")
+        )
     for old, new in zip(plugins.entries, check.entries[:-1], strict=True):
         if plugins.text[old.start : old.end] != new_text[new.start : new.end]:
-            raise PluginListError("Adding the plugin would change another entry")
+            raise PluginListError(
+                msg("internal.rpgm_plugins.adding_plugin_would_change_another_entry")
+            )
     added = check.entries[-1]
     if new_text[added.start : added.end] != entry_json:
-        raise PluginListError("The added plugin entry did not parse as written")
+        raise PluginListError(
+            msg("internal.rpgm_plugins.added_plugin_entry_did_not_parse")
+        )
     return new_text
 
 
@@ -392,7 +423,7 @@ def removed_text(plugins: PluginList, index: int) -> str:
     """Remove entry `index` and verify every other entry is unchanged."""
     count = len(plugins.entries)
     if not 0 <= index < count:
-        raise PluginListError("The plugin entry does not exist")
+        raise PluginListError(msg("internal.rpgm_plugins.plugin_entry_does_not_exist"))
     entry = plugins.entries[index]
     if count == 1:
         end = entry.end
@@ -411,12 +442,16 @@ def removed_text(plugins: PluginList, index: int) -> str:
     check = parse_text(new_text)
     if len(check.entries) != count - 1:
         raise PluginListError(
-            "Removing the plugin changed the entry count unexpectedly"
+            msg(
+                "internal.rpgm_plugins.removing_plugin_changed_entry_count_unexpectedly"
+            )
         )
     expected = [item for item in plugins.entries if item.index != index]
     for old, new in zip(expected, check.entries, strict=True):
         if plugins.text[old.start : old.end] != new_text[new.start : new.end]:
-            raise PluginListError("Removing the plugin would change another entry")
+            raise PluginListError(
+                msg("internal.rpgm_plugins.removing_plugin_would_change_another_entry")
+            )
     return new_text
 
 
@@ -532,22 +567,24 @@ def read_plugin_info(data: bytes) -> PluginInfo:
 def validate_plugin_name(name: str) -> str | None:
     """Return an error message when `name` is not a safe plugin name, else None."""
     if not name:
-        return "Enter a plugin name"
+        return msg("tools.message.enter_plugin_name")
     if len(name) > NAME_MAX_LENGTH:
-        return f"Plugin name is longer than {NAME_MAX_LENGTH} characters"
+        return msg(
+            "tools.message.plugin_name_longer_than_characters", limit=NAME_MAX_LENGTH
+        )
     if name[0] in (" ", ".") or name[-1] in (" ", "."):
-        return "Plugin name cannot start or end with a space or dot"
+        return msg("tools.message.plugin_name_cannot_start_or_end")
     if _SURROGATE.search(name):
-        return "Plugin name contains an invalid character"
+        return msg("tools.message.plugin_name_contains_invalid_character")
     for ch in name:
         code = ord(ch)
         if code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
-            return "Plugin name cannot contain control characters"
+            return msg("tools.message.plugin_name_cannot_contain_control_characters")
         if ch in _FORBIDDEN_NAME_CHARS:
-            return f"Plugin name cannot contain '{ch}'"
+            return msg("tools.message.plugin_name_cannot_contain", character=ch)
     base = name.split(".", 1)[0].rstrip(" ").upper()
     if base in WINDOWS_RESERVED_NAMES:
-        return f"'{name}' is a reserved Windows name"
+        return msg("tools.message.reserved_windows_name", name=name)
     return None
 
 
@@ -572,31 +609,47 @@ def _read_regular(path: str, limit: int, label: str) -> bytes | None:
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise PluginListError(f"{label} cannot be read: {exc.strerror}") from exc
+        raise PluginListError(
+            msg("tools.message.cannot_read", name=label, reason=exc.strerror)
+        ) from exc
     if stat.S_ISLNK(info.st_mode):
-        raise PluginListError(f"{label} is a symbolic link")
+        raise PluginListError(msg("tools.message.symbolic_link", name=label))
     if not stat.S_ISREG(info.st_mode):
-        raise PluginListError(f"{label} is not a regular file")
+        raise PluginListError(msg("tools.message.not_regular_file", name=label))
     if info.st_size > limit:
-        raise PluginListError(f"{label} is larger than {limit // (1024 * 1024)} MiB")
+        raise PluginListError(
+            msg(
+                "tools.message.larger_than_mib",
+                name=label,
+                limit=limit // (1024 * 1024),
+            )
+        )
     try:
         fd = os.open(path, _READ_FLAGS)
         with os.fdopen(fd, "rb") as file:
             if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                raise PluginListError(f"{label} is not a regular file")
+                raise PluginListError(msg("tools.message.not_regular_file", name=label))
             data = file.read(limit + 1)
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise PluginListError(f"{label} cannot be read: {exc.strerror}") from exc
+        raise PluginListError(
+            msg("tools.message.cannot_read", name=label, reason=exc.strerror)
+        ) from exc
     if len(data) > limit:
-        raise PluginListError(f"{label} is larger than {limit // (1024 * 1024)} MiB")
+        raise PluginListError(
+            msg(
+                "tools.message.larger_than_mib",
+                name=label,
+                limit=limit // (1024 * 1024),
+            )
+        )
     return data
 
 
 def _read_quiet(path: str, limit: int) -> bytes | None:
     try:
-        return _read_regular(path, limit, "File")
+        return _read_regular(path, limit, msg("tools.message.file"))
     except PluginListError:
         return None
 
@@ -605,9 +658,9 @@ def js_folder(root: str) -> str:
     """`<root>/js`, refused when it resolves outside the data root."""
     js = os.path.join(root, "js")
     if not is_inside(os.path.realpath(root), os.path.realpath(js)):
-        raise PluginListError("The js folder is outside the game's data folder")
+        raise PluginListError(msg("tools.message.js_folder_outside_games_data_folder"))
     if not os.path.isdir(js):
-        raise PluginListError("The js folder was not found")
+        raise PluginListError(msg("tools.message.js_folder_not_found"))
     return js
 
 
@@ -616,46 +669,52 @@ def plugins_folder(root: str, js: str) -> str:
     root_real = os.path.realpath(root)
     folder = os.path.join(js, "plugins")
     if not is_inside(root_real, os.path.realpath(folder)):
-        raise PluginListError("The js/plugins folder is outside the game's data folder")
+        raise PluginListError(msg("tools.message.js_plugins_folder_outside_games_data"))
     if os.path.lexists(folder) and not os.path.isdir(folder):
-        raise PluginListError("js/plugins is not a folder")
+        raise PluginListError(msg("tools.message.js_plugins_not_folder"))
     return folder
 
 
 def _read_picked_file(path: str) -> bytes:
     """Read a user-picked `.js` file (non-empty, regular, <= 8 MiB)."""
     if not path:
-        raise PluginListError("Choose a plugin file")
+        raise PluginListError(msg("tools.message.choose_plugin_file"))
     try:
         info = os.stat(path)
     except FileNotFoundError as exc:
-        raise PluginListError("The chosen plugin file was not found") from exc
+        raise PluginListError(
+            msg("tools.message.chosen_plugin_file_not_found")
+        ) from exc
     except OSError as exc:
         raise PluginListError(
-            f"The plugin file cannot be read: {exc.strerror or exc}"
+            msg("tools.message.plugin_file_cannot_read", reason=exc.strerror or exc)
         ) from exc
     if not stat.S_ISREG(info.st_mode):
-        raise PluginListError("The chosen plugin file is not a regular file")
+        raise PluginListError(msg("tools.message.chosen_plugin_file_not_regular_file"))
     if info.st_size == 0:
-        raise PluginListError("The plugin file is empty")
+        raise PluginListError(msg("tools.message.plugin_file_empty"))
     if info.st_size > SCRIPT_LIMIT:
-        raise PluginListError("The plugin file is larger than 8 MiB")
+        raise PluginListError(msg("tools.message.plugin_file_larger_than_8_mib"))
     try:
         fd = os.open(path, _PICKED_READ_FLAGS)
         with os.fdopen(fd, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise PluginListError("The chosen plugin file is not a regular file")
+                raise PluginListError(
+                    msg("tools.message.chosen_plugin_file_not_regular_file")
+                )
             data = handle.read(SCRIPT_LIMIT + 1)
     except FileNotFoundError as exc:
-        raise PluginListError("The chosen plugin file was not found") from exc
+        raise PluginListError(
+            msg("tools.message.chosen_plugin_file_not_found")
+        ) from exc
     except OSError as exc:
         raise PluginListError(
-            f"The plugin file cannot be read: {exc.strerror or exc}"
+            msg("tools.message.plugin_file_cannot_read", reason=exc.strerror or exc)
         ) from exc
     if len(data) == 0:
-        raise PluginListError("The plugin file is empty")
+        raise PluginListError(msg("tools.message.plugin_file_empty"))
     if len(data) > SCRIPT_LIMIT:
-        raise PluginListError("The plugin file is larger than 8 MiB")
+        raise PluginListError(msg("tools.message.plugin_file_larger_than_8_mib"))
     return data
 
 
@@ -668,7 +727,7 @@ def _find_plugin_file_ci(plugins_dir: str, name: str) -> tuple[str | None, str |
         names = sorted(os.listdir(plugins_dir))
     except OSError as exc:
         raise PluginListError(
-            f"js/plugins cannot be read: {exc.strerror or exc}"
+            msg("tools.message.js_plugins_cannot_read_2", reason=exc.strerror or exc)
         ) from exc
     exact = name + ".js"
     if exact in names:
@@ -684,17 +743,25 @@ def _write_new_plugin_file(root: str, plugins_dir: str, name: str, data: bytes) 
     os.makedirs(plugins_dir, exist_ok=True)
     root_real = os.path.realpath(root)
     if not is_inside(root_real, os.path.realpath(plugins_dir)):
-        raise PluginListError("The js/plugins folder is outside the game's data folder")
+        raise PluginListError(msg("tools.message.js_plugins_folder_outside_games_data"))
     destination = os.path.join(plugins_dir, name + ".js")
     if not is_inside(root_real, os.path.realpath(os.path.dirname(destination))):
-        raise PluginListError("The plugin path is outside the game's data folder")
+        raise PluginListError(
+            msg("tools.message.plugin_path_outside_games_data_folder")
+        )
     try:
         fd = os.open(destination, _WRITE_EXCL_FLAGS, 0o666)
     except FileExistsError as exc:
-        raise PluginListError(f"js/plugins/{name}.js already exists") from exc
+        raise PluginListError(
+            msg("tools.message.js_plugins_js_already_exists", name=name)
+        ) from exc
     except OSError as exc:
         raise PluginListError(
-            f"Could not write js/plugins/{name}.js: {exc.strerror or exc}"
+            msg(
+                "tools.message.could_not_write_js_plugins_js",
+                name=name,
+                reason=exc.strerror or exc,
+            )
         ) from exc
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -723,7 +790,7 @@ def revision_of(data: bytes | None) -> str:
 
 
 def _read_list(js: str) -> bytes | None:
-    return _read_regular(list_path(js), LIST_LIMIT, "The plugin list")
+    return _read_regular(list_path(js), LIST_LIMIT, msg("tools.message.plugin_list"))
 
 
 # ── Engine rules and checks ──
@@ -962,7 +1029,9 @@ def analyze(
 def backup_state(js: str, current: bytes | None) -> dict[str, str]:
     """`{state, reason}` from a compare of the backup with the current bytes."""
     try:
-        backup = _read_regular(backup_path(js), LIST_LIMIT, "The backup")
+        backup = _read_regular(
+            backup_path(js), LIST_LIMIT, msg("tools.message.the_backup")
+        )
     except PluginListError as exc:
         return {"state": BACKUP_INVALID, "reason": str(exc)}
     if backup is None:
@@ -972,7 +1041,7 @@ def backup_state(js: str, current: bytes | None) -> dict[str, str]:
     except PluginListError as exc:
         return {
             "state": BACKUP_INVALID,
-            "reason": f"The backup is not a readable plugin list: {exc}",
+            "reason": msg("tools.message.backup_not_readable_plugin_list", reason=exc),
         }
     if current is not None and current == backup:
         return {"state": BACKUP_SAME, "reason": ""}
@@ -1127,7 +1196,7 @@ def load_plugins(
     bstate = backup_state(js, data)
     state["backup"] = bstate
     if data is None:
-        state["reason"] = "js/plugins.js was not found"
+        state["reason"] = msg("tools.message.js_plugins_js_not_found")
         return state
     try:
         plugins = parse_bytes(data)
@@ -1178,9 +1247,7 @@ def _write_atomic(
 def _check_revision(js: str, revision: str) -> bytes | None:
     data = _read_list(js)
     if revision_of(data) != revision:
-        raise StalePluginList(
-            "The plugin list changed after it was loaded. Showing the current list."
-        )
+        raise StalePluginList(msg("tools.message.plugin_list_changed_after_loaded"))
     return data
 
 
@@ -1198,10 +1265,10 @@ def set_plugin_enabled(
     path = list_path(js)
     data = _check_revision(js, revision)
     if data is None:
-        raise PluginListError("js/plugins.js was not found")
+        raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
     plugins = parse_bytes(data)
     if not 0 <= index < len(plugins.entries):
-        raise PluginListError("The plugin entry does not exist")
+        raise PluginListError(msg("tools.message.plugin_entry_does_not_exist"))
     entry = plugins.entries[index]
     if entry.enabled == enabled:
         return load_plugins(root, sync_uid=sync_uid, shelf_dir=shelf_dir)
@@ -1209,9 +1276,7 @@ def set_plugin_enabled(
         engine, strip = detect_plugin_engine(js)
         payload = analyze(root, js, plugins.entries, engine, strip, headers=False)
         if not payload[index]["can_enable"]:
-            raise PluginListError(
-                "This plugin cannot be switched on: its file is missing or its name is unsafe"
-            )
+            raise PluginListError(msg("tools.message.plugin_cannot_switched"))
     backup = backup_path(js)
     try:
         backup_info = os.lstat(backup)
@@ -1220,9 +1285,7 @@ def set_plugin_enabled(
     if backup_info is not None and (
         stat.S_ISLNK(backup_info.st_mode) or not stat.S_ISREG(backup_info.st_mode)
     ):
-        raise PluginListError(
-            "plugins.js.wlib-backup is not a regular file, so no backup can be made"
-        )
+        raise PluginListError(msg("tools.message.plugins_js_wlib_backup_not_regular"))
 
     text = switched_text(plugins, index, enabled)
     new_data = text.encode("utf-8")
@@ -1235,7 +1298,9 @@ def set_plugin_enabled(
             for new, old in zip(check.entries, plugins.entries, strict=True)
         )
     ):
-        raise PluginListError("The switch would change more than one value")
+        raise PluginListError(
+            msg("tools.message.switch_would_change_more_than_one_text")
+        )
 
     def still_current() -> None:
         _ = _check_revision(js, revision)
@@ -1261,20 +1326,17 @@ def restore_plugins(
     state = backup_state(js, current)
     kind = state["state"]
     if kind == BACKUP_NONE:
-        raise PluginListError("There is no plugin list backup")
+        raise PluginListError(msg("tools.message.there_no_plugin_list_backup"))
     if kind == BACKUP_INVALID:
         raise PluginListError(state["reason"])
     if kind == BACKUP_SAME:
-        raise PluginListError("The plugin list already equals its backup")
+        raise PluginListError(msg("tools.message.plugin_list_already_equals_backup"))
     if kind == BACKUP_CHANGED and not replace_changed:
-        raise PluginListError(
-            "The plugin list has other changes than on/off values. "
-            + "Confirm that they will be lost."
-        )
+        raise PluginListError(msg("tools.message.plugin_list_has_other_changes"))
     backup = backup_path(js)
-    data = _read_regular(backup, LIST_LIMIT, "The backup")
+    data = _read_regular(backup, LIST_LIMIT, msg("tools.message.the_backup"))
     if data is None:
-        raise PluginListError("There is no plugin list backup")
+        raise PluginListError(msg("tools.message.there_no_plugin_list_backup"))
 
     def still_current() -> None:
         _ = _check_revision(js, revision)
@@ -1295,7 +1357,7 @@ def _resolve_source(
     has_path = isinstance(raw_path, str) and bool(raw_path.strip())
     has_shelf = isinstance(raw_shelf, str) and bool(raw_shelf.strip())
     if has_path == has_shelf:
-        raise PluginListError("Choose either a plugin file or a shelf plugin")
+        raise PluginListError(msg("tools.message.choose_either_plugin_file_or_shelf"))
     if has_path:
         assert isinstance(raw_path, str)
         content = _read_picked_file(raw_path)
@@ -1303,9 +1365,9 @@ def _resolve_source(
     assert isinstance(raw_shelf, str)
     shelf_plugin, content = plugin_shelf.read_shelf_file(raw_shelf, shelf_dir=shelf_dir)
     if len(content) == 0:
-        raise PluginListError("The plugin file is empty")
+        raise PluginListError(msg("tools.message.plugin_file_empty"))
     if len(content) > SCRIPT_LIMIT:
-        raise PluginListError("The plugin file is larger than 8 MiB")
+        raise PluginListError(msg("tools.message.plugin_file_larger_than_8_mib"))
     return content, shelf_plugin.name + ".js", True
 
 
@@ -1321,7 +1383,7 @@ def inspect_plugin(
     plugins_dir = plugins_folder(root, js)
     list_bytes = _read_list(js)
     if list_bytes is None:
-        raise PluginListError("js/plugins.js was not found")
+        raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
     plugins = parse_bytes(list_bytes)
     engine, strip = detect_plugin_engine(js)
 
@@ -1362,7 +1424,10 @@ def inspect_plugin(
             blockers.append(
                 {
                     "code": "already_in_list",
-                    "message": f'The plugin list already has "{safe_text(existing_entry.name)}"',
+                    "message": msg(
+                        "tools.message.plugin_list_already",
+                        name=safe_text(existing_entry.name),
+                    ),
                 }
             )
         listed_name, existing_path = _find_plugin_file_ci(plugins_dir, chosen_name)
@@ -1372,7 +1437,10 @@ def inspect_plugin(
                     os.path.realpath(root), os.path.realpath(existing_path)
                 ):
                     raise PluginListError(
-                        f"js/plugins/{listed_name} points outside the game's data folder"
+                        msg(
+                            "tools.message.js_plugins_points_outside_games_data",
+                            name=listed_name,
+                        )
                     )
                 existing_bytes = _read_regular(
                     existing_path, SCRIPT_LIMIT, f"js/plugins/{listed_name}"
@@ -1389,7 +1457,10 @@ def inspect_plugin(
                     blockers.append(
                         {
                             "code": "file_conflict",
-                            "message": f"js/plugins/{listed_name} already exists with different content",
+                            "message": msg(
+                                "tools.message.js_plugins_already_exists_with_different",
+                                name=listed_name,
+                            ),
                         }
                     )
 
@@ -1473,9 +1544,7 @@ def _check_backup_target(backup: str) -> os.stat_result | None:
     except FileNotFoundError:
         return None
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise PluginListError(
-            "plugins.js.wlib-backup is not a regular file, so no backup can be made"
-        )
+        raise PluginListError(msg("tools.message.plugins_js_wlib_backup_not_regular"))
     return info
 
 
@@ -1578,7 +1647,7 @@ def add_plugin(
     plugins_dir = plugins_folder(root, js)
     list_bytes = _check_revision(js, revision)
     if list_bytes is None:
-        raise PluginListError("js/plugins.js was not found")
+        raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
     plugins = parse_bytes(list_bytes)
 
     name_err = validate_plugin_name(name)
@@ -1589,7 +1658,7 @@ def add_plugin(
     actual_sha = hashlib.sha256(content).hexdigest()
     if actual_sha != sha256:
         raise PluginFileChangedError(
-            "The plugin file changed after the preview. Check the preview again."
+            msg("tools.message.plugin_file_changed_after_preview")
         )
 
     _engine, strip = detect_plugin_engine(js)
@@ -1604,14 +1673,19 @@ def add_plugin(
     )
     if existing_entry is not None:
         raise PluginListError(
-            f'The plugin list already has "{safe_text(existing_entry.name)}"'
+            msg(
+                "tools.message.plugin_list_already", name=safe_text(existing_entry.name)
+            )
         )
 
     listed_name, existing_path = _find_plugin_file_ci(plugins_dir, name)
     if listed_name is not None and existing_path is not None:
         if not is_inside(os.path.realpath(root), os.path.realpath(existing_path)):
             raise PluginListError(
-                f"js/plugins/{listed_name} points outside the game's data folder"
+                msg(
+                    "tools.message.js_plugins_points_outside_games_data",
+                    name=listed_name,
+                )
             )
         existing_bytes = _read_regular(
             existing_path, SCRIPT_LIMIT, f"js/plugins/{listed_name}"
@@ -1621,7 +1695,10 @@ def add_plugin(
             or hashlib.sha256(existing_bytes).hexdigest() != actual_sha
         ):
             raise PluginListError(
-                f"js/plugins/{listed_name} already exists with different content"
+                msg(
+                    "tools.message.js_plugins_already_exists_with_different",
+                    name=listed_name,
+                )
             )
         need_write_file = False
         # After a list restore, the file that wLib wrote is still there.
@@ -1698,26 +1775,24 @@ def remove_plugin(
     path = list_path(js)
     list_bytes = _check_revision(js, revision)
     if list_bytes is None:
-        raise PluginListError("js/plugins.js was not found")
+        raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
     plugins = parse_bytes(list_bytes)
     if not 0 <= index < len(plugins.entries):
-        raise PluginListError("The plugin entry does not exist")
+        raise PluginListError(msg("tools.message.plugin_entry_does_not_exist"))
     entry = plugins.entries[index]
 
     records = plugin_shelf.get_game_records(sync_uid, shelf_dir=shelf_dir)
     rec = next((r for r in records if r.name.casefold() == entry.name.casefold()), None)
     if rec is None:
-        raise PluginListError("This plugin was not added by wLib")
+        raise PluginListError(msg("tools.message.plugin_not_added_by_wlib"))
 
     lookup = _FileLookup(root, js)
     _status, file_path = lookup.find(entry.name)
     if file_path is None:
-        raise PluginListError("This plugin's file was not found")
+        raise PluginListError(msg("tools.message.plugins_file_not_found"))
     file_bytes = _read_regular(file_path, SCRIPT_LIMIT, f"js/plugins/{entry.name}.js")
     if file_bytes is None or hashlib.sha256(file_bytes).hexdigest() != rec.sha256:
-        raise PluginListError(
-            "This plugin's file does not match what wLib added and cannot be removed here"
-        )
+        raise PluginListError(msg("tools.message.plugins_file_does_not_match_what"))
 
     new_list_bytes = removed_text(plugins, index).encode("utf-8")
     backup = backup_path(js)
@@ -1783,7 +1858,7 @@ def add_plugins_again(
     plugins_dir = plugins_folder(root, js)
     list_bytes = _check_revision(js, revision)
     if list_bytes is None:
-        raise PluginListError("js/plugins.js was not found")
+        raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
     plugins = parse_bytes(list_bytes)
     _engine, strip = detect_plugin_engine(js)
 
@@ -1819,7 +1894,7 @@ def add_plugins_again(
 
         cur_bytes = _check_revision(js, current_revision)
         if cur_bytes is None:
-            raise PluginListError("js/plugins.js was not found")
+            raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
         cur_plugins = parse_bytes(cur_bytes)
         cur_keys = {load_key(e.name, strip).casefold() for e in cur_plugins.entries}
         if load_key(name, strip).casefold() in cur_keys:
@@ -1827,7 +1902,9 @@ def add_plugins_again(
                 {
                     "name": safe_text(name),
                     "added": False,
-                    "error": f'The plugin list already has "{safe_text(name)}"',
+                    "error": msg(
+                        "tools.message.plugin_list_already", name=safe_text(name)
+                    ),
                 }
             )
             continue
@@ -1841,7 +1918,7 @@ def add_plugins_again(
                 {
                     "name": safe_text(name),
                     "added": False,
-                    "error": "The shelf copy is missing or damaged",
+                    "error": msg("tools.message.shelf_copy_missing_or_damaged"),
                 }
             )
             continue
@@ -1853,13 +1930,18 @@ def add_plugins_again(
                     os.path.realpath(root), os.path.realpath(existing_path)
                 ):
                     raise PluginListError(
-                        f"js/plugins/{listed_name} points outside the game's data folder"
+                        msg(
+                            "tools.message.js_plugins_points_outside_games_data",
+                            name=listed_name,
+                        )
                     )
                 existing_bytes = _read_regular(
                     existing_path, SCRIPT_LIMIT, f"js/plugins/{listed_name}"
                 )
                 if existing_bytes is None:
-                    raise PluginListError(f"js/plugins/{listed_name} cannot be read")
+                    raise PluginListError(
+                        msg("tools.message.js_plugins_cannot_read", name=listed_name)
+                    )
                 existing_sha = hashlib.sha256(existing_bytes).hexdigest()
                 if existing_sha == rec.sha256:
                     # Keep the recorded file in the game even if shelf has a newer copy.
@@ -1874,7 +1956,10 @@ def add_plugins_again(
                     wrote_file_flag = False
                 else:
                     raise PluginListError(
-                        f"js/plugins/{listed_name} already exists with different content"
+                        msg(
+                            "tools.message.js_plugins_already_exists_with_different",
+                            name=listed_name,
+                        )
                     )
             else:
                 chosen_bytes = shelf_bytes
@@ -1943,7 +2028,7 @@ def dismiss_plugins(
     js = js_folder(root)
     list_bytes = _read_list(js)
     if list_bytes is None:
-        raise PluginListError("js/plugins.js was not found")
+        raise PluginListError(msg("tools.message.js_plugins_js_not_found"))
     plugins = parse_bytes(list_bytes)
     _engine, strip = detect_plugin_engine(js)
     present_keys = {load_key(e.name, strip).casefold() for e in plugins.entries}

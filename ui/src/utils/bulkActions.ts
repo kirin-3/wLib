@@ -3,7 +3,7 @@ import { t, tCountPlain } from "../i18n/index.ts";
 import type { AppliedGameMatch, GameMatchMode, GameRecord } from "../services/api.ts";
 import { trackUiWork } from "./uiBusy.ts";
 
-type Result = { success?: boolean | undefined; error?: string | undefined };
+type Result = { success?: boolean | undefined; error?: string | undefined; error_code?: string | undefined };
 type Restore = () => Promise<Result>;
 export interface BulkResult {
   changed: number;
@@ -346,7 +346,7 @@ export async function runBulkSaveBackup(
     try {
       const result = await backup(game.id);
       if (result.success) counts.backedUp++;
-      else if (/choose a saves folder|already running/i.test(result.error || "")) counts.skipped++;
+      else if (["no_saves_folder", "busy"].includes(result.error_code || "")) counts.skipped++;
       else counts.failed++;
     } catch { counts.failed++; }
   }

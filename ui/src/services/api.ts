@@ -3232,6 +3232,8 @@ export interface GameToolStatus extends ApiBasicResponse {
   done: number;
   total: number;
   current: string;
+  /** Then `done` and `total` are bytes. Every other step counts files. */
+  downloading: boolean;
   cancel: boolean;
 }
 

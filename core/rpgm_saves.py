@@ -33,8 +33,10 @@ from core._save_io import (
     read_fingerprint as _read_fingerprint,
     reject_symlink,
     revision_of,
+    unknown_name,
 )
 from core.lzstring import LZStringError, compress_to_base64, decompress_from_base64
+from core.messages import msg
 
 FORMAT_MV = "mv"
 FORMAT_MZ = "mz"
@@ -52,9 +54,24 @@ MAX_VARIABLE = 2**53 - 1
 MAX_NAME = 200
 MAX_STRING = 100_000
 
-_DEFAULT_PARAMS = ("Max HP", "Max MP", "ATK", "DEF", "MAT", "MDF", "AGI", "LUK")
+_DEFAULT_PARAMS = (
+    msg("tools.save_editor.max_hp"),
+    msg("tools.save_editor.max_mp"),
+    "ATK",
+    "DEF",
+    "MAT",
+    "MDF",
+    "AGI",
+    "LUK",
+)
 _COUNT_KEYS = {"item": "_items", "weapon": "_weapons", "armor": "_armors"}
-_CATEGORY_FILES = {"item": "Items", "weapon": "Weapons", "armor": "Armors"}
+_CATEGORY_FILES = {
+    "item": "Items",
+    "weapon": "Weapons",
+    "armor": "Armors",
+}  # i18n-ignore: names of files
+
+_ID = msg("tools.save_editor.id_field")
 
 JsonDict = dict[str, object]
 
@@ -77,7 +94,7 @@ def decode_save(data: bytes, fmt: str) -> JsonDict:
             decoded = decompress_from_base64(text.strip())
             tree = cast(object, json.loads(decoded))
         else:
-            raise UnsupportedSaveFormat("Unknown save format")
+            raise UnsupportedSaveFormat(msg("internal.rpgm_saves.unknown_save_format"))
     except UnsupportedSaveFormat:
         raise
     except (
@@ -88,10 +105,10 @@ def decode_save(data: bytes, fmt: str) -> JsonDict:
         RecursionError,
     ) as exc:
         raise UnsupportedSaveFormat(
-            "This save format is not supported (it may be encrypted by a plugin)"
+            msg("tools.message.save_format_not_supported_may_encrypted_2")
         ) from exc
     if not isinstance(tree, dict):
-        raise UnsupportedSaveFormat("This save does not hold a JSON object")
+        raise UnsupportedSaveFormat(msg("tools.message.save_does_not_hold_json_object"))
     return cast(JsonDict, tree)
 
 
@@ -108,7 +125,7 @@ def encode_save(tree: Mapping[str, object], fmt: str) -> bytes:
         return packed.decode("latin-1").encode("utf-8")
     if fmt == FORMAT_MV:
         return compress_to_base64(text).encode("utf-8")
-    raise UnsupportedSaveFormat("Unknown save format")
+    raise UnsupportedSaveFormat(msg("internal.rpgm_saves.unknown_save_format"))
 
 
 # ----------------------------------------------------------------- names
@@ -208,7 +225,9 @@ def load_names(data_root: str) -> JsonDict:
     data_dir = os.path.join(data_root, "data")
     actors: dict[str, str] = {}
     actor_max_levels: dict[str, int] = {}
-    for index, row in enumerate(_read_json_list(data_dir, "Actors")):
+    for index, row in enumerate(
+        _read_json_list(data_dir, "Actors")  # i18n-ignore: names of files
+    ):
         if index and isinstance(row, dict):
             actors[str(index)] = strip_escapes(
                 str(cast(JsonDict, row).get("name") or "")
@@ -217,7 +236,9 @@ def load_names(data_root: str) -> JsonDict:
             if _plain_int(max_level) and int(cast(int, max_level)) >= 1:
                 actor_max_levels[str(index)] = int(cast(int, max_level))
     classes: dict[str, JsonDict] = {}
-    for index, row in enumerate(_read_json_list(data_dir, "Classes")):
+    for index, row in enumerate(
+        _read_json_list(data_dir, "Classes")  # i18n-ignore: names of files
+    ):
         if not index or not isinstance(row, dict):
             continue
         record = cast(JsonDict, row)
@@ -238,7 +259,7 @@ def load_names(data_root: str) -> JsonDict:
             "maxLevel": _table_max_level(record.get("params")),
             "learnings": _learnings(record.get("learnings")),
         }
-    system = _read_json_dict(data_dir, "System")
+    system = _read_json_dict(data_dir, "System")  # i18n-ignore: names of files
     terms = system.get("terms")
     params = (
         _name_list(cast(JsonDict, terms).get("params"))
@@ -250,9 +271,18 @@ def load_names(data_root: str) -> JsonDict:
         for i in range(8)
     ]
     return {
-        "items": _entries(_read_json_list(data_dir, "Items"), "item"),
-        "weapons": _entries(_read_json_list(data_dir, "Weapons"), "weapon"),
-        "armors": _entries(_read_json_list(data_dir, "Armors"), "armor"),
+        "items": _entries(
+            _read_json_list(data_dir, "Items"),  # i18n-ignore: names of files
+            "item",
+        ),
+        "weapons": _entries(
+            _read_json_list(data_dir, "Weapons"),  # i18n-ignore: names of files
+            "weapon",
+        ),
+        "armors": _entries(
+            _read_json_list(data_dir, "Armors"),  # i18n-ignore: names of files
+            "armor",
+        ),
         "actors": actors,
         "actorMaxLevels": actor_max_levels,
         "classes": classes,
@@ -410,7 +440,7 @@ def build_view(tree: Mapping[str, object], names: Mapping[str, object]) -> JsonD
                 {
                     "id": ident,
                     "count": held[ident],
-                    "name": known if known else f"Unknown {category} #{ident}",
+                    "name": known if known else unknown_name(category, ident),
                     "known": known is not None,
                 }
             )
@@ -448,20 +478,22 @@ def build_view(tree: Mapping[str, object], names: Mapping[str, object]) -> JsonD
 
 def _check_int(value: object, low: int, high: int, label: str) -> int:
     if not _plain_int(value):
-        raise InvalidPatch(f"{label} must be a whole number")
+        raise InvalidPatch(msg("internal.rpgm_saves.must_whole_number", name=label))
     number = int(cast(int, value))
     if number < low or number > high:
-        raise InvalidPatch(f"{label} must be from {low} to {high}")
+        raise InvalidPatch(
+            msg("tools.save_editor.must_be_from_to", field=label, low=low, high=high)
+        )
     return number
 
 
-def _check_id(value: object, label: str = "Id") -> int:
+def _check_id(value: object, label: str = _ID) -> int:
     return _check_int(value, 1, MAX_ID, label)
 
 
 def _walk_to_parent(root: object, path: Sequence[object]) -> tuple[object, object]:
     if not path:
-        raise InvalidPatch("A path is required")
+        raise InvalidPatch(msg("internal.rpgm_saves.path_required"))
     node = root
     for step in path[:-1]:
         node = _step(node, step)
@@ -476,9 +508,11 @@ def _step(node: object, step: object) -> object:
         node = _unwrap(node)
     if isinstance(step, str):
         if step.startswith("@"):
-            raise InvalidPatch("Keys starting with @ cannot be edited")
+            raise InvalidPatch(
+                msg("internal.rpgm_saves.keys_starting_with_cannot_edited")
+            )
         if not isinstance(node, dict) or step not in cast(JsonDict, node):
-            raise InvalidPatch("That value does not exist in the save")
+            raise InvalidPatch(msg("tools.message.value_does_not_exist_in_save"))
         return cast(JsonDict, node)[step]
     if isinstance(step, int) and not isinstance(step, bool):
         if (
@@ -486,9 +520,9 @@ def _step(node: object, step: object) -> object:
             or step < 0
             or step >= len(cast(list[object], node))
         ):
-            raise InvalidPatch("That value does not exist in the save")
+            raise InvalidPatch(msg("tools.message.value_does_not_exist_in_save"))
         return cast(list[object], node)[step]
-    raise InvalidPatch("A path holds only keys and indexes")
+    raise InvalidPatch(msg("internal.rpgm_saves.path_holds_only_keys_and_indexes"))
 
 
 def _same_type(old: object, new: object) -> bool:
@@ -502,14 +536,16 @@ def _same_type(old: object, new: object) -> bool:
 def _apply_set(tree: JsonDict, patch: Mapping[str, object]) -> None:
     raw_path = patch.get("path")
     if not isinstance(raw_path, list):
-        raise InvalidPatch("A path is required")
+        raise InvalidPatch(msg("internal.rpgm_saves.path_required"))
     parent, last = _walk_to_parent(tree, cast(list[object], raw_path))
     value = patch.get("value")
     if isinstance(last, str):
         if last.startswith("@"):
-            raise InvalidPatch("Keys starting with @ cannot be edited")
+            raise InvalidPatch(
+                msg("internal.rpgm_saves.keys_starting_with_cannot_edited")
+            )
         if not isinstance(parent, dict) or last not in cast(JsonDict, parent):
-            raise InvalidPatch("That value does not exist in the save")
+            raise InvalidPatch(msg("tools.message.value_does_not_exist_in_save"))
         container: JsonDict | list[object] = cast(JsonDict, parent)
         old = cast(JsonDict, parent)[last]
         slot: str | int = last
@@ -517,29 +553,29 @@ def _apply_set(tree: JsonDict, patch: Mapping[str, object]) -> None:
         if not isinstance(parent, list) or not 0 <= last < len(
             cast(list[object], parent)
         ):
-            raise InvalidPatch("That value does not exist in the save")
+            raise InvalidPatch(msg("tools.message.value_does_not_exist_in_save"))
         container = cast(list[object], parent)
         old = cast(list[object], parent)[last]
         slot = last
     else:
-        raise InvalidPatch("A path holds only keys and indexes")
+        raise InvalidPatch(msg("internal.rpgm_saves.path_holds_only_keys_and_indexes"))
     if old is None or isinstance(old, (dict, list)):
-        raise InvalidPatch("Only text, number and on/off values can be edited")
+        raise InvalidPatch(msg("tools.message.only_text_number_and_on_off"))
     if cast(list[object], raw_path) == ["party", "_gold"]:
-        _ = _check_int(value, 0, MAX_GOLD, "Gold")
+        _ = _check_int(value, 0, MAX_GOLD, msg("tools.save_editor.gold_field"))
     if not _same_type(old, value):
-        raise InvalidPatch("The new value must keep the type of the old one")
+        raise InvalidPatch(msg("tools.message.new_value_must_keep_type"))
     if _is_number(value):
         number = cast(float, value)
         if isinstance(number, float) and not math.isfinite(number):
-            raise InvalidPatch("The number is not valid")
+            raise InvalidPatch(msg("tools.message.number_not_valid"))
         if isinstance(old, int) and not _plain_int(number):
-            raise InvalidPatch("This value must be a whole number")
+            raise InvalidPatch(msg("internal.rpgm_saves.value_must_whole_number"))
         if abs(number) > MAX_VARIABLE:
-            raise InvalidPatch("The number is too large")
+            raise InvalidPatch(msg("tools.save_editor.number_too_large"))
         value = int(number) if isinstance(old, int) else number
     elif isinstance(value, str) and len(value) > MAX_STRING:
-        raise InvalidPatch("The text is too long")
+        raise InvalidPatch(msg("tools.message.text_too_long"))
     if isinstance(container, dict):
         container[cast(str, slot)] = value
     else:
@@ -549,29 +585,31 @@ def _apply_set(tree: JsonDict, patch: Mapping[str, object]) -> None:
 def _apply_set_count(tree: JsonDict, patch: Mapping[str, object]) -> None:
     kind = patch.get("kind")
     if not isinstance(kind, str) or kind not in _COUNT_KEYS:
-        raise InvalidPatch("Unknown inventory kind")
+        raise InvalidPatch(msg("internal.rpgm_saves.unknown_inventory_kind"))
     ident = _check_id(patch.get("id"))
-    count = _check_int(patch.get("count"), 0, MAX_COUNT, "Count")
+    count = _check_int(
+        patch.get("count"), 0, MAX_COUNT, msg("tools.save_editor.count_field")
+    )
     party = tree.get("party")
     if not isinstance(party, dict):
-        raise InvalidPatch("This save has no party")
+        raise InvalidPatch(msg("tools.message.save_has_no_party"))
     party_dict = cast(JsonDict, party)
     held = party_dict.get(_COUNT_KEYS[kind])
     if held is None:
         held = {}
         party_dict[_COUNT_KEYS[kind]] = held
     if not isinstance(held, dict):
-        raise InvalidPatch("This save's inventory has an unexpected layout")
+        raise InvalidPatch(msg("tools.message.saves_inventory_has_unexpected_layout"))
     if count == 0:
         _ = cast(JsonDict, held).pop(str(ident), None)
     else:
         cast(JsonDict, held)[str(ident)] = count
 
 
-def _data_array(tree: JsonDict, section: str) -> list[object]:
+def _data_array(tree: JsonDict, section: str, missing: str) -> list[object]:
     values = _array(_child(tree.get(section), "_data"))
     if values is None:
-        raise InvalidPatch(f"This save has no {section} data")
+        raise InvalidPatch(missing)
     return values
 
 
@@ -584,8 +622,10 @@ def _apply_set_switch(tree: JsonDict, patch: Mapping[str, object]) -> None:
     ident = _check_id(patch.get("id"))
     value = patch.get("value")
     if not isinstance(value, bool):
-        raise InvalidPatch("A switch is on or off")
-    values = _data_array(tree, "switches")
+        raise InvalidPatch(msg("tools.message.switch_on_or_off"))
+    values = _data_array(
+        tree, "switches", msg("tools.message.save_has_no_switches_data")
+    )
     _pad(values, ident)
     values[ident] = value
 
@@ -593,27 +633,29 @@ def _apply_set_switch(tree: JsonDict, patch: Mapping[str, object]) -> None:
 def _apply_set_variable(tree: JsonDict, patch: Mapping[str, object]) -> None:
     ident = _check_id(patch.get("id"))
     value = patch.get("value")
-    values = _data_array(tree, "variables")
+    values = _data_array(
+        tree, "variables", msg("tools.message.save_has_no_variables_data")
+    )
     old = values[ident] if ident < len(values) else None
     if old is not None and not _is_number(old) and not isinstance(old, str):
-        raise InvalidPatch("This variable holds a value that cannot be edited")
+        raise InvalidPatch(msg("tools.message.variable_holds_value_cannot_edited"))
     if isinstance(value, str):
         if old is not None and not isinstance(old, str):
-            raise InvalidPatch("This variable holds a number")
+            raise InvalidPatch(msg("tools.message.variable_holds_number"))
         if len(value) > MAX_STRING:
-            raise InvalidPatch("The text is too long")
+            raise InvalidPatch(msg("tools.message.text_too_long"))
     elif _is_number(value):
         if isinstance(old, str):
-            raise InvalidPatch("This variable holds text")
+            raise InvalidPatch(msg("tools.message.variable_holds_text"))
         number = cast(float, value)
         if isinstance(number, float) and not math.isfinite(number):
-            raise InvalidPatch("The number is not valid")
+            raise InvalidPatch(msg("tools.message.number_not_valid"))
         if abs(number) > MAX_VARIABLE:
-            raise InvalidPatch("The number is too large")
+            raise InvalidPatch(msg("tools.save_editor.number_too_large"))
         if _plain_int(number):
             value = int(number)
     else:
-        raise InvalidPatch("A variable holds a number or text")
+        raise InvalidPatch(msg("tools.message.variable_holds_number_or_text"))
     _pad(values, ident)
     values[ident] = value
 
@@ -639,7 +681,7 @@ def _apply_level(record: JsonDict, level: int, names: Mapping[str, object]) -> N
     if caps:
         cap = min(caps)
         if (old_level is None or old_level <= cap) and level > cap:
-            raise InvalidPatch(f"Level must be from 1 to {cap} for this actor")
+            raise InvalidPatch(msg("tools.message.level_must_from_1", limit=cap))
     record["_level"] = level
     curve = cast("list[float] | None", klass.get("expParams"))
     exp_map = record.get("_exp")
@@ -662,41 +704,49 @@ def _apply_level(record: JsonDict, level: int, names: Mapping[str, object]) -> N
 def _apply_set_actor(
     tree: JsonDict, patch: Mapping[str, object], names: Mapping[str, object]
 ) -> None:
-    ident = _check_id(patch.get("id"), "Actor")
-    rows = _data_array(tree, "actors")
+    ident = _check_id(patch.get("id"), msg("tools.save_editor.actor_field"))
+    rows = _data_array(tree, "actors", msg("tools.message.save_has_no_actors_data"))
     actor = rows[ident] if ident < len(rows) else None
     if not isinstance(actor, dict):
-        raise InvalidPatch("That actor is not in the save")
+        raise InvalidPatch(msg("tools.message.actor_not_in_save"))
     record = cast(JsonDict, actor)
     field = patch.get("field")
     value = patch.get("value")
     class_id = record.get("_classId")
     if field == "name":
         if not isinstance(value, str) or not value.strip() or len(value) > MAX_NAME:
-            raise InvalidPatch("The name must be text of 1 to 200 characters")
+            raise InvalidPatch(msg("internal.rpgm_saves.name_must_text_of_1"))
         record["_name"] = value
     elif field == "level":
-        _apply_level(record, _check_int(value, 1, MAX_LEVEL, "Level"), names)
+        _apply_level(
+            record,
+            _check_int(value, 1, MAX_LEVEL, msg("tools.save_editor.level_field")),
+            names,
+        )
     elif field == "exp":
-        exp = _check_int(value, 0, MAX_EXP, "Experience")
+        exp = _check_int(value, 0, MAX_EXP, msg("tools.save_editor.experience_field"))
         exp_map = record.get("_exp")
         if class_id is None or not isinstance(exp_map, dict):
-            raise InvalidPatch("This actor has no experience data")
+            raise InvalidPatch(msg("tools.message.actor_has_no_experience_data"))
         cast(JsonDict, exp_map)[str(class_id)] = exp
     elif field in ("hp", "mp"):
         record[f"_{field}"] = _check_int(value, 0, MAX_STAT, str(field).upper())
     elif field == "paramPlus":
-        index = _check_int(patch.get("index"), 0, 7, "Parameter index")
+        index = _check_int(
+            patch.get("index"), 0, 7, msg("tools.save_editor.parameter_index_field")
+        )
         plus = _array(record.get("_paramPlus"))
         if plus is None:
-            raise InvalidPatch("This actor has no parameter bonuses")
+            raise InvalidPatch(msg("tools.message.actor_has_no_parameter_bonuses"))
         _pad(plus, index)
-        plus[index] = _check_int(value, -MAX_BONUS, MAX_BONUS, "Bonus")
+        plus[index] = _check_int(
+            value, -MAX_BONUS, MAX_BONUS, msg("tools.save_editor.bonus_field")
+        )
         for i, entry in enumerate(plus):
             if entry is None:
                 plus[i] = 0
     else:
-        raise InvalidPatch("Unknown actor field")
+        raise InvalidPatch(msg("internal.rpgm_saves.unknown_actor_field"))
 
 
 def apply_patches(
@@ -704,10 +754,10 @@ def apply_patches(
 ) -> None:
     """Validate and apply `patches` in order, in place. Raises InvalidPatch."""
     if len(patches) > 20_000:
-        raise InvalidPatch("Too many edits at once")
+        raise InvalidPatch(msg("internal.rpgm_saves.too_many_edits_at_once"))
     for raw in patches:
         if not isinstance(raw, dict):
-            raise InvalidPatch("An edit is not valid")
+            raise InvalidPatch(msg("internal.rpgm_saves.edit_not_valid"))
         patch = cast(JsonDict, raw)
         op = patch.get("op")
         if op == "set":
@@ -721,7 +771,7 @@ def apply_patches(
         elif op == "set_actor":
             _apply_set_actor(tree, patch, names)
         else:
-            raise InvalidPatch("Unknown edit")
+            raise InvalidPatch(msg("internal.rpgm_saves.unknown_edit"))
 
 
 # ----------------------------------------------------------------- slots
@@ -830,12 +880,12 @@ def resolve_slot(data_root: str, effective: str, name: object) -> tuple[str, str
         or os.sep in name
         or SLOT_NAME.match(name) is None
     ):
-        raise RpgmSaveError("That save file is not available", "not_found")
+        raise RpgmSaveError(msg("tools.message.save_file_not_available"), "not_found")
     for slot in list_slots(data_root, effective):
         if slot["file"] == name:
             folder = cast(str, slot["folder"])
             return os.path.join(folder, name), folder
-    raise RpgmSaveError("That save file is not available", "not_found")
+    raise RpgmSaveError(msg("tools.message.save_file_not_available"), "not_found")
 
 
 # ------------------------------------------------------------ load/write
@@ -848,7 +898,9 @@ def load_save(path: str, names: Mapping[str, object]) -> JsonDict:
             stat = os.fstat(handle.fileno())
             data = handle.read()
     except OSError as exc:
-        raise RpgmSaveError("The save file could not be read", "read_failed") from exc
+        raise RpgmSaveError(
+            msg("tools.message.save_file_could_not_read"), "read_failed"
+        ) from exc
     fmt = format_for_name(os.path.basename(path))
     tree = decode_save(data, fmt)
     return {
@@ -899,6 +951,8 @@ def write_save(
     backup_name = backup()
     encoded = encode_save(tree, fmt)
     if decode_save(encoded, fmt) != tree:
-        raise RpgmSaveError("The edited save failed its check, nothing was written")
+        raise RpgmSaveError(
+            msg("tools.message.edited_save_failed_check_nothing_written")
+        )
     atomic_replace_checked(path, encoded, fingerprint)
     return backup_name

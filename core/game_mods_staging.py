@@ -29,6 +29,7 @@ from core.game_mods import (
     new_mod_id,
     staging_dir,
 )
+from core.messages import msg
 
 
 def hash_file(
@@ -97,11 +98,11 @@ def stage_folder(
     """Copy a mod folder into `.wlib-mods/staging/<id>/`. The source is not changed."""
     folder = os.path.abspath(os.path.expanduser(folder))
     if not os.path.isdir(folder):
-        raise ModError("The mod folder was not found.")
+        raise ModError(msg("tools.message.mod_folder_not_found"))
     if is_within_real(real_path(folder), real_path(root)) or is_within_real(
         real_path(root), real_path(folder)
     ):
-        raise ModError("Choose a mod folder outside the game folder.")
+        raise ModError(msg("tools.message.choose_mod_folder_outside_game_folder"))
     total = tree_bytes(folder)
     ensure_free_space(root, total)
     staged_id = new_mod_id()

@@ -8,6 +8,7 @@ import threading
 
 from core.api_mixins.base import ApiBase
 from core.host_platform import is_flatpak
+from core.messages import msg
 
 # The job stops when this many files fail before any file converts; the
 # ffmpeg build is then likely unable to write Opus in MP4.
@@ -50,10 +51,13 @@ class WebMediaMixin(ApiBase):
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None or get_game(coerced_id) is None:
-            return {"success": False, "error": "Game was not found"}
+            return {"success": False, "error": msg("common.message.game_not_found")}
         root = self._web_media_root(coerced_id)
         if not root or not os.path.isdir(root):
-            return {"success": False, "error": "The game folder was not found."}
+            return {
+                "success": False,
+                "error": msg("tools.message.game_folder_not_found"),
+            }
         portal_error = portal_path_error(root, is_flatpak())
         if portal_error:
             return {"success": False, "error": portal_error}
@@ -62,19 +66,19 @@ class WebMediaMixin(ApiBase):
             return {
                 "success": False,
                 "code": "ffmpeg_unavailable",
-                "error": "Converting videos needs ffmpeg.",
+                "error": msg("tools.message.converting_videos_needs_ffmpeg"),
             }
         # _status_lock serializes this with the launcher's reservation.
         with self._status_lock:
             if self._web_media_jobs:
                 return {
                     "success": False,
-                    "error": "Another game's videos are being converted. Wait for it to finish.",
+                    "error": msg("tools.message.another_games_videos_being_converted"),
                 }
             if coerced_id in self.get_running_games():
                 return {
                     "success": False,
-                    "error": "Close the game before converting its videos.",
+                    "error": msg("tools.message.close_game_before_converting_videos"),
                 }
             busy = self._game_busy_reason(coerced_id)
             if busy:
@@ -147,9 +151,8 @@ class WebMediaMixin(ApiBase):
                         failed_files=failed_files[:FAILED_FILES_SHOWN],
                     )
                     if not converted and len(failed_files) >= EARLY_FAILURE_LIMIT:
-                        error = (
-                            "ffmpeg could not convert the first videos. Check that ffmpeg is "
-                            "version 4.3 or newer, then try again."
+                        error = msg(
+                            "tools.message.ffmpeg_could_not_convert_first_videos"
                         )
                         break
         except ConversionError as exc:
@@ -183,7 +186,7 @@ class WebMediaMixin(ApiBase):
             if status is None:
                 return {
                     "success": False,
-                    "error": "No conversion is running for this game.",
+                    "error": msg("tools.message.no_conversion_running_for_game"),
                 }
             status["cancelled"] = True
             self._web_media_cancel.set()
@@ -208,12 +211,12 @@ class WebMediaMixin(ApiBase):
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
-            return {"success": False, "error": "Game was not found"}
+            return {"success": False, "error": msg("common.message.game_not_found")}
         root = cached_root(coerced_id)
         if not root:
             return {
                 "success": False,
-                "error": "This game's videos were not checked yet.",
+                "error": msg("tools.message.games_videos_not_checked_yet"),
             }
         try:
             _ = set_play_anyway(coerced_id, root)

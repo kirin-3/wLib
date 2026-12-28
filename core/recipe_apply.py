@@ -29,6 +29,7 @@ from core.game_mods import (
     staging_dir,
     to_os,
 )
+from core.messages import msg
 from core.recipes import (
     Recipe,
     clean_relative_path,
@@ -93,7 +94,7 @@ def stage_recipe(
     from core.game_mods_staging import hash_file, stage_archive, stage_folder
 
     if len(files) != len(recipe.pieces):
-        raise ModError("Choose a file for every piece of the recipe.")
+        raise ModError(msg("tools.message.choose_file_for_every_piece"))
     staged: list[StagedPiece] = []
     try:
         for index, (piece, path) in enumerate(zip(recipe.pieces, files, strict=True)):
@@ -112,7 +113,9 @@ def stage_recipe(
                     piece, path, size=source_size, sha256=source_sha256
                 )
                 if problem:
-                    raise ModError(f"{piece.name}: {problem}")
+                    raise ModError(
+                        msg("common.named_reason", name=piece.name, reason=problem)
+                    )
                 staged_id = stage_archive(
                     root,
                     path,
@@ -124,14 +127,21 @@ def stage_recipe(
             if mod_root is None:
                 discard_staged(root, staged_id)
                 raise ModError(
-                    f'{piece.name}: the folder "{piece.root}" is not in {os.path.basename(path)}.'
+                    msg(
+                        "tools.message.folder_not_in_path",
+                        name=piece.name,
+                        folder=piece.root,
+                        path=os.path.basename(path),
+                    )
                 )
             staged.append(
                 StagedPiece(
                     index,
                     staged_id,
                     mod_root,
-                    clean_relative_path(piece.target, "The target"),
+                    clean_relative_path(
+                        piece.target, msg("internal.recipe_apply.the_target")
+                    ),
                     source=os.path.basename(path.rstrip("/\\")),
                     source_size=source_size,
                     source_sha256=source_sha256,
@@ -263,9 +273,11 @@ def make_recipe(
     wanted = set(mod_ids)
     chosen = [mod for mod in state.mods if mod.id in wanted]
     if not chosen:
-        raise ModError("Choose the mods for the recipe.")
+        raise ModError(msg("tools.message.choose_mods_for_recipe"))
     if len(chosen) > MAX_PIECES:
-        raise ModError(f"A recipe holds at most {MAX_PIECES} mods.")
+        raise ModError(
+            msg("tools.recipes.recipe_holds_at_most_mods", max_pieces=MAX_PIECES)
+        )
     pieces: list[RecipePiece] = []
     for mod in chosen:
         source_root, target = mod.source_root, mod.target

@@ -29,6 +29,7 @@ from http.client import HTTPException
 from pathlib import Path
 from typing import cast
 
+from core.messages import msg, msg_list
 from core.unity_decensor_scan import ScanResult
 
 PLUGIN_FOLDER = "wLib-Decensor"
@@ -108,16 +109,28 @@ _SW_BE5 = Plugin("SW_Decensor_BE5.dll", "SW_Decensor", "SW_Decensor")
 _SW_BE6 = Plugin("SW_Decensor_BE6.dll", "SW_Decensor", "SW_Decensor")
 _SW_IL2CPP = Plugin("SW_Decensor_il2cpp.dll", "SW_Decensor_il2cpp", "SW_Decensor")
 
-_DUMB = Plugin("DumbRendererDemosaic.dll", "Dumb Renderer Demosaic", "DumbRenderer")
-_COMBINED = Plugin("CombinedMeshDemosaic.dll", "Combined Mesh Demosaic", "CombinedMesh")
+_DUMB = Plugin(
+    "DumbRendererDemosaic.dll", "Dumb Renderer Demosaic", "DumbRenderer"
+)  # i18n-ignore: names of plugins
+_COMBINED = Plugin(
+    "CombinedMeshDemosaic.dll", "Combined Mesh Demosaic", "CombinedMesh"
+)  # i18n-ignore: names of plugins
 _SHADER = Plugin(
-    "ShaderReplaceDemosaic.dll", "Shader Replace Demosaic", "ShaderReplace"
+    "ShaderReplaceDemosaic.dll",
+    "Shader Replace Demosaic",  # i18n-ignore: names of plugins
+    "ShaderReplace",
 )
 _MATERIAL = Plugin(
-    "MaterialReplaceDemosaic.dll", "Material Replace Demosaic", "MaterialReplace"
+    "MaterialReplaceDemosaic.dll",
+    "Material Replace Demosaic",  # i18n-ignore: names of plugins
+    "MaterialReplace",
 )
-_CUBISM = Plugin("CubismModelDemosaic.dll", "CubismModel Demosaic", "CubismModel")
-_DUMB_TYPE = Plugin("DumbTypeDemosaic.dll", "Dumb Type Demosaic", "DumbType")
+_CUBISM = Plugin(
+    "CubismModelDemosaic.dll", "CubismModel Demosaic", "CubismModel"
+)  # i18n-ignore: names of plugins
+_DUMB_TYPE = Plugin(
+    "DumbTypeDemosaic.dll", "Dumb Type Demosaic", "DumbType"
+)  # i18n-ignore: names of plugins
 _UUD_NET6 = Plugin(
     "DumbRendererDemosaic_Il2Cpp_net6.dll", "DumbRendererDemosaic", "DumbRenderer"
 )
@@ -182,12 +195,12 @@ _KNOWN_FILES = frozenset(p.file for b in CATALOG.values() for p in b.plugins)
 
 # UniversalUnityDemosaics logs each object it changes at Info level.
 UUD_ACTIONS = (
-    "Removing mozaic material",
-    "Disabling mozaic renderer",
-    "Disabling mozaic behaviour",
-    "Replacing shader",
-    "Replacing material",
-    "Replacing shared material",
+    "Removing mozaic material",  # i18n-ignore: words of the log of a plugin
+    "Disabling mozaic renderer",  # i18n-ignore: words of the log of a plugin
+    "Disabling mozaic behaviour",  # i18n-ignore: words of the log of a plugin
+    "Replacing shader",  # i18n-ignore: words of the log of a plugin
+    "Replacing material",  # i18n-ignore: words of the log of a plugin
+    "Replacing shared material",  # i18n-ignore: words of the log of a plugin
 )
 
 
@@ -247,11 +260,11 @@ class Release:
 
 def parse_release(value: object) -> Release:
     if not isinstance(value, dict):
-        raise ValueError("Invalid release data")
+        raise ValueError(msg("internal.unity_decensor.invalid_release_data"))
     data = cast(dict[str, object], value)
     tag = data.get("tag_name")
     if not isinstance(tag, str) or not tag:
-        raise ValueError("The release has no tag")
+        raise ValueError(msg("internal.unity_decensor.release_has_no_tag"))
     raw_assets = data.get("assets")
     assets: list[ReleaseAsset] = []
     if isinstance(raw_assets, list):
@@ -303,7 +316,10 @@ def get_release(
         release = parse_release((fetcher or fetch_json)(PACKS[pack].api_url))
         error = ""
     except (OSError, HTTPException, ValueError, TypeError, KeyError) as exc:
-        release, error = None, f"The release could not be loaded: {exc}"
+        release, error = (
+            None,
+            msg("tools.message.release_could_not_loaded_3", reason=exc),
+        )
     with _release_lock:
         _release_cache[pack] = (now(), release, error)
     return release, error
@@ -374,7 +390,9 @@ def _check_no_links(folder: str) -> Path:
     target = plugin_dir(folder)
     for path in (root / "BepInEx", root / "BepInEx" / "plugins", target):
         if path.is_symlink():
-            raise GameToolError(f"Refusing symbolic link: {path.name}")
+            raise GameToolError(
+                msg("tools.message.refusing_symbolic_link", name=path.name)
+            )
     return target
 
 
@@ -503,12 +521,15 @@ def _apply_option(folder: str, manifest: Manifest, index: int) -> None:
         name = entry["name"]
         on, off = base / name, base / (name + OFF_SUFFIX)
         if on.is_symlink() or off.is_symlink():
-            raise GameToolError(f"Refusing symbolic link: {name}")
+            raise GameToolError(msg("tools.message.refusing_symbolic_link", name=name))
         if name in wanted:
             if not on.is_file():
                 if not off.is_file():
                     raise GameToolError(
-                        f"{name} is missing. Install the decensor pack again."
+                        msg(
+                            "tools.message.missing_install_decensor_pack_again",
+                            name=name,
+                        )
                     )
                 os.replace(off, on)
         elif on.is_file():
@@ -516,7 +537,9 @@ def _apply_option(folder: str, manifest: Manifest, index: int) -> None:
                 off.unlink()
             os.replace(on, off)
         elif not off.is_file():
-            raise GameToolError(f"{name} is missing. Install the decensor pack again.")
+            raise GameToolError(
+                msg("tools.message.missing_install_decensor_pack_again", name=name)
+            )
 
 
 def _remove_files(folder: str, manifest: Manifest | None) -> None:
@@ -561,7 +584,7 @@ def install_pack(
 
     build = CATALOG.get((pack, target))
     if build is None:
-        raise GameToolError("This pack is not available for this BepInEx build")
+        raise GameToolError(msg("tools.message.pack_not_available_for_bepinex_build"))
     if not 0 <= start < len(build.options):
         start = 0
     base = _check_no_links(folder)
@@ -577,12 +600,17 @@ def install_pack(
             name = wanted.get(leaf)
             if name and name not in picked:
                 if entry.file_size > _MAX_PLUGIN_SIZE:
-                    raise GameToolError(f"{name} in the pack is too large")
+                    raise GameToolError(
+                        msg("tools.message.in_pack_too_large", name=name)
+                    )
                 picked[name] = entry
         missing = [p.file for p in build.plugins if p.file not in picked]
         if missing:
             raise GameToolError(
-                "The downloaded pack does not contain " + ", ".join(missing)
+                msg(
+                    "tools.message.downloaded_pack_does_not_contain",
+                    names=msg_list(missing),
+                )
             )
         base.mkdir(parents=True, exist_ok=True)
         parts: list[Path] = []
@@ -590,10 +618,12 @@ def install_pack(
             files: list[dict[str, str]] = []
             for plugin in build.plugins:
                 if cancelled and cancelled():
-                    raise GameToolError("Installation cancelled")
+                    raise GameToolError(msg("tools.message.installation_cancelled"))
                 part = base / (plugin.file + _PART_SUFFIX)
                 if part.is_symlink():
-                    raise GameToolError(f"Refusing symbolic link: {part.name}")
+                    raise GameToolError(
+                        msg("tools.message.refusing_symbolic_link", name=part.name)
+                    )
                 parts.append(part)
                 digest = hashlib.sha256()
                 with (
@@ -607,7 +637,9 @@ def install_pack(
             for plugin in build.plugins:
                 for name in (plugin.file, plugin.file + OFF_SUFFIX):
                     if (base / name).is_symlink():
-                        raise GameToolError(f"Refusing symbolic link: {name}")
+                        raise GameToolError(
+                            msg("tools.message.refusing_symbolic_link", name=name)
+                        )
             # Every new file is in place: now replace the earlier pack.
             _remove_files(folder, read_manifest(folder))
             on = set(build.options[start])
@@ -644,9 +676,9 @@ def set_option(folder: str, index: int) -> Manifest:
     _ = _check_no_links(folder)
     manifest = read_manifest(folder)
     if manifest is None:
-        raise GameToolError("No decensor pack is installed")
+        raise GameToolError(msg("tools.message.no_decensor_pack_installed"))
     if not 0 <= index < len(manifest.options):
-        raise GameToolError("Unknown decensor option")
+        raise GameToolError(msg("internal.unity_decensor.unknown_decensor_option"))
     _apply_option(folder, manifest, index)
     manifest.option = index
     if (manifest.pack, index) not in manifest.tried:
@@ -792,16 +824,16 @@ def pack_rows(
         build = CATALOG.get((pack_id, target.id)) if target else None
         if target is None:
             row["reason_code"] = "unknown_build"
-            row["reason"] = "The Unity backend must be known"
+            row["reason"] = msg("tools.message.unity_backend_must_known")
         elif build is None:
             row["reason_code"] = "needs_bepinex5"
-            row["reason"] = "Needs BepInEx 5 for Mono games"
+            row["reason"] = msg("tools.message.needs_bepinex_5_for_mono_games")
         elif release is None:
             row["reason_code"] = "release_unavailable"
-            row["reason"] = error or "The release could not be loaded"
+            row["reason"] = error or msg("tools.message.release_could_not_loaded_2")
         elif find_asset(release, build) is None:
             row["reason_code"] = "asset_missing"
-            row["reason"] = "The release has no file for this BepInEx build"
+            row["reason"] = msg("tools.message.release_has_no_file_for_bepinex_2")
         else:
             row["available"] = True
             row["options"] = len(build.options)

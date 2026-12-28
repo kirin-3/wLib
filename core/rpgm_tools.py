@@ -23,6 +23,7 @@ from core.game_tools import (
     ProgressFn,
     create_temp_file,
 )
+from core.messages import msg
 
 ENCRYPTED_EXTENSIONS = {
     ".rpgmvp": ".png",
@@ -60,9 +61,11 @@ def _load_system(root: str) -> dict[str, object]:
         with open(system_json_path(root), encoding="utf-8-sig") as file:
             data = cast(object, json.load(file))
     except (OSError, ValueError, RecursionError) as exc:
-        raise GameToolError(f"Could not read System.json: {exc}") from exc
+        raise GameToolError(
+            msg("tools.message.could_not_read_system_json", reason=exc)
+        ) from exc
     if not isinstance(data, dict):
-        raise GameToolError("System.json has an unexpected shape")
+        raise GameToolError(msg("tools.message.system_json_has_unexpected_shape"))
     return cast(dict[str, object], data)
 
 
@@ -157,7 +160,7 @@ def _has_readable_copy(path: str) -> bool:
 
 def _invalid_copy_message(root: str, destination: str) -> str:
     path = os.path.relpath(destination, root).replace(os.sep, "/")
-    return f"Decrypted asset path {path} must point to a readable regular file"
+    return msg("tools.message.decrypted_asset_path_must_point", path=path)
 
 
 def missing_copies(assets: list[Asset]) -> list[Asset]:
@@ -200,10 +203,10 @@ def decrypt_assets(
 ) -> dict[str, object]:
     assets = scan_assets(root)
     if not assets:
-        raise GameToolError("This game's assets are not encrypted")
+        raise GameToolError(msg("tools.message.games_assets_not_encrypted"))
     key_text, source = resolve_key(root, assets)
     if key_text is None:
-        raise GameToolError("Could not find the encryption key")
+        raise GameToolError(msg("tools.message.could_not_find_encryption_key"))
     key = bytes.fromhex(key_text)
 
     decrypted = already = skipped = 0
@@ -290,7 +293,10 @@ def set_use_decrypted(root: str, enabled: bool) -> None:
     if enabled:
         pending = missing_copies(scan_assets(root))
         if pending:
-            message = f"{len(pending)} encrypted asset(s) still need decrypting first"
+            message = msg(
+                "tools.message.encrypted_asset_s_still_need_decrypting",
+                number=len(pending),
+            )
             for asset in pending:
                 if os.path.lexists(asset.destination):
                     message += f". {_invalid_copy_message(root, asset.destination)}"

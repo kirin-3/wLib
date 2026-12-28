@@ -63,7 +63,7 @@ from core.game_saves import (
     scan_tree,
     write_backup_note,
 )
-from core.messages import size_text
+from core.messages import msg, size_text
 
 _log = logging.getLogger(__name__)
 
@@ -191,12 +191,12 @@ def _games_reason(folder: str) -> str:
     context = load_context()
     for library in context.library_folders:
         if folders.is_inside(folder, library):
-            return f"This folder is inside your library folder ({library})"
+            return msg("tools.message.folder_inside_library_folder", folder=library)
     for game in database.get_all_games():
-        title = str(game.get("title") or "a game")
+        title = str(game.get("title") or msg("common.message.a_game_2"))
         override = str(game.get("save_path_override") or "").strip()
         if override and folders.is_inside(folder, override):
-            return f"This folder is inside the saves folder of {title}"
+            return msg("tools.message.folder_inside_saves_folder", title=title)
         if not absolute_game_path(game.get("exe_path")):
             continue
         for item in game_roots(game, context):
@@ -206,7 +206,7 @@ def _games_reason(folder: str) -> str:
                 and folders.is_inside(folder, item.root)
                 and not unsafe_game_root(item.root, context.library_folders)
             ):
-                return f"This folder is inside the game folder of {title}"
+                return msg("tools.message.folder_inside_game_folder", title=title)
     return ""
 
 
@@ -216,35 +216,38 @@ def validate_folder(raw: object) -> tuple[str, str]:
     Creates nothing. `prepare_root()` makes the folders.
     """
     if raw is not None and not isinstance(raw, str):
-        return "", "The save backup folder must be a path"
+        return "", msg("tools.message.save_backup_folder_must_path")
     text = (raw or "").strip()
     if not text:
         return "", ""
     if "\0" in text:
-        return "", "The save backup folder path is not valid"
+        return "", msg("tools.message.save_backup_folder_path_not_valid")
     folder = os.path.expanduser(text)
     if not os.path.isabs(folder):
-        return "", "The save backup folder must be an absolute path"
+        return "", msg("tools.message.save_backup_folder_must_absolute_path")
     folder = os.path.normpath(folder)
     if not os.path.isdir(folder):
-        return "", "This folder does not exist"
+        return "", msg("tools.message.folder_does_not_exist")
     parts = f"{os.path.normcase(folder)}{os.sep}{folders.identity(folder)}".split(
         os.sep
     )
     if os.path.normcase(folders.SUBFOLDER) in parts:
         return (
             "",
-            f"Choose the folder that holds '{folders.SUBFOLDER}', not a folder in it",
+            msg(
+                "tools.message.choose_folder_holds_not_folder",
+                name=folders.SUBFOLDER,
+            ),
         )
     if any(
         folders.is_inside(folder, own) for own in (get_data_dir(), get_base_data_dir())
     ):
-        return "", "This folder is inside wLib's own data folder"
+        return "", msg("tools.message.folder_inside_wlibs_own_data_folder")
     reason = _games_reason(folder)
     if reason:
         return "", reason
     if not os.access(folder, os.W_OK | os.X_OK):
-        return "", "wLib cannot write to this folder"
+        return "", msg("tools.message.wlib_cannot_write_to_folder_2")
     return folder, ""
 
 
@@ -540,7 +543,12 @@ class BackupMove:
             if not _same_backup(original, partial, content=True):
                 # Raises FileNotFoundError when the original is gone.
                 _ = os.stat(original)
-                raise MoveError(f"The copy of save backup {source.name} is not correct")
+                raise MoveError(
+                    msg(
+                        "tools.message.copy_of_save_backup_not_correct",
+                        name=source.name,
+                    )
+                )
             name = publish_backup(
                 partial, folder, name, rename=_rename, on_new_name=on_new_name
             )
@@ -599,7 +607,7 @@ class BackupMove:
 
     def _delete_original(self, source: Source, original: str, copy: str) -> bool:
         if os.path.samefile(original, copy):
-            raise MoveError("The old and the new save backup folder are the same")
+            raise MoveError(msg("tools.message.old_and_new_save_backup_folder"))
         if scan_tree(original).skipped_links:
             # Not made by wLib: links stay, with their folder.
             return True
@@ -615,7 +623,7 @@ class BackupMove:
         if not _same_backup(aside, copy, content=False):
             # The copy went away with the original: both are the same files.
             _ = publish_backup(aside, folder, source.name, rename=_rename)
-            raise MoveError("The copy of an old save backup is gone")
+            raise MoveError(msg("tools.message.copy_of_old_save_backup_gone"))
         try:
             _rename(aside, doomed)
         except OSError as exc:
@@ -770,9 +778,11 @@ def _missing_space(needed: int, folder: str) -> str:
     free = shutil.disk_usage(path).free
     if needed <= free:
         return ""
-    return (
-        f"Not enough free space: the save backups need {_format_size(needed)} and"
-        f" {_format_size(free)} is free. {_format_size(needed - free)} is missing."
+    return msg(
+        "tools.message.save_backups_need_space",
+        needed=_format_size(needed),
+        free=_format_size(free),
+        missing=_format_size(needed - free),
     )
 
 
@@ -798,7 +808,9 @@ def plan_move(raw: object) -> dict[str, object]:
         plan["bytes"] = size
         error = _missing_space(size, folder)
     except OSError as exc:
-        error = f"The save backups cannot be read: {exc.strerror or exc}"
+        error = msg(
+            "tools.message.save_backups_cannot_read", reason=exc.strerror or exc
+        )
     return {"success": False, "error": error} if error else plan
 
 
@@ -890,7 +902,9 @@ class SaveBackupMover:
                 job()
             except Exception as exc:
                 _log.exception("The save backup move failed")
-                self._set(result="failed", error=str(exc) or "The move failed")
+                self._set(
+                    result="failed", error=str(exc) or msg("tools.message.move_failed")
+                )
             finally:
                 ended = self.status()
                 self._end()
@@ -1063,5 +1077,5 @@ def _failure_text(exc: Exception) -> str:
     if isinstance(exc, MoveError):
         return str(exc)
     if isinstance(exc, OSError) and exc.strerror:
-        return f"The save backups were not moved: {exc.strerror}"
-    return f"The save backups were not moved: {exc}"
+        return msg("tools.message.save_backups_not_moved", reason=exc.strerror)
+    return msg("tools.message.save_backups_not_moved", reason=exc)

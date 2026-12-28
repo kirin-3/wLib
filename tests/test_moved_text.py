@@ -19,34 +19,6 @@ ENGLISH = json.loads((ROOT / "locales" / "en.json").read_text(encoding="utf-8"))
 
 # Files whose text is not moved yet, by group of the change.
 WAITING: dict[str, tuple[str, ...]] = {
-    "game tools": (
-        "core/_save_io.py",
-        "core/api_mixins/game_tools.py",
-        "core/api_mixins/mods.py",
-        "core/api_mixins/recipes.py",
-        "core/api_mixins/saves.py",
-        "core/api_mixins/web_media.py",
-        "core/changelog.py",
-        "core/game_mods.py",
-        "core/game_mods_staging.py",
-        "core/game_saves.py",
-        "core/game_tools.py",
-        "core/recipe_apply.py",
-        "core/recipes.py",
-        "core/renpy_tools.py",
-        "core/rgss_saves.py",
-        "core/rgss_tools.py",
-        "core/rpgm_plugin_shelf.py",
-        "core/rpgm_plugins.py",
-        "core/rpgm_saves.py",
-        "core/rpgm_tools.py",
-        "core/save_backup_folder.py",
-        "core/save_backup_move.py",
-        "core/unity_decensor.py",
-        "core/unity_decensor_scan.py",
-        "core/unity_tools.py",
-        "core/web_video.py",
-    ),
     "updates and downloads": (
         "core/api_mixins/download_policy.py",
         "core/api_mixins/downloads.py",
@@ -133,6 +105,7 @@ WAITING: dict[str, tuple[str, ...]] = {
 OWN_TEXT = {
     "core/app_log.py": "the log",
     "core/catalog_format.py": "shared with the catalog builder, imports no app code",
+    "core/changelog.py": "words of the pages it reads",
     "core/diagnostics.py": "bug reports",
     "core/discover_languages.py": "names of languages as the catalog has them",
     "core/extension_server.py": "answers to the browser extension, which is English",

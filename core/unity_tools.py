@@ -13,6 +13,8 @@ from typing import cast
 from http.client import HTTPException, HTTPResponse
 from pathlib import Path
 
+from core.messages import msg
+
 _UNITY_VERSION = re.compile(rb"\b(\d{1,4}\.\d+\.\d+)[abfpx]\d+\b")
 _PRODUCT_VERSION = re.compile(r"ProductVersion\x00+([^\x00]+)")
 _FILE_VERSION = re.compile(r"FileVersion\x00+([^\x00]+)")
@@ -117,7 +119,7 @@ def detect_unity(folder: str, exe_path: str = "") -> UnityGame | None:
     ):
         backend = "il2cpp"
     elif data and any(
-        (data / "Managed" / f).is_file()
+        (data / "Managed" / f).is_file()  # i18n-ignore: name of a folder
         for f in ("Assembly-CSharp.dll", "UnityEngine.dll")
     ):
         backend = "mono"
@@ -225,7 +227,7 @@ def list_versions(
     try:
         raw_releases = fetcher(GITHUB_RELEASES)
         if not isinstance(raw_releases, list):
-            raise ValueError("Invalid release data")
+            raise ValueError(msg("internal.unity_tools.invalid_release_data"))
         releases = cast(list[object], raw_releases)
         for raw_release in releases:
             if not isinstance(raw_release, dict):
@@ -265,15 +267,17 @@ def list_versions(
         AttributeError,
         KeyError,
     ) as exc:
-        warnings.append(f"Could not load GitHub releases: {exc}")
+        warnings.append(msg("tools.message.could_not_load_github_releases", reason=exc))
     try:
         raw_feed = fetcher(BLEEDING_EDGE)
         if not isinstance(raw_feed, dict):
-            raise ValueError("Invalid bleeding-edge data")
+            raise ValueError(msg("internal.unity_tools.invalid_bleeding_edge_data"))
         feed = cast(dict[str, object], raw_feed)
         raw_artifacts = feed.get("artifacts")
         if not isinstance(raw_artifacts, list):
-            raise ValueError("Invalid bleeding-edge artifacts")
+            raise ValueError(
+                msg("internal.unity_tools.invalid_bleeding_edge_artifacts")
+            )
         for raw_item in cast(list[object], raw_artifacts):
             if not isinstance(raw_item, dict):
                 continue
@@ -302,7 +306,9 @@ def list_versions(
         AttributeError,
         KeyError,
     ) as exc:
-        warnings.append(f"Could not load bleeding-edge builds: {exc}")
+        warnings.append(
+            msg("tools.message.could_not_load_bleeding_edge_builds", reason=exc)
+        )
     return builds, warnings
 
 
@@ -329,6 +335,9 @@ def recommended_build(
     return None
 
 
+_DOWNLOADING = msg("tools.message.downloading_bepinex")
+
+
 def _download_cached_unlocked(
     url: str,
     file_name: str,
@@ -337,7 +346,7 @@ def _download_cached_unlocked(
     progress: Callable[[int, int, str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     opener: Callable[..., HTTPResponse] | None = None,
-    label: str = "Downloading BepInEx ...",
+    label: str = _DOWNLOADING,
 ) -> Path | None:
     """Download to a cache atomically; return None for a missing resource."""
     import hashlib
@@ -347,7 +356,7 @@ def _download_cached_unlocked(
     from core.game_tools import CHUNK_SIZE, GameToolError
 
     if not url.startswith("https://") or Path(file_name).name != file_name:
-        raise GameToolError("Invalid download URL or filename")
+        raise GameToolError(msg("tools.message.invalid_download_url_or_filename"))
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / file_name
@@ -393,7 +402,7 @@ def _download_cached_unlocked(
             done = 0
             while True:
                 if cancelled and cancelled():
-                    raise GameToolError("Download cancelled")
+                    raise GameToolError(msg("tools.message.download_cancelled"))
                 chunk = response.read(CHUNK_SIZE)
                 if not chunk:
                     break
@@ -404,12 +413,16 @@ def _download_cached_unlocked(
         # HTTPResponse.read() returns b"" on an early EOF instead of raising.
         if total and done != total:
             raise GameToolError(
-                f"Download incomplete ({done} of {total} bytes); try again"
+                msg(
+                    "tools.message.download_incomplete_of_bytes", done=done, total=total
+                )
             )
         if sha256 and digest(partial).lower() != sha256.lower():
-            raise GameToolError("Downloaded file SHA-256 mismatch")
+            raise GameToolError(msg("tools.message.downloaded_file_sha_256_mismatch"))
         if not sha256 and not complete(partial):
-            raise GameToolError("Downloaded file is not a valid zip archive")
+            raise GameToolError(
+                msg("tools.message.downloaded_file_not_valid_zip_archive")
+            )
         _ = partial.replace(target)
         return target
     finally:
@@ -427,14 +440,14 @@ def download_cached(
     progress: Callable[[int, int, str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     opener: Callable[..., HTTPResponse] | None = None,
-    label: str = "Downloading BepInEx ...",
+    label: str = _DOWNLOADING,
 ) -> Path | None:
     """Serialize cache writes, including downloads shared by different games."""
     from core.game_tools import GameToolError
 
     while not _download_lock.acquire(timeout=0.25):
         if cancelled and cancelled():
-            raise GameToolError("Download cancelled")
+            raise GameToolError(msg("tools.message.download_cancelled"))
     try:
         return _download_cached_unlocked(
             url, file_name, cache_dir, sha256, progress, cancelled, opener, label
@@ -465,7 +478,9 @@ def _safe_target(root: Path, name: str) -> Path:
         if parent == root:
             break
         if parent.is_symlink():
-            raise GameToolError(f"Refusing symbolic link in game folder: {name}")
+            raise GameToolError(
+                msg("tools.message.refusing_symbolic_link_in_game_folder", name=name)
+            )
     return target
 
 
@@ -568,7 +583,7 @@ def _merge_move(source: Path, destination: Path, change: _BackupChange) -> list[
             moved.extend(_merge_move(child, destination / child.name, change))
         return moved
     raise GameToolError(
-        f"The BepInEx backup already holds {destination.name}. Restore or remove the backup first."
+        msg("tools.message.bepinex_backup_already_holds", name=destination.name)
     )
 
 
@@ -613,10 +628,10 @@ def _move_to_backup(
         if target.exists():
             unique.append(name)
     if backup.is_symlink():
-        raise GameToolError("Backup path is a symbolic link")
+        raise GameToolError(msg("tools.message.backup_path_symbolic_link"))
     old_backup = root / _OLD_BACKUP
     if old_backup.is_symlink():
-        raise GameToolError("Backup path is a symbolic link")
+        raise GameToolError(msg("tools.message.backup_path_symbolic_link"))
     if old_backup.exists():
         # An earlier operation stopped before it could finish.
         if backup.exists():
@@ -640,7 +655,7 @@ def _move_to_backup(
             if change.discard is None:
                 change.discard = root / _DISCARD
                 if change.discard.is_symlink():
-                    raise GameToolError("Staging path is a symbolic link")
+                    raise GameToolError(msg("tools.message.staging_path_symbolic_link"))
                 if change.discard.exists():
                     shutil.rmtree(change.discard)
             destination = change.discard / name
@@ -758,7 +773,7 @@ def install_build(
     root = Path(folder)
     stage = root / _STAGING
     if stage.is_symlink():
-        raise GameToolError("Staging path is a symbolic link")
+        raise GameToolError(msg("tools.message.staging_path_symbolic_link"))
     if stage.exists():
         shutil.rmtree(stage)
     try:
@@ -768,17 +783,21 @@ def install_build(
             for entry in entries:
                 rel = _safe_relative(entry.filename)
                 if stat.S_ISLNK(entry.external_attr >> 16):
-                    raise GameToolError("Archive contains a symbolic link")
+                    raise GameToolError(
+                        msg("tools.message.archive_contains_symbolic_link")
+                    )
                 normalized = rel.as_posix()
                 if normalized in names:
-                    raise GameToolError("Archive contains duplicate paths")
+                    raise GameToolError(
+                        msg("tools.message.archive_contains_duplicate_paths")
+                    )
                 names.add(normalized)
                 _ = _safe_target(root, normalized)
             stage.mkdir()
             owned: list[str] = []
             for index, entry in enumerate(entries):
                 if cancelled():
-                    raise GameToolError("Installation cancelled")
+                    raise GameToolError(msg("tools.message.installation_cancelled"))
                 rel = _safe_relative(entry.filename)
                 parts = rel.parts
                 preserved = (
@@ -913,23 +932,23 @@ def restore(folder: str) -> dict[str, object]:
     root = Path(folder)
     backup = root / _BACKUP
     if backup.is_symlink():
-        raise GameToolError("Backup path is a symbolic link")
+        raise GameToolError(msg("tools.message.backup_path_symbolic_link"))
     try:
         raw_manifest = cast(
             object, json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
         )
         if not isinstance(raw_manifest, dict):
-            raise ValueError("Invalid backup manifest")
+            raise ValueError(msg("internal.unity_tools.invalid_backup_manifest"))
         manifest = cast(dict[str, object], raw_manifest)
         moved_value, installed_value = manifest["moved"], manifest["installed"]
         if not isinstance(moved_value, list) or not isinstance(installed_value, list):
-            raise ValueError("Invalid backup manifest")
+            raise ValueError(msg("internal.unity_tools.invalid_backup_manifest"))
         moved_items, installed_items = (
             cast(list[object], moved_value),
             cast(list[object], installed_value),
         )
         if not all(isinstance(p, str) for p in moved_items + installed_items):
-            raise ValueError("Invalid backup manifest")
+            raise ValueError(msg("internal.unity_tools.invalid_backup_manifest"))
         moved, installed = (
             cast(list[str], moved_items),
             cast(list[str], installed_items),
@@ -938,7 +957,9 @@ def restore(folder: str) -> dict[str, object]:
             _ = _safe_target(root, name)
             _ = _safe_target(backup, name)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise GameToolError("Invalid or missing BepInEx backup") from exc
+        raise GameToolError(
+            msg("tools.message.invalid_or_missing_bepinex_backup")
+        ) from exc
     # Older builds could list a folder and a file inside it; moving the folder
     # brings the file back, so moving the file again would fail.
     moved = [name for name in moved if not _under_any(name, moved)]
@@ -946,10 +967,12 @@ def restore(folder: str) -> dict[str, object]:
     for name in moved:
         source = backup / name
         if not source.exists() and not source.is_symlink():
-            raise GameToolError(f"The BepInEx backup is incomplete: {name} is missing")
+            raise GameToolError(
+                msg("tools.message.bepinex_backup_incomplete", name=name)
+            )
     aside = root / _RESTORE_ASIDE
     if aside.is_symlink():
-        raise GameToolError("Staging path is a symbolic link")
+        raise GameToolError(msg("tools.message.staging_path_symbolic_link"))
     if aside.exists():
         shutil.rmtree(aside)
     set_aside: list[tuple[Path, Path]] = []  # (now at, came from)
@@ -973,7 +996,9 @@ def restore(folder: str) -> dict[str, object]:
             ):
                 shutil.rmtree(target)
             if target.exists():
-                raise GameToolError(f"Cannot restore over existing path: {name}")
+                raise GameToolError(
+                    msg("tools.message.cannot_restore_over_existing_path", name=name)
+                )
             _ = shutil.move(str(backup / name), str(target))
             restored.append((target, backup / name))
     except Exception:

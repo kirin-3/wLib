@@ -22,7 +22,8 @@ from core.game_saves import (
     write_backup_note,
 )
 from core.api_mixins.base import ApiBase
-from core.messages import size_text
+from core.i18n import file_type
+from core.messages import msg, msg_join, size_text
 
 # A save-editor backup can come from the game's own RPG Maker `save` folder
 # while the effective saves folder is elsewhere (an override). A hidden note
@@ -63,7 +64,7 @@ class SavesMixin(ApiBase):
         """Opens a native file dialog to select a document for attachments."""
         file_types = (
             "Documents (*.pdf;*.txt;*.md)",
-            "All files (*.*)",
+            file_type("common.file_type.all_files", "*.*"),
         )
 
         if sys.platform.startswith("linux"):
@@ -99,19 +100,22 @@ class SavesMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if not self._attachment_game_exists(coerced_id):
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
             attachments = list_attachments(coerced_id)
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not list attachments"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_list_attachments"),
+            }
         return {"success": True, "attachments": attachments}
 
     def add_game_attachment(
@@ -127,13 +131,13 @@ class SavesMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if not self._attachment_game_exists(coerced_id):
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -141,13 +145,19 @@ class SavesMixin(ApiBase):
         except UnsupportedAttachmentError as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Only PDF, TXT and MD files can be attached",
+                "error": str(exc) or msg("common.message.only_pdf_txt_and_md_files"),
                 "error_code": "unsupported_attachment",
             }
         except (OSError, ValueError) as exc:
-            return {"success": False, "error": str(exc) or "Could not attach file"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_attach_file"),
+            }
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not attach file"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_attach_file"),
+            }
         try:
             attachments = list_attachments(coerced_id)
         except Exception:
@@ -167,13 +177,13 @@ class SavesMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if not self._attachment_game_exists(coerced_id):
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -181,20 +191,29 @@ class SavesMixin(ApiBase):
         except AttachmentMissingError as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Attachment file is missing",
+                "error": str(exc) or msg("tools.message.attachment_file_missing"),
                 "error_code": "attachment_missing",
             }
         except ValueError as exc:
-            return {"success": False, "error": str(exc) or "Invalid attachment name"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.invalid_attachment_name"),
+            }
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not open attachment"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_open_attachment"),
+            }
         result = self._open_with_system_handler(
-            resolved, "No application found to open this file"
+            resolved, msg("tools.message.no_application_found_to_open_file")
         )
         if not result.get("success"):
             return {
                 "success": False,
-                "error": str(result.get("error") or "Could not open attachment"),
+                "error": str(
+                    result.get("error")
+                    or msg("tools.message.could_not_open_attachment")
+                ),
             }
         return {"success": True}
 
@@ -211,13 +230,13 @@ class SavesMixin(ApiBase):
         if coerced_id is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if not self._attachment_game_exists(coerced_id):
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         try:
@@ -225,15 +244,18 @@ class SavesMixin(ApiBase):
         except AttachmentMissingError as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Attachment file is missing",
+                "error": str(exc) or msg("tools.message.attachment_file_missing"),
                 "error_code": "attachment_missing",
             }
         except ValueError as exc:
-            return {"success": False, "error": str(exc) or "Invalid attachment name"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.invalid_attachment_name"),
+            }
         except Exception as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not remove attachment",
+                "error": str(exc) or msg("tools.message.could_not_remove_attachment"),
             }
         try:
             attachments = list_attachments(coerced_id)
@@ -245,7 +267,7 @@ class SavesMixin(ApiBase):
     def _game_saves_not_found() -> dict[str, object]:
         return {
             "success": False,
-            "error": "Game was not found",
+            "error": msg("common.message.game_not_found"),
             "error_code": "game_not_found",
         }
 
@@ -310,7 +332,10 @@ class SavesMixin(ApiBase):
         if coerced_id is None or get_game(coerced_id) is None:
             return self._game_saves_not_found()
         if path is not None and not isinstance(path, str):
-            return {"success": False, "error": "The saves folder must be a path"}
+            return {
+                "success": False,
+                "error": msg("game.message.saves_folder_must_path"),
+            }
         try:
             override = validate_save_override(
                 path or "", self._save_backup_protected_folders()
@@ -319,7 +344,10 @@ class SavesMixin(ApiBase):
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not save the folder"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_save_folder"),
+            }
         return {
             "success": True,
             "override": override,
@@ -328,14 +356,23 @@ class SavesMixin(ApiBase):
 
     def backup_game_saves(self, game_id: object = None) -> dict[str, object]:
         from core.database import get_save_backup_keep
-        from core.game_saves import BackupReason, GameSavesError, backup_saves
+        from core.game_saves import (
+            BackupReason,
+            GameSavesError,
+            SaveOperationBusyError,
+            backup_saves,
+        )
 
         state = self._saves_game_state(game_id)
         if state is None:
             return self._game_saves_not_found()
         coerced_id, row, effective, _detected = state
         if not effective:
-            return {"success": False, "error": "Choose a saves folder first"}
+            return {
+                "success": False,
+                "error": msg("tools.message.choose_saves_folder_first"),
+                "error_code": "no_saves_folder",
+            }
         try:
             with self._save_operation(coerced_id):
                 info = backup_saves(
@@ -346,14 +383,22 @@ class SavesMixin(ApiBase):
                     reason=BackupReason("manual", _row_version(row)),
                     title=_row_title(row),
                 )
+        except SaveOperationBusyError as exc:
+            return {"success": False, "error": str(exc), "error_code": "busy"}
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
-        message = f"Backed up {info.files} file(s) ({self._format_bytes(info.bytes)})"
+        parts = [
+            msg(
+                "tools.message.backed_up_files",
+                number=info.files,
+                size=self._format_bytes(info.bytes),
+            )
+        ]
         if info.skipped_links:
-            message += f"; skipped {info.skipped_links} link(s)"
+            parts.append(msg("tools.message.skipped_links", number=info.skipped_links))
         return {
             "success": True,
-            "message": message,
+            "message": msg_join(parts, "; "),
             "backup": info.name,
             "backups": self._saves_summary(coerced_id),
         }
@@ -386,7 +431,11 @@ class SavesMixin(ApiBase):
         coerced_id, row, effective, _detected = state
         target = game_save_folder or effective
         if not target:
-            return {"success": False, "error": "Choose a saves folder first"}
+            return {
+                "success": False,
+                "error": msg("tools.message.choose_saves_folder_first"),
+                "error_code": "no_saves_folder",
+            }
         elsewhere = bool(game_save_folder) and not _same_folder(target, effective)
         note_to_write = source_note or (_GAME_SAVE_SOURCE if elsewhere else "")
 
@@ -412,14 +461,28 @@ class SavesMixin(ApiBase):
                 )
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
-        verb = "Restored" if kind == "restore" else "Imported"
-        message = f"{verb} {info.files} file(s) ({self._format_bytes(info.bytes)})"
-        if elsewhere:
-            message += " into the game's own save folder"
+        number, size = info.files, self._format_bytes(info.bytes)
+        if kind == "restore":
+            done = (
+                msg("tools.message.restored_files_own_folder", number=number, size=size)
+                if elsewhere
+                else msg("tools.message.restored_files", number=number, size=size)
+            )
+        else:
+            done = (
+                msg("tools.message.imported_files_own_folder", number=number, size=size)
+                if elsewhere
+                else msg("tools.message.imported_files", number=number, size=size)
+            )
+        parts = [done]
         if info.skipped_links:
-            message += f"; skipped {info.skipped_links} link(s)"
+            parts.append(msg("tools.message.skipped_links", number=info.skipped_links))
+        message = msg_join(parts, "; ")
         if info.backup is not None:
-            message += f". Previous saves backed up as {info.backup.name}"
+            backed_up = msg(
+                "tools.message.previous_saves_backed_up_as", name=info.backup.name
+            )
+            message = msg_join((message, backed_up), ". ")
         return {
             "success": True,
             "message": message,
@@ -432,7 +495,10 @@ class SavesMixin(ApiBase):
     ) -> dict[str, object]:
         """Merge a chosen folder into the game's saves folder."""
         if not isinstance(source, str) or not source.strip():
-            return {"success": False, "error": "Choose a folder to import"}
+            return {
+                "success": False,
+                "error": msg("tools.message.choose_folder_to_import"),
+            }
         return self._merge_into_game_saves(
             game_id, self._normalize_selected_path(source)
         )
@@ -460,11 +526,7 @@ class SavesMixin(ApiBase):
             return {"success": False, "error": str(exc)}
         missing_folder_error: dict[str, object] = {
             "success": False,
-            "error": (
-                "This backup came from the game's own save folder, which "
-                "wLib cannot find now. Open the backup and copy the files "
-                "by hand."
-            ),
+            "error": (msg("tools.message.backup_came_from_games_own_save")),
         }
         game_save_folder = ""
         source_note = ""
@@ -537,7 +599,7 @@ class SavesMixin(ApiBase):
             return coerced_id, ENGINE_RGSS, folder, effective, row
         return {
             "success": False,
-            "error": "The save editor only works with RPG Maker games",
+            "error": msg("tools.message.save_editor_only_works_with_rpg"),
             "error_code": "unsupported_engine",
         }
 
@@ -604,7 +666,10 @@ class SavesMixin(ApiBase):
         except RpgmSaveError as exc:
             return self._rpgm_save_failure(exc)
         except (OSError, RecursionError, MemoryError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the save"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_read_save"),
+            }
         return {"success": True, **payload}
 
     def write_rpgm_save(
@@ -655,13 +720,13 @@ class SavesMixin(ApiBase):
             or isinstance(stamp, bool)
         ):
             return self._rpgm_save_failure(
-                InvalidPatch("The edit request is not valid")
+                InvalidPatch(msg("internal.saves.edit_request_not_valid"))
             )
         # The load's revision is required: without it a slot replaced with
         # the same size and mtime after it was opened would get stale edits.
         if not isinstance(revision, str) or _REVISION.fullmatch(revision) is None:
             return self._rpgm_save_failure(
-                InvalidPatch("The edit request has no save revision. Reopen the slot.")
+                InvalidPatch(msg("tools.message.edit_request_has_no_save_revision"))
             )
         try:
             if engine == ENGINE_RGSS:
@@ -697,7 +762,10 @@ class SavesMixin(ApiBase):
                             except OSError as exc:
                                 shutil.rmtree(info.path, ignore_errors=True)
                                 raise BackupFailed(
-                                    f"Backup failed: could not record its folder: {exc}"
+                                    msg(
+                                        "tools.message.backup_failed_could_not_record_folder",
+                                        reason=exc,
+                                    )
                                 ) from exc
                         return info.name
 
@@ -736,7 +804,10 @@ class SavesMixin(ApiBase):
                             except OSError as exc:
                                 shutil.rmtree(info.path, ignore_errors=True)
                                 raise BackupFailed(
-                                    f"Backup failed: could not record its folder: {exc}"
+                                    msg(
+                                        "tools.message.backup_failed_could_not_record_folder",
+                                        reason=exc,
+                                    )
                                 ) from exc
                         return info.name
 
@@ -759,11 +830,16 @@ class SavesMixin(ApiBase):
         except RpgmSaveError as exc:
             return self._rpgm_save_failure(exc)
         except (OSError, RecursionError, MemoryError) as exc:
-            return {"success": False, "error": str(exc) or "Could not write the save"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_write_save"),
+            }
         return {
             "success": True,
             "backup": backup_name,
-            "message": f"Saved. Previous saves backed up as {backup_name}",
+            "message": msg(
+                "tools.message.saved_previous_saves_backed_up", name=backup_name
+            ),
             "backups": self._saves_summary(coerced_id),
         }
 
@@ -795,7 +871,10 @@ class SavesMixin(ApiBase):
         try:
             return plan_move(folder)
         except (OSError, sqlite3.Error) as exc:
-            return {"success": False, "error": str(exc) or "Could not check the folder"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_check_folder"),
+            }
 
     def start_save_backup_move(
         self, folder: object = "", without_moving: object = False
@@ -811,26 +890,29 @@ class SavesMixin(ApiBase):
             clean, error = validate_folder(folder)
             available = folders.is_available(folders.current_root())
         except (OSError, sqlite3.Error) as exc:
-            return {"success": False, "error": str(exc) or "Could not check the folder"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_check_folder"),
+            }
         if error:
             return {"success": False, "error": error}
         if not available and without_moving is not True:
             return {
                 "success": False,
-                "error": f"{folders.MSG_UNAVAILABLE}. Its backups cannot be moved.",
+                "error": msg("tools.message.unavailable_backups_cannot_be_moved"),
                 "error_code": "folder_unavailable",
             }
         if available and without_moving is True:
             return {
                 "success": False,
-                "error": "The save backup folder is available again. Choose the new folder again to move the backups.",
+                "error": msg("tools.message.save_backup_folder_available_again"),
                 "error_code": "folder_available",
             }
         with self._status_lock, self._saves_busy_lock:
             if self._saves_busy:
                 return {
                     "success": False,
-                    "error": "A save backup or restore is running. Try again when it ends.",
+                    "error": msg("tools.message.save_backup_or_restore_running"),
                     "error_code": "busy",
                 }
             if not self._save_backup_mover.reserve():
@@ -845,7 +927,7 @@ class SavesMixin(ApiBase):
             self._save_backup_mover.release()
             return {
                 "success": False,
-                "error": "A storage cleanup is running. Try again when it ends.",
+                "error": msg("tools.message.storage_cleanup_running"),
                 "error_code": "busy",
             }
         self._save_backup_mover.start(clean, without_moving=without_moving is True)
@@ -860,7 +942,10 @@ class SavesMixin(ApiBase):
             folder = folders.configured_folder()
             available = folders.is_available(folders.root_for_folder(folder))
         except sqlite3.Error as exc:
-            return {"success": False, "error": str(exc) or "Could not read the folder"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("tools.message.could_not_read_folder"),
+            }
         return {
             "success": True,
             **self._save_backup_mover.status(),
@@ -871,7 +956,10 @@ class SavesMixin(ApiBase):
     def cancel_save_backup_move(self) -> dict[str, object]:
         if self._save_backup_mover.cancel():
             return {"success": True}
-        return {"success": False, "error": "The move cannot be cancelled now"}
+        return {
+            "success": False,
+            "error": msg("tools.message.move_cannot_cancelled_now"),
+        }
 
     def find_save_files(
         self,

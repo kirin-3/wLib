@@ -97,13 +97,13 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
       return { success: true, mock: true, override: path, override_exists: !!path };
     }
     case "backup_game_saves": {
-      if (!effective) return { success: false, mock: true, error: "Choose a saves folder first" };
+      if (!effective) return { success: false, mock: true, error: "Choose a saves folder first", error_code: "no_saves_folder" };
       const name = takeBackup(args[1] === "save_edit" || args[1] === "session" ? args[1] : "manual");
       return { success: true, mock: true, message: "Backed up 2 file(s) (1.0 KB)", backup: name, backups: backups() };
     }
     case "import_game_saves":
     case "restore_game_saves_backup": {
-      if (!effective) return { success: false, mock: true, error: "Choose a saves folder first" };
+      if (!effective) return { success: false, mock: true, error: "Choose a saves folder first", error_code: "no_saves_folder" };
       if (method === "restore_game_saves_backup" && !state.backups.includes(String(args[1]))) {
         return { success: false, mock: true, error: "That backup no longer exists" };
       }

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 from core.api_mixins.base import ApiBase
 from core.database import F95_FULL_VERSION_COLUMN
+from core.messages import msg
 
 if TYPE_CHECKING:
     from core.downloads.queue import QueueJob
@@ -24,8 +25,8 @@ if TYPE_CHECKING:
 
 ModWork = Callable[[threading.Event, Callable[[int, int], None]], dict[str, object]]
 
-NOT_INSTALLED = "Mods are only for installed games."
-GAME_RUNNING = "Close the game before changing its mods."
+NOT_INSTALLED = msg("tools.message.mods_only_for_installed_games")
+GAME_RUNNING = msg("tools.message.close_game_before_changing_mods")
 
 
 def _idle_mod_status() -> dict[str, object]:
@@ -70,16 +71,16 @@ class ModsMixin(ApiBase):
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
-            return "Game was not found"
+            return msg("common.message.game_not_found")
         row = self._version_game(coerced_id, target_id)
         if row is None:
-            return "Game was not found"
+            return msg("common.message.game_not_found")
         exe_path = os.path.expanduser(str(row.get("exe_path") or "").strip())
         if not exe_path:
             return NOT_INSTALLED
         root = os.path.dirname(os.path.abspath(exe_path))
         if not os.path.isdir(root):
-            return "The game folder was not found."
+            return msg("tools.message.game_folder_not_found")
         return coerced_id, root, row
 
     def _mod_error(self, exc: BaseException) -> dict[str, object]:
@@ -96,8 +97,11 @@ class ModsMixin(ApiBase):
                 result["path"] = path
             return result
         if isinstance(exc, OSError):
-            return {"success": False, "error": f"Could not change the mods: {exc}"}
-        return {"success": False, "error": "Could not change the mods."}
+            return {
+                "success": False,
+                "error": msg("tools.message.could_not_change_mods_2", reason=exc),
+            }
+        return {"success": False, "error": msg("tools.message.could_not_change_mods")}
 
     def _mods_changed(self, game_id: int) -> None:
         self._post_ui_event("wlib-mods-changed", {"game_id": game_id})
@@ -271,7 +275,7 @@ class ModsMixin(ApiBase):
         self, game_id: object = None, target_id: object = None
     ) -> dict[str, object]:
         if target_id is not None and self._tool_game(game_id, target_id) is None:
-            return {"success": False, "error": "Version not found."}
+            return {"success": False, "error": msg("common.message.version_not_found")}
         coerced_id = self._coerce_db_id(game_id)
         with self._status_lock:
             if coerced_id is None:
@@ -283,12 +287,15 @@ class ModsMixin(ApiBase):
         self, game_id: object = None, target_id: object = None
     ) -> dict[str, object]:
         if target_id is not None and self._tool_game(game_id, target_id) is None:
-            return {"success": False, "error": "Version not found."}
+            return {"success": False, "error": msg("common.message.version_not_found")}
         coerced_id = self._coerce_db_id(game_id)
         with self._status_lock:
             cancel = self._mod_cancels.get(coerced_id) if coerced_id else None
         if cancel is None:
-            return {"success": False, "error": "No mod job is running for this game."}
+            return {
+                "success": False,
+                "error": msg("tools.message.no_mod_job_running_for_game"),
+            }
         cancel.set()
         return {"success": True}
 
@@ -325,9 +332,15 @@ class ModsMixin(ApiBase):
             or not isinstance(path, str)
             or not path.strip()
         ):
-            return {"success": False, "error": "Choose a mod file or folder."}
+            return {
+                "success": False,
+                "error": msg("tools.message.choose_mod_file_or_folder"),
+            }
         if password is not None and not isinstance(password, str):
-            return {"success": False, "error": "The archive password is not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.archive_password_not_valid"),
+            }
         source_path = os.path.abspath(os.path.expanduser(path.strip()))
         job_id = payload.get("job_id")
         job_info: dict[str, object] = {}
@@ -336,7 +349,7 @@ class ModsMixin(ApiBase):
             if job is None:
                 return {
                     "success": False,
-                    "error": "This mod download is no longer ready. Open Downloads.",
+                    "error": msg("tools.message.mod_download_no_longer_ready"),
                 }
             job_info = {"job_id": job.id}
             saved_password = job.source.get("archive_password")
@@ -439,7 +452,7 @@ class ModsMixin(ApiBase):
         if staged is None or staged[1] != root:
             return {
                 "success": False,
-                "error": "This mod preview is not valid any more.",
+                "error": msg("tools.message.mod_preview_not_valid_any_more_2"),
             }
         payload = _options(choice)
         mod_root = payload.get("root")
@@ -447,7 +460,7 @@ class ModsMixin(ApiBase):
         if not isinstance(mod_root, str) or not isinstance(target, str):
             return {
                 "success": False,
-                "error": "Choose the mod folder and the target folder.",
+                "error": msg("tools.message.choose_mod_folder_and_target_folder"),
             }
         try:
             preview = build_preview(root, staged[0], mod_root, target, read_state(root))
@@ -495,7 +508,7 @@ class ModsMixin(ApiBase):
         if staged is None or staged[1] != root:
             return {
                 "success": False,
-                "error": "This mod preview is not valid any more. Add the mod again.",
+                "error": msg("tools.message.mod_preview_not_valid_any_more"),
             }
         payload = _options(options)
         mod_root, target = payload.get("root"), payload.get("target")
@@ -508,9 +521,12 @@ class ModsMixin(ApiBase):
             and isinstance(made_for, str)
             and isinstance(enable, bool)
         ):
-            return {"success": False, "error": "The mod details are not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.mod_details_not_valid"),
+            }
         if not name.strip():
-            return {"success": False, "error": "Enter a name for the mod."}
+            return {"success": False, "error": msg("tools.message.enter_name_for_mod")}
         staged_key, _root, info = staged
         source = str(info.get("source") or "")
 
@@ -615,7 +631,10 @@ class ModsMixin(ApiBase):
             return {"success": False, "error": found}
         coerced_id, root, row = found
         if not isinstance(mod_id, str) or not isinstance(enabled, bool):
-            return {"success": False, "error": "The mod change is not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.mod_change_not_valid"),
+            }
 
         def work(
             _cancel: threading.Event, _progress: Callable[[int, int], None]
@@ -637,7 +656,7 @@ class ModsMixin(ApiBase):
         if not isinstance(order, list) or not all(
             isinstance(item, str) for item in cast(list[object], order)
         ):
-            return {"success": False, "error": "The mod order is not valid."}
+            return {"success": False, "error": msg("internal.mods.mod_order_not_valid")}
         ids = [str(item) for item in cast(list[object], order)]
 
         def work(
@@ -664,12 +683,18 @@ class ModsMixin(ApiBase):
         coerced_id, root, _row = found
         payload = _options(fields)
         if not isinstance(mod_id, str) or not payload:
-            return {"success": False, "error": "The mod change is not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.mod_change_not_valid"),
+            }
         name, made_for = payload.get("name"), payload.get("made_for")
         if (name is not None and not isinstance(name, str)) or (
             made_for is not None and not isinstance(made_for, str)
         ):
-            return {"success": False, "error": "The mod change is not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.mod_change_not_valid"),
+            }
         if not self._hold_mod_slot(coerced_id, "details"):
             from core.game_mods import MODS_BUSY
 
@@ -692,7 +717,10 @@ class ModsMixin(ApiBase):
             return {"success": False, "error": found}
         coerced_id, root, row = found
         if not isinstance(mod_id, str):
-            return {"success": False, "error": "The mod change is not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.mod_change_not_valid"),
+            }
 
         def work(
             _cancel: threading.Event, _progress: Callable[[int, int], None]
@@ -729,7 +757,10 @@ class ModsMixin(ApiBase):
         coerced_id, root, row = found
         folder_version = str(row.get("version") or "").strip()
         if not isinstance(confirmed, bool):
-            return {"success": False, "error": "The mod change is not valid."}
+            return {
+                "success": False,
+                "error": msg("internal.mods.mod_change_not_valid"),
+            }
         try:
             warnings = restore_warnings(
                 _shown_state(read_state(root), row), folder_version
@@ -740,7 +771,7 @@ class ModsMixin(ApiBase):
             return {
                 "success": False,
                 "error_code": "mods_changed_files",
-                "error": "Some mods replace changed files or were made for another version.",
+                "error": msg("tools.message.some_mods_replace_changed_files"),
                 "mods": [str(item["name"]) for item in warnings],
                 "warnings": warnings,
             }

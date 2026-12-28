@@ -85,6 +85,8 @@ const panelRef = useTemplateRef<HTMLElement>("panelRef");
 const loading = ref(false);
 const loadError = ref("");
 const saveError = ref("");
+// The file is another one than the one that is open.
+const saveChanged = ref(false);
 const saving = ref(false);
 const save = ref<RpgmSaveLoadResponse | null>(null);
 const patches = ref<PatchMap>(new Map());
@@ -138,6 +140,7 @@ const reset = (): void => {
   drafts.value = new Map();
   added.value = [];
   saveError.value = "";
+  saveChanged.value = false;
 };
 
 const load = async (): Promise<void> => {
@@ -473,6 +476,7 @@ const doSave = async (): Promise<void> => {
   if (!canSave.value || !save.value) return;
   saving.value = true;
   saveError.value = "";
+  saveChanged.value = false;
   const count = patches.value.size;
   try {
     const result = await api.writeRpgmSave(
@@ -485,6 +489,7 @@ const doSave = async (): Promise<void> => {
     );
     if (result.success === false) {
       saveError.value = result.error || t("tools.save_editor.save_could_not_be_written");
+      saveChanged.value = result.error_code === "changed";
       return;
     }
     const backup = ("backup" in result && result.backup) || "";
@@ -835,8 +840,7 @@ const slotLabel = computed(() => {
             <div class="editor-footer-info min-w-0 space-y-1">
               <p v-if="saveError" role="alert" class="text-xs" style="color: var(--danger-text)">
                 {{ saveError }}
-                <!-- python-text: core/_save_io.py and core/api_mixins/saves.py say "Reopen the slot." -->
-                <button v-if="saveError.includes('Reopen')" type="button" class="editor-link" @click="load">{{ t("tools.save_editor.reopen") }}</button>
+                <button v-if="saveChanged" type="button" class="editor-link" @click="load">{{ t("tools.save_editor.reopen") }}</button>
               </p>
               <button
                 v-if="dirty"

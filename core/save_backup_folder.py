@@ -22,6 +22,7 @@ from contextlib import suppress
 
 from core.drive_names import WINDOWS_RESERVED_NAMES
 from core.host_platform import get_data_dir
+from core.messages import msg
 
 # Device-local settings keys.
 FOLDER_SETTING = "save_backup_folder"
@@ -29,12 +30,12 @@ DEVICE_SETTING = "save_backup_device_folder"
 MOVE_SETTING = "save_backup_move"
 
 DEFAULT_FOLDER_NAME = "save-backups"
-SUBFOLDER = "wLib save backups"
+SUBFOLDER = "wLib save backups"  # i18n-ignore: name of a folder
 # Backups of games that left the library, beside the other games' folders.
 REMOVED_FOLDER = "removed"
 
-MSG_UNAVAILABLE = "Save backup folder not available"
-MSG_MOVING = "Save backups are being moved"
+MSG_UNAVAILABLE = msg("tools.message.save_backup_folder_not_available")
+MSG_MOVING = msg("tools.message.save_backups_being_moved")
 
 _HOST_NAME_LENGTH = 32
 _TITLE_LENGTH = 60
@@ -202,7 +203,10 @@ def prepare_root(folder: str) -> str:
         try:
             os.makedirs(default_root(), exist_ok=True)
         except OSError as exc:
-            return f"Cannot create the save backup folder: {exc.strerror or exc}"
+            return msg(
+                "tools.message.cannot_create_save_backup_folder",
+                reason=exc.strerror or exc,
+            )
         return ""
     made: list[str] = []
     try:
@@ -221,7 +225,9 @@ def prepare_root(folder: str) -> str:
                 os.remove(probe)
     except OSError as exc:
         remove_empty(reversed(made))
-        return f"wLib cannot write to this folder: {exc.strerror or exc}"
+        return msg(
+            "tools.message.wlib_cannot_write_to_folder", reason=exc.strerror or exc
+        )
     return ""
 
 
