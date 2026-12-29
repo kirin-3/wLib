@@ -29,6 +29,7 @@ from core.messages import msg, msg_join
 
 # Lunar.Engine.zip from visibou/lunarengine v.7.2 (uploaded 2020-11-29, 29738666 bytes).
 LUNAR_ENGINE_SHA256 = "c208f52ca1873007df3f7ef71b61f3c2870a58ad0ddadff7944785f6bf36de23"
+_UMU_ONLY_ON_LINUX = msg("common.message.only_available_on_linux", name="umu-launcher")
 
 
 class _CancellableReader(io.BufferedReader):
@@ -134,30 +135,30 @@ class RuntimesMixin(ApiBase):
 
     def get_umu_status(self) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("umu-launcher")
+            return unsupported_on_host(_UMU_ONLY_ON_LINUX)
         from core.umu import get_umu_status
 
         return {"success": True, **get_umu_status()}
 
     def download_umu(self) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("umu-launcher")
+            return unsupported_on_host(_UMU_ONLY_ON_LINUX)
         return self._umu_download.start()
 
     def get_umu_download_status(self) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("umu-launcher")
+            return unsupported_on_host(_UMU_ONLY_ON_LINUX)
         return {"success": True, **self._umu_download.status()}
 
     def prepare_umu_runtime(self) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("umu-launcher")
+            return unsupported_on_host(_UMU_ONLY_ON_LINUX)
         target = self._resolve_runtime_install_target()
         return self._umu_prepare.start(target["base_prefix"], target["proton_path"])
 
     def get_umu_runtime_status(self) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("umu-launcher")
+            return unsupported_on_host(_UMU_ONLY_ON_LINUX)
         from core.umu import runtime_status
 
         target = self._resolve_runtime_install_target()
@@ -171,7 +172,7 @@ class RuntimesMixin(ApiBase):
 
     def cancel_umu_runtime_prepare(self) -> dict[str, object]:
         if not is_linux():
-            return unsupported_on_host("umu-launcher")
+            return unsupported_on_host(_UMU_ONLY_ON_LINUX)
         return self._umu_prepare.cancel()
 
     def download_proton_ge(self) -> dict[str, object]:

@@ -29,7 +29,9 @@ def test_umu_api_and_unsupported_host(tmp_path, monkeypatch):
         api.get_umu_runtime_status,
         api.cancel_umu_runtime_prepare,
     ):
-        assert method()["success"] is False
+        answer = method()
+        assert answer["success"] is False
+        assert answer["error"] == "umu-launcher is only available on Linux."
 
 
 def test_proton_installers_use_umu(tmp_path, monkeypatch):

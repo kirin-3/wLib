@@ -405,7 +405,9 @@ class LaunchMixin(ApiBase):
         tool = database.get_companion_tool(tool_id) if tool_id is not None else None
         name = tool["name"] if tool else msg("game.message.tool_number", number=tool_id)
         if not is_linux():
-            return unsupported_on_host(name)
+            return unsupported_on_host(
+                msg("common.message.only_available_on_linux", name=name)
+            )
         if tool is None:
             return {
                 "success": False,

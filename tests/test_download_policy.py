@@ -489,6 +489,24 @@ def test_purchase_preference_promotes_only_an_exact_verified_purchase():
     )
 
 
+@pytest.mark.parametrize(
+    ("why", "text"),
+    [
+        ("off", "it is turned off in Settings"),
+        ("purchase_expired", "your DLsite sign-in expired"),
+        ("purchase_signed_out", "you are not signed in to DLsite"),
+        ("purchase_missing", "this DLsite account has no purchase of this game"),
+    ],
+)
+def test_a_tracked_dlsite_version_that_cannot_be_downloaded_is_explained(why, text):
+    ranking = _rank(
+        {"latest_site": "dlsite", "latest_version": "1.2"},
+        [_option("f95", "1.2")],
+        unavailable={"dlsite": why},
+    )
+    assert ranking["fallback"] == f"DLsite has the tracked version, but {text}."
+
+
 def test_only_an_uncertain_site_is_still_offered_for_review():
     ranking = _rank(
         {"latest_site": "f95", "latest_version": "1.2"},

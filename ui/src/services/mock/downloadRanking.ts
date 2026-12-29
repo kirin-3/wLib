@@ -57,7 +57,9 @@ function trackedButMissing(reason: WhyNot, site: string): string {
     case "no_thread": return t("downloads.ranking.tracked_but_no_thread", { name });
     case "lc_plus": return t("downloads.ranking.tracked_but_lc_plus", { name });
     case "no_link": return t("downloads.ranking.tracked_but_no_link", { name });
-    default: return "";
+    case "purchase_expired": return t("downloads.ranking.tracked_but_purchase_expired", { name });
+    case "purchase_signed_out": return t("downloads.ranking.tracked_but_purchase_signed_out", { name });
+    case "purchase_missing": return t("downloads.ranking.tracked_but_purchase_missing", { name });
   }
 }
 
