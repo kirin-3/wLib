@@ -28,6 +28,8 @@ from core import dlsite_login
 from core.dlsite_login import SessionCookie, SignInResult
 from core.downloads import credentials
 from core.host_platform import no_console_window
+from core.i18n import language_arguments
+from core.messages import msg
 
 API_ROOT = "https://play.dlsite.com/api/v3"
 COUNT_URL = f"{API_ROOT}/content/count"
@@ -39,9 +41,9 @@ SIGN_IN_WAIT_SECONDS = dlsite_login.TIME_LIMIT_SECONDS + 30
 CONNECTED = "connected"
 EXPIRED = "expired"
 
-EXPIRED_MESSAGE = "Your DLsite sign-in expired. Sign in again in Settings → Downloads."
-NOT_CONNECTED_MESSAGE = "Sign in to DLsite in Settings → Downloads first."
-UNREACHABLE_MESSAGE = "DLsite could not be reached. Try again later."
+EXPIRED_MESSAGE = msg("add.dlsite.dlsite_sign_in_expired")
+NOT_CONNECTED_MESSAGE = msg("add.dlsite.sign_in_to_dlsite_in_settings")
+UNREACHABLE_MESSAGE = msg("add.dlsite.dlsite_could_not_reached")
 
 _ALLOWED_DOMAINS = ["dlsite.com", ".dlsite.com"]
 
@@ -214,7 +216,9 @@ def open_response(
     except NetworkPolicyBlockedError as exc:
         raise DlsiteError(exc.message, exc.code) from exc
     if not is_dlsite_host(url):
-        raise ValueError("Only HTTPS DLsite URLs use the DLsite session")
+        raise ValueError(
+            msg("internal.dlsite_account.only_https_dlsite_urls_use_dlsite")
+        )
     session = load_session()
     if session is None:
         raise DlsiteError(NOT_CONNECTED_MESSAGE, "not_connected")
@@ -316,7 +320,7 @@ def run_sign_in_window() -> SignInResult | None:
     """Start the sign-in window, wait for it, and read its result (None: cancelled)."""
     try:
         completed = subprocess.run(
-            _sign_in_command(),
+            [*_sign_in_command(), *language_arguments()],
             env=_sign_in_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -338,9 +342,9 @@ def connect(
     """Sign in through the window, check the session, and store it."""
     result = sign_in()
     if result is None:
-        return {"success": False, "error": "The DLsite sign-in was closed."}
+        return {"success": False, "error": msg("add.dlsite.dlsite_sign_in_closed")}
     if not result["cookies"]:
-        return {"success": False, "error": "DLsite gave no sign-in. Try again."}
+        return {"success": False, "error": msg("add.dlsite.dlsite_gave_no_sign")}
     previous = credentials.get(credentials.DLSITE_SESSION)
     previous_state = credentials.get(credentials.DLSITE_SESSION_STATE)
     _store(result, CONNECTED)
@@ -355,7 +359,7 @@ def connect(
             }
         )
         message = (
-            "DLsite did not accept the sign-in. Try again."
+            msg("add.dlsite.dlsite_did_not_accept_sign")
             if exc.code == "expired"
             else str(exc)
         )

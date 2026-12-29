@@ -32,6 +32,7 @@ from core.gallery_choice import (
     encode_gallery_choice,
     parse_gallery_choice,
 )
+from core.messages import msg
 from core.metadata_locks import effective_locked_fields
 from core.metadata_preferences import field_choices
 from core.source_choices import FORUM_PROVIDERS
@@ -41,14 +42,14 @@ from core.sources.registry import get_provider
 _UNDO_LIMIT = 20
 
 ROLE_LABELS: dict[str, str] = {
-    "cover": "Cover",
-    "header": "Header",
-    "main_capsule": "Main capsule",
-    "small_capsule": "Small capsule",
-    "hero_capsule": "Hero capsule",
-    "library_capsule": "Library capsule",
-    "library_capsule_2x": "Library capsule (large)",
-    "library_hero": "Library hero",
+    "cover": msg("game.cover.role.cover"),
+    "header": msg("game.cover.role.header"),
+    "main_capsule": msg("game.cover.role.main_capsule"),
+    "small_capsule": msg("game.cover.role.small_capsule"),
+    "hero_capsule": msg("game.cover.role.hero_capsule"),
+    "library_capsule": msg("game.cover.role.library_capsule"),
+    "library_capsule_2x": msg("game.cover.role.library_capsule_large"),
+    "library_hero": msg("game.cover.role.library_hero"),
 }
 
 
@@ -67,7 +68,10 @@ class ArtworkMixin(LibraryMixin):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         try:
             parsed = parse_gallery_choice(choice)
         except GalleryChoiceError as exc:
@@ -76,7 +80,7 @@ class ArtworkMixin(LibraryMixin):
         if written is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         before, after = written
@@ -98,13 +102,16 @@ class ArtworkMixin(LibraryMixin):
     def undo_game_gallery_choice(self, token: object) -> dict[str, object]:
         """Put back the gallery choice a change replaced, if nothing changed it since."""
         if not isinstance(token, str) or not token:
-            return {"success": False, "error": "Invalid undo token"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_undo_token"),
+            }
         with self._field_order_undo_lock:
             entry = self._gallery_choice_undo.pop(token, None)
         if entry is None:
             return {
                 "success": False,
-                "error": "This change can no longer be undone.",
+                "error": msg("common.message.change_can_no_longer_undone"),
                 "error_code": "undo_expired",
             }
         gid, before, after = entry
@@ -112,13 +119,13 @@ class ArtworkMixin(LibraryMixin):
         if written is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         if written[0] != after:
             return {
                 "success": False,
-                "error": "The gallery choice changed again since; it was kept.",
+                "error": msg("game.message.gallery_choice_changed_again_since"),
                 "error_code": "changed_since",
             }
         result = self.get_game_screenshots(gid)
@@ -156,12 +163,15 @@ class ArtworkMixin(LibraryMixin):
 
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = database.get_game(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game was not found",
+                "error": msg("common.message.game_not_found"),
                 "error_code": "game_not_found",
             }
         game["links"] = database.get_game_links(gid)

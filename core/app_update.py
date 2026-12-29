@@ -31,6 +31,14 @@ from dataclasses import asdict, dataclass
 from typing import Literal, Protocol, cast
 from urllib.parse import quote, urlsplit
 
+from core.messages import (
+    Message,
+    msg,
+    read_message,
+    size_text,
+    to_record,
+)
+
 REPO = "kirin-3/wLib"
 SUMS_ASSET = "SHA256SUMS.txt"
 TEST_SERVER_ENV = "WLIB_UPDATE_TEST_SERVER"
@@ -113,7 +121,7 @@ class AppUpdateError(Exception):
 
 class DownloadCancelled(AppUpdateError):
     def __init__(self) -> None:
-        super().__init__("The update was canceled.", "cancelled")
+        super().__init__(msg("news.message.update_canceled"), "cancelled")
 
 
 # ── Install kind ────────────────────────────────────────────────────────────
@@ -227,20 +235,20 @@ def other_install_hint(
     in_flatpak = _default_flatpak() if flatpak is None else flatpak
     source = os.path.abspath(__file__ if source_file is None else source_file)
     if in_flatpak:
-        return "Install the new .flatpak file from the release page."
+        return msg("news.message.install_new_flatpak_file_from_release")
     if host != "win32" and (
         source.startswith(NIX_STORE_PREFIX) or exe.startswith(NIX_STORE_PREFIX)
     ):
-        return "Update it with Nix."
+        return msg("news.message.update_with_nix")
     if not is_frozen:
-        return "It runs from source. Update it with git pull."
+        return msg("news.message.runs_from_source")
     if (
         host != "win32"
         and os.path.dirname(exe) == SYSTEM_APP_DIR
         and _pacman_has_wlib(pacman_db)
     ):
-        return "Update it with your AUR helper, for example paru -Syu."
-    return "Download the new version from the release page."
+        return msg("news.message.update_with_aur_helper_for_example")
+    return msg("news.message.download_new_version_from_release_page")
 
 
 def update_method_for(kind: str) -> UpdateMethod:
@@ -342,19 +350,19 @@ def plan_update(
     """The asset to download for `kind`, or the reason the release page is used."""
     suffix = ASSET_SUFFIXES.get(kind)
     if suffix is None:
-        return "wLib cannot update this kind of install by itself."
+        return msg("news.message.wlib_cannot_update_kind_of_install")
     matches = [asset for asset in assets if asset.name.endswith(suffix)]
     if not matches:
-        return "This release has no file for your install."
+        return msg("news.message.release_has_no_file_for_install")
     if len(matches) > 1:
-        return "This release has more than one file for your install."
+        return msg("news.message.release_has_more_than_one_file")
     asset = matches[0]
     sums = [a for a in assets if a.name == SUMS_ASSET]
     if len(sums) != 1:
-        return "This release has no checksum file."
+        return msg("news.message.release_has_no_checksum_file")
     for item in (asset, sums[0]):
         if not asset_url_allowed(item.url, tag, item.name, environ):
-            return "The release file is not on the wLib release page."
+            return msg("news.message.release_file_not_on_wlib_release")
     return UpdatePlan(
         method=update_method_for(kind),
         version=tag.removeprefix("v"),
@@ -387,11 +395,11 @@ def expected_sha256(text: str, name: str) -> str:
     hashes = parse_sha256sums(text).get(name, [])
     if not hashes:
         raise AppUpdateError(
-            "The checksum file does not list the update file.", "checksum_missing"
+            msg("news.message.checksum_file_does_not_list_update"), "checksum_missing"
         )
     if len(hashes) > 1:
         raise AppUpdateError(
-            "The checksum file lists the update file more than once.",
+            msg("news.message.checksum_file_lists_update_file_more"),
             "checksum_missing",
         )
     return hashes[0]
@@ -415,7 +423,7 @@ def verify_sha256(
     if actual != expected.lower():
         remove_file(path)
         raise AppUpdateError(
-            "The download was damaged (the checksum does not match). Try again.",
+            msg("news.message.download_damaged_checksum_does_not_match"),
             "checksum_mismatch",
         )
 
@@ -450,10 +458,10 @@ def fetch_text(
             data = response.read(limit + 1)
     except OSError as exc:
         raise AppUpdateError(
-            f"Could not download the checksum file: {exc}", "network"
+            msg("news.message.could_not_download_checksum_file", reason=exc), "network"
         ) from exc
     if len(data) > limit:
-        raise AppUpdateError("The checksum file is too large.", "network")
+        raise AppUpdateError(msg("news.message.checksum_file_too_large"), "network")
     return data.decode("utf-8", errors="replace")
 
 
@@ -491,7 +499,7 @@ def download_file(
                     on_progress(done, total)
         if total and done != total:
             raise AppUpdateError(
-                "The download stopped before it was complete. Try again.", "network"
+                msg("news.message.download_stopped_before_complete"), "network"
             )
         os.replace(part, dest)
     except AppUpdateError:
@@ -500,8 +508,10 @@ def download_file(
     except OSError as exc:
         remove_file(part)
         if exc.errno == errno.ENOSPC:
-            raise AppUpdateError("The disk is full.", "no_space") from exc
-        raise AppUpdateError(f"The download failed: {exc}", "network") from exc
+            raise AppUpdateError(msg("news.message.disk_full"), "no_space") from exc
+        raise AppUpdateError(
+            msg("news.message.download_failed", reason=exc), "network"
+        ) from exc
     except BaseException:
         remove_file(part)
         raise
@@ -522,13 +532,13 @@ def remove_file(path: str) -> None:
 def writable_folder_problem(folder: str, needed_bytes: int = 0) -> str | None:
     """Why wLib cannot write `needed_bytes` into `folder`, or None."""
     if not os.path.isdir(folder):
-        return f"The folder {folder} does not exist."
+        return msg("news.message.folder_does_not_exist", folder=folder)
     probe = os.path.join(folder, f".wlib-write-test-{os.getpid()}")
     try:
         with open(probe, "wb"):
             pass
     except OSError:
-        return f"wLib cannot write to {folder}."
+        return msg("news.message.wlib_cannot_write", folder=folder)
     finally:
         remove_file(probe)
     if needed_bytes > 0:
@@ -538,7 +548,11 @@ def writable_folder_problem(folder: str, needed_bytes: int = 0) -> str | None:
             free = needed_bytes
         if free < needed_bytes:
             need_mb = max(1, needed_bytes // (1024 * 1024))
-            return f"{folder} needs {need_mb} MB of free space."
+            return msg(
+                "news.message.needs_free_space",
+                folder=folder,
+                size=size_text(need_mb, "mb", 0),
+            )
     return None
 
 
@@ -587,11 +601,11 @@ def manual_install_command(family: str, path: str) -> str:
     """The install command for `path`, or "" for an unknown family."""
     quoted = shlex.quote(path)
     if family == "debian":
-        return f"sudo apt install {quoted}"
+        return f"sudo apt install {quoted}"  # i18n-ignore: a command
     if family == "fedora":
-        return f"sudo dnf install {quoted}"
+        return f"sudo dnf install {quoted}"  # i18n-ignore: a command
     if family == "suse":
-        return f"sudo zypper install --allow-unsigned-rpm {quoted}"
+        return f"sudo zypper install --allow-unsigned-rpm {quoted}"  # i18n-ignore: a command
     return ""
 
 
@@ -767,13 +781,13 @@ def apply_portable_swap(
     has it as its own when the user started wLib with a double-click."""
     install = os.path.normpath(install)
     if not wait_for_exit():
-        return SwapResult(False, "The old wLib did not close in time.")
+        return SwapResult(False, msg("news.message.old_wlib_did_not_close"))
     try:
         new_names = os.listdir(staging)
     except OSError:
         new_names = []
     if "wLib.exe" not in new_names:
-        return SwapResult(False, "The new version is missing.")
+        return SwapResult(False, msg("news.message.new_version_missing"))
     old = os.path.join(install, f"{PORTABLE_OLD_PREFIX}{os.getpid()}")
     moved: list[str] = []
 
@@ -787,7 +801,9 @@ def apply_portable_swap(
                 move(os.path.join(old, moved[-1]), os.path.join(install, moved[-1]))
                 _ = moved.pop()
         except OSError as exc:
-            return f"The update failed and the old version is in {old}: {exc}"
+            return msg(
+                "news.message.update_failed_and_old_version", folder=old, reason=exc
+            )
         with contextlib.suppress(OSError):
             os.rmdir(old)
         return ""
@@ -802,9 +818,7 @@ def apply_portable_swap(
     except OSError as exc:
         return SwapResult(
             False,
-            restore()
-            or "A wLib file is in use, so wLib could not be replaced: "
-            + f"{exc.strerror or exc}",
+            restore() or msg("news.message.file_in_use", reason=exc.strerror or exc),
         )
     try:
         for name in new_names:
@@ -812,7 +826,10 @@ def apply_portable_swap(
     except (OSError, shutil.Error) as exc:
         for name in new_names:
             _ = _remove_path(os.path.join(install, name))
-        return SwapResult(False, restore() or f"Could not copy the new version: {exc}")
+        return SwapResult(
+            False,
+            restore() or msg("news.message.could_not_copy_new_version", reason=exc),
+        )
     return SwapResult(True)
 
 
@@ -946,7 +963,10 @@ def resolve_startup_outcome(
     still_pending: PendingUpdate | None = None
     if result is not None and result.get("success") is False:
         failure = {
-            "error": str(result.get("error") or "The update did not finish."),
+            "error": read_message(
+                str(result.get("error") or ""), result.get("error_message")
+            )
+            or msg("news.message.update_did_not_finish"),
             "log_path": str(result.get("log_path") or ""),
             "version": str(result.get("version") or ""),
         }
@@ -961,7 +981,7 @@ def resolve_startup_outcome(
                     keep.append(pending.log_path)
         elif pending.kind == "windows-msi" and running_version == pending.from_version:
             failure = failure or {
-                "error": "The installer did not finish. See its log for the reason.",
+                "error": msg("news.message.installer_did_not_finish"),
                 "log_path": pending.log_path,
                 "version": pending.version,
             }
@@ -1173,6 +1193,8 @@ def run_apply_update_helper(
         "version": read_installed_version(staging),
         "kind": "windows-portable",
     }
+    if isinstance(result.error, Message):
+        payload["error_message"] = to_record(result.error)
     try:
         write_json_atomic(result_path, payload)
     except OSError:
@@ -1202,7 +1224,7 @@ def extract_zip(zip_path: str, dest: str, cancel: threading.Event) -> None:
                     raise DownloadCancelled()
                 target = os.path.realpath(os.path.join(dest, info.filename))
                 if target != root and not target.startswith(root + os.sep):
-                    raise AppUpdateError("The update archive is not valid.")
+                    raise AppUpdateError(msg("news.message.update_archive_not_valid"))
                 _ = archive.extract(info, dest)
     except BaseException:
         shutil.rmtree(dest, ignore_errors=True)
@@ -1249,7 +1271,9 @@ def _ensure_folder(folder: str) -> str | None:
     try:
         os.makedirs(folder, exist_ok=True)
     except OSError as exc:
-        return f"wLib cannot create {folder}: {exc.strerror or exc}"
+        return msg(
+            "news.message.wlib_cannot_create", folder=folder, reason=exc.strerror or exc
+        )
     return None
 
 
@@ -1257,7 +1281,7 @@ def update_target_problem(kind: str, size: int, paths: UpdatePaths) -> str | Non
     """Why wLib cannot stage an update of `size` bytes for `kind`, or None (D4)."""
     if kind == "appimage":
         if not paths.appimage:
-            return "wLib cannot find its AppImage file."
+            return msg("news.message.wlib_cannot_find_appimage_file")
         return writable_folder_problem(
             os.path.dirname(os.path.abspath(paths.appimage)), size
         )
@@ -1273,7 +1297,7 @@ def update_target_problem(kind: str, size: int, paths: UpdatePaths) -> str | Non
     if kind in ("deb", "rpm"):
         downloads = downloads_dir()
         return _ensure_folder(downloads) or writable_folder_problem(downloads, size)
-    return "wLib cannot update this kind of install by itself."
+    return msg("news.message.wlib_cannot_update_kind_of_install")
 
 
 def release_update_fields(

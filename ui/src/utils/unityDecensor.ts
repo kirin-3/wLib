@@ -4,6 +4,7 @@
 // backend change.
 import { t, tCountPlain } from "../i18n/index.ts";
 import type { DecensorInstalled, DecensorPack, DecensorReason, DecensorScan, UnityDecensorState } from "../services/api.ts";
+import type { ToolProgressInput } from "./gameTools.ts";
 
 export const DECENSOR_ACTIONS = ["decensor_scan", "decensor_install", "decensor_next", "decensor_remove"] as const;
 export type DecensorAction = (typeof DECENSOR_ACTIONS)[number];
@@ -124,14 +125,13 @@ export const decensorButtons = (state: UnityDecensorState | null, busy: boolean,
 
 // Progress text for a decensor run. Downloads report bytes, so they show a
 // percent; the scan reports files.
-export const decensorProgress = (action: string, done: number, total: number, current: string): string => {
+export const decensorProgress = (action: string, { done, total, current, downloading }: ToolProgressInput): string => {
   if (action === "decensor_scan") {
     if (total <= 0) return t("tools.decensor.scanning");
     return current ? t("tools.decensor.scanning_file", { done, total, file: current })
       : t("tools.decensor.scanning_files", { done, total });
   }
-  // python-text: core/api_mixins/game_tools.py starts the text of a download with "Downloading".
-  if (current.startsWith("Downloading")) {
+  if (downloading) {
     const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : 0;
     return total > 0 ? t("tools.progress.step_percent", { step: current, percent }) : current;
   }

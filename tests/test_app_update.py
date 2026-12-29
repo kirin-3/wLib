@@ -885,6 +885,33 @@ def test_outcome_portable_failure_from_result():
     }
 
 
+def test_a_failed_update_is_told_in_the_language_of_the_new_start(
+    tmp_path, in_language
+):
+    install, staging = make_install(tmp_path)
+    result_path = os.path.join(str(tmp_path), au.RESULT_FILE_NAME)
+    _ = au.run_apply_update_helper(
+        au.ApplyUpdateArgs(install, 4242, relaunch=False),
+        staging=staging,
+        result_path=result_path,
+        spawn=lambda _cmd: 1,
+        own_pid=77,
+        wait_for_exit=lambda: False,
+    )
+    result = au.read_result(result_path)
+    english = "The old wLib did not close in time."
+    assert result["error"] == english
+    shown = in_language()
+
+    def failure(data):
+        return shown(au.resolve_startup_outcome(None, data, "1.0.0").failure)["error"]
+
+    assert failure(result) == f"⟦{english}⟧"
+    # The helper of an older wLib writes no record.
+    del result["error_message"]
+    assert failure(result) == english
+
+
 def test_outcome_not_launched_keeps_staging(tmp_path):
     msi = os.path.join(str(tmp_path), "wLib-1.2.0.msi")
     touch(msi)

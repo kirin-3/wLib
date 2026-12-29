@@ -31,6 +31,7 @@ from core.host_platform import (
     is_linux,
     is_windows,
 )
+from core.messages import msg
 
 # Start in the tray, without a window. wLib 2.0.0 and older ignore it.
 HIDDEN_ARG = "--hidden"
@@ -155,10 +156,10 @@ def desktop_entry(argv: Sequence[str]) -> str:
     starter = () if _PLAIN_PATH.fullmatch(argv[0]) else _STARTER
     flatpak = list(argv[:3]) == _FLATPAK_COMMAND
     lines = [
-        "[Desktop Entry]",
+        "[Desktop Entry]",  # i18n-ignore: text of a file for the system
         "Type=Application",
         "Name=wLib",
-        "Comment=Start wLib in the tray",
+        "Comment=Start wLib in the tray",  # i18n-ignore: text of a file for the system
         f"Exec={quote_exec([*starter, *argv])}",
         # An entry whose program is gone does nothing.
         f"TryExec={_escape(argv[0])}",
@@ -447,11 +448,13 @@ class LoginEntry:
     def turn_on(self) -> None:
         """Also takes over the entry of another copy."""
         if self._store is None or self._command is None or self._reason:
-            raise LoginEntryError("This wLib cannot start at login")
+            raise LoginEntryError(msg("settings.message.wlib_cannot_start_at_login"))
         try:
             self._store.write(self._command)
         except OSError as exc:
-            raise LoginEntryError(f"Could not write the login entry: {exc}") from exc
+            raise LoginEntryError(
+                msg("settings.message.could_not_write_login_entry", reason=exc)
+            ) from exc
 
     def turn_off(self) -> None:
         """Remove the entry of this copy; another one stays."""
@@ -461,7 +464,9 @@ class LoginEntry:
         try:
             self._store.remove()
         except OSError as exc:
-            raise LoginEntryError(f"Could not remove the login entry: {exc}") from exc
+            raise LoginEntryError(
+                msg("settings.message.could_not_remove_login_entry", reason=exc)
+            ) from exc
 
     def follow(self) -> bool:
         """At each start: point the entry to this wLib when its program is gone

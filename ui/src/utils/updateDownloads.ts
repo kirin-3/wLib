@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { t } from "../i18n/index.ts";
-import type { DownloadReview, DownloadSite, DownloadSiteOption, GameRecord, UpdateBuild, UpdateMirror } from "../services/api";
+import { addFullStop, t } from "../i18n/index.ts";
+import type { DownloadErrorHint, DownloadReview, DownloadSite, DownloadSiteOption, GameRecord, UpdateBuild, UpdateMirror } from "../services/api";
 import { isInstalled } from "./libraryGames.ts";
 
 export const selectableBuild = (build: UpdateBuild, uninstalled: boolean): boolean =>
@@ -125,42 +125,45 @@ export function bulkDownloadDecision(
   if (!usable.some(build => build.kind !== "patch")) return { kind: "needs-choice", reason: t("downloads.picker.only_patch_builds_were_found") };
   return { kind: "needs-choice", reason: t("downloads.picker.no_full_build") };
 }
-const LC_DOWNLOAD_SWITCH_HINT = t("downloads.picker.turn_on_lewdcorner_downloads");
-const buzzheavierSwitchMessage = (error: string): string => t("downloads.error.buzzheavier_switch", { error });
 
-/** python-text: recognizes the backend's English errors (core/downloads/), for all sites and for LewdCorner. */
-export function lcDownloadFailureMessage(error: string, site?: DownloadSite): string | undefined {
-  const lower = error.toLowerCase();
-  if (lower.includes("lewdcorner check") || (site === "lc" && lower.includes("timed out"))) return t("downloads.picker.finish_the_lewdcorner_check");
-  if (lower.includes("lc_login_required") || lower.includes("sign in to lewdcorner")) return t("downloads.picker.sign_in_to_lewdcorner");
-  if (lower.includes("lewdcorner downloads")) return LC_DOWNLOAD_SWITCH_HINT;
-  if (lower.includes("lc_plus_required") || lower.includes("lc plus thread")) return t("downloads.picker.this_is_an_lc_plus");
-  if (lower.includes("lewdcorner switch")) return error;
+/** For LewdCorner, or for a download that waits for a browser check, what the error means. */
+export function lcDownloadFailureMessage(error: string, hint: DownloadErrorHint = "", site?: DownloadSite): string | undefined {
+  switch (hint) {
+    case "lc_check": return t("downloads.picker.finish_the_lewdcorner_check");
+    case "timed_out": return site === "lc" ? t("downloads.picker.finish_the_lewdcorner_check") : undefined;
+    case "lc_sign_in": return t("downloads.picker.sign_in_to_lewdcorner");
+    case "lc_downloads_off": return t("downloads.picker.turn_on_lewdcorner_downloads");
+    case "lc_plus": return t("downloads.picker.this_is_an_lc_plus");
+    case "lc_switch": return error;
+    default: return undefined;
+  }
 }
 
-export function downloadFailureMessage(error: string, site?: DownloadSite): string {
-  const lcMessage = lcDownloadFailureMessage(error, site);
+/** The error of a download and what to do about it. The backend's `error_hint` says what it is about. */
+export function downloadFailureMessage(error: string, hint: DownloadErrorHint = "", site?: DownloadSite): string {
+  const lcMessage = lcDownloadFailureMessage(error, hint, site);
   if (lcMessage) return lcMessage;
-  const lower = error.toLowerCase();
-  // Local only: the user cancelled the one-time prompt, or turned a site off. No hint about mirrors.
-  if (lower.includes("local only") || lower.includes("turned off in settings")) return error;
-  // Most specific first: several messages also mention the browser or extension.
-  if (lower.includes("disk space")) return t("downloads.error.disk_space", { error });
-  if (lower.includes("could not save the download")) return t("downloads.error.not_saved", { error });
-  if (lower.includes("quota")) return t("downloads.error.quota", { error });
-  if (lower.includes("permission") || lower.includes("buzzheavier downloads")) return buzzheavierSwitchMessage(error);
-  if (lower.includes("sign in") || lower.includes("login")) return t("downloads.error.f95_sign_in", { error });
-  if (lower.includes("challenge") || lower.includes("timed out")) return `${error}.`;
-  if (lower.includes("unsupported") || lower.includes("open in browser") || lower.includes("split archive")) return t("downloads.error.open_in_browser", { error });
-  if (lower.includes("extension") || lower.includes("open a browser")) return t("downloads.error.extension", { error });
-  return t("downloads.error.other", { error });
+  switch (hint) {
+    // Local only, or a site that the user turned off. No hint about mirrors.
+    case "complete": return error;
+    case "disk_space": return t("downloads.error.disk_space", { error });
+    case "not_saved": return t("downloads.error.not_saved", { error });
+    case "quota": return t("downloads.error.quota", { error });
+    case "buzzheavier_off": return t("downloads.error.buzzheavier_switch", { error });
+    case "rpdl_sign_in":
+    case "f95_sign_in":
+    case "sign_in": return t("downloads.error.f95_sign_in", { error });
+    case "challenge":
+    case "timed_out": return addFullStop(error);
+    case "open_in_browser": return t("downloads.error.open_in_browser", { error });
+    case "old_extension":
+    case "extension": return t("downloads.error.extension", { error });
+    default: return t("downloads.error.other", { error });
+  }
 }
 
-export function needsExtensionSwitch(error: string, code?: string, site?: DownloadSite): boolean {
-  if (code === "permission") return true;
-  const message = downloadFailureMessage(error, site);
-  return message === LC_DOWNLOAD_SWITCH_HINT || message === buzzheavierSwitchMessage(error);
-}
+export const needsExtensionSwitch = (hint: DownloadErrorHint = "", code?: string): boolean =>
+  code === "permission" || hint === "lc_downloads_off" || hint === "buzzheavier_off";
 
 /** What the build picker does once a download start answers. */
 export interface PickerStartEffects {
@@ -169,7 +172,7 @@ export interface PickerStartEffects {
   refresh(): void;
   close(): void;
   notify(): void;
-  showError(message: string): void;
+  showError(message: string, hint: DownloadErrorHint): void;
 }
 
 /**
@@ -178,18 +181,21 @@ export interface PickerStartEffects {
  * that started it, so a late answer never closes or marks another game's picker.
  */
 export async function settlePickerStart(
-  request: Promise<{ success?: boolean | undefined; error?: string | undefined }>,
+  request: Promise<{ success?: boolean | undefined; error?: string | undefined; error_hint?: DownloadErrorHint | undefined }>,
   effects: PickerStartEffects,
 ): Promise<void> {
   try {
     const response = await request;
     // On a refusal the picker stays open and shows why.
-    if (!response.success) throw new Error(response.error || t("downloads.picker.could_not_start_download"));
+    if (!response.success) {
+      if (effects.stillOpen()) effects.showError(response.error || t("downloads.picker.could_not_start_download"), response.error_hint ?? "");
+      return;
+    }
     effects.refresh();
     if (effects.stillOpen()) effects.close();
     effects.notify();
   } catch (e) {
-    if (effects.stillOpen()) effects.showError(String(e instanceof Error ? e.message : e));
+    if (effects.stillOpen()) effects.showError(String(e instanceof Error ? e.message : e), "");
   }
 }
 

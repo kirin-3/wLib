@@ -56,6 +56,8 @@ from core.api_mixins.types import (
     OpenPathResult,
     URLResponseContext,
 )
+from core.i18n import file_type, fold_for_search, shown
+from core.messages import msg
 
 if TYPE_CHECKING:
     from webview import Window
@@ -149,7 +151,10 @@ class SettingsMixin(ApiBase):
                 **self.catalog.status(),
             }
         except Exception as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
 
     def remove_catalog_optional_data(self) -> dict[str, object]:
         """Turn optional catalog data off and delete it; the core catalog stays."""
@@ -158,7 +163,8 @@ class SettingsMixin(ApiBase):
         except (OSError, sqlite3.Error) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not remove the optional catalog data",
+                "error": str(exc)
+                or msg("settings.message.could_not_remove_optional_catalog_data"),
             }
         return self.get_catalog_status()
 
@@ -168,9 +174,12 @@ class SettingsMixin(ApiBase):
         from core.network_policy import require_explicit_network_action
 
         if not self._catalog_enabled():
-            return {"success": False, "error": "The game catalog is turned off"}
+            return {
+                "success": False,
+                "error": msg("common.message.game_catalog_turned_off"),
+            }
         if blocked := require_explicit_network_action(
-            action="catalog check",
+            action=msg("common.network_action.catalog_check"),
             allow_network_once=allow_network_once,
         ):
             return blocked
@@ -421,7 +430,7 @@ class SettingsMixin(ApiBase):
         from core.network_policy import require_explicit_network_action
 
         if blocked := require_explicit_network_action(
-            action="LewdCorner Plus check",
+            action=msg("common.network_action.lewdcorner_plus_check"),
             site="lc",
             allow_network_once=allow_network_once,
         ):
@@ -433,20 +442,26 @@ class SettingsMixin(ApiBase):
         skipped = detection["skipped"]
         if skipped and skipped != "running":
             errors = {
-                "lc_off": "Turn on Find LewdCorner threads first",
-                "mode": "LC Plus is not set to Auto",
-                "no_catalog": "The game catalog must be on to check LC Plus",
-                "no_candidates": "The game catalog has no LC Plus threads to check",
-                "no_extension": "Open a browser with the wLib extension and its LewdCorner switch on",
-                "failed": "LewdCorner did not answer. Try again later",
-                "provider_disabled": "LewdCorner is turned off in Settings.",
-                "local_only": "Local only is enabled on this device.",
+                "lc_off": msg("settings.message.turn_on_find_lewdcorner_threads_first"),
+                "mode": msg("settings.message.lc_plus_not_set_to_auto"),
+                "no_catalog": msg("settings.message.game_catalog_must_on_to_check"),
+                "no_candidates": msg("settings.message.game_catalog_has_no_lc_plus"),
+                "no_extension": msg(
+                    "settings.message.open_browser_with_wlib_extension"
+                ),
+                "failed": msg("settings.message.lewdcorner_did_not_answer"),
+                "provider_disabled": msg(
+                    "common.message.lewdcorner_turned_off_in_settings"
+                ),
+                "local_only": msg("common.message.local_only_enabled_on_device"),
             }
             return {
                 "success": False,
                 "code": skipped,
                 "error_code": skipped,
-                "error": errors.get(skipped, "Could not check LC Plus"),
+                "error": errors.get(
+                    skipped, msg("settings.message.could_not_check_lc_plus")
+                ),
                 **status,
             }
         return {
@@ -524,11 +539,18 @@ class SettingsMixin(ApiBase):
             if not result["success"]:
                 return {
                     "success": False,
-                    "error": f"Could not open {path}: {result.get('error', 'Unknown error')}",
+                    "error": msg(
+                        "settings.message.could_not_open",
+                        path=path,
+                        reason=result.get("error") or msg("frame.unknown_error"),
+                    ),
                 }
             return {"success": True}
         except OSError as exc:
-            return {"success": False, "error": f"Could not open {path}: {exc}"}
+            return {
+                "success": False,
+                "error": msg("settings.message.could_not_open", path=path, reason=exc),
+            }
 
     def log_ui_error(self, report: object = None) -> dict[str, object]:
         try:
@@ -544,9 +566,15 @@ class SettingsMixin(ApiBase):
         from core.tag_keys import color_key
 
         if not isinstance(tag, str) or not tag.strip():
-            return {"success": False, "error": "Tag must be a nonempty name"}
+            return {
+                "success": False,
+                "error": msg("internal.settings.tag_must_nonempty_name"),
+            }
         if swatch is not None and swatch != "" and swatch not in TAG_COLOR_SWATCHES:
-            return {"success": False, "error": "Unknown tag color"}
+            return {
+                "success": False,
+                "error": msg("internal.settings.unknown_tag_color"),
+            }
         with _tag_color_lock:
             name = tag.strip().lower()
             key = color_key(name)
@@ -569,7 +597,6 @@ class SettingsMixin(ApiBase):
         from core.database import (
             CANONICAL_PLAY_STATUSES,
             DEFAULT_LIBRARY_FOLDER_PATTERN,
-            PLAY_STATUS_LABELS,
             PREVIOUS_VERSIONS_KEEP_MAX,
             PREVIOUS_VERSIONS_KEEP_SETTING,
             UPDATE_OLD_VERSION_CHOICES,
@@ -581,12 +608,16 @@ class SettingsMixin(ApiBase):
             get_custom_play_statuses,
             get_setting,
             normalize_play_status,
+            play_status_label,
             registered_collection,
             update_settings,
         )
 
         if not isinstance(settings, Mapping):
-            return {"success": False, "error": "Settings must be an object"}
+            return {
+                "success": False,
+                "error": msg("internal.settings.settings_must_object"),
+            }
 
         settings_map = cast(Mapping[str, object], settings)
         artwork_updates: dict[str, str] = {}
@@ -598,7 +629,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": key,
-                    "error": "Choose whether to show this artwork.",
+                    "error": msg("internal.settings.choose_whether_to_show_artwork"),
                 }
             artwork_updates[key] = "true" if value in {"true", "1", "on"} else "false"
         display_key = display_server.GAME_DISPLAY_SERVER_SETTING
@@ -610,7 +641,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": display_key,
-                    "error": "Display server must be Auto, X11, or Wayland",
+                    "error": msg("internal.settings.display_server_must_auto_x11"),
                 }
         rendering_key = render_mode.GRAPHICS_RENDERING_SETTING
         rendering_value: str | None = None
@@ -620,7 +651,9 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": rendering_key,
-                    "error": "Graphics rendering must be Automatic or Software",
+                    "error": msg(
+                        "internal.settings.graphics_rendering_must_automatic_or_software"
+                    ),
                 }
             rendering_value = cast(str, raw_rendering)
         new_game_collection: str | None = None
@@ -630,7 +663,9 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": NEW_GAME_COLLECTION_SETTING,
-                    "error": "The collection for new games must be a name",
+                    "error": msg(
+                        "internal.settings.collection_for_new_games_must_name"
+                    ),
                 }
             new_game_collection = registered_collection(
                 raw_collection, get_collections()
@@ -639,7 +674,10 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": NEW_GAME_COLLECTION_SETTING,
-                    "error": f"Collection '{raw_collection.strip()}' does not exist",
+                    "error": msg(
+                        "common.message.collection_does_not_exist",
+                        name=raw_collection.strip(),
+                    ),
                 }
         language_choice: str | None = None
         if i18n.LANGUAGE_SETTING in settings_map:
@@ -648,7 +686,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": i18n.LANGUAGE_SETTING,
-                    "error": "wLib does not have this language",
+                    "error": msg("settings.message.wlib_does_not_have_language"),
                 }
             language_choice = cast(str, raw_language)
         # Device-local link browser settings (design D8): length limit, no
@@ -662,7 +700,9 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": link_text_key,
-                    "error": f"Setting '{link_text_key}' must be a string",
+                    "error": msg(
+                        "internal.settings.setting_must_string", name=link_text_key
+                    ),
                 }
             cleaned_link_text = raw_link_text.strip()
             if len(cleaned_link_text) > _LINK_BROWSER_MAX_LENGTH:
@@ -670,15 +710,21 @@ class SettingsMixin(ApiBase):
                     "success": False,
                     "field": link_text_key,
                     "error": (
-                        f"Setting '{link_text_key}' must be at most "
-                        f"{_LINK_BROWSER_MAX_LENGTH} characters"
+                        msg(
+                            "settings.message.setting_must_at_most_characters",
+                            name=link_text_key,
+                            number=_LINK_BROWSER_MAX_LENGTH,
+                        )
                     ),
                 }
             if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned_link_text):
                 return {
                     "success": False,
                     "field": link_text_key,
-                    "error": f"Setting '{link_text_key}' contains control characters",
+                    "error": msg(
+                        "settings.message.setting_contains_control_characters",
+                        name=link_text_key,
+                    ),
                 }
             link_browser_updates[link_text_key] = cleaned_link_text
         if LINK_PRIVATE_WINDOW_SETTING in settings_map:
@@ -697,7 +743,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": LINK_PRIVATE_WINDOW_SETTING,
-                    "error": "Open in a private window must be true or false",
+                    "error": msg("internal.settings.open_in_private_window_must_true"),
                 }
         sources_off: list[str] | None = None
         if SOURCES_OFF_SETTING in settings_map:
@@ -707,7 +753,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": SOURCES_OFF_SETTING,
-                    "error": "Sources must be a list of sites",
+                    "error": msg("internal.settings.sources_must_list_of_sites"),
                 }
             sources_off = normalize_sources_off(items)
         sources_override_enabled: bool | None = None
@@ -717,7 +763,9 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": SOURCES_OVERRIDE_ENABLED_SETTING,
-                    "error": "Device override must be true or false",
+                    "error": msg(
+                        "internal.settings.device_override_must_true_or_false"
+                    ),
                 }
             sources_override_enabled = raw_override_enabled
         sources_off_override: list[str] | None = None
@@ -734,7 +782,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": SOURCES_OFF_OVERRIDE_SETTING,
-                    "error": "Device override sources must be a list of sites",
+                    "error": msg("internal.settings.device_override_sources_must_list"),
                 }
             sources_off_override = normalize_sources_off(override_items)
         default_scripts: str | None = None
@@ -747,7 +795,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": runner_scripts.SETTING,
-                    "error": "Unknown RPG Maker script",
+                    "error": msg("internal.settings.unknown_rpg_maker_script"),
                 }
         close_choice: str | None = None
         if CLOSE_BEHAVIOR_SETTING in settings_map:
@@ -756,12 +804,15 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": CLOSE_BEHAVIOR_SETTING,
-                    "error": "Choose what closing the window does",
+                    "error": msg("settings.message.choose_what_closing_window"),
                 }
             close_choice = str(raw_choice)
-        for switch_key, label in (
-            (KEEP_AWAKE_SETTING, "Keep the computer awake while downloading"),
-            (DOWNLOAD_NOTIFICATIONS_SETTING, "Download notifications"),
+        for switch_key, wrong_switch in (
+            (KEEP_AWAKE_SETTING, msg("internal.settings.keep_awake_must_be_boolean")),
+            (
+                DOWNLOAD_NOTIFICATIONS_SETTING,
+                msg("internal.settings.download_notifications_must_be_boolean"),
+            ),
         ):
             if switch_key in settings_map and not isinstance(
                 settings_map[switch_key], bool
@@ -769,7 +820,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": switch_key,
-                    "error": f"{label} must be true or false",
+                    "error": wrong_switch,
                 }
         local_only_value: bool | None = None
         if LOCAL_ONLY_SETTING in settings_map:
@@ -778,7 +829,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": LOCAL_ONLY_SETTING,
-                    "error": "Local only must be true or false",
+                    "error": msg("internal.settings.local_only_must_true_or_false"),
                 }
             local_only_value = raw_local_only
         if STATS_SETTING in settings_map and not isinstance(
@@ -787,7 +838,7 @@ class SettingsMixin(ApiBase):
             return {
                 "success": False,
                 "field": STATS_SETTING,
-                "error": "Stats must be true or false",
+                "error": msg("internal.settings.stats_must_true_or_false"),
             }
         lc_plus_mode: str | None = None
         if lewdcorner.LC_PLUS_MODE in settings_map:
@@ -799,7 +850,7 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": lewdcorner.LC_PLUS_MODE,
-                    "error": "LC Plus must be auto, yes or no",
+                    "error": msg("internal.settings.lc_plus_must_auto_yes"),
                 }
             lc_plus_mode = raw_mode.strip().lower()
         elif "lc_plus" in settings_map:
@@ -826,7 +877,9 @@ class SettingsMixin(ApiBase):
                 return {
                     "success": False,
                     "field": gamescope_key,
-                    "error": f"Setting '{gamescope_key}' must be a string",
+                    "error": msg(
+                        "internal.settings.setting_must_string", name=gamescope_key
+                    ),
                 }
             text_value = "" if raw_value is None else str(raw_value)
             error = gamescope.settings_error(gamescope_key, text_value)
@@ -852,7 +905,10 @@ class SettingsMixin(ApiBase):
                     torrent_key, settings_map[torrent_key]
                 )
                 if clean is None:
-                    return {"success": False, "error": "Enter a valid torrent setting"}
+                    return {
+                        "success": False,
+                        "error": msg("settings.message.enter_valid_torrent_setting"),
+                    }
                 torrent_values[torrent_key] = clean
         if torrent_settings.WATCH_FOLDER_KEY in settings_map:
             watch = torrent_settings.normalize_watch_folder(
@@ -873,7 +929,7 @@ class SettingsMixin(ApiBase):
                     return {
                         "success": False,
                         "field": queue_key,
-                        "error": "Enter a valid download setting",
+                        "error": msg("settings.message.enter_valid_download_setting"),
                     }
                 queue_values[queue_key] = clean
         from core.database import get_library_folders, normalize_library_folders
@@ -902,7 +958,9 @@ class SettingsMixin(ApiBase):
             if (folders and not canonical) or (default and not folders):
                 return {
                     "success": False,
-                    "error": "The default library folder must be in the library folder list.",
+                    "error": msg(
+                        "settings.message.default_library_folder_must_in_library"
+                    ),
                 }
             folder_pair = folders, canonical
         custom_statuses: list[str] = []
@@ -920,39 +978,61 @@ class SettingsMixin(ApiBase):
             if not isinstance(raw_statuses, list):
                 return {
                     "success": False,
-                    "error": "Play statuses must be a list of names",
+                    "error": msg("internal.settings.play_statuses_must_list_of_names"),
                 }
             built_in = {status.casefold() for status in CANONICAL_PLAY_STATUSES}
             # A custom "Finished" from before a built-in status got this name stays.
             stored = {status.casefold() for status in get_custom_play_statuses()}
-            seen = {label.casefold() for label in PLAY_STATUS_LABELS.values()}
+            labels = [play_status_label(status) for status in CANONICAL_PLAY_STATUSES]
+            # The English names, and the ones that the user sees.
+            seen = {label.casefold() for label in labels}
+            shown_labels = {
+                fold_for_search(name)
+                for label in labels
+                if (name := shown(label)) != label
+            }
+            shown_labels -= {fold_for_search(status) for status in stored}
             seen -= stored - built_in
             for status in cast(list[object], raw_statuses):
                 if not isinstance(status, str) or not 1 <= len(status.strip()) <= 40:
                     return {
                         "success": False,
-                        "error": "Play status names must contain 1–40 characters",
+                        "error": msg("settings.message.play_status_wrong_length"),
                     }
                 name = status.strip()
-                if name.casefold() in seen:
+                if name.casefold() in seen or fold_for_search(name) in shown_labels:
                     return {
                         "success": False,
-                        "error": f"Play status '{name}' already exists",
+                        "error": msg("settings.message.play_status_exists", name=name),
                     }
                 # No menu shows a built-in stored name like "Completed", and legacy aliases
                 # (e.g. "Replaying") would be rewritten to a built-in status on save.
                 if name.casefold() in built_in or normalize_play_status(name) != name:
                     return {
                         "success": False,
-                        "error": f"Play status '{name}' is reserved",
+                        "error": msg(
+                            "settings.message.play_status_reserved", name=name
+                        ),
                     }
                 seen.add(name.casefold())
                 custom_statuses.append(name)
 
         backup_limits: dict[str, str] = {}
-        for limit_key, limit_label in (
-            ("save_backup_keep", "Save backups to keep"),
-            (AUTO_SAVE_BACKUP_KEEP_SETTING, "Automatic backups to keep"),
+        for limit_key, wrong_limit in (
+            (
+                "save_backup_keep",
+                msg(
+                    "settings.message.save_backups_to_keep_must_be",
+                    highest=SAVE_BACKUP_KEEP_MAX,
+                ),
+            ),
+            (
+                AUTO_SAVE_BACKUP_KEEP_SETTING,
+                msg(
+                    "settings.message.automatic_backups_to_keep_must_be",
+                    highest=SAVE_BACKUP_KEEP_MAX,
+                ),
+            ),
         ):
             if limit_key not in settings_map:
                 continue
@@ -960,7 +1040,7 @@ class SettingsMixin(ApiBase):
             if limit is None:
                 return {
                     "success": False,
-                    "error": f"{limit_label} must be 'all' or 1–{SAVE_BACKUP_KEEP_MAX}",
+                    "error": wrong_limit,
                 }
             backup_limits[limit_key] = limit
 
@@ -983,7 +1063,10 @@ class SettingsMixin(ApiBase):
             if previous_versions_keep is None:
                 return {
                     "success": False,
-                    "error": f"Previous versions to keep must be 'all' or 1–{PREVIOUS_VERSIONS_KEEP_MAX}",
+                    "error": msg(
+                        "settings.message.previous_versions_to_keep_must_all",
+                        highest=PREVIOUS_VERSIONS_KEEP_MAX,
+                    ),
                 }
 
         update_old_version: str | None = None
@@ -996,7 +1079,9 @@ class SettingsMixin(ApiBase):
             if update_old_version is None:
                 return {
                     "success": False,
-                    "error": "Old version after an update must be 'remove', 'try', or 'keep'",
+                    "error": msg(
+                        "internal.settings.old_version_after_update_must_remove"
+                    ),
                 }
 
         for key in (
@@ -1017,7 +1102,7 @@ class SettingsMixin(ApiBase):
                 if value is not None and not isinstance(value, str):
                     return {
                         "success": False,
-                        "error": f"Setting '{key}' must be a string",
+                        "error": msg("internal.settings.setting_must_string", name=key),
                     }
 
         command_values: dict[str, str] = {}
@@ -1040,7 +1125,9 @@ class SettingsMixin(ApiBase):
             if custom and ntpath.basename(custom).casefold() != "start.exe":
                 return {
                     "success": False,
-                    "error": "Choose the Sandboxie Start.exe executable.",
+                    "error": msg(
+                        "common.message.choose_sandboxie_start_exe_executable"
+                    ),
                 }
 
         if "locale_emulator_path" in settings_map:
@@ -1386,7 +1473,10 @@ class SettingsMixin(ApiBase):
         except (OSError, sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             # The page shows plain words for common causes, so keep the raw one here.
             print(f"[wLib] Could not save settings: {type(exc).__name__}: {exc}")
-            return {"success": False, "error": str(exc) or "Could not save settings"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("settings.message.could_not_save_settings"),
+            }
         if language_choice is not None:
             return {"success": True, "page_language": i18n.page_language()}
         return {"success": True}
@@ -1456,7 +1546,8 @@ class SettingsMixin(ApiBase):
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not save filter presets",
+                "error": str(exc)
+                or msg("settings.message.could_not_save_filter_presets"),
             }
         return {"success": True}
 
@@ -1464,13 +1555,19 @@ class SettingsMixin(ApiBase):
         """Opens a native file dialog to select an executable or HTML game."""
         file_types = (
             (
-                "Windows Game Files (*.exe;*.bat;*.cmd;*.jar;*.html;*.htm;*.swf)",
-                "All files (*.*)",
+                file_type(
+                    "common.file_type.windows_game_files",
+                    "*.exe;*.bat;*.cmd;*.jar;*.html;*.htm;*.swf",
+                ),
+                file_type("common.file_type.all_files", "*.*"),
             )
             if is_windows()
             else (
-                "Game Files (*.exe;*.sh;*.AppImage;*.html;*.htm;*.swf)",
-                "All files (*.*)",
+                file_type(
+                    "common.file_type.game_files",
+                    "*.exe;*.sh;*.AppImage;*.html;*.htm;*.swf",
+                ),
+                file_type("common.file_type.all_files", "*.*"),
             )
         )
 
@@ -1485,7 +1582,7 @@ class SettingsMixin(ApiBase):
 
     def browse_runner_file(self, start_path: str = "") -> str:
         """Opens a native file dialog to select a Proton or Wine executable."""
-        file_types = ("Runner Binaries (*)",)
+        file_types = (file_type("common.file_type.runner_binaries", "*"),)
 
         if sys.platform.startswith("linux"):
             return self._browse_linux_dialog(
@@ -1507,7 +1604,10 @@ class SettingsMixin(ApiBase):
         """Opens a folder in the system file manager."""
         path = os.path.expanduser(str(path or "").strip())
         if not path or not os.path.exists(path):
-            return {"success": False, "error": f"Path does not exist: {path}"}
+            return {
+                "success": False,
+                "error": msg("settings.message.path_does_not_exist", path=path),
+            }
 
         return self._open_path_with_system_handler(path)
 
@@ -1586,7 +1686,9 @@ class SettingsMixin(ApiBase):
                 if response.status != 200:
                     return {
                         "success": False,
-                        "error": "Unexpected status from update API",
+                        "error": msg(
+                            "settings.message.unexpected_status_from_update_api"
+                        ),
                     }
                 payload = cast(object, json.loads(response.read().decode("utf-8")))
         except Exception as e:
@@ -1606,7 +1708,10 @@ class SettingsMixin(ApiBase):
                 continue
             releases.append((key, tag if tag.startswith("v") else f"v{tag}", release))
         if not releases:
-            return {"success": False, "error": "No wLib release was found"}
+            return {
+                "success": False,
+                "error": msg("settings.message.no_wlib_release_found"),
+            }
         releases.sort(key=lambda entry: entry[0], reverse=True)
 
         _, latest_tag, latest = releases[0]

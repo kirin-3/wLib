@@ -78,8 +78,8 @@ test("runtime, sandbox, tags and engine snapshots restore previous values", asyn
 
 test("bulk save backup skips unavailable games and continues past failures", async () => {
   const outcomes: Record<number, { success: boolean; error?: string } | "throw"> = {
-    1: { success: true }, 2: { success: false, error: "Choose a saves folder first" },
-    3: { success: false, error: "A save operation is already running for this game" },
+    1: { success: true }, 2: { success: false, error: "⟦Choose a saves folder⟧", error_code: "no_saves_folder" },
+    3: { success: false, error: "⟦Already running⟧", error_code: "busy" },
     4: { success: false, error: "disk full" }, 5: "throw", 6: { success: true },
   };
   const seen: number[] = [];

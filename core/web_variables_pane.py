@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.i18n import shown, t
 from core.web_variables import (
     Node,
     Path,
@@ -57,7 +58,7 @@ class ValueDelegate(QStyledItemDelegate):
     def make_editor(self, parent: QWidget | None, node: Node) -> QWidget:
         if node.kind == "boolean":
             combo = QComboBox(parent)
-            combo.addItems(["False", "True"])
+            combo.addItems(["False", "True"])  # i18n-ignore: saved values
 
             def commit() -> None:
                 self.commitData.emit(combo)
@@ -101,7 +102,13 @@ class VariablesPane(QWidget):
         self.tree = QTreeView(self)
         self.tree.setUniformRowHeights(True)
         self.model = QStandardItemModel(self)
-        self.model.setHorizontalHeaderLabels(["Name", "Value", "Type"])
+        self.model.setHorizontalHeaderLabels(
+            [
+                t("window.variables.name"),
+                t("window.variables.value"),
+                t("window.variables.type"),
+            ]
+        )
         self.tree.setModel(self.model)
         self.editor: QWidget | None = None
         self.error = ""
@@ -116,13 +123,15 @@ class VariablesPane(QWidget):
         self.status.setWordWrap(True)
         layout = QVBoxLayout(self)
         header = QHBoxLayout()
-        header.addWidget(QLabel("Variables"), 1)
-        self.close_button = QPushButton("Close")
+        header.addWidget(QLabel(t("window.variables.variables")), 1)
+        self.close_button = QPushButton(t("common.button.close"))
         _ = self.close_button.clicked.connect(close or self.hide)
         header.addWidget(self.close_button)
         layout.addLayout(header)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search names, paths and values")
+        self.search.setPlaceholderText(
+            t("window.variables.search_names_paths_and_values")
+        )
         self.search.setClearButtonEnabled(True)
         self.before_search: set[Path] | None = None
         self.kept_expanded: set[Path] = set()
@@ -131,9 +140,7 @@ class VariablesPane(QWidget):
         layout.addWidget(self.search)
         layout.addWidget(self.tree)
         layout.addWidget(self.status)
-        self.hint = QLabel(
-            "Go to another passage to apply your changes before saving. The game can change values again."
-        )
+        self.hint = QLabel(t("window.variables.go_to_another_passage_to_apply"))
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         self.ready = True
@@ -161,7 +168,7 @@ class VariablesPane(QWidget):
         try:
             value = parse_input(node.kind, text)
         except ValueError as exc:
-            self.error = str(exc)
+            self.error = shown(str(exc))
             self.status.setText(self.error)
             return
         if not self.ready:
@@ -174,7 +181,7 @@ class VariablesPane(QWidget):
             self.error = (
                 ""
                 if isinstance(reply, str) and reply.startswith("[")
-                else "This variable changed in the game. Edit refused."
+                else t("window.variables.variable_changed_in_game")
             )
             self.status.setText(self.error)
             self.snapshot.digest = ""
@@ -231,7 +238,7 @@ class VariablesPane(QWidget):
             result = parse_snapshot(reply)
         except ValueError:
             self.snapshot.digest = ""
-            self.status.setText("Could not read the game variables.")
+            self.status.setText(t("window.variables.could_not_read_game_variables"))
             return
         if result is not None:
             self.snapshot = result
@@ -267,13 +274,13 @@ class VariablesPane(QWidget):
             self.before_search = None
         message = ""
         if not self.ready:
-            message = "Waiting for the game…"
+            message = t("window.variables.waiting_for_game")
         elif not self.snapshot.nodes:
-            message = "The game has no variables yet."
+            message = t("window.variables.none_yet")
         elif not nodes:
-            message = "No variable matches."
+            message = t("window.variables.no_match")
         if self.snapshot.cut:
-            message += " The list is incomplete. The game exceeds the display limits."
+            message = f"{message} {t('window.variables.incomplete')}".strip()
         self.status.setText((self.error + " " + message).strip())
 
     def update_values(self, nodes: list[Node]) -> bool:

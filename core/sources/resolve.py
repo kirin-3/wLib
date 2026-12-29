@@ -673,7 +673,9 @@ def extract_lc_page_values(metadata: Mapping[str, object]) -> SourceValues:
 
     engine = str(metadata.get("engine") or "").strip()
     if engine:
-        values["engine"] = "Others" if engine == "Other" else engine
+        values["engine"] = (
+            "Others" if engine == "Other" else engine
+        )  # i18n-ignore: saved name of an engine
 
     raw_rating = metadata.get("rating")
     if (

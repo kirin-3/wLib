@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Windows has no RPG Maker Linux runner: every bridge method says so."""
 
+from core import database
 from core.api import Api
 
 
@@ -19,3 +20,15 @@ def test_windows_refuses(monkeypatch):
         assert "only available on Linux" in str(result["error"])
     assert api.get_nwjs_download_status()["state"] == "idle"
     assert api.cancel_nwjs_download()["error_code"] == "not_running"
+
+
+def test_windows_names_the_custom_tool(monkeypatch):
+    monkeypatch.setattr(
+        database,
+        "get_companion_tool",
+        lambda tool_id: {"id": tool_id, "name": "Editor"},
+    )
+    monkeypatch.setattr("core.api_mixins.launch.is_linux", lambda: False)
+    refused = Api().launch_companion_tool(1, 2)
+    assert refused["error_code"] == "unsupported_platform"
+    assert refused["error"] == "Editor is only available on Linux."

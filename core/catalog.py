@@ -77,6 +77,7 @@ from core.catalog_format import (
     SUPPORTED_PACKAGE_FORMATS,
     SUPPORTED_SCHEMA_VERSIONS,
 )
+from core.messages import Message, msg, read_message, to_record
 
 DEFAULT_MANIFEST_URL = "https://wlib-db.thekirin.net/" + MANIFEST_KEY
 MANIFEST_URL_ENV = "WLIB_CATALOG_MANIFEST_URL"
@@ -117,6 +118,9 @@ _PACKAGE_TABLES: dict[str, frozenset[str]] = {
     PACKAGE_KIND_GALLERY: GALLERY_PACKAGE_TABLES,
     PACKAGE_KIND_RELEASES: RELEASE_PACKAGE_TABLES,
 }
+
+
+_REDIRECTED = msg("discover.catalog.redirected")
 
 
 class CatalogError(Exception):
@@ -355,7 +359,7 @@ def active_package_path(data_dir: str, kind: str) -> str:
 
 def _package_path(data_dir: str, kind: str, digest: object) -> str:
     if kind not in PACKAGE_KINDS:
-        raise ValueError("Unknown catalog package")
+        raise ValueError(msg("internal.catalog.unknown_catalog_package"))
     suffix = (
         f"-{digest}" if isinstance(digest, str) and _SHA256_RE.fullmatch(digest) else ""
     )
@@ -403,6 +407,23 @@ def read_package_sidecar(data_dir: str) -> dict[str, object]:
     except (OSError, ValueError):
         return {}
     return cast(dict[str, object], data) if isinstance(data, dict) else {}
+
+
+def _save_error(sidecar: dict[str, object], error: str) -> None:
+    """Put the error of the last check into a sidecar; "" for none. The key
+    `last_error_message` holds its name and values, for another language."""
+    sidecar["last_error"] = error or None
+    if isinstance(error, Message):
+        sidecar["last_error_message"] = to_record(error)
+    else:
+        _ = sidecar.pop("last_error_message", None)
+
+
+def _saved_error(sidecar: Mapping[str, object]) -> object:
+    error = sidecar.get("last_error")
+    if not isinstance(error, str):
+        return error
+    return read_message(error, sidecar.get("last_error_message"))
 
 
 def installed_packages(data_dir: str) -> dict[str, dict[str, object]]:
@@ -456,7 +477,7 @@ class _SameOriginRedirects(HTTPRedirectHandler):
     ) -> Request | None:
         _validate_request_url(newurl)
         if _origin(newurl) != self._allowed:
-            raise CatalogError("The catalog server redirected to another host")
+            raise CatalogError(_REDIRECTED)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -474,7 +495,7 @@ def _validate_request_url(url: str) -> None:
             return
     except ValueError:
         pass
-    raise CatalogError("Invalid catalog request address")
+    raise CatalogError(msg("internal.catalog.invalid_catalog_request_address"))
 
 
 def _urllib_open(url: str, headers: Mapping[str, str]) -> _Response:
@@ -498,27 +519,35 @@ def manifest_url() -> str:
 def snapshot_url(manifest: str, path: str) -> str:
     """Resolve the manifest's relative snapshot path against its base URL."""
     if not _SNAPSHOT_PATH_RE.fullmatch(path):
-        raise CatalogError("The catalog manifest has an invalid snapshot path")
+        raise CatalogError(
+            msg("internal.catalog.catalog_manifest_has_invalid_snapshot_path")
+        )
     return _relative_url(manifest, path)
 
 
 def package_url(manifest: str, path: str) -> str:
     """Resolve an optional package path; only the manifest's own host serves it."""
     if not _PACKAGE_PATH_RE.fullmatch(path):
-        raise CatalogError("The catalog manifest has an invalid package path")
+        raise CatalogError(
+            msg("internal.catalog.catalog_manifest_has_invalid_package_path")
+        )
     url = _relative_url(manifest, path)
     if _origin(url) != _origin(manifest):
-        raise CatalogError("The catalog package is not on the catalog server")
+        raise CatalogError(
+            msg("internal.catalog.catalog_package_not_on_catalog_server")
+        )
     return url
 
 
 def patch_url(manifest: str, path: str) -> str:
     """Resolve a core patch path; only the manifest's own host serves it."""
     if not _PATCH_PATH_RE.fullmatch(path):
-        raise CatalogError("The catalog manifest has an invalid patch path")
+        raise CatalogError(
+            msg("internal.catalog.catalog_manifest_has_invalid_patch_path")
+        )
     url = _relative_url(manifest, path)
     if _origin(url) != _origin(manifest):
-        raise CatalogError("The catalog patch is not on the catalog server")
+        raise CatalogError(msg("internal.catalog.catalog_patch_not_on_catalog_server"))
     return url
 
 
@@ -777,7 +806,7 @@ class CatalogClient:
             "built_at": built_at,
             "sources": sources,
             "last_check": sidecar.get("last_check"),
-            "last_error": sidecar.get("last_error"),
+            "last_error": _saved_error(sidecar),
             "checking": self._checking,
             "optional": self.package_status(),
         }
@@ -809,7 +838,7 @@ class CatalogClient:
             "enabled": self._optional_enabled(),
             "packages": kinds,
             "last_check": sidecar.get("last_check"),
-            "last_error": sidecar.get("last_error"),
+            "last_error": _saved_error(sidecar),
         }
 
     def start_background(
@@ -895,7 +924,7 @@ class CatalogClient:
                 if self._checking:
                     return {
                         "success": False,
-                        "error": "A catalog check is already running",
+                        "error": msg("discover.catalog.catalog_check_already_running"),
                     }
                 self._checking = True
         try:
@@ -970,7 +999,7 @@ class CatalogClient:
         except Exception as exc:
             if isinstance(exc, CatalogError) and str(exc) == "Local only is enabled":
                 return {"success": True, "skipped": "local_only"}
-            sidecar["last_error"] = str(exc) or type(exc).__name__
+            _save_error(sidecar, str(exc) or type(exc).__name__)
             try:
                 _ = self._record_check(sidecar, started)
             except OSError as write_error:
@@ -987,11 +1016,13 @@ class CatalogClient:
         elif not self._may_dispatch(allow_network_once=allow_network_once):
             return {"success": True, "skipped": "local_only"}
         else:
-            sidecar["last_error"] = None
+            _save_error(sidecar, "")
             if not self._record_check(sidecar, started):
                 return {
                     "success": False,
-                    "error": "Another catalog update finished first",
+                    "error": msg(
+                        "discover.catalog.another_catalog_update_finished_first"
+                    ),
                 }
         result: dict[str, object] = {"success": True, "updated": updated}
         if self._optional_enabled():
@@ -1031,18 +1062,20 @@ class CatalogClient:
         self, url: str, *, allow_network_once: bool = False
     ) -> dict[str, object]:
         if not self._may_dispatch(allow_network_once=allow_network_once):
-            raise CatalogError("Local only is enabled")
+            raise CatalogError(msg("discover.catalog.local_only_enabled"))
         _validate_request_url(url)
         with closing(self._opener(url, self._headers())) as response:
             data = response.read(MAX_MANIFEST_BYTES + 1)
         if len(data) > MAX_MANIFEST_BYTES:
-            raise CatalogError("The catalog manifest is too large")
+            raise CatalogError(msg("discover.catalog.catalog_manifest_too_large"))
         try:
             manifest = cast(object, json.loads(data))
         except ValueError as exc:
-            raise CatalogError("The catalog manifest is not valid JSON") from exc
+            raise CatalogError(
+                msg("internal.catalog.catalog_manifest_not_valid_json")
+            ) from exc
         if not isinstance(manifest, dict):
-            raise CatalogError("The catalog manifest is not an object")
+            raise CatalogError(msg("internal.catalog.catalog_manifest_not_object"))
         return cast(dict[str, object], manifest)
 
     def _update(
@@ -1058,10 +1091,12 @@ class CatalogClient:
         manifest = self._fetch_manifest(url, allow_network_once=allow_network_once)
         version = manifest.get(MANIFEST_SCHEMA_VERSION)
         if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
-            raise CatalogError("The published catalog needs a newer version of wLib")
+            raise CatalogError(
+                msg("discover.catalog.published_catalog_needs_newer_version")
+            )
         raw_snapshot = manifest.get(MANIFEST_SNAPSHOT)
         if not isinstance(raw_snapshot, dict):
-            raise CatalogError("The catalog manifest has no snapshot")
+            raise CatalogError(msg("internal.catalog.catalog_manifest_has_no_snapshot"))
         snapshot = cast(dict[str, object], raw_snapshot)
         path = snapshot.get(SNAPSHOT_PATH)
         size = snapshot.get(SNAPSHOT_SIZE)
@@ -1072,9 +1107,13 @@ class CatalogClient:
             or not isinstance(digest, str)
             or not _SHA256_RE.fullmatch(digest)
         ):
-            raise CatalogError("The catalog manifest's snapshot entry is incomplete")
+            raise CatalogError(
+                msg("internal.catalog.catalog_manifests_snapshot_entry_incomplete")
+            )
         if not 0 < size <= MAX_SNAPSHOT_BYTES:
-            raise CatalogError("The catalog snapshot is larger than allowed")
+            raise CatalogError(
+                msg("discover.catalog.catalog_snapshot_larger_than_allowed")
+            )
 
         # Even a patch requires a usable full target.
         _ = snapshot_url(url, path)
@@ -1083,7 +1122,9 @@ class CatalogClient:
             SNAPSHOT_UNCOMPRESSED_SIZE in snapshot
             and _bounded_int(limit, MAX_UNCOMPRESSED_BYTES) is None
         ):
-            raise CatalogError("The catalog snapshot has an invalid expanded size")
+            raise CatalogError(
+                msg("internal.catalog.catalog_snapshot_has_invalid_expanded_size")
+            )
         installed = sidecar.get("manifest")
         if isinstance(installed, dict) and os.path.isfile(self.catalog_path):
             current = cast(dict[str, object], installed).get(MANIFEST_SNAPSHOT)
@@ -1110,7 +1151,8 @@ class CatalogClient:
                     if recorded == on_disk:
                         return False, manifest
 
-        candidate = {**sidecar, "manifest": manifest, "last_error": None}
+        candidate = {**sidecar, "manifest": manifest}
+        _save_error(candidate, "")
         expanded = limit if isinstance(limit, int) else None
         make_data_folder(self.data_dir)
         patch = self._usable_patch(manifest, started, digest, size, limit)
@@ -1152,9 +1194,11 @@ class CatalogClient:
             if not self._enabled():
                 return False, manifest
             if not self._may_dispatch(allow_network_once=allow_network_once):
-                raise CatalogError("Local only is enabled")
+                raise CatalogError(msg("discover.catalog.local_only_enabled"))
             if _installed_state(self._read_sidecar(), self.catalog_path) != started:
-                raise CatalogSuperseded("Another catalog update finished first")
+                raise CatalogSuperseded(
+                    msg("discover.catalog.another_catalog_update_finished_first")
+                )
         candidate[SIDECAR_LAST_DELIVERY] = {
             "method": "full",
             "patch_error": patch_error or None,
@@ -1202,7 +1246,7 @@ class CatalogClient:
         except OSError:
             return
         if free < needed + SPACE_MARGIN_BYTES:
-            raise CatalogError("Not enough free disk space to update the catalog")
+            raise CatalogError(msg("discover.catalog.not_enough_free_disk_space"))
 
     def _staging_files(self, suffix: str) -> tuple[int, str, str]:
         """A transfer file (open) and a database file (closed) beside the catalog."""
@@ -1239,7 +1283,9 @@ class CatalogClient:
                 verified.st_size != patch.base_size
                 or _handle_sha256(base) != patch.base_sha256
             ):
-                raise CatalogError("The installed catalog is not the patch base")
+                raise CatalogError(
+                    msg("discover.catalog.installed_catalog_not_patch_base")
+                )
         xz_fd, xz_tmp, db_tmp = self._staging_files(".patch")
         try:
             with os.fdopen(xz_fd, "wb") as target:
@@ -1263,7 +1309,9 @@ class CatalogClient:
                     or verified.st_mtime_ns != current.st_mtime_ns
                 ):
                     raise CatalogError(
-                        "The installed catalog changed during the patch download"
+                        msg(
+                            "discover.catalog.installed_catalog_changed_during_patch_download"
+                        )
                     )
                 db_digest = apply_core_patch(
                     base,
@@ -1313,7 +1361,9 @@ class CatalogClient:
                 )
             db_digest = self._decompress(xz_tmp, db_tmp, limit)
             if expanded is not None and os.path.getsize(db_tmp) != expanded:
-                raise CatalogError("The catalog snapshot expanded to the wrong size")
+                raise CatalogError(
+                    msg("internal.catalog.catalog_snapshot_expanded_to_wrong_size")
+                )
             self._verify(db_tmp)
             candidate[SIDECAR_DB_SHA256] = db_digest
             return self._activate(
@@ -1337,9 +1387,11 @@ class CatalogClient:
             if not self._enabled():
                 raise _CatalogDisabled
             if not self._may_dispatch(allow_network_once=allow_network_once):
-                raise CatalogError("Local only is enabled")
+                raise CatalogError(msg("discover.catalog.local_only_enabled"))
             if _installed_state(self._read_sidecar(), self.catalog_path) != started:
-                raise CatalogSuperseded("Another catalog update finished first")
+                raise CatalogSuperseded(
+                    msg("discover.catalog.another_catalog_update_finished_first")
+                )
 
         with _CORE_COMMIT_LOCK:
             guard()
@@ -1396,7 +1448,7 @@ class CatalogClient:
         if not self._enabled():
             raise _CatalogDisabled
         if not self._may_dispatch(allow_network_once=allow_network_once):
-            raise CatalogError("Local only is enabled")
+            raise CatalogError(msg("discover.catalog.local_only_enabled"))
         hasher = hashlib.sha256()
         received = 0
         with closing(self._opener(url, self._headers())) as response:
@@ -1404,18 +1456,16 @@ class CatalogClient:
                 if not self._enabled():
                     raise _CatalogDisabled
                 if not self._may_dispatch(allow_network_once=allow_network_once):
-                    raise CatalogError("Local only is enabled")
+                    raise CatalogError(msg("discover.catalog.local_only_enabled"))
                 received += len(chunk)
                 if received > size or received > MAX_SNAPSHOT_BYTES:
-                    raise CatalogError(
-                        f"The catalog {what} is larger than the manifest says"
-                    )
+                    raise CatalogError(msg(f"discover.catalog.{what}_too_large"))
                 hasher.update(chunk)
                 _ = target.write(chunk)
         if received != size:
-            raise CatalogError(f"The catalog {what} download was incomplete")
+            raise CatalogError(msg(f"discover.catalog.{what}_incomplete"))
         if hasher.hexdigest() != digest:
-            raise CatalogError(f"The catalog {what} failed its checksum")
+            raise CatalogError(msg(f"discover.catalog.{what}_checksum"))
 
     def _decompress(self, source: str, target: str, expected: int) -> str:
         """Decompress source into target; return the SHA-256 of target."""
@@ -1428,7 +1478,7 @@ class CatalogClient:
                     written += len(chunk)
                     if written > limit:
                         raise CatalogError(
-                            "The catalog snapshot is larger than allowed"
+                            msg("discover.catalog.catalog_snapshot_larger_than_allowed")
                         )
                     hasher.update(chunk)
                     _ = writer.write(chunk)
@@ -1436,7 +1486,7 @@ class CatalogClient:
                 os.fsync(writer.fileno())
         except lzma.LZMAError as exc:
             raise CatalogError(
-                "The catalog snapshot could not be decompressed"
+                msg("discover.catalog.catalog_snapshot_could_not_decompressed")
             ) from exc
         return hasher.hexdigest()
 
@@ -1459,16 +1509,20 @@ class CatalogClient:
                 conn.close()
         except sqlite3.Error as exc:
             raise CatalogError(
-                "The catalog snapshot is not a readable database"
+                msg("discover.catalog.catalog_snapshot_not_readable_database")
             ) from exc
         if check is None or check[0] != "ok":
-            raise CatalogError("The catalog snapshot failed its integrity check")
+            raise CatalogError(
+                msg("discover.catalog.catalog_snapshot_failed_integrity_check")
+            )
         if (
             row is None
             or not row[0].isdigit()
             or int(row[0]) not in SUPPORTED_SCHEMA_VERSIONS
         ):
-            raise CatalogError("The published catalog needs a newer version of wLib")
+            raise CatalogError(
+                msg("discover.catalog.published_catalog_needs_newer_version")
+            )
 
     def remove(self) -> None:
         """Delete the local catalog and its optional data; used when the
@@ -1505,7 +1559,7 @@ class CatalogClient:
 
     def _write_package_sidecar(self, data: Mapping[str, object]) -> None:
         if _linked_folder(self.packages_dir):
-            raise OSError("The catalog package folder is a link")
+            raise OSError(msg("discover.catalog.catalog_package_folder_link"))
         os.makedirs(self.packages_dir, exist_ok=True)
         fd, tmp = tempfile.mkstemp(
             dir=self.packages_dir, prefix=_PACKAGE_TEMP_PREFIX, suffix=".json"
@@ -1562,11 +1616,15 @@ class CatalogClient:
             if self._optional_enabled() and self._enabled():
                 sidecar = read_package_sidecar(self.data_dir)
                 sidecar["last_check"] = _utc_now(self._clock)
-                sidecar["last_error"] = error or None
+                _save_error(sidecar, error)
                 try:
                     self._write_package_sidecar(sidecar)
                 except OSError as exc:
-                    error = error or str(exc) or "Could not save optional data status"
+                    error = (
+                        error
+                        or str(exc)
+                        or msg("discover.catalog.could_not_save_optional_data_status")
+                    )
         if error:
             return {"success": False, "installed": installed, "error": error}
         return {"success": True, "installed": installed}
@@ -1624,7 +1682,9 @@ class CatalogClient:
                             or not os.path.isfile(path)
                         ):
                             raise PackageCancelled(
-                                "The catalog changed during verification"
+                                msg(
+                                    "discover.catalog.catalog_changed_during_verification"
+                                )
                             )
                         self._record_package_locked(
                             kind, {**current, "core_sha256": core}
@@ -1637,10 +1697,10 @@ class CatalogClient:
         self, url: str, wanted: PackageDescriptor, *, allow_network_once: bool
     ) -> None:
         if not self._package_allowed(allow_network_once=allow_network_once):
-            raise PackageCancelled("Optional catalog data is off")
+            raise PackageCancelled(msg("discover.catalog.optional_catalog_data_off"))
         source = package_url(url, wanted.path)
         if _linked_folder(self.packages_dir):
-            raise OSError("The catalog package folder is a link")
+            raise OSError(msg("discover.catalog.catalog_package_folder_link"))
         os.makedirs(self.packages_dir, exist_ok=True)
         xz_fd, xz_tmp = tempfile.mkstemp(
             dir=self.packages_dir, prefix=_PACKAGE_TEMP_PREFIX, suffix=".xz"
@@ -1666,16 +1726,20 @@ class CatalogClient:
             )
             if os.path.getsize(db_tmp) != wanted.uncompressed_size:
                 raise CatalogError(
-                    "The optional catalog data expanded to the wrong size"
+                    msg("internal.catalog.optional_catalog_data_expanded_to_wrong")
                 )
             _verify_package(db_tmp, wanted.kind)
             with self._files_lock:
                 # Check again at replacement: the user may have switched it
                 # off, Local only may be on, or a new core may have landed.
                 if not self._package_allowed(allow_network_once=allow_network_once):
-                    raise PackageCancelled("Optional catalog data is off")
+                    raise PackageCancelled(
+                        msg("discover.catalog.optional_catalog_data_off")
+                    )
                 if self.installed_sha256() != wanted.core_sha256:
-                    raise PackageCancelled("The catalog changed during the download")
+                    raise PackageCancelled(
+                        msg("discover.catalog.catalog_changed_during_download")
+                    )
                 # Stage immutable bytes beside the previous generation. The
                 # sidecar replace is the commit point, even on Windows where
                 # readers can keep the previous database open.
@@ -1721,18 +1785,26 @@ class CatalogClient:
         with closing(self._opener(url, self._headers())) as response:
             while chunk := response.read(_CHUNK):
                 if not self._package_allowed(allow_network_once=allow_network_once):
-                    raise PackageCancelled("Optional catalog data is off")
+                    raise PackageCancelled(
+                        msg("discover.catalog.optional_catalog_data_off")
+                    )
                 received += len(chunk)
                 if received > wanted.size:
                     raise CatalogError(
-                        "The optional catalog data is larger than the manifest says"
+                        msg(
+                            "discover.catalog.optional_catalog_data_larger_than_manifest"
+                        )
                     )
                 hasher.update(chunk)
                 _ = target.write(chunk)
         if received != wanted.size:
-            raise CatalogError("The optional catalog data download was incomplete")
+            raise CatalogError(
+                msg("discover.catalog.optional_catalog_data_download_incomplete")
+            )
         if hasher.hexdigest() != wanted.sha256:
-            raise CatalogError("The optional catalog data failed its checksum")
+            raise CatalogError(
+                msg("discover.catalog.optional_catalog_data_failed_checksum")
+            )
 
     def _record_package_locked(self, kind: str, entry: Mapping[str, object]) -> None:
         sidecar = read_package_sidecar(self.data_dir)
@@ -1824,14 +1896,16 @@ def _verify_package(path: str, kind: str) -> None:
             conn.close()
     except sqlite3.Error as exc:
         raise CatalogError(
-            "The optional catalog data is not a readable database"
+            msg("discover.catalog.optional_catalog_data_not_readable_database")
         ) from exc
     if check is None or check[0] != "ok":
-        raise CatalogError("The optional catalog data failed its integrity check")
+        raise CatalogError(
+            msg("discover.catalog.optional_catalog_data_failed_integrity_check")
+        )
     version = meta.get(META_PACKAGE_FORMAT, "")
     if (
         meta.get(META_PACKAGE_KIND) != kind
         or version not in {str(v) for v in SUPPORTED_PACKAGE_FORMATS}
         or not _PACKAGE_TABLES.get(kind, frozenset({""})) <= tables
     ):
-        raise CatalogError("The optional catalog data does not match its manifest")
+        raise CatalogError(msg("internal.catalog.optional_catalog_data_does_not_match"))

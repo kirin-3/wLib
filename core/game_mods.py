@@ -33,6 +33,7 @@ from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
 from core.host_platform import MOD_CHANGES_FILE as CHANGES_FILE
+from core.messages import msg, msg_join
 
 _log = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ STATE_FORMAT = 1
 # Ren'Py source extension -> the extension of the file the game compiles from it.
 COMPILED_EXTENSIONS = {".rpy": ".rpyc", ".rpym": ".rpymc"}
 
-MODS_BUSY = "Mods are being changed for this game. Wait for it to finish."
+MODS_BUSY = msg("tools.message.mods_being_changed")
 
 
 class ModError(Exception):
@@ -244,7 +245,7 @@ def _parse_mod(value: object) -> Mod | None:
 
 def state_from_json(raw: object) -> ModState:
     if not isinstance(raw, dict):
-        raise ValueError("not an object")
+        raise ValueError(msg("internal.game_mods.not_object"))
     data = cast(dict[str, object], raw)
     version = data.get("format")
     if (
@@ -253,10 +254,7 @@ def state_from_json(raw: object) -> ModState:
         and version > STATE_FORMAT
     ):
         # A later format could mean something this wLib would misread.
-        raise ModStateDamaged(
-            "The mod list of this game was made by a newer wLib. "
-            + "Update wLib to change these mods. Nothing was changed."
-        )
+        raise ModStateDamaged(msg("tools.message.mod_list_of_game_made"))
     state = ModState()
     mods = data.get("mods")
     for item in cast(list[object], mods) if isinstance(mods, list) else []:
@@ -359,7 +357,7 @@ def _read_json(path: str) -> object | None:
         return None
     except (OSError, ValueError) as exc:
         raise ModStateDamaged(
-            f"The mod list of this game cannot be read ({path}). It was not changed.",
+            msg("tools.message.mod_list_of_game_cannot_read", path=path),
             path,
         ) from exc
 
@@ -374,7 +372,7 @@ def read_state(root: str) -> ModState:
         return state_from_json(raw)
     except ValueError as exc:
         raise ModStateDamaged(
-            f"The mod list of this game cannot be read ({path}). It was not changed.",
+            msg("tools.message.mod_list_of_game_cannot_read", path=path),
             path,
         ) from exc
 
@@ -426,20 +424,22 @@ def read_journal(root: str) -> Journal | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        raise ModStateDamaged(f"The mod change record cannot be read ({path}).", path)
+        raise ModStateDamaged(
+            msg("tools.message.mod_change_record_cannot_read", path=path), path
+        )
     data = cast(dict[str, object], raw)
     ops: list[Op] = []
     raw_ops = data.get("ops")
     for item in cast(list[object], raw_ops) if isinstance(raw_ops, list) else []:
         if not isinstance(item, dict):
             raise ModStateDamaged(
-                f"The mod change record cannot be read ({path}).", path
+                msg("tools.message.mod_change_record_cannot_read", path=path), path
             )
         entry = cast(dict[str, object], item)
         kind = _str(entry.get("kind"))
         if kind not in ("move", "mkdir"):
             raise ModStateDamaged(
-                f"The mod change record cannot be read ({path}).", path
+                msg("tools.message.mod_change_record_cannot_read", path=path), path
             )
         ops.append(Op(kind, _str(entry.get("src")), _str(entry.get("dst"))))
     return Journal(_str(data.get("change")), ops)
@@ -679,8 +679,11 @@ class _Planner:
                         return "/".join(out), is_dir
                     if not is_dir:
                         raise ModPathConflict(
-                            f"The mod needs a folder where the game has the file {'/'.join(out)}.",
-                            "/".join(out),
+                            msg(
+                                "tools.message.mod_needs_folder_where_game",
+                                path="/".join(out),
+                            ),
+                            "/".join(out),  # i18n-ignore: a path
                         )
                     continue
                 on_disk = False
@@ -790,7 +793,7 @@ class _Planner:
                 path, is_dir = self.resolve(winner.path)
                 if is_dir:
                     raise ModPathConflict(
-                        f"The mod has a file where the game has the folder {path}.",
+                        msg("tools.message.mod_has_file_where_game", path=path),
                         path,
                     )
                 if is_dir is False and key not in generated:
@@ -843,16 +846,16 @@ def plan_change(
 def _rename(src: str, dst: str) -> None:
     """Rename without replacing. Tests patch this to inject failures."""
     if os.path.lexists(dst):
-        raise FileExistsError(17, "The target exists", dst)
+        raise FileExistsError(17, msg("tools.message.target_exists"), dst)
     os.rename(src, dst)
 
 
 def _describe(exc: OSError, path: str) -> str:
     winerror = getattr(exc, "winerror", None)
     if winerror in (5, 32, 33):
-        return f"{path} is in use by another program. Close it and try again."
+        return msg("tools.message.in_use_by_another_program", path=path)
     reason = exc.strerror or str(exc)
-    return f"Could not move {path}: {reason}"
+    return msg("tools.message.could_not_move", path=path, reason=reason)
 
 
 def _mkdir(path: str) -> None:
@@ -890,19 +893,23 @@ def check_plan(root: str, ops: Sequence[Op]) -> None:
         if op.kind == "mkdir":
             if op.dst not in gone and os.path.lexists(to_os(root, op.dst)):
                 raise ModPathConflict(
-                    f"{op.dst} already exists in the game folder.", op.dst
+                    msg("tools.message.already_exists_in_game_folder", folder=op.dst),
+                    op.dst,
                 )
             made.add(op.dst)
             continue
         if op.src in gone or (
             op.src not in made and not os.path.lexists(to_os(root, op.src))
         ):
-            raise ModFileMissing(f"{op.src} is missing. Nothing was changed.", op.src)
+            raise ModFileMissing(
+                msg("tools.message.missing_nothing_changed", folder=op.src), op.src
+            )
         if op.dst not in gone and (
             op.dst in made or os.path.lexists(to_os(root, op.dst))
         ):
             raise ModPathConflict(
-                f"{op.dst} already exists. Nothing was changed.", op.dst
+                msg("tools.message.already_exists_nothing_changed", folder=op.dst),
+                op.dst,
             )
         gone.add(op.src)
         made.discard(op.src)
@@ -934,7 +941,9 @@ def apply_plan(root: str, plan: Plan, *, game_id: int) -> None:
         write_journal(root, Journal(plan.change, plan.ops))
     except OSError as exc:
         remove_pending_change(root)
-        raise ModError(f"Could not start the mod change: {exc}") from exc
+        raise ModError(
+            msg("tools.message.could_not_start_mod_change", reason=exc)
+        ) from exc
     done: list[Op] = []
     try:
         for op in plan.ops:
@@ -948,7 +957,9 @@ def apply_plan(root: str, plan: Plan, *, game_id: int) -> None:
         try:
             write_state(root, plan.state)
         except OSError as exc:
-            raise ModError(f"Could not save the mod list: {exc}") from exc
+            raise ModError(
+                msg("tools.message.could_not_save_mod_list", reason=exc)
+            ) from exc
     except BaseException:
         if _rollback(root, done):
             remove_journal(root)
@@ -1108,8 +1119,7 @@ def change_mods(root: str, game_id: int, mods: Sequence[Mod]) -> ModState:
     """Make the game folder match the mod list `mods` and save it. Returns the state."""
     if read_journal(root) is not None and not recover_root(root):
         raise ModError(
-            "An earlier mod change of this game could not be undone. "
-            + "Check the game folder.",
+            msg("tools.message.earlier_mod_change_of_game"),
             root,
         )
     state = read_state(root)
@@ -1131,13 +1141,10 @@ CLEAR_MIN_SCORE = 0.5
 # ...and this much more than the next candidate.
 CLEAR_MARGIN = 0.25
 
-CANCELLED = "Adding the mod was cancelled."
+CANCELLED = msg("tools.message.adding_mod_cancelled")
 # Windows extended-length path prefix.
 EXTENDED_PREFIX = "\\\\?\\"
-NOT_DROP_IN = (
-    "This looks like an installer or patcher, not a drop-in mod. "
-    + "Run it yourself as its readme says."
-)
+NOT_DROP_IN = msg("tools.mods.this_looks_like_an_installer")
 
 
 def delete_tree(path: str) -> None:
@@ -1203,7 +1210,7 @@ def _valid_id(value: str) -> bool:
 
 def staging_dir(root: str, staged_id: str) -> str:
     if not _valid_id(staged_id):
-        raise ModError("This mod preview is not valid any more.")
+        raise ModError(msg("tools.message.mod_preview_expired"))
     return to_os(root, staging_rel(staged_id))
 
 
@@ -1428,16 +1435,16 @@ def check_target(target: str) -> str:
     if any(part == ".." for part in parts) or (
         parts and fold(parts[0]) == fold(MODS_DIR)
     ):
-        raise ModError("Choose a folder inside the game folder.")
+        raise ModError(msg("tools.message.choose_folder_inside_game_folder"))
     if target.startswith(("/", "\\")) or (len(target) > 1 and target[1] == ":"):
-        raise ModError("Choose a folder inside the game folder.")
+        raise ModError(msg("tools.message.choose_folder_inside_game_folder"))
     return "/".join(parts)
 
 
 def check_mod_root(staging: str, mod_root: str) -> str:
     rel = check_target(mod_root)
     if not os.path.isdir(to_os(staging, rel)) or os.path.islink(to_os(staging, rel)):
-        raise ModError("The chosen mod folder is not in the mod.")
+        raise ModError(msg("tools.message.chosen_mod_folder_not_in_mod"))
     return rel
 
 
@@ -1501,8 +1508,7 @@ def build_preview(
 def _ensure_ready(root: str) -> ModState:
     if read_journal(root) is not None and not recover_root(root):
         raise ModError(
-            "An earlier mod change of this game could not be undone. "
-            + "Check the game folder.",
+            msg("tools.message.earlier_mod_change_of_game"),
             root,
         )
     return read_state(root)
@@ -1531,7 +1537,7 @@ def add_staged_mod(
     """
     staging = staging_dir(root, staged_id)
     if not os.path.isdir(staging):
-        raise ModError("This mod preview is not valid any more. Add the mod again.")
+        raise ModError(msg("tools.message.mod_preview_not_valid_any_more"))
     mod_root = check_mod_root(staging, mod_root)
     target = check_target(target)
     detection = detect_mod_root(staging, root)
@@ -1541,11 +1547,11 @@ def add_staged_mod(
     folder = to_os(staging, mod_root)
     files = staged_files(folder)
     if not files:
-        raise ModError("The chosen mod folder holds no files.")
+        raise ModError(msg("tools.message.chosen_mod_folder_holds_no_files"))
     mod_id = staged_id
     destination = to_os(root, mod_files_rel(mod_id))
     if os.path.lexists(destination):
-        raise ModError("A mod with this id already exists. Add the mod again.")
+        raise ModError(msg("tools.message.mod_with_id_already_exists"))
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     os.rename(folder, destination)
     mod = Mod(
@@ -1571,7 +1577,9 @@ def add_staged_mod(
             os.rename(destination, folder)
         except OSError:
             pass
-        raise ModError(f"Could not save the mod list: {exc}") from exc
+        raise ModError(
+            msg("tools.message.could_not_save_mod_list", reason=exc)
+        ) from exc
     discard_staged(root, staged_id)
     if enable:
         _ = set_enabled(root, game_id, mod_id, True)
@@ -1584,7 +1592,7 @@ def set_enabled(root: str, game_id: int, mod_id: str, enabled: bool) -> ModState
     mods = [replace(mod) for mod in state.mods]
     target = next((mod for mod in mods if mod.id == mod_id), None)
     if target is None:
-        raise ModError("This mod is not in the list.")
+        raise ModError(msg("tools.message.mod_not_in_list"))
     target.enabled = enabled
     if enabled:
         # Turning a mod on ends its note from the last game update.
@@ -1597,7 +1605,7 @@ def set_order(root: str, game_id: int, order: Sequence[str]) -> ModState:
     state = _ensure_ready(root)
     by_id = {mod.id: mod for mod in state.mods}
     if sorted(order) != sorted(by_id) or len(set(order)) != len(order):
-        raise ModError("The mod list changed. Open the Mods tab again.")
+        raise ModError(msg("tools.message.mod_list_changed"))
     mods = [replace(by_id[mod_id]) for mod_id in order]
     return _apply(root, game_id, state, mods)
 
@@ -1614,10 +1622,10 @@ def update_details(
     state = _ensure_ready(root)
     mod = state.mod(mod_id)
     if mod is None:
-        raise ModError("This mod is not in the list.")
+        raise ModError(msg("tools.message.mod_not_in_list"))
     if name is not None:
         if not name.strip():
-            raise ModError("Enter a name.")
+            raise ModError(msg("tools.mods.enter_a_name"))
         mod.name = name.strip()
     if made_for is not None:
         mod.made_for = made_for.strip()
@@ -1640,7 +1648,7 @@ def remove_mod(root: str, game_id: int, mod_id: str) -> ModState:
     """
     state = _ensure_ready(root)
     if state.mod(mod_id) is None:
-        raise ModError("This mod is not in the list.")
+        raise ModError(msg("tools.message.mod_not_in_list"))
     for key, entry in list(state.deployed.items()):
         if entry.mod == mod_id and not os.path.lexists(to_os(root, entry.path)):
             del state.deployed[key]
@@ -1829,7 +1837,7 @@ def restore_after_update(root: str, game_id: int) -> ModState:
     state = _ensure_ready(root)
     wanted = set(state.restore_set)
     if not wanted:
-        raise ModError("No mods were turned off by an update.")
+        raise ModError(msg("tools.message.no_mods_turned_off_by_update"))
     mods = [replace(mod) for mod in state.mods]
     for mod in mods:
         if mod.id in wanted:
@@ -2003,7 +2011,7 @@ def move_mods_folder(src_root: str, dst_root: str) -> None:
     src = mods_dir(src_root)
     dst = mods_dir(dst_root)
     if os.path.lexists(dst):
-        raise ModError(f"{dst} already exists.", dst)
+        raise ModError(msg("tools.message.already_exists", folder=dst), dst)
     try:
         _rename(src, dst)
         return
@@ -2030,7 +2038,7 @@ def copy_mods_folder(src_root: str, dst_root: str) -> None:
     src = mods_dir(src_root)
     dst = mods_dir(dst_root)
     if os.path.lexists(dst):
-        raise ModError(f"{dst} already exists.", dst)
+        raise ModError(msg("tools.message.already_exists", folder=dst), dst)
     partial = f"{dst}-partial"
     try:
         if os.path.lexists(partial):
@@ -2080,7 +2088,7 @@ def undo_update(carry: UpdateCarry, root: str | None = None) -> None:
 
 
 def carried_mod_name(from_version: str) -> str:
-    return f"Added files from {from_version.strip() or 'the previous version'}"
+    return f"Added files from {from_version.strip() or 'the previous version'}"  # i18n-ignore: saved as the name of the mod
 
 
 def add_carried_mod(
@@ -2126,7 +2134,7 @@ def add_carried_mod(
             return None
         size = sum(os.path.getsize(source) for source in sources.values())
         if shutil.disk_usage(root).free < size:
-            raise ModError("There is not enough free space for the added files.")
+            raise ModError(msg("tools.message.there_not_enough_free_space"))
         for rel, source in sources.items():
             target = to_os(staging, rel)
             os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -2159,6 +2167,6 @@ def add_carried_mod(
         if isinstance(exc, ModError):
             raise
         reason = exc.strerror if isinstance(exc, OSError) else ""
-        raise ModError(f"{reason or exc}.") from exc
+        raise ModError(msg_join((reason or exc, "."), "")) from exc
     discard_staged(root, mod_id)
     return mod

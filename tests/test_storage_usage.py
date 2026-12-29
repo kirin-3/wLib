@@ -1360,3 +1360,121 @@ def test_own_covers_screenshots_and_attachments_are_one_category(tmp_path: Path)
     loaded = StorageScanService(data_dir=lambda: str(data_dir)).get_report()
     assert loaded is not None
     assert "user_files" not in {item["id"] for item in loaded["categories"]}
+
+
+def test_a_saved_report_is_english_and_keeps_the_names_of_its_reasons(
+    tmp_path: Path, in_language
+):
+    from core.storage_usage import (
+        PlanInput,
+        StorageScanService,
+        load_saved_report,
+        storage_report_path,
+    )
+
+    library = tmp_path / "library"
+    library.mkdir()
+    (library / "game.exe").write_bytes(b"MZ")
+    data = tmp_path / "data"
+    data.mkdir()
+    game = {"id": 1, "title": "Game", "exe_path": str(library / "game.exe")}
+    service = StorageScanService(
+        data_dir=lambda: str(data),
+        load_plan_input=lambda: PlanInput(
+            games=[game],
+            library_folders=[str(library)],
+            pattern="{title}",
+            wine_prefix_path="",
+            data_dir=str(data),
+            picked_roots={},
+        ),
+        running_games=lambda: [],
+    )
+    shown = in_language()
+    assert service.start_scan()["success"] is True
+    assert service.wait_idle()
+    reason = "A library folder cannot be used as a game folder."
+
+    def reasons(report) -> list[str]:
+        return [row["unsafe_reason"] for row in report["games"].values()]
+
+    assert reasons(shown(service.state())["report"]) == [f"⟦{reason}⟧"]
+    text = Path(storage_report_path(str(data))).read_text("utf-8")
+    assert "⟦" not in text
+    saved = json.loads(text)
+    assert saved["categories"][0]["label"] == "Games"
+    assert reasons(saved) == [reason]
+    # As after a restart.
+    report = load_saved_report(str(data))
+    assert report is not None
+    assert reasons(shown(report)) == [f"⟦{reason}⟧"]
+    assert "unsafe_message" not in report["games"]["1"]
+    # The file of an older wLib has no names.
+    del saved["games"]["1"]["unsafe_message"]
+    Path(storage_report_path(str(data))).write_text(json.dumps(saved), "utf-8")
+    assert reasons(shown(load_saved_report(str(data)))) == [reason]
+
+
+def test_a_saved_report_keeps_the_names_of_the_notes_of_versions(
+    tmp_path: Path, in_language
+):
+    from core.messages import msg
+    from core.storage_usage import (
+        load_saved_report,
+        save_report,
+        storage_report_path,
+    )
+
+    note = msg("game.message.folder_holds_another_version")
+    versions = [{"label": "Old", "nested": note}, {"label": "New", "nested": ""}]
+    game = {"title": "Game", "unsafe_reason": "", "versions": versions}
+    report = {"version": 1, "categories": [], "games": {"1": game}}
+    save_report(report, str(tmp_path))
+    saved = json.loads(Path(storage_report_path(str(tmp_path))).read_text("utf-8"))
+    assert saved["version"] == 1
+    assert saved["games"]["1"]["versions"][0]["nested"] == str(note)
+    # As after a restart.
+    loaded = in_language()(load_saved_report(str(tmp_path)))
+    assert loaded["games"]["1"]["versions"] == [
+        {"label": "Old", "nested": f"⟦{note}⟧"},
+        {"label": "New", "nested": ""},
+    ]
+
+
+def test_the_scan_names_what_it_measures_in_the_language(tmp_path: Path, in_language):
+    from core.storage_usage import PlanInput, build_scan_plan
+
+    (tmp_path / "covers" / "cache").mkdir(parents=True)
+    plan = build_scan_plan(
+        PlanInput(
+            games=[],
+            library_folders=[],
+            pattern="",
+            wine_prefix_path="",
+            data_dir=str(tmp_path),
+            picked_roots={},
+        )
+    )
+    assert in_language()([unit.label for unit in plan.units]) == ["⟦Cover cache⟧"]
+
+
+def test_the_scan_names_the_player_and_the_sandbox_in_the_language(
+    tmp_path: Path, in_language
+):
+    from core.storage_usage import PlanInput, build_scan_plan
+
+    for folder in ("web-player", "sandbox"):
+        (tmp_path / folder / "1").mkdir(parents=True)
+    plan = build_scan_plan(
+        PlanInput(
+            games=[{"id": 1, "title": "Oyun", "exe_path": ""}],
+            library_folders=[],
+            pattern="",
+            wine_prefix_path="",
+            data_dir=str(tmp_path),
+            picked_roots={},
+        )
+    )
+    labels = [unit.label for unit in plan.units]
+    assert labels == ["Oyun (player)", "Oyun (sandbox)"]
+    assert in_language()(labels) == ["⟦Oyun (player)⟧", "⟦Oyun (sandbox)⟧"]

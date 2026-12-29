@@ -12,6 +12,7 @@ import os
 import sqlite3
 
 from core.downloads.seeding import DEFAULT_RATIO, MODE_ASK, SEED_MODES
+from core.messages import msg
 
 SEED_MODE_KEY = "torrent_seed_mode"
 SEED_RATIO_KEY = "torrent_seed_ratio"
@@ -32,7 +33,7 @@ DEVICE_LOCAL_KEYS = (
     WATCH_FOLDER_KEY,
     EXPORT_WARNING_KEY,
 )
-WATCH_FOLDER_ERROR = "Watch folder must be an existing folder"
+WATCH_FOLDER_ERROR = msg("downloads.message.watch_folder_must_existing_folder")
 
 
 def _get(key: str) -> str:

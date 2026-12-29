@@ -9,9 +9,10 @@ import shutil
 from typing import ClassVar
 
 from core.game_tools import create_temp_file
+from core.messages import msg
 
 TEMP_SUFFIX = ".wlib-tmp"
-CHANGED_MESSAGE = "The save changed since it was opened. Reopen the slot."
+CHANGED_MESSAGE = msg("tools.message.save_changed_since_opened")
 
 Fingerprint = tuple[int, int, int, int, str]
 
@@ -47,7 +48,7 @@ def reject_symlink(path: str) -> None:
         # The backup skips links and the replace would turn the link into a
         # plain file, so the edit would have no backup of the real slot.
         raise RpgmSaveError(
-            "This save file is a link to another file. Linked saves cannot be edited.",
+            msg("tools.message.save_file_link_to_another_file"),
             "write_failed",
         )
 
@@ -73,16 +74,20 @@ def read_fingerprint(
         with open(path, "rb") as handle:
             stat = os.fstat(handle.fileno())
             if max_bytes is not None and stat.st_size > max_bytes:
-                raise UnsupportedSaveFormat("This save file is too large to open")
+                raise UnsupportedSaveFormat(
+                    msg("tools.message.save_file_too_large_to_open")
+                )
             data = handle.read() if max_bytes is None else handle.read(max_bytes + 1)
     except UnsupportedSaveFormat:
         raise
     except FileNotFoundError as exc:
-        raise SaveChanged("The save file is gone. Reopen the slot.") from exc
+        raise SaveChanged(msg("tools.message.save_file_gone")) from exc
     except OSError as exc:
-        raise RpgmSaveError("The save file could not be read", "read_failed") from exc
+        raise RpgmSaveError(
+            msg("tools.message.save_file_could_not_read"), "read_failed"
+        ) from exc
     if max_bytes is not None and len(data) > max_bytes:
-        raise UnsupportedSaveFormat("This save file is too large to open")
+        raise UnsupportedSaveFormat(msg("tools.message.save_file_too_large_to_open"))
     digest = revision_of(data)
     return data, (len(data), stat.st_mtime_ns, stat.st_dev, stat.st_ino, digest)
 
@@ -106,7 +111,8 @@ def atomic_replace_checked(path: str, encoded: bytes, fingerprint: Fingerprint) 
         os.replace(temp, path)
     except OSError as exc:
         raise RpgmSaveError(
-            f"The save could not be written: {exc.strerror or exc}", "write_failed"
+            msg("tools.message.save_could_not_written", reason=exc.strerror or exc),
+            "write_failed",
         ) from exc
     finally:
         if temp and os.path.lexists(temp):
@@ -114,3 +120,14 @@ def atomic_replace_checked(path: str, encoded: bytes, fingerprint: Fingerprint) 
                 os.remove(temp)
             except OSError:
                 pass
+
+
+def unknown_name(category: str, number: int) -> str:
+    """The name of a thing in a save that the game's data does not have."""
+    match category:
+        case "weapon":
+            return msg("tools.save_editor.unknown_weapon", number=number)
+        case "armor":
+            return msg("tools.save_editor.unknown_armor", number=number)
+        case _:
+            return msg("tools.save_editor.unknown_item", number=number)

@@ -28,6 +28,7 @@ from collections.abc import Callable
 from core import extension_pairing, extension_ws
 from core.app_log import RepeatLimiter
 from core.lewdcorner import Site
+from core.messages import msg
 
 logger = logging.getLogger("wlib.bridge")
 # Repeated failures (every LC request while signed out, a missing extension)
@@ -145,7 +146,7 @@ class BridgeConnection:
     def send_text(self, message: str) -> None:
         fn = self._send_text_fn
         if fn is None:
-            raise BridgeFailed("connection has no transport")
+            raise BridgeFailed(msg("extension.message.connection_has_no_transport"))
         with self._send_lock:
             fn(message)
 
@@ -475,14 +476,16 @@ def can_fetch_lc_images() -> bool:
 def _how(via: str, tab_retry: str) -> str:
     """Log text for how the extension made an answer."""
     if not via:
-        return "extension 1.2.13 or older did not say how"
-    text = "background request" if via == "background" else "request from an open tab"
+        return "extension 1.2.13 or older did not say how"  # i18n-ignore: for the log
+    text = (
+        "background request" if via == "background" else "request from an open tab"
+    )  # i18n-ignore: for the log
     if tab_retry == "no_tab":
-        text += "; no open tab of the site to retry in"
+        text += "; no open tab of the site to retry in"  # i18n-ignore: for the log
     elif tab_retry == "failed":
-        text += "; the retry in an open tab failed"
+        text += "; the retry in an open tab failed"  # i18n-ignore: for the log
     elif tab_retry == "no_time":
-        text += "; no time left to retry in an open tab"
+        text += "; no time left to retry in an open tab"  # i18n-ignore: for the log
     return text
 
 
@@ -566,9 +569,9 @@ def _connections_summary() -> str:
     with _lock:
         conns = [conn for conn in _connections if not conn.closed]
     if not conns:
-        return "no extension connected"
+        return "no extension connected"  # i18n-ignore: for the log
     return "; ".join(
-        f"pairing {conn.pairing_id or 'none'} version {conn.extension_version or 'unknown'} "
+        f"pairing {conn.pairing_id or 'none'} version {conn.extension_version or 'unknown'} "  # i18n-ignore: for the log
         + f"F95Zone {'yes' if conn.can_fetch else 'no'}, "
         + f"LewdCorner {'yes' if conn.can_fetch_lc else 'no (LewdCorner switch off)'}"
         for conn in conns
@@ -764,7 +767,7 @@ def _handle_message(conn: BridgeConnection, message: object) -> None:
             item.error = (
                 str(raw_error).strip()
                 if isinstance(raw_error, str) and raw_error.strip()
-                else "fetch failed"
+                else msg("internal.extension_bridge.fetch_failed")
             )
         item.event.set()
     else:
@@ -793,7 +796,7 @@ def _handle_image_chunk(conn: BridgeConnection, message: dict[str, object]) -> N
             or isinstance(index, bool)
             or index != len(item.chunks)
         ):
-            fail("image chunk missing")
+            fail(msg("internal.extension_bridge.image_chunk_missing"))
             return
         if index == 0:
             if message.get("ok") is not True:
@@ -801,7 +804,7 @@ def _handle_image_chunk(conn: BridgeConnection, message: dict[str, object]) -> N
                 fail(
                     raw_error.strip()[:80]
                     if isinstance(raw_error, str) and raw_error.strip()
-                    else "image fetch failed"
+                    else msg("internal.extension_bridge.image_fetch_failed")
                 )
                 return
             status = message.get("status")
@@ -817,12 +820,12 @@ def _handle_image_chunk(conn: BridgeConnection, message: dict[str, object]) -> N
             final_url = message.get("final_url")
             item.final_url = final_url if isinstance(final_url, str) else ""
         if not isinstance(data, str):
-            fail("image chunk is not text")
+            fail(msg("internal.extension_bridge.image_chunk_not_text"))
             return
         try:
             chunk = base64.b64decode(data, validate=True)
         except (binascii.Error, ValueError):
-            fail("image chunk is not base64")
+            fail(msg("internal.extension_bridge.image_chunk_not_base64"))
             return
         item.size += len(chunk)
         if item.size > MAX_IMAGE_BYTES:
@@ -860,10 +863,12 @@ def fetch(
                 logger,
                 logging.WARNING,
                 "lc-unavailable",
-                "No browser extension can fetch LewdCorner (%s)",
+                "No browser extension can fetch LewdCorner (%s)",  # i18n-ignore: for the log
                 _connections_summary(),
             )
-            raise BridgeUnavailable("no eligible extension connected")
+            raise BridgeUnavailable(
+                msg("extension.message.no_eligible_extension_connected")
+            )
         if background:
             _lc_request_lock.acquire_background(_lc_gap_ready_at)
             try:
@@ -896,7 +901,7 @@ def can_fetch_lc_ai_feed() -> bool:
 def fetch_lc_ai_feed(url: str, timeout: float = 30) -> BridgeResponse:
     """Fetch one LC `AI` / `AI+` feed page through the newest extension that
     reports support for them, with the same pacing as other LC requests."""
-    message = "no extension with LewdCorner AI feed support connected"
+    message = msg("extension.message.no_extension_with_lewdcorner_ai_feed")
     if not can_fetch_lc_ai_feed():
         raise BridgeUnavailable(message)
     with _lc_request_lock:
@@ -936,9 +941,9 @@ def fetch_list_page(url: str, timeout: float = 30) -> BridgeResponse:
     if conn is None:
         reason = list_fetch_unavailable_reason() or "no_extension"
         raise BridgeUnavailable(
-            "extension does not support F95 list pages"
+            msg("extension.message.extension_does_not_support_f95_list")
             if reason == "extension_outdated"
-            else "no eligible extension connected",
+            else msg("extension.message.no_eligible_extension_connected"),
             reason,
         )
     return _fetch(url, timeout, "f95", conn)
@@ -954,7 +959,9 @@ def _fetch(
     if conn is None:
         conn = _newest_eligible(site)
     if conn is None:
-        raise BridgeUnavailable("no eligible extension connected")
+        raise BridgeUnavailable(
+            msg("extension.message.no_eligible_extension_connected")
+        )
     request_id = uuid.uuid4().hex
     item = _Pending(conn)
     with _lock:
@@ -962,7 +969,7 @@ def _fetch(
         # has already failed its pending items; this one would wait the full
         # timeout while the caller holds the F95 request lock.
         if conn.closed:
-            raise BridgeUnavailable("extension disconnected")
+            raise BridgeUnavailable(msg("extension.message.extension_disconnected"))
         _pending[request_id] = item
     request = {"type": "fetch", "id": request_id, "url": url}
     if site == "lc":
@@ -974,20 +981,22 @@ def _fetch(
     except (BridgeFailed, OSError, ValueError) as exc:
         with _lock:
             _ = _pending.pop(request_id, None)
-        raise BridgeFailed(str(exc) or "failed to send fetch") from exc
+        raise BridgeFailed(
+            str(exc) or msg("extension.message.failed_to_send_fetch")
+        ) from exc
     if not item.event.wait(timeout):
         with _lock:
             _ = _pending.pop(request_id, None)
         if site == "lc":
-            _note_lc_failure("extension did not answer in time")
-        raise BridgeFailed("extension did not answer in time")
+            _note_lc_failure(msg("extension.message.extension_did_not_answer_in_time"))
+        raise BridgeFailed(msg("extension.message.extension_did_not_answer_in_time"))
     if item.response is not None:
         if site == "lc":
             _note_lc_response(url, item.response)
         return item.response
     if site == "lc":
-        _note_lc_failure(item.error or "extension fetch failed")
-    raise BridgeFailed(item.error or "extension fetch failed")
+        _note_lc_failure(item.error or msg("extension.message.extension_fetch_failed"))
+    raise BridgeFailed(item.error or msg("extension.message.extension_fetch_failed"))
 
 
 def _note_lc_failure(error: str) -> None:
@@ -995,7 +1004,7 @@ def _note_lc_failure(error: str) -> None:
         logger,
         logging.WARNING,
         f"lc-fail:{error}",
-        "Browser extension LewdCorner fetch failed: %s",
+        "Browser extension LewdCorner fetch failed: %s",  # i18n-ignore: for the log
         error,
     )
 
@@ -1012,7 +1021,7 @@ def _check_background_limit() -> None:
             and now - _lc_background_fetches[0] < 3600
         ):
             raise LcImageLimitReached(
-                "LewdCorner image limit for this hour reached",
+                msg("extension.message.lewdcorner_image_limit_for_hour_reached"),
                 3600 - (now - _lc_background_fetches[0]),
             )
 
@@ -1028,7 +1037,9 @@ def fetch_image(url: str, *, background: bool, timeout: float = 60) -> ImageResp
 
     assert_network_allowed(site="lc", url=url)
     if _newest_lc_image_fetcher() is None:
-        raise BridgeUnavailable("no extension with LewdCorner image support connected")
+        raise BridgeUnavailable(
+            msg("extension.message.no_extension_with_lewdcorner_image_support")
+        )
     if background:
         _check_background_limit()
         _lc_request_lock.acquire_background(_background_ready_at)
@@ -1044,13 +1055,13 @@ def fetch_image(url: str, *, background: bool, timeout: float = 60) -> ImageResp
         conn = _newest_lc_image_fetcher()
         if conn is None:
             raise BridgeUnavailable(
-                "no extension with LewdCorner image support connected"
+                msg("extension.message.no_extension_with_lewdcorner_image_support")
             )
         request_id = uuid.uuid4().hex
         item = _PendingImage(conn)
         with _lock:
             if conn.closed:
-                raise BridgeUnavailable("extension disconnected")
+                raise BridgeUnavailable(msg("extension.message.extension_disconnected"))
             _pending_images[request_id] = item
         try:
             _last_lc_request = time.monotonic()
@@ -1063,11 +1074,15 @@ def fetch_image(url: str, *, background: bool, timeout: float = 60) -> ImageResp
         except (BridgeFailed, OSError, ValueError) as exc:
             with _lock:
                 _ = _pending_images.pop(request_id, None)
-            raise BridgeFailed(str(exc) or "failed to send image fetch") from exc
+            raise BridgeFailed(
+                str(exc) or msg("extension.message.failed_to_send_image_fetch")
+            ) from exc
         if not item.event.wait(timeout):
             with _lock:
                 _ = _pending_images.pop(request_id, None)
-            raise BridgeFailed("extension did not answer in time")
+            raise BridgeFailed(
+                msg("extension.message.extension_did_not_answer_in_time")
+            )
     finally:
         _lc_request_lock.release()
     if item.error:
@@ -1175,7 +1190,7 @@ def resolve(
     assert_network_allowed(site=site, url=url)
     if site == "lc" and _newest_resolver(site) is None:
         raise BridgeUnavailable(
-            "no extension with LewdCorner download resolution connected"
+            msg("extension.message.no_extension_with_lewdcorner_download_resolution")
         )
     with _resolve_lock:
         conn = _newest_resolver(site)
@@ -1186,14 +1201,17 @@ def resolve(
                 else "no_extension"
             )
             raise BridgeUnavailable(
-                "no extension with download resolution connected", reason
+                msg(
+                    "extension.message.no_extension_with_download_resolution_connected"
+                ),
+                reason,
             )
         request_id = uuid.uuid4().hex
         item = _PendingResolve(conn)
         item.on_progress = on_progress
         with _lock:
             if conn.closed:
-                raise BridgeUnavailable("extension disconnected")
+                raise BridgeUnavailable(msg("extension.message.extension_disconnected"))
             _pending_resolves[request_id] = item
         try:
             payload = json.dumps(
@@ -1212,7 +1230,9 @@ def resolve(
                         raise BridgeFailed("cancelled")
                     if not _can_resolve(conn, site):
                         raise BridgeUnavailable(
-                            "extension no longer supports LewdCorner downloads"
+                            msg(
+                                "extension.message.extension_no_longer_supports_lewdcorner_downloads"
+                            )
                         )
                     _last_lc_request = time.monotonic()
                     send()
@@ -1241,14 +1261,16 @@ def resolve(
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     abandon()
-                    raise BridgeFailed("extension did not resolve in time")
+                    raise BridgeFailed(
+                        msg("extension.message.extension_did_not_resolve_in_time")
+                    )
                 _ = item.event.wait(min(remaining, 0.1))
             assert_network_allowed(site=site, url=url)
             if item.result is None:
                 raise BridgeFailed(item.error)
             return item.result
         except (OSError, ValueError) as exc:
-            raise BridgeFailed("failed to send resolve") from exc
+            raise BridgeFailed(msg("extension.message.failed_to_send_resolve")) from exc
         finally:
             with _lock:
                 _ = _pending_resolves.pop(request_id, None)
@@ -1298,13 +1320,13 @@ def serve_bridge_connection(
         # Checked after registering: a pairing removed before this point fails
         # here, and one removed after it finds this socket in the registry.
         if pairing_id and not extension_pairing.store().is_paired_id(pairing_id):
-            reason = "pairing was removed"
+            reason = msg("internal.extension_bridge.pairing_removed")
             return
         while True:
             try:
                 kind, payload = extension_ws.recv_message(rfile, state)
             except extension_ws.MessageTooLarge:
-                reason = "message too large"
+                reason = msg("internal.extension_bridge.message_too_large")
                 try:
                     conn.send_locked(
                         lambda: _send_raw(wfile, extension_ws.encode_server_close(1009))
@@ -1318,7 +1340,7 @@ def serve_bridge_connection(
                 )
                 break
             if kind == "close":
-                reason = "closed by the extension"
+                reason = msg("internal.extension_bridge.closed_by_extension")
                 try:
                     conn.send_locked(
                         lambda: _send_raw(wfile, extension_ws.encode_server_close(1000))

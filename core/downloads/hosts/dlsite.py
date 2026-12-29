@@ -22,11 +22,10 @@ from urllib.parse import unquote, urljoin, urlsplit
 from core import dlsite_account
 from core.dlsite_account import DlsiteError
 from core.downloads.transfer import DownloadError, FileInfo, open_range
+from core.messages import msg
 
 HOST = "dlsite"
-NOT_OFFERED_MESSAGE = (
-    "DLsite did not offer this work for download. Check that this account bought it."
-)
+NOT_OFFERED_MESSAGE = msg("downloads.message.dlsite_did_not_offer_work")
 PAGE_LIMIT_BYTES = 2 * 1024 * 1024
 _WORKNO_RE = re.compile(r"^[A-Z]{2}\d{6,10}$")
 _SITE_ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
@@ -78,7 +77,7 @@ def _error(exc: BaseException) -> DownloadError:
         return DownloadError(NOT_OFFERED_MESSAGE)
     if isinstance(exc, HTTPError):
         exc.close()
-    return DownloadError("network error")
+    return DownloadError(msg("common.message.network_error"))
 
 
 def part_urls(site_id: str, workno: str) -> list[str]:
@@ -128,7 +127,7 @@ def _open(url: str) -> HTTPResponse:
     except (DlsiteError, HTTPError) as exc:
         raise _error(exc) from None
     except OSError as exc:
-        raise DownloadError("network error") from exc
+        raise DownloadError(msg("common.message.network_error")) from exc
     if _is_html(response):
         # A page in place of the file: DLsite did not hand the file over.
         response.close()

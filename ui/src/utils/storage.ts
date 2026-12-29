@@ -58,15 +58,17 @@ const WINE_PROTON_CATEGORIES = new Set(["proton_builds", "wine_prefixes", "share
 const WINE_PROTON_ACTIONS = new Set(["proton_builds"]);
 
 /**
- * Drop the empty Wine and Proton categories on a platform without Wine and
- * Proton. A category that holds data always stays visible.
+ * The report's categories with their labels in the language in use. Drops the
+ * empty Wine and Proton categories on a platform without Wine and Proton. A
+ * category that holds data always stays visible.
  */
 export function visibleStorageCategories(
   categories: readonly StorageCategoryReport[],
   wineProton: boolean,
 ): StorageCategoryReport[] {
-  if (wineProton) return [...categories];
-  return categories.filter((cat) => cat.bytes > 0 || !WINE_PROTON_CATEGORIES.has(cat.id));
+  return categories
+    .filter((cat) => wineProton || cat.bytes > 0 || !WINE_PROTON_CATEGORIES.has(cat.id))
+    .map((cat) => ({ ...cat, label: CATEGORY_LABELS[cat.id] ?? cat.label }));
 }
 
 /** Drop the empty Proton cleanup on a platform without Wine and Proton. */
@@ -262,23 +264,47 @@ export function isCleanupActionAvailable(action: StorageCleanupAction): boolean 
   return action.count > 0 || action.bytes > 0;
 }
 
-/** python-text: names in the labels of core/storage_usage.py that keep their capital letter inside a sentence. */
-const PROPER_WORDS = new Set(["Proton", "Wine", "Steam", "BepInEx", "RPG"]);
+/** The labels of the report's categories; the report file holds them in English. */
+const CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  games: t("storage.category.games"),
+  download_archives: t("storage.category.download_archives"),
+  torrent_data: t("storage.category.torrent_data"),
+  proton_builds: t("storage.category.proton_builds"),
+  wine_prefixes: t("storage.category.wine_prefixes"),
+  shared_wine_prefix: t("storage.category.shared_wine_prefix"),
+  save_backups: t("storage.category.save_backups"),
+  web_player: t("storage.category.web_player"),
+  sandboxes: t("storage.category.sandboxes"),
+  removed_game_data: t("storage.category.removed_game_data"),
+  cover_cache: t("storage.category.cover_cache"),
+  user_files: t("storage.category.user_files"),
+  other_caches: t("storage.category.other_caches"),
+  catalog: t("storage.category.catalog"),
+  catalog_optional: t("storage.category.catalog_optional"),
+  logs_and_backups: t("storage.category.logs_and_backups"),
+};
 
-/**
- * A label of the backend as it reads inside a sentence: "Data of removed games" becomes
- * "data of removed games"; names such as "BepInEx" keep their case.
- */
-export function labelInSentence(label: string): string {
-  const first = label.split(" ", 1)[0] ?? "";
-  if (!first || PROPER_WORDS.has(first) || first.slice(1) !== first.slice(1).toLowerCase()) {
-    return label;
-  }
-  return first.charAt(0).toLowerCase() + label.slice(1);
-}
+/** The labels as they read inside a sentence: "data of removed games", "Proton builds". */
+const CATEGORY_IN_SENTENCE = {
+  download_archives: t("storage.category_in_sentence.download_archives"),
+  removed_game_data: t("storage.category_in_sentence.removed_game_data"),
+  save_backups: t("storage.category_in_sentence.save_backups"),
+  proton_builds: t("storage.category_in_sentence.proton_builds"),
+  cover_cache: t("storage.category_in_sentence.cover_cache"),
+} as const;
+const ACTION_IN_SENTENCE: Readonly<Record<StorageCleanupActionId, string>> = {
+  download_archives: t("storage.action_in_sentence.download_archives"),
+  unpack_leftovers: t("storage.action_in_sentence.unpack_leftovers"),
+  removed_game_data: t("storage.action_in_sentence.removed_game_data"),
+  save_backups: t("storage.action_in_sentence.save_backups"),
+  proton_builds: t("storage.action_in_sentence.proton_builds"),
+  cover_cache: t("storage.action_in_sentence.cover_cache"),
+  bepinex_cache: t("storage.action_in_sentence.bepinex_cache"),
+  catalog_optional: t("storage.action_in_sentence.catalog_optional"),
+};
 
 /** The report category that holds the same files as each cleanup action. */
-const ACTION_CATEGORIES: Partial<Record<StorageCleanupActionId, string>> = {
+const ACTION_CATEGORIES: Partial<Record<StorageCleanupActionId, keyof typeof CATEGORY_IN_SENTENCE>> = {
   download_archives: "download_archives",
   removed_game_data: "removed_game_data",
   save_backups: "save_backups",
@@ -301,7 +327,7 @@ export function cleanupActionScopeNote(
   const actionText = formatStorageBytes(action.bytes);
   const categoryText = formatStorageBytes(category.bytes);
   if (category.bytes <= action.bytes || actionText === categoryText) return "";
-  return t("storage.cleanup.frees_part", { size: actionText, total: categoryText, label: labelInSentence(category.label) });
+  return t("storage.cleanup.frees_part", { size: actionText, total: categoryText, label: CATEGORY_IN_SENTENCE[categoryId] });
 }
 
 /**
@@ -333,7 +359,7 @@ export function buildCleanupConfirmOptions(preview: StorageCleanupPreviewRespons
   if (preview.what_stays) lines.push(preview.what_stays);
   lines.push(t("storage.confirm.no_undo"));
   return {
-    title: preview.label ? t("storage.confirm.title", { label: labelInSentence(preview.label) }) : t("storage.confirm.title_storage"),
+    title: preview.action ? t("storage.confirm.title", { label: ACTION_IN_SENTENCE[preview.action] }) : t("storage.confirm.title_storage"),
     message: lines.join("\n\n"),
     confirmLabel: t("storage.confirm.button", { size: sizeText }),
     // Safe items come back by themselves; anything else is gone for good.

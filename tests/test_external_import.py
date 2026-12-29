@@ -2698,9 +2698,9 @@ def _write_lewdcorner_launcher_library(
 
 def test_lewdcorner_launcher_normalize_source_and_metadata():
     from core.external_import import (
-        EXTERNAL_IMPORT_FILE_FILTERS,
         EXTERNAL_SOURCES,
         SOURCE_LABELS,
+        file_filters,
         normalize_source,
     )
 
@@ -2708,7 +2708,7 @@ def test_lewdcorner_launcher_normalize_source_and_metadata():
     assert normalize_source("  LewdCorner_Launcher ") == "lewdcorner_launcher"
     assert "lewdcorner_launcher" in EXTERNAL_SOURCES
     assert SOURCE_LABELS["lewdcorner_launcher"] == "LewdCorner Launcher"
-    filters = EXTERNAL_IMPORT_FILE_FILTERS["lewdcorner_launcher"]
+    filters = file_filters("lewdcorner_launcher")
     assert any("*.json" in item for item in filters)
 
 

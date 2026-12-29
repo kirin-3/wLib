@@ -8,6 +8,8 @@ the distinct `games.series` values; there is no registry.
 
 from __future__ import annotations
 
+from core.messages import msg
+
 SERIES_NAME_MAX = 80
 SERIES_ORDER_MAX = 20
 
@@ -30,11 +32,11 @@ def normalize_series_name(value: object) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        raise SeriesError("The series name must be text")
+        raise SeriesError(msg("internal.series.series_name_must_text"))
     name = clean_series_text(value)
     if len(name) > SERIES_NAME_MAX:
         raise SeriesError(
-            f"The series name is too long ({SERIES_NAME_MAX} characters at most)"
+            msg("library.series.series_name_is_too_long", max=SERIES_NAME_MAX)
         )
     return name
 
@@ -46,10 +48,10 @@ def normalize_series_order(value: object) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         value = str(value)
     if not isinstance(value, str):
-        raise SeriesError("The position must be text")
+        raise SeriesError(msg("internal.series.position_must_text"))
     label = value.strip()
     if len(label) > SERIES_ORDER_MAX:
         raise SeriesError(
-            f"The position is too long ({SERIES_ORDER_MAX} characters at most)"
+            msg("library.series.position_is_too_long_characters", max=SERIES_ORDER_MAX)
         )
     return label

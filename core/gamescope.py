@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from typing import TypedDict
 
 from core import steam_env
+from core.messages import msg
 
 WINDOW_MODES = ("fullscreen", "borderless", "windowed")
 SCALERS = ("auto", "integer", "fit", "fill", "stretch")
@@ -79,9 +80,8 @@ def resolution_error(value: object) -> str:
     if not str(value or "").strip():
         return ""
     if parse_resolution(value) is None:
-        return (
-            "Enter the resolution as width x height, each a whole number "
-            f"from 1 to {MAX_RESOLUTION_SIDE}."
+        return msg(
+            "game.gamescope.enter_the_resolution_as_width", max=MAX_RESOLUTION_SIDE
         )
     return ""
 
@@ -97,7 +97,7 @@ def fps_limit_error(value: object) -> str:
     if not text:
         return ""
     if not text.isdigit() or not (1 <= int(text) <= MAX_FPS_LIMIT):
-        return f"Enter the FPS limit as a whole number from 1 to {MAX_FPS_LIMIT}."
+        return msg("game.gamescope.enter_the_fps_limit", max=MAX_FPS_LIMIT)
     return ""
 
 
@@ -133,9 +133,9 @@ def split_args(value: object) -> list[str]:
     try:
         parts = shlex.split(text, posix=True)
     except ValueError:
-        raise ValueError("The quoting is not closed.") from None
+        raise ValueError(msg("game.gamescope.quoting_is_not_closed")) from None
     if "--" in parts:
-        raise ValueError("`--` is not allowed; wLib adds it before the game command.")
+        raise ValueError(msg("game.gamescope.dashes_not_allowed"))
     return parts
 
 
@@ -164,11 +164,11 @@ def settings_error(key: str, value: object) -> str:
         key == "gamescope_window_mode"
         and str(value or "").strip().lower() not in WINDOW_MODES
     ):
-        return "Choose Fullscreen, Borderless or Window."
+        return msg("settings.message.choose_fullscreen_borderless_or_window")
     if key == "gamescope_scaler" and str(value or "").strip().lower() not in SCALERS:
-        return "Choose a scaler from the list."
+        return msg("settings.message.choose_scaler_from_list")
     if key == "gamescope_filter" and str(value or "").strip().lower() not in FILTERS:
-        return "Choose a filter from the list."
+        return msg("settings.message.choose_filter_from_list")
     return ""
 
 
@@ -238,8 +238,12 @@ Size = tuple[int, int]
 # Why auto_game_size() chose its size.
 GAME_SIZE_SET = "set"  # The user set a game resolution.
 GAME_SIZE_NATIVE = "native"  # The game's native size fits the output.
-GAME_SIZE_NOT_FOUND = "not found"  # No native size; the output size is used.
-GAME_SIZE_TOO_LARGE = "larger than the output"  # Native size does not fit.
+GAME_SIZE_NOT_FOUND = (
+    "not found"  # No native size; the output size is used.  # i18n-ignore: for the log
+)
+GAME_SIZE_TOO_LARGE = (
+    "larger than the output"  # Native size does not fit.  # i18n-ignore: for the log
+)
 
 
 def output_size(
@@ -302,12 +306,12 @@ def gamescope_argv(
 
 # rpm-ostree first: immutable Fedora also ships dnf.
 INSTALL_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("rpm-ostree", "rpm-ostree install"),
-    ("pacman", "sudo pacman -S"),
-    ("apt", "sudo apt install"),
-    ("dnf", "sudo dnf install"),
-    ("zypper", "sudo zypper install"),
-    ("xbps-install", "sudo xbps-install"),
+    ("rpm-ostree", "rpm-ostree install"),  # i18n-ignore: commands
+    ("pacman", "sudo pacman -S"),  # i18n-ignore: commands
+    ("apt", "sudo apt install"),  # i18n-ignore: commands
+    ("dnf", "sudo dnf install"),  # i18n-ignore: commands
+    ("zypper", "sudo zypper install"),  # i18n-ignore: commands
+    ("xbps-install", "sudo xbps-install"),  # i18n-ignore: commands
 )
 # The distributions name the packages like the tools, except these.
 PACKAGE_NAMES: dict[tuple[str, str], str] = {("xbps-install", "mangohud"): "MangoHud"}

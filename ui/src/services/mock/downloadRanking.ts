@@ -1,19 +1,74 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A copy of the backend's download ranking (`core/download_ranking.py`) with its English text.
+// A copy of the backend's download ranking (`core/download_ranking.py`) with the same texts.
+import { t } from "../../i18n/index.ts";
 import type { DownloadPolicy, DownloadRanking, DownloadReviewCode, DownloadSite, DownloadSiteOption } from "../api";
 import { DOWNLOAD_POLICY_SITE_NAMES, actionable, isSite, normalizeOrder, reviewOf } from "../../utils/downloadPolicy.ts";
 
+/** Why a site that the game could use is not offered. */
+export type WhyNot = "off" | "no_thread" | "lc_plus" | "no_link" | "purchase_expired" | "purchase_signed_out" | "purchase_missing";
+
+const nameOf = (site: string): string => DOWNLOAD_POLICY_SITE_NAMES[site as DownloadSite] ?? site;
+
 export function reviewMessage(code: DownloadReviewCode, site: string, version: string, target: string): string {
-  const name = DOWNLOAD_POLICY_SITE_NAMES[site as DownloadSite] ?? site;
+  const name = nameOf(site);
   switch (code) {
-    case "older_version": return `${name} has ${version}, older than the tracked version ${target}.`;
-    case "different_version": return `${name} has ${version}, not the tracked version ${target}.`;
+    case "older_version": return t("downloads.ranking.older", { name, version, target });
+    case "different_version": return t("downloads.ranking.different", { name, version, target });
     case "unknown_version": return site === "dlsite"
-      ? `Your DLsite purchase gives no version, so it may not be the tracked version ${target}.`
-      : `${name} gives no version, so it may not be the tracked version ${target}.`;
-    case "incomparable": return `${name} has ${version}, which wLib cannot compare with the tracked version ${target}.`;
-    case "edition_uncertain": return "This DLsite purchase is a related listing, not this game's own DLsite link. It can be another edition or language.";
+      ? t("downloads.ranking.purchase_no_version", { target })
+      : t("downloads.ranking.no_version", { name, target });
+    case "incomparable": return t("downloads.ranking.incomparable", { name, version, target });
+    case "edition_uncertain": return t("downloads.ranking.related_purchase");
     default: return "";
+  }
+}
+
+function firstButReview(code: DownloadReviewCode, site: string, version: string, target: string): string {
+  const name = nameOf(site);
+  switch (code) {
+    case "older_version": return t("downloads.ranking.first_but_older", { name, version, target });
+    case "different_version": return t("downloads.ranking.first_but_different", { name, version, target });
+    case "unknown_version": return site === "dlsite"
+      ? t("downloads.ranking.first_but_purchase_no_version", { name, target })
+      : t("downloads.ranking.first_but_no_version", { name, target });
+    case "incomparable": return t("downloads.ranking.first_but_incomparable", { name, version, target });
+    case "edition_uncertain": return t("downloads.ranking.first_but_related_purchase", { name });
+    default: return "";
+  }
+}
+
+function firstButMissing(reason: WhyNot, site: string): string {
+  const name = nameOf(site);
+  switch (reason) {
+    case "off": return t("downloads.ranking.first_but_off", { name });
+    case "no_thread": return t("downloads.ranking.first_but_no_thread", { name });
+    case "lc_plus": return t("downloads.ranking.first_but_lc_plus", { name });
+    case "no_link": return t("downloads.ranking.first_but_no_link", { name });
+    case "purchase_expired": return t("downloads.ranking.first_but_purchase_expired", { name });
+    case "purchase_signed_out": return t("downloads.ranking.first_but_purchase_signed_out", { name });
+    case "purchase_missing": return t("downloads.ranking.first_but_purchase_missing", { name });
+  }
+}
+
+function trackedButMissing(reason: WhyNot, site: string): string {
+  const name = nameOf(site);
+  switch (reason) {
+    case "off": return t("downloads.ranking.tracked_but_off", { name });
+    case "no_thread": return t("downloads.ranking.tracked_but_no_thread", { name });
+    case "lc_plus": return t("downloads.ranking.tracked_but_lc_plus", { name });
+    case "no_link": return t("downloads.ranking.tracked_but_no_link", { name });
+    case "purchase_expired": return t("downloads.ranking.tracked_but_purchase_expired", { name });
+    case "purchase_signed_out": return t("downloads.ranking.tracked_but_purchase_signed_out", { name });
+    case "purchase_missing": return t("downloads.ranking.tracked_but_purchase_missing", { name });
+  }
+}
+
+function noPurchase(reason: WhyNot): string {
+  switch (reason) {
+    case "off": return t("downloads.ranking.purchase_off");
+    case "purchase_expired": return t("downloads.ranking.purchase_expired");
+    case "purchase_signed_out": return t("downloads.ranking.purchase_signed_out");
+    default: return t("downloads.ranking.purchase_missing");
   }
 }
 
@@ -49,7 +104,7 @@ export function rankDownloadSites(
   game: RankInput,
   options: readonly DownloadSiteOption[],
   policy: EffectivePolicy,
-  extra: { purchase?: "" | "exact" | "related"; unavailable?: Partial<Record<DownloadSite, string>> } = {},
+  extra: { purchase?: "" | "exact" | "related"; unavailable?: Partial<Record<DownloadSite, WhyNot>> } = {},
 ): { sites: DownloadSiteOption[]; ranking: DownloadRanking } {
   const purchase = extra.purchase ?? "";
   const whyNot = extra.unavailable ?? {};
@@ -88,33 +143,33 @@ export function rankDownloadSites(
   let reason = "";
   if (recommended) {
     const name = DOWNLOAD_POLICY_SITE_NAMES[recommended];
-    if (promoted && recommended === "dlsite") { reasonCode = "purchase"; reason = "Your verified DLsite purchase comes first."; }
+    if (promoted && recommended === "dlsite") { reasonCode = "purchase"; reason = t("downloads.ranking.purchase_first"); }
     else if (ordered.includes(recommended)) {
       reasonCode = policy.order_from === "game" ? "game_order" : "global_order";
-      reason = `${name} is the first available site in your download order${policy.order_from === "game" ? " for this game" : ""}.`;
-    } else if (!target) { reasonCode = "automatic"; reason = `${name} opens first by default.`; }
-    else if (!bySite.get(recommended)?.review) { reasonCode = "tracked"; reason = `${name} has the tracked version ${target}.`; }
+      reason = policy.order_from === "game"
+        ? t("downloads.ranking.first_in_game_order", { name }) : t("downloads.ranking.first_in_order", { name });
+    } else if (!target) { reasonCode = "automatic"; reason = t("downloads.ranking.opens_first", { name }); }
+    else if (!bySite.get(recommended)?.review) { reasonCode = "tracked"; reason = t("downloads.ranking.has_tracked", { name, target }); }
     else {
       reasonCode = "automatic";
-      reason = order.length > 1 ? `No site has a verified match; ${name} opens first.` : `${name} is the only site with downloads for this game.`;
+      reason = order.length > 1 ? t("downloads.ranking.no_match", { name }) : t("downloads.ranking.only_site", { name });
     }
   }
   const notes: string[] = [];
   if (policy.prefer_purchases && recommended !== "dlsite") {
-    if (dlsite?.review) notes.push(`Your DLsite purchase is not chosen: ${dlsite.review_message}`);
-    else if (!dlsite && whyNot.dlsite) notes.push(`No verified DLsite purchase can be used: ${whyNot.dlsite}.`);
+    if (dlsite?.review) notes.push(t("downloads.ranking.purchase_not_chosen", { reason: dlsite.review_message }));
+    else if (!dlsite && whyNot.dlsite) notes.push(noPurchase(whyNot.dlsite));
   }
   const first = policy.order[0];
   if (first && first !== recommended && !(first === "dlsite" && notes.length)) {
-    const name = DOWNLOAD_POLICY_SITE_NAMES[first];
     const item = bySite.get(first);
-    const message = item?.review_message ?? "";
-    // python-text: a message that starts with "Your" or "This" goes on in lower case, as in core/download_ranking.py.
-    if (item && message) notes.push(`${name} is first in your download order, but ${/^(Your|This) /.test(message) ? message[0]!.toLowerCase() + message.slice(1) : message}`);
-    else if (!item && whyNot[first]) notes.push(`${name} is first in your download order, but ${whyNot[first]}.`);
+    const missing = whyNot[first];
+    if (item?.review) notes.push(firstButReview(item.review, first, item.version, target));
+    else if (!item && missing) notes.push(firstButMissing(missing, first));
   }
-  if (!policy.order.length && target && isSite(targetSite) && targetSite !== recommended && !bySite.has(targetSite) && whyNot[targetSite]) {
-    notes.push(`${DOWNLOAD_POLICY_SITE_NAMES[targetSite]} has the tracked version, but ${whyNot[targetSite]}.`);
+  const trackedMissing = isSite(targetSite) ? whyNot[targetSite] : undefined;
+  if (!policy.order.length && target && isSite(targetSite) && targetSite !== recommended && !bySite.has(targetSite) && trackedMissing) {
+    notes.push(trackedButMissing(trackedMissing, targetSite));
   }
   return {
     sites,

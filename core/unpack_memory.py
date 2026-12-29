@@ -31,6 +31,8 @@ from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, replace
 from typing import cast
 
+from core.messages import msg, size_text
+
 MiB = 1024**2
 GiB = 1024**3
 
@@ -403,8 +405,8 @@ def measure(platform: str | None = None) -> Room | None:
 
 def describe(size: int) -> str:
     if size >= GiB:
-        return f"{size / GiB:.1f} GiB"
-    return f"{max(1, size // MiB)} MiB"
+        return size_text(size / GiB, "gib")
+    return size_text(max(1, size // MiB), "mib", 0)
 
 
 def budget_for(dictionary: int, found: Room | None) -> int | None:
@@ -416,14 +418,19 @@ def budget_for(dictionary: int, found: Room | None) -> int | None:
     need = dictionary + OVERHEAD
     if need > found.possible:
         if found.kills:
-            where = (
-                "this container can give"
-                if found.container
-                else "this machine has free"
-            )
+            needed, available = describe(need), describe(found.possible)
             raise NotEnoughMemory(
-                f"it needs about {describe(need)} of memory, and {where} "
-                + f"about {describe(found.possible)}, swap included"
+                msg(
+                    "add.archive.memory_of_container",
+                    needed=needed,
+                    available=available,
+                )
+                if found.container
+                else msg(
+                    "add.archive.memory_of_machine",
+                    needed=needed,
+                    available=available,
+                )
             )
         # Windows: one thread, and 7-Zip reports a failed allocation itself.
         return need

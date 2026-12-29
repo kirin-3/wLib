@@ -27,7 +27,7 @@ _MAX_SECTIONS = 96
 _INSTALLER_MARKS = (
     b"JR.Inno.Setup",
     b"Inno Setup Setup Data",
-    "built with Inno Setup".encode("utf-16-le"),
+    "built with Inno Setup".encode("utf-16-le"),  # i18n-ignore: words in the file
     # The first header of an NSIS installer: its signature, then its name.
     b"\xef\xbe\xad\xdeNullsoftInst",
 )

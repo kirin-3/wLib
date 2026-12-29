@@ -25,6 +25,7 @@ from collections.abc import Callable, Mapping
 from core.api import APP_VERSION
 from core.app_log import RepeatLimiter
 from core.f95zone import extract_thread_id, normalize_thread_url
+from core.messages import error_fields, msg, read_error
 from core.ownership import OWNERSHIP_WISHLIST, is_game_wishlisted
 
 if TYPE_CHECKING:
@@ -1167,7 +1168,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                     check_status = 503
                     check_result = {
                         "success": False,
-                        "error": "wLib is still starting. Try again in a moment.",
+                        **error_fields(msg("game.message.wlib_still_starting")),
                     }
                 else:
                     reason = api_ref.reserve_runner_launch(
@@ -1180,7 +1181,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                         launch_id=str(check.get("launchId") or ""),
                     )
                     if reason:
-                        check_result = {"success": False, "error": reason}
+                        check_result = {"success": False, **error_fields(reason)}
             except (ValueError, TypeError, OSError):
                 check_status, check_result = (
                     400,
@@ -1227,14 +1228,17 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 if payload.get("state") == "error":
                     ui_events.post_event(
                         "wlib-launch-error",
-                        {"error": str(payload.get("error") or "Launch failed")},
+                        {
+                            "error": read_error(payload)
+                            or msg("game.message.launch_failed")
+                        },
                     )
                 elif payload.get("state") == "warning":
                     # An After exit command or the automatic save backup of a
                     # runner launch failed.
                     warning: dict[str, object] = {
                         "gameId": ended_id if isinstance(ended_id, int) else None,
-                        "error": str(payload.get("error") or ""),
+                        "error": read_error(payload),
                     }
                     if payload.get("saveBackup") is True:
                         ui_events.post_event(

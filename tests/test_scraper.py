@@ -99,6 +99,26 @@ def test_page_classification(status, title, html, code):
     assert (issue["code"] if issue else None) == code
 
 
+@pytest.mark.parametrize(
+    ("status", "title", "html", "error"),
+    [
+        (404, "", "", "Thread not found; it may have been deleted or moved"),
+        (
+            200,
+            "Just a moment...",
+            "",
+            "Blocked by anti-bot challenge while loading thread",
+        ),
+        (200, "Log in | F95zone", "", "Login is required to access this thread"),
+        (429, "", "", "Rate limited by F95Zone"),
+    ],
+)
+def test_page_errors_can_be_translated(status, title, html, error, in_language):
+    issue = Scraper()._classify_page_issue(status, title.lower(), html)
+    assert issue is not None and issue["error"] == error
+    assert in_language()(issue)["error"] == f"⟦{error}⟧"
+
+
 def test_valid_thread_titles_are_not_mistaken_for_login_or_challenge(thread_html):
     scraper = Scraper()
     for title in ("Login Simulator", "Just a Moment", "Sign In: The Game"):

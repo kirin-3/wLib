@@ -18,6 +18,7 @@ from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import BaseHandler, HTTPSHandler, Request, build_opener
 
+from core.messages import msg
 from core.source_choices import current_policy, local_only, site_enabled
 
 PROVIDER_DISPLAY_NAMES: dict[str, str] = {
@@ -69,7 +70,7 @@ class NetworkPolicyBlockedError(RuntimeError):
 
 def provider_display_name(site: str) -> str:
     key = site.strip().lower()
-    return PROVIDER_DISPLAY_NAMES.get(key, key or "This source")
+    return PROVIDER_DISPLAY_NAMES.get(key, key or msg("common.message.this_source"))
 
 
 def provider_for_url(url: str) -> str:
@@ -146,20 +147,22 @@ def assert_network_allowed(
         if provider and not policy.site_enabled(provider):
             raise NetworkPolicyBlockedError(
                 "provider_disabled",
-                f"{provider_display_name(provider)} is turned off in Settings.",
+                msg("add.lookup.site_off", site=provider_display_name(provider)),
                 site=provider,
             )
     explicit = allow_once or (has_explicit_scope(origin) and has_explicit_scope(target))
     if policy.local_only and not explicit:
         raise NetworkPolicyBlockedError(
-            "local_only", "Local only is enabled on this device.", site=origin or target
+            "local_only",
+            msg("common.message.local_only_enabled_on_device"),
+            site=origin or target,
         )
     if policy.setup_hold and not explicit:
         # First-run setup: nothing automatic goes out before the user leaves
         # Information sources or ends setup.
         raise NetworkPolicyBlockedError(
             "setup_pending",
-            "wLib waits for your choices in setup.",
+            msg("common.message.wlib_waits_for_choices_in_setup"),
             site=origin or target,
         )
 
@@ -191,17 +194,14 @@ def require_explicit_network_action(
         name = provider_display_name(normalized_site)
         return {
             "success": False,
-            "error": f"{name} is turned off in Settings.",
+            "error": msg("add.lookup.site_off", site=name),
             "error_code": "provider_disabled",
             "site": normalized_site,
         }
     if current_policy().local_only and allow_network_once is not True:
         return {
             "success": False,
-            "error": (
-                f"Local only is enabled. Confirm this one-time {action} to use "
-                "the network without turning off Local only."
-            ),
+            "error": (msg("common.message.local_only_enabled", action=action)),
             "error_code": "local_only_confirm",
             "network_action": action,
             "site": normalized_site,

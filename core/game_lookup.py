@@ -488,7 +488,9 @@ def _catalog_thread_entries(
                 if details
                 else ""
             )
-            fields = ", d.overview, d.language, d.external_ids" if details else ""
+            fields = (
+                ", d.overview, d.language, d.external_ids" if details else ""
+            )  # i18n-ignore: SQL
             if details and source == "lc":
                 fields += ", d.developer"
             for offset in range(0, len(ids), 500):
@@ -1390,7 +1392,9 @@ def source_catalog_values(
                         "fetched_at",
                     ):
                         if col in detail_cols:
-                            select_extra.append(f"d.{col} AS detail_{col}")
+                            select_extra.append(
+                                f"d.{col} AS detail_{col}"
+                            )  # i18n-ignore: SQL
                 join_sql = (
                     f"LEFT JOIN {detail_table} d ON d.thread_id = t.thread_id AND d.status = 'ok'"
                     if has_details
@@ -1489,7 +1493,7 @@ def source_catalog_values(
                 select_columns = _source_select_columns(
                     conn,
                     "dlsite_works",
-                    "product_id, title, title_en, circle, circle_en, cover_url",
+                    "product_id, title, title_en, circle, circle_en, cover_url",  # i18n-ignore: SQL
                     (
                         "rating",
                         "rating_count",
@@ -1553,7 +1557,7 @@ def source_catalog_values(
                 select_columns = _source_select_columns(
                     conn,
                     "vndb_vns",
-                    "vn_id, title, alttitle, developers, cover_url",
+                    "vn_id, title, alttitle, developers, cover_url",  # i18n-ignore: SQL
                     ("rating", "votecount", "description", "tag_ids", "last_seen"),
                 )
                 vndb_map = tag_names.sites.get("vndb")
@@ -1611,7 +1615,7 @@ def source_catalog_values(
                 select_columns = _source_select_columns(
                     conn,
                     "ryuu_posts",
-                    "post_id, title, developer, cover_url",
+                    "post_id, title, developer, cover_url",  # i18n-ignore: SQL
                     (
                         "original_title",
                         "language",
@@ -2479,7 +2483,9 @@ def _forum_observations(
     thread_columns = _table_columns(conn, thread_table)
     if "removed_at" not in thread_columns:
         return {}
-    tier = "t.tier AS tier, " if site == "lc" and "tier" in thread_columns else ""
+    tier = (
+        "t.tier AS tier, " if site == "lc" and "tier" in thread_columns else ""
+    )  # i18n-ignore: SQL
     detail_columns = _table_columns(conn, detail_table)
     wanted = (
         "platforms",
@@ -2975,7 +2981,7 @@ _VNDB_PLATFORMS = {
     "ios": "ios",
     "web": "web",
 }
-VNDB_ATTRIBUTION = "VNDB (vndb.org), Open Database License"
+VNDB_ATTRIBUTION = "VNDB (vndb.org), Open Database License"  # i18n-ignore: the source's own name and licence
 # Release values that can differ between releases of one work.
 _RELEASE_CONFLICT_FIELDS = ("engine",)
 

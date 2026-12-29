@@ -11,6 +11,7 @@ from typing import cast
 from core import database, lewdcorner
 from core.catalog_format import RELATION_AMBIGUOUS
 from core.api_mixins.base import ApiBase
+from core.messages import msg
 from core.metadata_locks import effective_locked_fields, is_metadata_locked
 from core.metadata_preferences import (
     PERSONAL_FIELDS_COLUMN,
@@ -112,28 +113,28 @@ def _attach_problem(game: Mapping[str, object], ref: SourceRef) -> str:
     gid = int(str(game["id"]))
     if ref.site == "f95":
         if str(game.get("f95_url") or "").strip():
-            return "The game already has an F95Zone thread"
+            return msg("game.message.game_already_has_f95zone_thread")
         if database.find_game_by_f95_url(ref.url, exclude_id=gid):
-            return "Another game in your library has this thread"
+            return msg("game.message.another_game_in_library_has_thread")
         return ""
     if ref.site == "lc":
         if str(game.get("lc_url") or "").strip():
-            return "The game already has a LewdCorner thread"
+            return msg("game.message.game_already_has_lewdcorner_thread")
         if database.find_game_by_lc_url(ref.url, exclude_id=gid):
-            return "Another game in your library has this thread"
+            return msg("game.message.another_game_in_library_has_thread")
         return ""
     link = link_from_id(ref.site, ref.external_id)
     if link is None:
-        return "This link cannot be saved"
+        return msg("game.message.link_cannot_saved")
     links = cast(list[Mapping[str, object]], game.get("links") or [])
     if any(str(item.get("source") or "") == ref.site for item in links):
-        return "The game already has a link for this site"
+        return msg("add.match.game_already_has_a_link")
     if [
         other
         for other in database.find_games_by_links([cast(Mapping[str, object], link)])
         if other != gid
     ]:
-        return "Another game in your library has this link"
+        return msg("game.message.another_game_in_library_has_link")
     return ""
 
 
@@ -227,12 +228,15 @@ class SourcesMixin(ApiBase):
     def _get_game_sources_snapshot(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
@@ -344,12 +348,15 @@ class SourcesMixin(ApiBase):
     def _get_game_source_summary_snapshot(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         from core import game_lookup
@@ -483,12 +490,15 @@ class SourcesMixin(ApiBase):
     ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         detail = sources_for_games_detailed([game]).get(gid)
@@ -598,18 +608,24 @@ class SourcesMixin(ApiBase):
     ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
         raw_site = str(site or "").strip().lower()
         if raw_site and raw_site not in PROVIDER_IDS:
-            return {"success": False, "error": f"Unknown source site: {raw_site}"}
+            return {
+                "success": False,
+                "error": msg("game.message.unknown_source_site", site=raw_site),
+            }
         normalized_site = database.normalize_primary_source(raw_site)
 
         previous = snapshot_game_undo_fields(game)
@@ -638,22 +654,31 @@ class SourcesMixin(ApiBase):
     ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
         normalized_site = str(site or "").strip().lower()
         ext_id = str(external_id or "").strip()
         if normalized_site not in PROVIDER_IDS or not ext_id:
-            return {"success": False, "error": "Invalid source identity"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.invalid_source_identity"),
+            }
 
         if not isinstance(ignored, bool):
-            return {"success": False, "error": "Invalid source choice"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.invalid_source_choice"),
+            }
         entry_key = f"{normalized_site}:{ext_id}"
         own = next((ref for ref in game_identities(game) if ref.key == entry_key), None)
         own_lc = own if own is not None and own.site == "lc" else None
@@ -669,7 +694,10 @@ class SourcesMixin(ApiBase):
                     expected_lc_thread_id=own_lc.external_id,
                 )
                 if not updated:
-                    return {"success": False, "error": "LewdCorner thread changed"}
+                    return {
+                        "success": False,
+                        "error": msg("game.message.lewdcorner_thread_changed"),
+                    }
                 changed = True
         else:
             # A catalog-group source, the game's own F95 thread or its own
@@ -716,20 +744,29 @@ class SourcesMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         normalized_site = str(site or "").strip().lower()
         ext_id = str(external_id or "").strip()
         if normalized_site not in PROVIDER_IDS or not ext_id:
-            return {"success": False, "error": "Invalid source identity"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.invalid_source_identity"),
+            }
         if not isinstance(revision, str) or len(revision) > 64:
-            return {"success": False, "error": "Invalid suggestion revision"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.invalid_suggestion_revision"),
+            }
         if revision and not any(
             row.site == normalized_site
             and row.external_id == ext_id
@@ -738,7 +775,7 @@ class SourcesMixin(ApiBase):
         ):
             return {
                 "success": False,
-                "error": "This suggestion is no longer current",
+                "error": msg("common.message.suggestion_no_longer_current"),
                 "error_code": "stale",
             }
         if revision:
@@ -764,7 +801,7 @@ class SourcesMixin(ApiBase):
         if ref is None or ref.site in sites_off():
             return {
                 "success": False,
-                "error": "This source is not a catalog partner of the game",
+                "error": msg("game.message.source_not_catalog_partner_of_game"),
                 "error_code": "not_eligible",
             }
         if problem := _attach_problem(game, ref):
@@ -782,12 +819,18 @@ class SourcesMixin(ApiBase):
             else:
                 link = link_from_id(ref.site, ref.external_id)
                 if link is None:
-                    return {"success": False, "error": "This link cannot be saved"}
+                    return {
+                        "success": False,
+                        "error": msg("game.message.link_cannot_saved"),
+                    }
                 database.add_game_links(
                     gid, [cast(Mapping[str, object], link)], origin="user"
                 )
         except (sqlite3.Error, ValueError) as exc:
-            return {"success": False, "error": str(exc) or "Could not save the source"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("game.message.could_not_save_source"),
+            }
         if ref.site == "f95" or ref.site == "lc":
             _store_catalog_thread_version(gid, ref.site, ref)
         _ = self.source_resolver.resolve_now([gid])
@@ -811,12 +854,15 @@ class SourcesMixin(ApiBase):
     def _get_game_source_listings_snapshot(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         detail = sources_for_games_detailed([game], with_listings=True).get(gid)
@@ -905,26 +951,38 @@ class SourcesMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if not isinstance(site, str) or not isinstance(external_id, str | int):
-            return {"success": False, "error": "Invalid source identity"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.invalid_source_identity"),
+            }
         normalized_site = site.strip().lower()
         if normalized_site not in PROVIDER_IDS:
-            return {"success": False, "error": f"Unknown source site: {site}"}
+            return {
+                "success": False,
+                "error": msg("game.message.unknown_source_site", site=site),
+            }
         if normalized_site in FORUM_PROVIDERS:
             return {
                 "success": False,
-                "error": "Use Migrate to replace this game's thread",
+                "error": msg("game.message.use_migrate_to_replace_games_thread"),
                 "error_code": "needs_replacement",
             }
         listing_id = normalize_listing_id(normalized_site, external_id)
         if str(external_id).strip() and not listing_id:
-            return {"success": False, "error": "Invalid source identity"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.invalid_source_identity"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         with self._status_lock:
@@ -940,7 +998,7 @@ class SourcesMixin(ApiBase):
             if not eligible:
                 return {
                     "success": False,
-                    "error": "This listing cannot be used for this game now",
+                    "error": msg("game.message.listing_cannot_used_for_game_now"),
                     "error_code": "not_eligible",
                 }
         previous = snapshot_game_undo_fields(game)
@@ -955,7 +1013,10 @@ class SourcesMixin(ApiBase):
             try:
                 _ = database.update_game(gid, {SOURCE_LISTINGS_COLUMN: next_choices})
             except (sqlite3.Error, ValueError) as exc:
-                return {"success": False, "error": str(exc) or "Could not save"}
+                return {
+                    "success": False,
+                    "error": str(exc) or msg("common.message.could_not_save"),
+                }
         resolved = self.source_resolver.resolve_now([gid])
         changed = changed or gid in resolved.changed_ids
         if changed:
@@ -971,12 +1032,15 @@ class SourcesMixin(ApiBase):
     def reset_game_fields(self, game_id: object, fields: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game_with_links(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
 
@@ -991,19 +1055,25 @@ class SourcesMixin(ApiBase):
                 )
             ]
         else:
-            return {"success": False, "error": "Fields must be a list of field names"}
+            return {
+                "success": False,
+                "error": msg("internal.sources.fields_must_list_of_field_names"),
+            }
 
         valid_fields = [field for field in raw_fields if field in RESOLVED_FIELDS]
         if not valid_fields:
-            return {"success": False, "error": "No resettable fields specified"}
+            return {
+                "success": False,
+                "error": msg("game.message.no_resettable_fields_specified"),
+            }
 
         locked = effective_locked_fields(game)
         blocked_fields = [field for field in valid_fields if field in locked]
         if blocked_fields:
             reason = (
-                "Turn off Lock all metadata before resetting protected fields."
+                msg("game.message.turn_off_lock_all_metadata")
                 if is_metadata_locked(game)
-                else "Unlock protected fields before resetting to source values."
+                else msg("game.message.unlock_protected_fields_before_resetting")
             )
             return {
                 "success": False,

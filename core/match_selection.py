@@ -10,6 +10,7 @@ from contextlib import closing
 from typing import Literal, cast
 
 from core import catalog_discover, database, game_lookup, game_match, lewdcorner
+from core.messages import msg
 from core.source_choices import sites_off
 from core.sources.base import THREAD_COLUMNS, SourceRef
 from core.sources.identity import source_in_use, thread_identity
@@ -200,7 +201,7 @@ def validate_add_match(
     stale: dict[str, object] = {
         "success": False,
         "error_code": "stale_match",
-        "error": "This catalog match changed. Remove the suggested links or match again.",
+        "error": msg("add.match.catalog_match_changed"),
     }
     if not enabled or not index.ready() or not isinstance(proposal, dict):
         return stale
@@ -236,7 +237,9 @@ def validate_add_match(
             return {
                 "success": False,
                 "error_code": "conflict",
-                "error": f"Already in your library as {conflict['title']}",
+                "error": msg(
+                    "add.form.already_in_your_library_hint", title=conflict["title"]
+                ),
                 "conflict": conflict,
             }
     except (sqlite3.Error, OSError):

@@ -52,10 +52,10 @@ async page => {
     // The backend reports "failed" when every game was read but some checks failed.
     await page.evaluate(() => {
       window.testStatus = {...window.testStatus, running: false, outcome: 'failed', checked: 4, current: '',
-        error: 'Some games could not be checked; see results for details',
+        error: 'Some games could not be checked; see results for details', error_code: 'some_failed',
         results: [
           {id: 91, title: 'Alpha game', has_update: true, latest_version: '2', error: '', error_code: ''},
-          {id: 92, title: 'Beta game', has_update: false, error: 'HTTP Error 429: Too Many Requests', error_code: 'scraper_error'},
+          {id: 92, title: 'Beta game', has_update: false, error: 'HTTP Error 429: Too Many Requests', error_code: 'scraper_error', http_status: 429},
           {id: 93, title: 'Gamma game', has_update: false, error: 'Thread not found; it may have been deleted or moved', error_code: 'not_found'},
           {id: 94, title: 'Delta game', has_update: false, error: 'Login is required to access this thread', error_code: 'login_required', browser_fallback: 'logged_out'},
         ]};
@@ -99,7 +99,7 @@ async page => {
     check(await page.evaluate(() => document.activeElement?.hasAttribute('data-check-action')), 'focus moves to Cancel');
 
     // A stopped check: one statement, the same in the announcer.
-    await page.evaluate(() => { window.testStatus = {...window.testStatus, running: false, outcome: 'cancelled', checked: 1, error: '', results: []}; });
+    await page.evaluate(() => { window.testStatus = {...window.testStatus, running: false, outcome: 'cancelled', checked: 1, error: '', error_code: '', results: []}; });
     await summary.waitFor({timeout: 6000});
     check((await summary.innerText()).trim() === 'Update check stopped: 1 of 2 games checked.', `stopped: ${await summary.innerText()}`);
     await page.waitForFunction(() => document.querySelector('[data-testid="update-check-announcer"]')?.textContent?.includes('stopped'), undefined, {timeout: 4000});
@@ -107,7 +107,7 @@ async page => {
     // A failed check: the reason in plain words, the raw text in the title.
     await page.locator('[data-check-action]').click();
     await page.getByTestId('update-check-current').waitFor();
-    await page.evaluate(() => { window.testStatus = {...window.testStatus, running: false, outcome: 'failed', checked: 0, error: 'Rate limited by F95Zone; try again later.', results: []}; });
+    await page.evaluate(() => { window.testStatus = {...window.testStatus, running: false, outcome: 'failed', checked: 0, error: 'Rate limited by F95Zone; try again later.', error_code: 'rate_limited', results: []}; });
     const reason = page.getByTestId('update-check-failure-reason');
     await reason.waitFor({timeout: 6000});
     check((await summary.innerText()).includes('Update check failed: 0 of 4 games checked.'), `failed: ${await summary.innerText()}`);
@@ -120,7 +120,7 @@ async page => {
     await page.locator('[data-check-action]').click();
     await page.getByTestId('update-check-current').waitFor();
     await page.evaluate(() => {
-      window.testStatus = {...window.testStatus, running: false, outcome: 'failed', checked: 4, total: 4, error: 'Some games could not be checked; see results for details',
+      window.testStatus = {...window.testStatus, running: false, outcome: 'failed', checked: 4, total: 4, error: 'Some games could not be checked; see results for details', error_code: 'some_failed',
         results: [{id: 92, title: 'Beta game', has_update: false, error: 'F95Zone request timed out', error_code: 'navigation_timeout'}]};
       let release;
       window.linksGate = new Promise(resolve => { release = resolve; });

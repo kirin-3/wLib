@@ -31,6 +31,8 @@ import json
 from collections.abc import Mapping
 from typing import NamedTuple, cast
 
+from core.messages import msg
+
 TRACKING_POLICY_SETTING = "game_tracking_policy"
 TRACKING_POLICY_COLUMN = "tracking_policy"
 TRACKING_ROLES: tuple[str, ...] = ("version", "status")
@@ -158,28 +160,38 @@ def validate_role_policy(role: object, value: object) -> tuple[str, RolePolicy]:
     replaces the stored one in part.
     """
     if not isinstance(role, str) or role not in ROLE_PROVIDERS:
-        raise TrackingPolicyError("invalid_role", "Choose version or status tracking.")
+        raise TrackingPolicyError(
+            "invalid_role", msg("updates.message.choose_version_or_status_tracking")
+        )
     if not isinstance(value, Mapping):
-        raise TrackingPolicyError("invalid_policy", "The tracking choice is not valid.")
+        raise TrackingPolicyError(
+            "invalid_policy", msg("updates.message.tracking_choice_not_valid")
+        )
     raw = cast(Mapping[object, object], value)
     mode = raw.get("mode")
     if not isinstance(mode, str) or mode not in TRACKING_MODES:
-        raise TrackingPolicyError("invalid_policy", "The tracking mode is not valid.")
+        raise TrackingPolicyError(
+            "invalid_policy", msg("updates.message.tracking_mode_not_valid")
+        )
     if mode == "automatic":
         return role, AUTOMATIC
     items = raw.get("sources")
     if not isinstance(items, list) or not items:
-        raise TrackingPolicyError("invalid_policy", "Choose at least one source.")
+        raise TrackingPolicyError(
+            "invalid_policy", msg("common.message.choose_at_least_one_source")
+        )
     allowed = ROLE_PROVIDERS[role]
     sources: list[str] = []
     for item in cast(list[object], items):
         if not isinstance(item, str) or item not in allowed:
             raise TrackingPolicyError(
-                "incapable_provider", "A chosen source cannot give this information."
+                "incapable_provider",
+                msg("updates.message.chosen_source_cannot_give_information"),
             )
         if item in sources:
             raise TrackingPolicyError(
-                "duplicate_provider", "Each source can be chosen only once."
+                "duplicate_provider",
+                msg("updates.message.each_source_can_chosen_only_once"),
             )
         sources.append(item)
     return role, RolePolicy(mode, tuple(sources))

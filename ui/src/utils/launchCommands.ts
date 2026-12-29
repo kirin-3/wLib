@@ -156,10 +156,9 @@ export interface LaunchCommandFailure {
 }
 
 /** A launch refused by launch commands (review or a failed Before command), or null. */
-export const launchCommandLaunchError = (code: string | undefined, message: string | undefined): LaunchCommandFailure | null => {
+export const launchCommandLaunchError = (code: string | undefined, message: string | undefined, open?: string): LaunchCommandFailure | null => {
   if (code === "launch_command_failed") return { message: message || t("game.commands.before_launch_command_failed"), open: null };
   if (code !== "launch_commands_review") return null;
-  const text = message || t("game.commands.launch_commands_from_a_backup");
-  // python-text: the message of core/game_launch.py says "Settings" when a command for every game waits for a review.
-  return { message: text, open: /Settings/.test(text) ? "settings" : "game" };
+  // Python says where the commands are: a command for every game is in Settings.
+  return { message: message || t("game.commands.launch_commands_from_a_backup"), open: open === "settings" ? "settings" : "game" };
 };

@@ -14,6 +14,8 @@ import threading
 from dataclasses import dataclass
 from typing import cast
 
+from core.messages import msg
+
 CHOICE_FILE = "data-location.json"
 
 
@@ -28,7 +30,7 @@ def read_object(path: str) -> dict[str, object] | None:
     except (FileNotFoundError, NotADirectoryError):
         return None
     if not isinstance(raw, dict):
-        raise ValueError("not a JSON object")
+        raise ValueError(msg("internal.data_choice.not_json_object"))
     return cast(dict[str, object], raw)
 
 

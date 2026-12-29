@@ -9,6 +9,7 @@ from core.api_mixins.base import ApiBase
 from core.background import OPEN_PAGE_EVENT, UPDATES_ROUTE
 from core.app_close import CLOSE_BEHAVIOR_SETTING, CloseController
 from core.bridge_exposure import python_only
+from core.messages import msg
 from core.page_unload import page_state
 
 # What "Remember my choice" stores for an answer; Cancel stores nothing.
@@ -77,10 +78,10 @@ class ClosingMixin(ApiBase):
     ) -> dict[str, object]:
         """`answer` is "keep", "quit" or "cancel"."""
         if answer not in ("keep", "quit", "cancel"):
-            return {"success": False, "error": "Choose an answer"}
+            return {"success": False, "error": msg("internal.closing.choose_answer")}
         close = self._background.close
         if close is None or not close.asking:
-            return {"success": False, "error": "wLib is not closing"}
+            return {"success": False, "error": msg("frame.message.wlib_not_closing")}
         choice = _REMEMBERED.get(str(answer))
         if remember is True and choice is not None:
             from core.database import update_setting

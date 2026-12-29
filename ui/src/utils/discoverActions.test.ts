@@ -70,7 +70,7 @@ test("a DLsite or VNDB game without a purchase offers Add to wishlist and no Dow
 });
 
 test("an LC Plus thread without LC Plus shows a disabled Download that explains LC Plus", () => {
-  const actions = discoverActions({ library: null, download: { available: false, reason: "Needs LC Plus" } });
+  const actions = discoverActions({ library: null, download: { available: false, reason: "Needs LC Plus", download_code: "lc_plus" } });
   assert.equal(actions.download.shown, true);
   assert.equal(actions.download.enabled, false);
   assert.equal(actions.download.note, "");
@@ -158,7 +158,7 @@ test("a load error says what failed and why", () => {
     title: "Could not load this game.",
     detail: "wLib could not read the game catalog: database is locked.",
   });
-  assert.equal(discoverLoadError({ error: "Could not read the catalog" }).detail, "wLib could not read the game catalog.");
+  assert.equal(discoverLoadError({ error: "Could not read the catalog", error_code: "catalog_unreadable" }).detail, "wLib could not read the game catalog.");
   assert.equal(discoverLoadError({}).detail, "wLib could not read the game catalog.");
 });
 
@@ -182,7 +182,7 @@ test("after Add to wishlist, focus goes to Download, else Open in library, else 
   const withDownload = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: true, reason: "" } });
   assert.equal(discoverFocusAfterWishlist(withDownload), "download");
   // An unavailable Download is still a stop: it explains why it is off.
-  const plusOnly = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: false, reason: "Needs LC Plus" } });
+  const plusOnly = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: false, reason: "Needs LC Plus", download_code: "lc_plus" } });
   assert.equal(discoverFocusAfterWishlist(plusOnly), "download");
   const noThread = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: false, reason: "" } });
   assert.equal(discoverFocusAfterWishlist(noThread), "openInLibrary");

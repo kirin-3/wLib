@@ -48,7 +48,7 @@ if __name__ == "__main__" and "--launch" in sys.argv:
     try:
         launch_id = int(sys.argv[sys.argv.index("--launch") + 1])
         if launch_id <= 0 or sys.platform != "linux":
-            raise ValueError("Invalid game ID or unsupported platform")
+            raise ValueError
     except (ValueError, IndexError):
         print("Usage: wlib --launch <game id>", file=sys.stderr)
         raise SystemExit(2) from None
@@ -85,7 +85,14 @@ if __name__ == "__main__" and "--play-web" in sys.argv:
 if __name__ == "__main__" and "--dlsite-sign-in" in sys.argv:
     from core import dlsite_login
 
-    raise SystemExit(dlsite_login.run())
+    from core.i18n import LANGUAGE_ARGUMENT
+
+    _language = (
+        sys.argv[sys.argv.index(LANGUAGE_ARGUMENT) + 1 :][:1]
+        if LANGUAGE_ARGUMENT in sys.argv
+        else []
+    )
+    raise SystemExit(dlsite_login.run("".join(_language)))
 
 # The torrent engine runs in its own process so a native crash cannot take the
 # app down. It loads neither the API, the database nor Qt.
@@ -141,8 +148,12 @@ from core import exit_watchdog  # noqa: E402
 from core.instance_lock import acquire_instance_lock, wait_for_previous_instance  # noqa: E402
 from core.login_entry import HIDDEN_ARG  # noqa: E402
 from core.page_server import install_page_server_adapter  # noqa: E402
-from core import render_mode  # noqa: E402
-from core.webview_threads import guard_bridge_replies, install_daemon_bridge_threads  # noqa: E402
+from core import i18n, render_mode  # noqa: E402
+from core.webview_threads import (  # noqa: E402
+    guard_bridge_replies,
+    install_daemon_bridge_threads,
+    install_shown_answers,
+)
 from core.webview_permissions import (  # noqa: E402
     install_qt_feature_permission_handler,
     stop_automatic_media_access,
@@ -165,6 +176,8 @@ from core.host_platform import (  # noqa: E402
     is_windows,
     mark_wlib_owned,
 )
+from core.i18n import shown, t  # noqa: E402
+from core.messages import msg, msg_join, msg_list  # noqa: E402
 
 APP_DATA_DIR = get_data_dir()
 PYWEBVIEW_STORAGE_DIR_NAME = "webview"
@@ -547,7 +560,7 @@ def configure_ssl_certificates() -> str | None:
 
     default_verify_paths = ssl.get_default_verify_paths()
     ssl_summary = (
-        "[wLib] SSL certificates: "
+        "[wLib] SSL certificates: "  # i18n-ignore: for the log
         + f"ssl_cert_file={os.environ.get('SSL_CERT_FILE') or '<unset>'}, "
         + f"requests_ca_bundle={os.environ.get('REQUESTS_CA_BUNDLE') or '<unset>'}, "
         + f"default_cafile={default_verify_paths.cafile or '<unset>'}, "
@@ -721,7 +734,7 @@ def _trim_renderer_log_file(path: str) -> None:
 def log_renderer_diagnostics(stage: str, details: dict[str, object]) -> None:
     record_renderer_stage(stage, details)
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    header = f"[wLib] Renderer diagnostics ({stage})"
+    header = f"[wLib] Renderer diagnostics ({stage})"  # i18n-ignore: for the log
     lines = [header]
     for key, value in details.items():
         lines.append(f"  {key}={_format_renderer_log_value(value)}")
@@ -905,7 +918,7 @@ def _probe_browser_renderer(window: RendererDiagnosticsWindow) -> dict[str, obje
     webgl: probe('webgl'),
   };
 })()
-"""
+"""  # i18n-ignore: for the log
 
     try:
         probe_result = window.evaluate_js(probe_script)
@@ -949,12 +962,17 @@ def _probe_browser_renderer(window: RendererDiagnosticsWindow) -> dict[str, obje
 def log_runtime_renderer_diagnostics() -> None:
     window = cast(RendererDiagnosticsWindow | None, window_ref)
     if window is None:
-        log_renderer_diagnostics("runtime", {"error": "window_ref is not available"})
+        log_renderer_diagnostics(
+            "runtime", {"error": "window_ref is not available"}
+        )  # i18n-ignore: for the log
         return
 
     if not window.events.shown.wait(30):
         log_renderer_diagnostics(
-            "runtime", {"error": "timed out waiting for window to show"}
+            "runtime",
+            {
+                "error": "timed out waiting for window to show"  # i18n-ignore: for the log
+            },
         )
         return
 
@@ -962,7 +980,7 @@ def log_runtime_renderer_diagnostics() -> None:
         log_renderer_diagnostics(
             "runtime",
             {
-                "error": "timed out waiting for webview content to load",
+                "error": "timed out waiting for webview content to load",  # i18n-ignore: for the log
                 **_extract_native_renderer_details(window),
             },
         )
@@ -1101,8 +1119,8 @@ def wait_for_port_free(port: int, timeout: float = 10.0) -> bool:
 
 LEGACY_WEBVIEW_STORAGE = os.path.join("~", ".pywebview")
 LEGACY_WEBVIEW_CACHE_DIRS = (
-    "Cache",
-    "Code Cache",
+    "Cache",  # i18n-ignore: name of a folder
+    "Code Cache",  # i18n-ignore: name of a folder
     "GPUCache",
     "DawnGraphiteCache",
     "DawnWebGPUCache",
@@ -1149,9 +1167,8 @@ class PageServerPortBusyError(RuntimeError):
     """The fixed page server port is still taken; wLib must not open its window."""
 
 
-PAGE_SERVER_PORT_BUSY_MESSAGE = (
-    f"Port {PYWEBVIEW_HTTP_PORT} is in use. An earlier wLib may still be closing, "
-    + "or another program uses this port. Close it and start wLib again."
+PAGE_SERVER_PORT_BUSY_MESSAGE = msg(
+    "window.start.port_in_use", port=PYWEBVIEW_HTTP_PORT
 )
 
 
@@ -1324,6 +1341,7 @@ def start_webview(
     # the window closed, must not keep wLib alive.
     _ = install_page_server_adapter(sys.modules.get("webview.http"))
     _ = install_daemon_bridge_threads(sys.modules.get("webview.util"))
+    _ = install_shown_answers(sys.modules.get("webview.util"))
 
     if not dev_mode and not wait_for_port_free(PYWEBVIEW_HTTP_PORT):
         # The fixed port keeps the page origin, and so its saved UI state, the
@@ -1809,7 +1827,10 @@ def run_packaged_smoke_test() -> int:
         missing_assets = [path for path in required_assets if not os.path.isfile(path)]
         if missing_assets:
             raise FileNotFoundError(
-                "Missing packaged assets: " + ", ".join(missing_assets)
+                msg(
+                    "window.start.missing_packaged_assets",
+                    files=msg_list(missing_assets),
+                )
             )
 
         diagnostics.update(
@@ -1839,7 +1860,9 @@ def data_dir_problem(path: str) -> str | None:
             pass
     except OSError as exc:
         reason = exc.strerror or str(exc)
-        return f"wLib cannot write to its data folder {path}: {reason}."
+        return msg(
+            "window.start.wlib_cannot_write_to_data_folder", path=path, reason=reason
+        )
     return None
 
 
@@ -1850,7 +1873,7 @@ def show_fatal_startup_error(message: str) -> None:
     desktop's own dialog or notification tools, whichever exists.
     """
     print(f"[wLib] {message}", file=sys.stderr)
-    title = "wLib cannot start"
+    title, message = t("window.start.wlib_cannot_start"), shown(message)
     if is_windows():
         # The Windows build has no console, so stderr goes nowhere.
         try:
@@ -1947,10 +1970,7 @@ class InstanceWait(Enum):
 
 
 INSTANCE_WAIT_SECONDS = 45.0
-STILL_CLOSING_MESSAGE = (
-    "Another wLib for this data folder is still running or closing. "
-    + "If no wLib window is open, wait a moment and start wLib again."
-)
+STILL_CLOSING_MESSAGE = msg("window.start.another_wlib_for_data_folder_still")
 
 # The single-instance lock. It stays open until the process ends, so a wLib
 # that is still closing keeps blocking a second copy; the OS frees it on exit.
@@ -2000,6 +2020,8 @@ def main() -> None:
     # Before any thread starts, so no thread gets an arena above the cap.
     _ = limit_malloc_arenas()
     restore_ctrl_c()
+    # A window that says why wLib cannot start; the settings come later.
+    i18n.start_from_computer()
     ssl_summary = configure_ssl_certificates()
     wait_for_previous_instance(sys.argv)
     hidden = HIDDEN_ARG in sys.argv
@@ -2020,8 +2042,11 @@ def main() -> None:
             instance_lock = waited
     except OSError as exc:
         show_fatal_startup_error(
-            f"wLib cannot lock its data folder {APP_DATA_DIR}: {exc.strerror or exc}. "
-            + "Make the folder writable, or set WLIB_DATA_DIR to another folder."
+            msg(
+                "window.start.wlib_cannot_lock_data_folder",
+                folder=APP_DATA_DIR,
+                reason=exc.strerror or exc,
+            )
         )
         raise SystemExit(1) from exc
     _instance_lock = instance_lock
@@ -2042,12 +2067,12 @@ def finish_with_session(api: _SessionEndApi) -> None:
     now, before the clean-up of `start_desktop()` runs. The quick steps first."""
     steps: tuple[tuple[str, Callable[[], object]], ...] = (
         (
-            "clear the graphics guard",
+            "clear the graphics guard",  # i18n-ignore: for the log
             lambda: render_mode.disarm_guard(render_mode.guard_path(APP_DATA_DIR)),
         ),
-        ("save the playtime", api.launcher.shutdown),
+        ("save the playtime", api.launcher.shutdown),  # i18n-ignore: for the log
         (
-            "finish the sync",
+            "finish the sync",  # i18n-ignore: for the log
             lambda: api.library_sync.finish(timeout=SESSION_END_SYNC_SECONDS),
         ),
     )
@@ -2079,7 +2104,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
     problem = data_dir_problem(APP_DATA_DIR)
     if problem:
         show_fatal_startup_error(
-            f"{problem} Make the folder writable, or set WLIB_DATA_DIR to another folder."
+            msg_join([problem, msg("window.start.make_folder_writable")])
         )
         raise SystemExit(1)
 
@@ -2111,7 +2136,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
     webview_module = load_webview_module()
 
     if webview_module is None:
-        raise RuntimeError("pywebview is required to run wLib")
+        raise RuntimeError(msg("window.start.pywebview_required_to_run"))
 
     startup_details: dict[str, object] = {
         **collect_renderer_environment_snapshot(dev_mode=DEV_MODE),
@@ -2121,7 +2146,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
 
     from core.database import DatabaseDamagedError
 
-    from core import app_update, i18n, steam_env
+    from core import app_update, steam_env
 
     restart = app_update.take_hidden_restart(
         app_update.default_paths().hidden_restart, APP_VERSION, time.time()
@@ -2195,7 +2220,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
     library_sync_started = False
     try:
         window = webview_module.create_window(
-            "wLib - Game Manager",
+            "wLib - Game Manager",  # i18n-ignore: the name of the app
             url,
             js_api=api,
             width=1200,

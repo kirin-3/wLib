@@ -32,6 +32,7 @@ from core.archive_formats import (
 from core.downloads.network import cloudflare_refusal
 from core.downloads.pacing import DEFAULT_CHUNK, SpeedLimiter
 from core.downloads.roots import MSG_ROOT_MISSING, default_root, is_default_root
+from core.messages import msg
 
 
 class DownloadError(Exception):
@@ -50,9 +51,14 @@ class DownloadPaused(DownloadError):
 def disk_error(exc: OSError) -> DownloadError:
     """A write failure in the downloads folder, said as what it is."""
     if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
-        return DownloadError("Not enough disk space for the download")
+        return DownloadError(
+            msg("downloads.message.not_enough_disk_space_for_download")
+        )
     return DownloadError(
-        f"Could not save the download: {exc.strerror or exc.__class__.__name__}"
+        msg(
+            "downloads.message.could_not_save_download",
+            reason=exc.strerror or exc.__class__.__name__,
+        )
     )
 
 
@@ -137,10 +143,12 @@ def open_range(
         stream = open_request({"Range": f"bytes={offset}-"})
     except HTTPError as exc:
         if cloudflare_refusal(exc):
-            raise DownloadError("blocked by a challenge") from exc
+            raise DownloadError(msg("downloads.message.blocked_by_challenge")) from exc
         if exc.code == 429:
             exc.close()
-            raise DownloadError("transfer quota or rate limit reached") from exc
+            raise DownloadError(
+                msg("downloads.message.transfer_quota_or_rate_limit_reached")
+            ) from exc
         raise
     status = cast(object, getattr(stream, "status", None))
     headers = cast(Mapping[str, str] | None, getattr(stream, "headers", None))
@@ -188,7 +196,6 @@ def safe_download_name(name: str) -> str:
     return _safe_name(name)
 
 
-MSG_FILE_TYPE = "File type not supported"
 # `Game.7z.001`, `Game.r00` or `Game.z01`: useless without the other parts.
 _ARCHIVE_PIECE_RE = re.compile(r"\.(?:(?:7z|zip|rar)\.\d{3}|[rz]\d{2,3})$", re.I)
 # A real extension has a letter: `Game v1.0` has none.
@@ -204,23 +211,17 @@ def file_type_problem(name: str, *, allow_single_file: bool) -> str:
         return ""
     single = any_single_file_suffix(name)
     if _ARCHIVE_PIECE_RE.search(name):
-        return (
-            f"{MSG_FILE_TYPE}: this is one part of a split archive. Download all "
-            + "parts in the browser, then choose the first one in wLib"
-        )
+        return msg("downloads.file_type.archive_part")
     suffix = os.path.splitext(name)[1].lower()
     if not _EXTENSION_RE.search(suffix):
-        return f"{MSG_FILE_TYPE}: the file has no file extension"
+        return msg("downloads.file_type.no_extension")
     if not allow_single_file:
-        return f"{MSG_FILE_TYPE}: this download must be an archive, not {suffix}"
+        return msg("downloads.file_type.not_archive", suffix=suffix)
     if single == APPIMAGE_SUFFIX:
-        return f"{MSG_FILE_TYPE}: an .AppImage file runs only on Linux"
+        return msg("downloads.file_type.linux_only")
     if single in HAND_PICKED_SUFFIXES:
-        return (
-            f"{MSG_FILE_TYPE}: the host gave a web page ({single}). If the game is "
-            + "a web page, download it in the browser and pick it in the install dialog"
-        )
-    return f"{MSG_FILE_TYPE}: wLib cannot install {suffix} files"
+        return msg("downloads.file_type.web_page", suffix=single)
+    return msg("downloads.file_type.cannot_install", suffix=suffix)
 
 
 def transfer(
@@ -265,7 +266,7 @@ def transfer(
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", job_id):
         if info.close:
             info.close()
-        raise DownloadError("Invalid download job")
+        raise DownloadError(msg("internal.transfer.invalid_download_job"))
     name = _safe_name(info.name)
     problem = file_type_problem(name, allow_single_file=allow_single_file)
     if problem:
@@ -302,7 +303,10 @@ def transfer(
                 and shutil.disk_usage(directory).free < info.size - offset
             ):
                 raise DownloadError(
-                    f"Not enough disk space: {info.size - offset} bytes needed"
+                    msg(
+                        "downloads.message.not_enough_disk_space_bytes",
+                        needed=info.size - offset,
+                    )
                 )
 
         check_space()
@@ -321,7 +325,7 @@ def transfer(
                 else:
                     # Keep the partial file for a retry after a raw request failure.
                     keep_part = True
-                    raise DownloadError("network error") from exc
+                    raise DownloadError(msg("common.message.network_error")) from exc
             if stream is None:
                 # Open the full file before the partial is dropped: a host
                 # that refuses both (a quota or captcha limit) keeps the
@@ -333,7 +337,7 @@ def transfer(
                     raise
                 except (OSError, http.client.HTTPException) as exc:
                     keep_part = True
-                    raise DownloadError("network error") from exc
+                    raise DownloadError(msg("common.message.network_error")) from exc
                 part.unlink(missing_ok=True)
                 offset = 0
                 try:
@@ -365,7 +369,9 @@ def transfer(
                             or resume_part is None
                             or retries >= RESUME_RETRIES
                         ):
-                            raise DownloadError("network error") from exc
+                            raise DownloadError(
+                                msg("common.message.network_error")
+                            ) from exc
                         retries += 1
                         stream.close()
                         output.flush()
@@ -374,15 +380,19 @@ def transfer(
                         try:
                             resumed = info.resume_factory(done)
                         except (OSError, http.client.HTTPException) as retry_exc:
-                            raise DownloadError("network error") from retry_exc
+                            raise DownloadError(
+                                msg("common.message.network_error")
+                            ) from retry_exc
                         if resumed is None:
-                            raise DownloadError("network error") from exc
+                            raise DownloadError(
+                                msg("common.message.network_error")
+                            ) from exc
                         stream = resumed
                         continue
                     if not data:
                         break
                     if info.size is not None and done + len(data) > info.size:
-                        raise DownloadError("file invalid")
+                        raise DownloadError(msg("downloads.message.file_invalid"))
                     done += len(data)
                     if info.decryptor:
                         data = info.decryptor.update(data)
@@ -397,7 +407,9 @@ def transfer(
         if verifying:
             verifying()
         if info.size is not None and done != info.size:
-            raise DownloadError("network error: incomplete download")
+            raise DownloadError(
+                msg("downloads.message.network_error_incomplete_download")
+            )
         if info.decryptor:
             info.decryptor.finish()
         with part.open("rb") as stream:
@@ -408,7 +420,7 @@ def transfer(
             if suffix
             else looks_like_single_file(header, single_file_suffix(name))
         ):
-            raise DownloadError("file invalid")
+            raise DownloadError(msg("downloads.message.file_invalid"))
         if target.exists():
             target = unique
         keep_part = False

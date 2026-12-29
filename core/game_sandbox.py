@@ -25,6 +25,7 @@ from core.host_platform import (
     host_which,
     no_console_window,
 )
+from core.messages import msg
 
 
 # No --die-with-parent: a sandboxed game keeps running when wLib quits, like
@@ -202,7 +203,8 @@ def _probe(host: str, custom: str) -> SandboxStatus:
     if host == "windows":
         if custom and ntpath.basename(custom).casefold() != "start.exe":
             result.update(
-                status="unusable", reason="Choose the Sandboxie Start.exe executable."
+                status="unusable",
+                reason=msg("common.message.choose_sandboxie_start_exe_executable"),
             )
             return result
         candidates = [custom] if custom else []
@@ -212,26 +214,28 @@ def _probe(host: str, custom: str) -> SandboxStatus:
         ):
             candidates.extend(
                 ntpath.join(base, name, "Start.exe")
-                for name in ("Sandboxie-Plus", "Sandboxie Plus", "Sandboxie")
+                for name in (
+                    "Sandboxie-Plus",
+                    msg("game.message.sandboxie_plus"),
+                    "Sandboxie",
+                )
             )
         for candidate in candidates:
             if os.path.isfile(candidate):
                 result.update(status="ready", path=candidate)
                 return result
-        result["reason"] = (
-            "Sandboxie-Plus is not installed, or Start.exe could not be found."
-        )
+        result["reason"] = msg("game.message.sandboxie_plus_not_installed_or_start")
         return result
     if host != "linux":
         result.update(
             status="unusable",
             tool="",
-            reason="Game sandboxing is supported on Linux and Windows.",
+            reason=msg("game.message.game_sandboxing_supported_on_linux"),
         )
         return result
     path = host_which("bwrap")
     if not path:
-        result["reason"] = "Bubblewrap is not installed."
+        result["reason"] = msg("game.message.bubblewrap_not_installed")
         return result
     result["path"] = path
     try:
@@ -245,7 +249,10 @@ def _probe(host: str, custom: str) -> SandboxStatus:
         if version.returncode:
             result.update(
                 status="unusable",
-                reason="Bubblewrap could not run: " + version.stderr.strip(),
+                reason=msg(
+                    "game.message.bubblewrap_could_not_run",
+                    reason=version.stderr.strip(),
+                ),
             )
             return result
         result["version"] = version.stdout.strip()
@@ -272,24 +279,38 @@ def _probe(host: str, custom: str) -> SandboxStatus:
         if probe.returncode:
             error = probe.stderr.strip()
             lowered = error.lower()
-            namespace_denied = any(
-                text in lowered
-                for text in (
-                    "operation not permitted",
-                    "no permissions to create new namespace",
-                    "setting up uid map",
+            namespace_denied = (
+                any(
+                    text in lowered
+                    for text in (
+                        "operation not permitted",  # i18n-ignore: text of Bubblewrap
+                        "no permissions to create new namespace",  # i18n-ignore: text of Bubblewrap
+                        "setting up uid map",  # i18n-ignore: text of Bubblewrap
+                    )
                 )
-            ) or (
-                "permission denied" in lowered
-                and any(text in lowered for text in ("namespace", "uid map", "gid map"))
+                or (
+                    "permission denied" in lowered
+                    and any(
+                        text in lowered
+                        for text in (
+                            "namespace",
+                            "uid map",  # i18n-ignore: words of Bubblewrap
+                            "gid map",  # i18n-ignore: words of Bubblewrap
+                        )
+                    )
+                )
             )
             result.update(
                 status="unusable",
                 reason=(
-                    "The system blocks unprivileged user namespaces. Installing bubblewrap does not fix this. "
-                    + error
+                    msg(
+                        "game.message.system_blocks_unprivileged_user_namespaces",
+                        reason=error,
+                    )
                     if namespace_denied
-                    else "Bubblewrap could not start a sandbox: " + error
+                    else msg(
+                        "game.message.bubblewrap_could_not_start_sandbox", reason=error
+                    )
                 ),
             )
             return result
@@ -340,7 +361,9 @@ def runner_overlay_supported(bwrap: str, root: str) -> bool:
             if probe.returncode == 0:
                 supported = True
             else:
-                reason = probe.stderr.strip() or f"exit status {probe.returncode}"
+                reason = (
+                    probe.stderr.strip() or f"exit status {probe.returncode}"
+                )  # i18n-ignore: for the log
         except (OSError, subprocess.TimeoutExpired) as exc:
             reason = str(exc)
         if not supported:
@@ -463,7 +486,7 @@ SANDBOX_STARTED_NAME = ".wlib-sandbox-started"
 # kill every other process in this PID namespace (`kill -1` cannot reach
 # outside it, and it skips this shell and PID 1).
 SUPERVISOR = (
-    f': > "$HOME/{SANDBOX_STARTED_NAME}" 2>/dev/null; '
+    f': > "$HOME/{SANDBOX_STARTED_NAME}" 2>/dev/null; '  # i18n-ignore: a script
     '"$@"; result=$?; while :; do n=0; '
     "for p in /proc/[0-9]*; do "
     'pid=${p#/proc/}; case "$pid" in 1|$$) continue;; esac; '
@@ -510,7 +533,7 @@ def cheat_engine_wrapper(game_command: list[str], ce_command: list[str]) -> list
     ce = shlex.join(ce_command)
     game = shlex.join(game_command)
     script = (
-        "ce=; "
+        "ce=; "  # i18n-ignore: a script
         "if command -v setsid >/dev/null 2>&1; then "
         f"setsid sh -c 'sleep 5; exec \"$@\"' sh {ce} & ce=$!; "
         f"else (sleep 5; {ce}) & fi; "
@@ -543,7 +566,7 @@ _GAMESCOPE_BINDS = (
     "fi; "
 )
 GAMESCOPE_BIND_SHIM = (
-    "i=$1; mode=$2; shift 2; c=$#; n=0; "
+    "i=$1; mode=$2; shift 2; c=$#; n=0; "  # i18n-ignore: a script
     'd=${DISPLAY:-}; d=${d##*:}; d=${d%%.*}; case "$d" in ""|*[!0-9]*) d=;; esac; '
     "w=${GAMESCOPE_WAYLAND_DISPLAY:-}; "
     'case "$w" in ""|/*) ;; *) if [ -n "${XDG_RUNTIME_DIR:-}" ]; then w=$XDG_RUNTIME_DIR/$w; else w=; fi;; esac; '
@@ -773,7 +796,7 @@ def build_bwrap_argv(
                     runtime_root,
                 ):
                     raise ValueError(
-                        "The game folder or prefix overlaps the shared umu runtime."
+                        msg("game.message.game_folder_or_prefix_overlaps_shared")
                     )
         argv += [
             "--ro-bind",
@@ -844,7 +867,7 @@ def sandbox_folder(game_id: int) -> str:
     from core.host_platform import get_data_dir
 
     if isinstance(game_id, bool) or game_id <= 0:
-        raise ValueError("A sandbox needs a valid library game ID.")
+        raise ValueError(msg("game.message.sandbox_needs_valid_library_game_id"))
     return os.path.join(get_data_dir(), "sandbox", str(game_id))
 
 
@@ -926,7 +949,7 @@ def web_player_folder(game_id: int) -> str:
     from core.host_platform import get_data_dir
 
     if isinstance(game_id, bool) or game_id <= 0:
-        raise ValueError("The web player needs a valid library game ID.")
+        raise ValueError(msg("game.message.web_player_needs_valid_library_game"))
     return os.path.join(get_data_dir(), "web-player", str(game_id))
 
 
@@ -1055,7 +1078,11 @@ def _sandboxie_call(tool: str, args: list[str]) -> str:
         raise RuntimeError(
             result.stderr.strip()
             or result.stdout.strip()
-            or f"Sandboxie command failed ({result.returncode}): {args[0]}"
+            or msg(
+                "game.message.sandboxie_command_failed",
+                code=result.returncode,
+                command=args[0],
+            )
         )
     return result.stdout.strip()
 
@@ -1103,7 +1130,7 @@ def configure_sandboxie_box(
     os.makedirs(root, exist_ok=True)
     ini = ntpath.join(ntpath.dirname(start), "SbieIni.exe")
     for key, value in [
-        ("Enabled", "y"),
+        ("Enabled", "y"),  # i18n-ignore: a setting of Sandboxie
         ("FileRootPath", root),
         ("AutoDelete", "n"),
         # The box is reused, so an empty value clears an earlier block.
@@ -1141,9 +1168,13 @@ def list_box_pids(start: str, box: str) -> list[int]:
     try:
         numbers = [int(line.strip()) for line in output.splitlines() if line.strip()]
     except ValueError as exc:
-        raise RuntimeError("Sandboxie returned an invalid process list.") from exc
+        raise RuntimeError(
+            msg("internal.game_sandbox.sandboxie_returned_invalid_process_list")
+        ) from exc
     if not numbers or numbers[0] < 0 or len(numbers) != numbers[0] + 1:
-        raise RuntimeError("Sandboxie returned an incomplete process list.")
+        raise RuntimeError(
+            msg("internal.game_sandbox.sandboxie_returned_incomplete_process_list")
+        )
     return numbers[1:]
 
 
@@ -1195,12 +1226,14 @@ def get_sandbox_install_info() -> dict[str, object]:
                     else "-S"
                 )
                 info.update(
-                    command=f"sudo {manager} {args} bubblewrap",
+                    command=f"sudo {manager} {args} bubblewrap",  # i18n-ignore: a command
                     package_manager=manager,
                     can_install=pkexec,
                 )
                 if manager == "xbps-install":
-                    info["command"] = "sudo xbps-install bubblewrap"
+                    info["command"] = (
+                        "sudo xbps-install bubblewrap"  # i18n-ignore: a command
+                    )
                 break
     return info
 
@@ -1220,7 +1253,7 @@ def _install_command(command: list[str]) -> None:
         raise RuntimeError(
             result.stderr.strip()
             or result.stdout.strip()
-            or "Installation failed or authentication was cancelled."
+            or msg("game.message.installation_failed_or_authentication_cancelled")
         )
 
 
@@ -1235,7 +1268,7 @@ def install_sandbox_tool(tool: str) -> None:
         executable = host_which(manager) if manager else None
         if not pkexec or not executable:
             raise RuntimeError(
-                "Install bubblewrap with your system package manager, then choose Check again."
+                msg("game.message.install_bubblewrap_with_system_package_manager")
             )
         _install_command(host_command([pkexec, executable, *PACKAGE_INSTALLS[manager]]))
         return
@@ -1274,7 +1307,9 @@ def _download_sandboxie_installer() -> None:
     )
     raw_assets = release.get("assets", [])
     if not isinstance(raw_assets, list):
-        raise RuntimeError("The release returned an invalid asset list.")
+        raise RuntimeError(
+            msg("internal.game_sandbox.release_returned_invalid_asset_list")
+        )
     assets = [
         cast(dict[str, object], item)
         for item in cast(list[object], raw_assets)
@@ -1292,9 +1327,7 @@ def _download_sandboxie_installer() -> None:
         None,
     )
     if not asset:
-        raise RuntimeError(
-            "The official release has no installer for this architecture."
-        )
+        raise RuntimeError(msg("game.message.official_release_has_no_installer"))
     url = str(asset.get("browser_download_url", ""))
     if (
         not url.startswith(
@@ -1302,7 +1335,9 @@ def _download_sandboxie_installer() -> None:
         )
         or urlparse(url).scheme != "https"
     ):
-        raise RuntimeError("The release returned an unexpected installer URL.")
+        raise RuntimeError(
+            msg("internal.game_sandbox.release_returned_unexpected_installer_url")
+        )
     # The temporary directory is removed on every exit, including a bad signature.
     with tempfile.TemporaryDirectory(prefix="wlib-sandboxie-") as directory:
         installer = os.path.join(directory, "Sandboxie-Plus.exe")
@@ -1334,7 +1369,9 @@ def _download_sandboxie_installer() -> None:
         try:
             signature = _json_object(verification.stdout)
         except (ValueError, TypeError) as exc:
-            raise RuntimeError("Could not verify the installer signature.") from exc
+            raise RuntimeError(
+                msg("game.message.could_not_verify_installer_signature")
+            ) from exc
         publisher = str(signature.get("Publisher", ""))
         if (
             verification.returncode
@@ -1342,7 +1379,7 @@ def _download_sandboxie_installer() -> None:
             or not publisher.startswith("CN=NOVASYNC LABS PTE. LTD.,")
         ):
             raise RuntimeError(
-                "The installer signature is invalid or has an unexpected publisher. The download was deleted."
+                msg("game.message.installer_signature_invalid_or_has_unexpected")
             )
         _install_command(
             [
@@ -1350,7 +1387,7 @@ def _download_sandboxie_installer() -> None:
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                f"try {{ $p=Start-Process -FilePath '{escaped}' -ArgumentList '/VERYSILENT' -Verb RunAs -PassThru -Wait; exit $p.ExitCode }} catch {{ Write-Error 'Installation cancelled or elevation failed'; exit 1 }}",
+                f"try {{ $p=Start-Process -FilePath '{escaped}' -ArgumentList '/VERYSILENT' -Verb RunAs -PassThru -Wait; exit $p.ExitCode }} catch {{ Write-Error 'Installation cancelled or elevation failed'; exit 1 }}",  # i18n-ignore: a script
             ]
         )
 
@@ -1360,7 +1397,7 @@ def _json_object(payload: str | bytes) -> dict[str, object]:
 
     value = cast(object, json.loads(payload))
     if not isinstance(value, dict):
-        raise RuntimeError("Expected a JSON object.")
+        raise RuntimeError(msg("internal.game_sandbox.expected_json_object"))
     return cast(dict[str, object], value)
 
 
@@ -1402,9 +1439,7 @@ def check_writable_mounts(paths: tuple[str, ...], home: str) -> None:
     for path in paths:
         if path and _exposes_protected_root(path, home):
             raise ValueError(
-                f"Cannot sandbox a game whose folder or Wine prefix is {path}: "
-                + "mounting it would expose your whole home folder or wLib's data folder. "
-                + "Move the game into its own folder, or turn sandboxing off for it."
+                msg("game.message.cannot_sandbox_game_whose_folder", path=path)
             )
 
 
@@ -1420,10 +1455,9 @@ def check_readonly_mounts(paths: tuple[str, ...], home: str) -> None:
     for path in paths:
         if path and _exposes_protected_root(path, home):
             raise ValueError(
-                f"Cannot sandbox a launch whose runtime folder or MangoHud configuration is {path}: "
-                + "mounting it would expose your whole home folder or wLib's data folder. "
-                + "Move the runtime or MangoHud configuration into its own folder, "
-                + "or turn sandboxing off for this game."
+                msg(
+                    "game.message.cannot_sandbox_launch_whose_runtime_folder", path=path
+                )
             )
 
 

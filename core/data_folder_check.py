@@ -25,6 +25,7 @@ from core import filesystems
 from core.data_folder_move import Listing, check_library, other_content
 from core.host_platform import is_windows
 from core.instance_lock import acquire_instance_lock
+from core.messages import msg, size_text
 
 SUBFOLDER = "wLib"
 # Room for the file system's own data, the lists and the first start.
@@ -32,11 +33,7 @@ SPACE_RESERVE = 64 * 1024 * 1024
 _BLOCK = 4096
 
 NETWORK_CODE = "network_folder"
-NETWORK_MESSAGE = (
-    "This folder is on a network drive. The library can be damaged there, so "
-    "wLib keeps its data on a drive of this computer. To use several computers "
-    "with one library, use Sync: it keeps them in step through such a folder."
-)
+NETWORK_MESSAGE = msg("settings.message.folder_on_network_drive")
 
 Action = Literal["same", "move", "use", "new"]
 
@@ -126,7 +123,9 @@ def write_problem(folder: str) -> str:
             _ = handle.write(b"wlib")
             handle.flush()
     except OSError as exc:
-        return f"wLib cannot write to this folder: {exc.strerror or exc}."
+        return msg(
+            "settings.message.wlib_cannot_write_to_folder", reason=exc.strerror or exc
+        )
     return ""
 
 
@@ -197,11 +196,11 @@ def free_space(folder: str) -> int:
 
 def format_size(size: int) -> str:
     value = float(max(0, size))
-    for unit in ("B", "KB", "MB"):
+    for unit in ("b", "kb", "mb"):
         if value < 1024:
-            return f"{int(value)} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+            return size_text(int(value) if unit == "b" else value, unit)
         value /= 1024
-    return f"{value:.1f} GB"
+    return size_text(value, "gb")
 
 
 # ── The check ────────────────────────────────────────────────────────────
@@ -209,14 +208,14 @@ def format_size(size: int) -> str:
 
 def _clean(raw: object) -> str:
     if not isinstance(raw, str) or not raw.strip() or "\0" in raw:
-        raise FolderRefused("Choose a folder for wLib's data.")
+        raise FolderRefused(msg("settings.message.choose_folder_for_wlibs_data"))
     text = raw.strip()
     if is_windows() and filesystems.is_unc_path(text):
         # Before anything asks the server, which can take long.
         raise FolderRefused(NETWORK_MESSAGE, NETWORK_CODE)
     text = os.path.expanduser(text)
     if not os.path.isabs(text):
-        raise FolderRefused("The data folder must be an absolute path.")
+        raise FolderRefused(msg("settings.message.data_folder_must_absolute_path"))
     return os.path.abspath(text)
 
 
@@ -229,8 +228,11 @@ def _pick_target(folder: str, base: str) -> str:
         if found:
             names = ", ".join(found[:5]) + (", …" if len(found) > 5 else "")
             raise FolderRefused(
-                f"The default folder {base} still holds other files ({names}). "
-                + "Move or delete them first."
+                msg(
+                    "settings.message.default_folder_still_holds_other_files",
+                    folder=base,
+                    names=names,
+                )
             )
         return base
     if not os.path.isdir(folder) or not other_content(folder, is_base=False):
@@ -241,10 +243,10 @@ def _pick_target(folder: str, base: str) -> str:
     if not df.is_missing(target) or not os.path.lexists(target):
         return target
     if not os.path.isdir(target):
-        raise FolderRefused(f"{target} is a file. Choose another folder.")
+        raise FolderRefused(msg("settings.message.is_a_file", path=target))
     if other_content(target, is_base=False):
         raise FolderRefused(
-            f"{target} already holds other files. Choose an empty folder."
+            msg("settings.message.already_holds_other_files", path=target)
         )
     return target
 
@@ -254,9 +256,11 @@ def _library_problem(folder: str) -> str:
     try:
         lock = acquire_instance_lock(folder)
     except OSError as exc:
-        return f"wLib cannot write to this folder: {exc.strerror or exc}."
+        return msg(
+            "settings.message.wlib_cannot_write_to_folder", reason=exc.strerror or exc
+        )
     if lock is None:
-        return f"The library in {folder} is in use by another wLib."
+        return msg("settings.message.library_in_in_use_by_another", folder=folder)
     try:
         return check_library(folder)
     finally:
@@ -286,12 +290,12 @@ def validate_data_folder(
         or os.path.lexists(folder)
         or not df.nearest_folder(folder)
     ):
-        raise FolderRefused("This folder does not exist.")
+        raise FolderRefused(msg("settings.message.folder_does_not_exist"))
     try:
         target = _pick_target(folder, base)
     except OSError as exc:
         raise FolderRefused(
-            f"wLib cannot read this folder: {exc.strerror or exc}."
+            msg("settings.message.wlib_cannot_read_folder", reason=exc.strerror or exc)
         ) from exc
     for path in dict.fromkeys((folder, target)):
         if is_network_folder(path):
@@ -303,16 +307,16 @@ def validate_data_folder(
         return FolderPlan("same", current)
     is_base = df.same_path(target, base)
     if is_memory_folder(target):
-        raise FolderRefused(
-            "This folder is in memory and is empty after a restart. Choose a "
-            + "folder on a drive."
-        )
+        raise FolderRefused(msg("settings.message.folder_in_memory_and_empty"))
     places = [
-        (current, "This folder is inside wLib's current data folder."),
-        ("" if is_base else base, "This folder is inside wLib's default data folder."),
+        (current, msg("settings.message.folder_inside_wlibs_current_data_folder")),
+        (
+            "" if is_base else base,
+            msg("settings.message.folder_inside_wlibs_default_data_folder"),
+        ),
         (
             program_folder(),
-            "This folder is inside wLib's program folder. An update replaces it.",
+            msg("settings.message.folder_inside_wlibs_program_folder"),
         ),
         *protected,
     ]
@@ -320,7 +324,9 @@ def validate_data_folder(
         if place and is_inside(target, place):
             raise FolderRefused(reason)
     probe = df.nearest_folder(target)
-    problem = write_problem(probe) if probe else "This folder does not exist."
+    problem = (
+        write_problem(probe) if probe else msg("settings.message.folder_does_not_exist")
+    )
     if problem:
         raise FolderRefused(problem)
     exposed = is_exposed(probe)
@@ -338,14 +344,10 @@ def validate_data_folder(
         links, programs = listing.links, listing.programs
     if links and not can_hold_links(probe):
         raise FolderRefused(
-            "This drive cannot store the links that the Wine prefix and Proton "
-            + "need. Choose a drive with a file system such as ext4, btrfs or NTFS."
+            msg("settings.message.drive_cannot_store_links_wine_prefix")
         )
     if not is_windows() and programs and not can_run_programs(probe):
-        raise FolderRefused(
-            "Programs cannot start from this drive, so Proton and other tools "
-            + "would not work there. Choose another drive."
-        )
+        raise FolderRefused(msg("settings.message.programs_cannot_start_from_drive"))
     if listing is None:
         return FolderPlan("new", target, exposed=exposed)
     count = sum(1 for item in listing.entries if item.copy)
@@ -353,8 +355,11 @@ def validate_data_folder(
     free = free_space(probe)
     if free < needed:
         raise FolderRefused(
-            "This drive does not have enough free space: wLib needs "
-            + f"{format_size(needed)}, and {format_size(needed - free)} are missing.",
+            msg(
+                "settings.message.drive_does_not_have_enough_free",
+                needed=format_size(needed),
+                missing=format_size(needed - free),
+            ),
             "no_space",
         )
     return FolderPlan("move", target, listing.bytes, free, exposed)

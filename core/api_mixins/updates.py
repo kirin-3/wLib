@@ -8,6 +8,8 @@ from collections.abc import Mapping
 
 from core import database
 from core.api_mixins.base import ApiBase, UpdateCheckSink, update_check_outcome
+from core.check_errors import error_fields, explained
+from core.messages import msg
 from core.update_frequency import (
     FREQUENCY_SETTING,
     LAST_CHECK_SETTING,
@@ -33,7 +35,7 @@ class _SingleCheckProgress:
         pass
 
     def append_result(self, result: dict[str, object]) -> None:
-        self.result = result
+        self.result = explained(result)
 
     def finish_game(self, result: dict[str, object], next_title: str) -> None:
         _ = next_title
@@ -45,6 +47,11 @@ class UpdatesMixin(ApiBase):
         self, game_id: object, allow_network_once: object = False
     ) -> Mapping[str, object]:
         """Check the version sources of one library game."""
+        return explained(dict(self._check_game(game_id, allow_network_once)))
+
+    def _check_game(
+        self, game_id: object, allow_network_once: object
+    ) -> Mapping[str, object]:
         from dataclasses import replace
 
         from core.network_policy import (
@@ -60,7 +67,7 @@ class UpdatesMixin(ApiBase):
         if gid is None:
             return {
                 "success": False,
-                "error": "Invalid game id",
+                "error": msg("internal.arguments.invalid_game_id"),
                 "error_code": "invalid_game_id",
             }
         # How the check ended, once one started (database.record_update_checks).
@@ -70,7 +77,7 @@ class UpdatesMixin(ApiBase):
             if game is None:
                 return {
                     "success": False,
-                    "error": "Game not found",
+                    "error": msg("common.message.no_such_game"),
                     "error_code": "game_not_found",
                 }
             game["links"] = database.get_game_links(gid)
@@ -79,11 +86,11 @@ class UpdatesMixin(ApiBase):
             if not has_check_source(game, sources=sources):
                 return {
                     "success": False,
-                    "error": "This game has no update source",
+                    "error": msg("updates.page.this_game_has_no_update"),
                     "error_code": "no_version_source",
                 }
             if blocked := require_explicit_network_action(
-                action="update check",
+                action=msg("common.network_action.update_check"),
                 allow_network_once=allow_network_once,
             ):
                 return blocked
@@ -152,9 +159,9 @@ class UpdatesMixin(ApiBase):
                             else (vndb_failure["code"] or state)
                         )
                         err_msg = (
-                            "VNDB limited requests. Try again later; stored details were kept."
+                            msg("updates.message.vndb_limited_requests")
                             if state == "cooldown"
-                            else "VNDB could not be reached. Try again later."
+                            else msg("updates.message.vndb_could_not_reached")
                         )
                         return {
                             "success": False,
@@ -165,7 +172,7 @@ class UpdatesMixin(ApiBase):
                         }
                     return {
                         "success": False,
-                        "error": "VNDB could not be reached. Try again later.",
+                        "error": msg("updates.message.vndb_could_not_reached"),
                         "error_code": "vndb_unreachable",
                         "site": "vndb",
                         "source_state": "unreachable",
@@ -179,7 +186,7 @@ class UpdatesMixin(ApiBase):
                     "checks_off": bool(game.get("update_checks_off")),
                     "archived": database.is_archived(game),
                     "no_version": True,
-                    "note": "Checked VNDB; no version to compare.",
+                    "note": msg("updates.message.checked_vndb_no_version_to_compare"),
                     "changed_game_ids": [gid],
                 }
             if not version:
@@ -196,16 +203,16 @@ class UpdatesMixin(ApiBase):
                     name = provider.display_name if provider is not None else site
                     return {
                         "success": False,
-                        "error": f"{name} could not be reached. Try again later."
+                        "error": msg("updates.message.could_not_reached", name=name)
                         if state == "unreachable"
-                        else f"The {name} check failed. Try again later.",
+                        else msg("updates.message.check_failed", name=name),
                         "error_code": err_code,
                         "site": site,
                         "source_state": state,
                     }
                 return {
                     "success": False,
-                    "error": "Could not find an update version",
+                    "error": msg("updates.message.could_not_find_update_version"),
                     "error_code": "extract_failed",
                 }
 
@@ -244,6 +251,7 @@ class UpdatesMixin(ApiBase):
                 "cancelling": self._update_running and self._update_cancelled,
                 "outcome": self._update_outcome,
                 "error": self._update_error,
+                **error_fields(self._update_error),
                 "total": getattr(self, "_update_total", 0),
                 "checked": getattr(self, "_update_checked", 0),
                 "current": getattr(self, "_update_current", ""),
@@ -311,8 +319,9 @@ class UpdatesMixin(ApiBase):
         if chosen is None:
             return {
                 "success": False,
-                "error": "Frequency must be start, daily, weekly, monthly, "
-                + "catalog or off",
+                "error": msg(
+                    "internal.updates.frequency_must_start_daily_weekly_monthly"
+                ),
             }
         try:
             stored = parse_frequency(database.get_setting(FREQUENCY_SETTING))
@@ -323,7 +332,8 @@ class UpdatesMixin(ApiBase):
         except sqlite3.Error as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not save update frequency",
+                "error": str(exc)
+                or msg("updates.message.could_not_save_update_frequency"),
             }
         if before == "off" and chosen != "off":
             # No comparison ran while it was off.

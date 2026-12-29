@@ -430,8 +430,12 @@ def test_saves_api_backup_needs_a_folder(saves_api, tmp_path):
 
     api, _root = saves_api
     game_id = _saves_game(tmp_path)
-    assert api.backup_game_saves(game_id)["success"] is False
-    assert api.import_game_saves(game_id, str(tmp_path))["success"] is False
+    for refused in (
+        api.backup_game_saves(game_id),
+        api.import_game_saves(game_id, str(tmp_path)),
+    ):
+        assert refused["success"] is False
+        assert refused["error_code"] == "no_saves_folder"
     api.set_game_save_folder(game_id, str(tmp_path / "missing"))
     result = api.backup_game_saves(game_id)
     assert result["success"] is False and "nothing to back up" in str(result["error"])
@@ -462,6 +466,8 @@ def test_saves_api_busy_guard(saves_api, tmp_path):
     _write_save(source / "b.save")
 
     api._saves_busy.add(game_id)
+    # Backing up many games counts it as skipped.
+    assert api.backup_game_saves(game_id)["error_code"] == "busy"
     for result in (
         api.backup_game_saves(game_id),
         api.import_game_saves(game_id, str(source)),

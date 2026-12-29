@@ -212,6 +212,7 @@ def test_commands_under_review_stop_the_launch(tmp_path, monkeypatch, level):
         "success": False,
         "code": "launch_commands_review",
         "error": REVIEW_GAME_ERROR if level == "game" else REVIEW_GLOBAL_ERROR,
+        "open": "game" if level == "game" else "settings",
     }
     launcher.launch.assert_not_called()
     assert not log.exists()

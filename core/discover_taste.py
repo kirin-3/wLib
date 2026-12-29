@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from typing import Literal, NamedTuple, TypedDict, cast
 
+from core.messages import msg
 from core.tag_keys import tag_key
 
 TasteChoice = Literal["boost", "ignore", "normal"]
@@ -133,10 +134,14 @@ def set_choice(taste: TasteChoices, tag: object, choice: object) -> Change:
     """
     wanted = next((item for item in TASTE_CHOICES if item == choice), None)
     if wanted is None:
-        return Change(taste, "Unknown choice for a tag", "invalid_choice")
+        return Change(
+            taste,
+            msg("internal.discover_taste.unknown_choice_for_tag"),
+            "invalid_choice",
+        )
     name = _name(tag)
     if not name:
-        return Change(taste, "This tag cannot be changed", "invalid_tag")
+        return Change(taste, msg("discover.taste.tag_cannot_changed"), "invalid_tag")
     key = tag_key(name)
     boost = [item for item in taste["boost"] if tag_key(item) != key]
     ignore = [item for item in taste["ignore"] if tag_key(item) != key]
@@ -147,7 +152,7 @@ def set_choice(taste: TasteChoices, tag: object, choice: object) -> Change:
         if len(names) < len(before):
             return Change(taste)
         if len(names) >= TAGS_MAX:
-            error = f"You can {wanted} at most {TAGS_MAX} tags"
+            error = msg(f"discover.taste.{wanted}_full", limit=TAGS_MAX)
             return Change(taste, error, "list_full")
         names.append(name)
     return Change({"boost": boost, "ignore": ignore})
@@ -171,5 +176,7 @@ def restore(taste: TasteChoices, removed: object) -> Change:
     """Undo of a reset: the removed choices again; those made since then win."""
     before = parse(removed)
     if before is None:
-        return Change(taste, "These choices cannot be restored", "invalid_tag")
+        return Change(
+            taste, msg("discover.taste.choices_cannot_restored"), "invalid_tag"
+        )
     return Change(merge(taste, before))

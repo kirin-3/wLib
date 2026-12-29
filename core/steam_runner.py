@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import signal
 import time
 import uuid
@@ -13,6 +14,13 @@ from typing import TYPE_CHECKING, cast
 
 from core.host_platform import get_data_dir, get_steam_script_path
 from core.launch_commands import TIMEOUT_SECONDS
+from core.messages import (
+    error_fields,
+    msg,
+    msg_join,
+    read_error,
+    record_text,
+)
 
 if TYPE_CHECKING:
     from core.launcher import RunningGame
@@ -47,7 +55,7 @@ def runner_token(data_dir: str | None = None) -> str:
 
 def _path(game_id: int, data_dir: str | None = None) -> Path:
     if game_id <= 0:
-        raise ValueError("Invalid game ID")
+        raise ValueError(msg("internal.arguments.invalid_game_id_capital"))
     return Path(data_dir or get_data_dir()) / "runs" / f"{game_id}.json"
 
 
@@ -59,10 +67,10 @@ def runner_pid(
         record = cast(dict[str, object], json.loads(path.read_text(encoding="utf-8")))
         raw_pid = record["pid"]
         if not isinstance(raw_pid, int):
-            raise ValueError("Invalid pid")
+            raise ValueError(msg("internal.steam_runner.invalid_pid"))
         pid = raw_pid
         if pid <= 1:
-            raise ValueError("Invalid pid")
+            raise ValueError(msg("internal.steam_runner.invalid_pid"))
         cmdline = (
             ((proc or Path("/proc")) / str(pid) / "cmdline").read_bytes().split(b"\0")
         )
@@ -71,7 +79,7 @@ def runner_pid(
             or cmdline.index(b"--launch") + 1 >= len(cmdline)
             or cmdline[cmdline.index(b"--launch") + 1] != str(game_id).encode()
         ):
-            raise ValueError("Not the expected runner")
+            raise ValueError(msg("internal.steam_runner.not_expected_runner"))
         return pid
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
         # A newly-created file may still be getting its contents written.
@@ -149,7 +157,7 @@ def _record_claim(record: dict[str, object], title: str = "") -> RunningGame | N
         sandboxed=values.get("sandboxed") is True,
         umu=values.get("umu") is True,
         network_blocked=values.get("blocked") is True,
-        title=str(values.get("title") or title or "Another game"),
+        title=str(values.get("title") or title or msg("game.message.another_game")),
     )
 
 
@@ -172,7 +180,9 @@ def running_claims(
             continue
         try:
             record = cast(dict[str, object], json.loads(path.read_text("utf-8")))
-            entry = _record_claim(record, f"Game {game_id}")
+            entry = _record_claim(
+                record, msg("common.message.game_number", number=game_id)
+            )
         except (OSError, ValueError, AttributeError):
             continue
         if entry is not None:
@@ -205,16 +215,15 @@ def claim_prefix(
                 and other.prefix == entry.prefix
                 and prefix_sharing_refused(entry, other)
             ):
-                return (
-                    f"{other.title} is already running on this Wine prefix. "
-                    + "Use a separate custom prefix to run both games."
+                return msg(
+                    "game.message.already_running_on_wine_prefix", title=other.title
                 )
         try:
             record = cast(dict[str, object], json.loads(path.read_text("utf-8")))
         except (OSError, ValueError, AttributeError):
-            return "This launch lost its run record. Try again."
+            return msg("game.message.launch_lost_run_record")
         if record.get("pid") != os.getpid():
-            return "Another runner owns this game's record. Try again."
+            return msg("game.message.another_runner_owns_games_record")
         record["claim"] = {
             "prefix": entry.prefix,
             "sandboxed": entry.sandboxed,
@@ -248,7 +257,11 @@ def remove_record(game_id: int, data_dir: str | None = None) -> None:
 def stop_runner(game_id: int) -> dict[str, object]:
     pid = runner_pid(game_id)
     if pid is None:
-        return {"success": False, "code": "not_running", "error": "Game is not running"}
+        return {
+            "success": False,
+            "code": "not_running",
+            "error": msg("game.message.game_not_running"),
+        }
     try:
         os.kill(pid, signal.SIGTERM)
         return {"success": True}
@@ -284,9 +297,7 @@ def _window_request(
         return None
 
 
-LAUNCH_CHECK_UNANSWERED = (
-    "wLib is open but did not confirm that this game can start. Try again in a moment."
-)
+LAUNCH_CHECK_UNANSWERED = msg("game.message.wlib_open_but_did_not_confirm")
 
 
 def launch_check(payload: dict[str, object]) -> str | None:
@@ -324,7 +335,7 @@ def launch_check(payload: dict[str, object]) -> str | None:
         except (OSError, ValueError):
             answer = None
         if isinstance(answer, dict) and cast(dict[str, object], answer).get("error"):
-            return str(cast(dict[str, object], answer)["error"])
+            return read_error(cast(dict[str, object], answer))
         return LAUNCH_CHECK_UNANSWERED
     except URLError as exc:
         return (
@@ -341,7 +352,7 @@ def launch_check(payload: dict[str, object]) -> str | None:
     checked = cast(dict[str, object], answer)
     if checked.get("success") is True:
         return None
-    return str(checked.get("error") or "This game cannot start right now.")
+    return read_error(checked) or msg("game.message.game_cannot_start_right_now")
 
 
 def report_warning(
@@ -350,14 +361,18 @@ def report_warning(
     """Something after the game's exit failed: a warning in the window, else a
     notification. A failed automatic save backup always sends the notification.
     """
-    kind = "Automatic save backup" if save_backup else "After exit command"
-    print(f"[wLib] {kind} warning: {message}")
+    title = (
+        msg("notice.save_backup_failed")
+        if save_backup
+        else msg("notice.after_exit_command_failed")
+    )
+    print(f"[wLib] {title}: {message}")
     response = _window_request(
         "/api/runner-event",
         {
             "gameId": game_id,
             "state": "warning",
-            "error": message,
+            **error_fields(message),
             "launchId": launch_id,
             "saveBackup": save_backup,
         },
@@ -366,19 +381,24 @@ def report_warning(
         return
     from core.desktop_notify import send_notification
 
-    send_notification(f"{kind} failed", message)
+    send_notification(title, message)
 
 
 def report_error(game_id: int, message: str, launch_id: str = "") -> None:
     print(f"[wLib] Launch error: {message}")
     response = _window_request(
         "/api/runner-event",
-        {"gameId": game_id, "state": "error", "error": message, "launchId": launch_id},
+        {
+            "gameId": game_id,
+            "state": "error",
+            **error_fields(message),
+            "launchId": launch_id,
+        },
     )
     if response and response.get("success"):
         from core.desktop_notify import send_notification
 
-        send_notification("Game launch failed", message)
+        send_notification(msg("notice.game_launch_failed"), message)
         return
     show_error_in_app(game_id, message)
 
@@ -396,6 +416,7 @@ def show_error_in_app(game_id: int, message: str) -> None:
         env = dict(os.environ)
         _ = env.pop("LD_PRELOAD", None)
         env["WLIB_LAUNCH_ERROR"] = message
+        env["WLIB_LAUNCH_ERROR_MESSAGE"] = record_text(message)
         # The script runs `flatpak run`, which is unavailable inside the sandbox.
         if is_flatpak():
             command = "wlib"
@@ -409,11 +430,26 @@ def show_error_in_app(game_id: int, message: str) -> None:
         print(f"[wLib] Could not show launch error: {exc}")
 
 
+def _start_language() -> None:
+    """The language of this process's notifications. Never stops a launch."""
+    from core import i18n
+    from core.database import get_setting
+
+    try:
+        i18n.start(
+            get_setting(i18n.LANGUAGE_SETTING),
+            get_setting(i18n.TRANSLATION_FILE_SETTING),
+        )
+    except sqlite3.Error as exc:
+        print(f"[wLib] Could not read the language: {exc}")
+        i18n.start_from_computer()
+
+
 def run(game_id: int) -> int:
     """Launch a stored game and remain alive through its final playtime tick."""
     import threading
 
-    from core.database import get_game, init_db
+    from core.database import get_game, get_setting, init_db
     from core.game_launch import launch_tracked, request_from_game
     from core.launcher import Launcher
 
@@ -427,22 +463,39 @@ def run(game_id: int) -> int:
             os.environ[name] = host_value
     try:
         init_db()
+        _start_language()
         game = get_game(game_id)
     except Exception as exc:
-        report_error(game_id, f"Could not open the library: {exc}", launch_id)
+        report_error(
+            game_id, msg("game.message.could_not_open_library", reason=exc), launch_id
+        )
         return 1
     if game is None:
-        report_error(game_id, f"Game {game_id} was not found.", launch_id)
+        report_error(
+            game_id,
+            msg("game.message.game_number_not_found", number=game_id),
+            launch_id,
+        )
         return 2
     window = _window_request("/api/running")
     if window and game_id in cast(list[object], window.get("games", [])):
         report_error(
-            game_id, f"{game.get('title') or 'Game'} is already running.", launch_id
+            game_id,
+            msg(
+                "game.message.already_running",
+                title=game.get("title") or msg("common.message.game"),
+            ),
+            launch_id,
         )
         return 3
     if not create_record(game_id):
         report_error(
-            game_id, f"{game.get('title') or 'Game'} is already running.", launch_id
+            game_id,
+            msg(
+                "game.message.already_running",
+                title=game.get("title") or msg("common.message.game"),
+            ),
+            launch_id,
         )
         return 3
     launcher = Launcher()
@@ -480,11 +533,16 @@ def run(game_id: int) -> int:
     after_done = threading.Event()
     # Set once the save backup part ended, or when there is none.
     backup_done = threading.Event()
-    title = str(game.get("title") or "Game")
+    title = str(game.get("title") or msg("common.message.game"))
 
     def on_save_backup(error: str) -> None:
         if error:
-            report_warning(game_id, f"{title}: {error}", launch_id, save_backup=True)
+            report_warning(
+                game_id,
+                msg("common.named_reason", name=title, reason=error),
+                launch_id,
+                save_backup=True,
+            )
 
     game_started = False
     after_commands: list[tuple[str, str]] = []
@@ -508,7 +566,15 @@ def run(game_id: int) -> int:
             request = request_from_game(game)
         except ValueError as exc:
             remove_record(game_id)
-            report_error(game_id, f"{game.get('title') or 'Game'}: {exc}", launch_id)
+            report_error(
+                game_id,
+                msg(
+                    "common.named_reason",
+                    name=game.get("title") or msg("common.message.game"),
+                    reason=exc,
+                ),
+                launch_id,
+            )
             return 1
         _ = _window_request(
             "/api/runner-event",
@@ -526,21 +592,23 @@ def run(game_id: int) -> int:
         )
         if not result.get("success") or result.get("tracks_playtime") is False:
             remove_record(game_id)
-            reason = str(result.get("error", "Cannot track this game"))
+            reason = str(result.get("error", msg("game.message.cannot_track_game")))
             if result.get("error_code") == "save_backup_failed":
                 # The runner cannot ask "Launch anyway": say how to start it.
-                reason += (
-                    " Launch the game from wLib to start it without a backup,"
-                    " or turn off Back up saves before a version switch in Settings."
+                reason = msg_join(
+                    (reason, msg("game.message.how_to_launch_without_backup"))
                 )
             report_error(
                 game_id,
-                f"{game.get('title') or 'Game'}: {reason}",
+                msg(
+                    "common.named_reason",
+                    name=game.get("title") or msg("common.message.game"),
+                    reason=reason,
+                ),
                 launch_id,
             )
             return 1
         game_started = True
-        from core.database import get_setting
         from core.launch_commands import commands_for
 
         after_commands = commands_for(
@@ -558,7 +626,11 @@ def run(game_id: int) -> int:
                 elif time.monotonic() >= stop_deadline:
                     launcher.shutdown()
                     if not done.is_set():
-                        report_error(game_id, "Timed out stopping the game.", launch_id)
+                        report_error(
+                            game_id,
+                            msg("game.message.timed_out_stopping_game"),
+                            launch_id,
+                        )
                         return 1
         return 0
     finally:

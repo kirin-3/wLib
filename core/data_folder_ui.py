@@ -14,7 +14,14 @@ from collections.abc import Callable
 from typing import Literal, final, override
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QCloseEvent, QColor, QGuiApplication, QIcon, QPalette
+from PyQt6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QPalette,
+    QShowEvent,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -29,6 +36,8 @@ from PyQt6.QtWidgets import (
 
 from core.data_folder_check import format_size
 from core.data_folder_move import DataMove, Step
+from core.i18n import shown, t
+from core.messages import msg, msg_join
 
 Theme = Literal["dark", "light"]
 Answer = Literal["retry", "choose", "default", "quit"]
@@ -60,12 +69,12 @@ _LIGHT = {
 }
 
 _STEP_TEXT: dict[Step, str] = {
-    "listing": "Looking at the files…",
-    "copying": "Copying…",
-    "flushing": "Writing the copy to the drive… This can take some minutes.",
-    "checking": "Checking the copy…",
-    "database": "Copying the library…",
-    "undoing": "Removing the copied files…",
+    "listing": msg("window.data_folder.looking_at_files"),
+    "copying": msg("window.data_folder.copying"),
+    "flushing": msg("window.data_folder.writing_copy_to_drive_can_take"),
+    "checking": msg("window.data_folder.checking_copy"),
+    "database": msg("window.data_folder.copying_library"),
+    "undoing": msg("window.data_folder.removing_copied_files"),
 }
 
 
@@ -84,7 +93,7 @@ def apply_theme(app: QApplication, theme: Theme | None = None) -> None:
         palette.setColor(role, QColor(color))
     for role in (QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#71717a"))
-    _ = app.setStyle("Fusion")
+    _ = app.setStyle("Fusion")  # i18n-ignore: name of a Qt style
     app.setPalette(palette)
 
 
@@ -111,7 +120,7 @@ def application() -> QApplication:
 
 
 def _text(text: str, *, big: bool = False) -> QLabel:
-    label = QLabel(text)
+    label = QLabel(shown(text))
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -142,8 +151,23 @@ class _Window(QDialog):
         self.buttons: QHBoxLayout = QHBoxLayout()
         self.buttons.setSpacing(8)
 
+    def fit(self) -> None:
+        """Make room for longer text of another language. Qt itself keeps a new
+        window below two thirds of the screen and cuts the text. Never smaller."""
+        layout = self.layout()
+        if layout is None:
+            return
+        _ = layout.activate()
+        width = max(self.width(), layout.minimumSize().width())
+        self.resize(width, max(self.height(), layout.heightForWidth(width)))
+
+    @override
+    def showEvent(self, a0: QShowEvent | None) -> None:  # noqa: N802
+        super().showEvent(a0)
+        self.fit()
+
     def add_button(self, text: str, action: Callable[[], None]) -> QPushButton:
-        button = QPushButton(text)
+        button = QPushButton(shown(text))
         button.setMinimumHeight(32)
         button.setAutoDefault(True)
 
@@ -205,16 +229,21 @@ class FolderWindow(_Window):
         self.error_label.setVisible(bool(error))
         self.error_label.setStyleSheet("color: #e11d48;")
         self.body.addWidget(self.error_label)
-        self.quit_button = self.add_button("Quit", lambda: self._done("quit"))
+        self.quit_button = self.add_button(
+            msg("window.data_folder.quit"), lambda: self._done("quit")
+        )
         self.buttons.addStretch(1)
         self.default_button = self.add_button(
-            "Use default folder", lambda: self._done("default")
+            msg("window.data_folder.use_default_folder"), lambda: self._done("default")
         )
         self.choose_button = self.add_button(
-            "Choose another folder…", lambda: self._done("choose")
+            msg("window.data_folder.choose_another_folder"),
+            lambda: self._done("choose"),
         )
         self.retry_button = (
-            self.add_button("Retry", lambda: self._done("retry")) if retry else None
+            self.add_button(msg("common.button.retry"), lambda: self._done("retry"))
+            if retry
+            else None
         )
         self.body.addLayout(self.buttons)
         first = self.retry_button or self.choose_button
@@ -238,7 +267,9 @@ def ask_folder(
 def pick_folder(start: str) -> str:
     """The folder that the user picked, or "" when they did not."""
     _ = application()
-    return QFileDialog.getExistingDirectory(None, "Choose wLib's data folder", start)
+    return QFileDialog.getExistingDirectory(
+        None, t("window.data_folder.choose_wlibs_data_folder"), start
+    )
 
 
 @final
@@ -254,23 +285,29 @@ class ProgressWindow(_Window):
     """Shows the move. Cancel works until the switch to the new folder."""
 
     def __init__(self, target: str, cancel: Callable[[], bool]) -> None:
-        super().__init__("Moving wLib's data")
+        super().__init__(msg("window.data_folder.moving_wlibs_data"))
         self._cancel_move = cancel
         self.ended: bool = False
-        self.body.addWidget(_text(f"New folder: {_breakable(target)}"))
+        self.body.addWidget(
+            _text(msg("window.data_folder.new_folder", folder=_breakable(target)))
+        )
         self.status = _text(_STEP_TEXT["listing"])
         self.body.addWidget(self.status)
         self.bar = QProgressBar()
         self.bar.setRange(0, 0)
         self.bar.setTextVisible(False)
-        self.bar.setAccessibleName("Progress of the move")
+        self.bar.setAccessibleName(t("window.data_folder.progress_of_move"))
         self.body.addWidget(self.bar)
-        self.body.addWidget(
-            _text("Your data stays in the old folder until the copy is complete.")
-        )
+        self.body.addWidget(_text(msg("window.data_folder.data_stays_in_old_folder")))
         self.buttons.addStretch(1)
-        self.cancel_button = self.add_button("Cancel", self.request_cancel)
+        self.cancel_button = self.add_button(
+            msg("common.button.cancel"), self.request_cancel
+        )
         self.body.addLayout(self.buttons)
+
+    def _show_status(self, text: str) -> None:
+        self.status.setText(text)
+        self.fit()
 
     def show_step(self, step: Step, done: int, total: int) -> None:
         text = _STEP_TEXT[step]
@@ -278,11 +315,14 @@ class ProgressWindow(_Window):
             # QProgressBar takes 32 bit numbers only.
             self.bar.setRange(0, 1000)
             self.bar.setValue(min(1000, done * 1000 // total))
-            text = f"{text} {format_size(done)} of {format_size(total)}"
+            done_of_total = msg(
+                "common.size_of_total", done=format_size(done), total=format_size(total)
+            )
+            text = msg_join([text, done_of_total])
         else:
             self.bar.setRange(0, 0)
         if self.cancel_button.isEnabled() or step == "undoing":
-            self.status.setText(text)
+            self._show_status(shown(text))
         if step == "undoing":
             self.cancel_button.setEnabled(False)
 
@@ -291,7 +331,11 @@ class ProgressWindow(_Window):
             return
         self.cancel_button.setEnabled(False)
         # False: the switch began, so the move ends in a moment.
-        self.status.setText("Cancelling…" if self._cancel_move() else "Finishing…")
+        self._show_status(
+            t("window.data_folder.cancelling")
+            if self._cancel_move()
+            else t("window.data_folder.finishing")
+        )
 
     def finish(self) -> None:
         self.ended = True

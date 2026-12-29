@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from typing import Literal, cast
 from urllib.parse import urlsplit
 
+from core.messages import msg
+
 TranslationStatus = Literal[
     "original", "official", "fan", "machine", "partial", "untranslated"
 ]
@@ -77,12 +79,14 @@ class ManualDetailError(ValueError):
 
 def validate_publisher(value: object) -> str:
     if not isinstance(value, str):
-        raise ManualDetailError("invalid_publisher", "Publisher must be text.")
+        raise ManualDetailError(
+            "invalid_publisher", msg("internal.manual_details.publisher_must_text")
+        )
     text = value.strip()
     if len(text) > MAX_SHORT_TEXT:
         raise ManualDetailError(
             "invalid_publisher",
-            f"Publisher must be at most {MAX_SHORT_TEXT} characters.",
+            msg("game.message.publisher_must_at_most_characters", limit=MAX_SHORT_TEXT),
         )
     return text
 
@@ -90,7 +94,7 @@ def validate_publisher(value: object) -> str:
 def validate_release_date(value: object) -> str:
     if not isinstance(value, str):
         raise ManualDetailError(
-            "invalid_release_date", "Enter a valid date as YYYY-MM-DD."
+            "invalid_release_date", msg("game.details.enter_a_valid_date")
         )
     text = value.strip()
     if not text:
@@ -98,14 +102,14 @@ def validate_release_date(value: object) -> str:
     match = _ISO_DATE_RE.fullmatch(text)
     if match is None:
         raise ManualDetailError(
-            "invalid_release_date", "Enter a valid date as YYYY-MM-DD."
+            "invalid_release_date", msg("game.details.enter_a_valid_date")
         )
     year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
     try:
         parsed = datetime.date(year, month, day)
     except ValueError as exc:
         raise ManualDetailError(
-            "invalid_release_date", "Enter a real calendar date as YYYY-MM-DD."
+            "invalid_release_date", msg("game.details.enter_a_real_calendar_date")
         ) from exc
     return parsed.isoformat()
 
@@ -114,7 +118,7 @@ def validate_translation_status(value: object) -> str:
     if not isinstance(value, str):
         raise ManualDetailError(
             "invalid_translation_status",
-            "Choose a supported translation status.",
+            msg("internal.manual_details.choose_supported_translation_status"),
         )
     text = value.strip().lower()
     if not text:
@@ -122,7 +126,9 @@ def validate_translation_status(value: object) -> str:
     if text not in _TRANSLATION_STATUS_SET:
         raise ManualDetailError(
             "invalid_translation_status",
-            "Translation status must be original, official, fan, machine, partial, or untranslated.",
+            msg(
+                "internal.manual_details.translation_status_must_original_official_fan"
+            ),
         )
     return text
 
@@ -131,7 +137,7 @@ def validate_development_status(value: object) -> str:
     if not isinstance(value, str):
         raise ManualDetailError(
             "invalid_development_status",
-            "Choose a supported development status.",
+            msg("internal.manual_details.choose_supported_development_status"),
         )
     text = value.strip().lower()
     if not text:
@@ -139,7 +145,7 @@ def validate_development_status(value: object) -> str:
     if text not in _DEVELOPMENT_STATUS_SET:
         raise ManualDetailError(
             "invalid_development_status",
-            "Development status must be ongoing, completed, on_hold, or abandoned.",
+            msg("internal.manual_details.development_status_must_ongoing_completed"),
         )
     return text
 
@@ -179,7 +185,7 @@ def _split_screenshot_items(value: object) -> list[object]:
         return list(cast(list[object], value))
     raise ManualDetailError(
         "invalid_user_screenshots",
-        "Screenshot links must be a list of http:// or https:// web URLs.",
+        msg("game.message.screenshot_links_must_list_of_http"),
     )
 
 
@@ -191,7 +197,7 @@ def validate_user_screenshots(value: object) -> list[str]:
         if not isinstance(item, str):
             raise ManualDetailError(
                 "invalid_user_screenshots",
-                "Screenshot links must be http:// or https:// web URLs.",
+                msg("game.details.screenshot_links_must_be_http"),
             )
         url = item.strip()
         if not url:
@@ -199,7 +205,7 @@ def validate_user_screenshots(value: object) -> list[str]:
         if not is_valid_web_url(url):
             raise ManualDetailError(
                 "invalid_user_screenshots",
-                "Screenshot links must be http:// or https:// web URLs.",
+                msg("game.details.screenshot_links_must_be_http"),
             )
         if url in seen:
             continue
@@ -208,7 +214,10 @@ def validate_user_screenshots(value: object) -> list[str]:
         if len(cleaned) > MAX_USER_SCREENSHOTS:
             raise ManualDetailError(
                 "invalid_user_screenshots",
-                f"Enter at most {MAX_USER_SCREENSHOTS} screenshot links.",
+                msg(
+                    "game.details.enter_at_most_screenshot_links",
+                    max=MAX_USER_SCREENSHOTS,
+                ),
             )
     return cleaned
 

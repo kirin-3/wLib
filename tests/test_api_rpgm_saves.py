@@ -10,6 +10,7 @@ import pytest
 from core.api import Api
 from core.api_mixins.saves import _write_source_note
 from core.database import add_game, init_db
+from core.messages import msg
 from core.rpgm_saves import decode_save
 from tests.test_rgss_tools import build_rgss_v3
 
@@ -103,6 +104,52 @@ def test_write_success_shows_in_backups(tmp_path):
     assert tree["actors"]["_data"]["@a"][1]["_hp"] == 1234
     backup_dir = Path(api._save_backups_root()) / str(game_id) / result["backup"]
     assert (backup_dir / "file1.rpgsave").read_bytes() == before
+
+
+def test_a_refused_edit_names_the_field_and_the_value_in_the_language(
+    tmp_path, in_language
+):
+    _folder, game_id = mv_game(tmp_path)
+    api = Api()
+    payload = loaded(api, game_id)
+
+    def refusal(patch):
+        result = api.write_rpgm_save(
+            game_id,
+            "file1.rpgsave",
+            [patch],
+            payload["size"],
+            payload["mtime_ns"],
+            payload["revision"],
+        )
+        assert result["success"] is False and result["error_code"] == "invalid_patch"
+        return result
+
+    level = {"op": "set_actor", "id": 1, "field": "level", "value": 0}
+    text = "tools.save_editor.must_be_from_to"
+    assert refusal(level)["error"] == "Level must be from 1 to 9999"
+    shown = in_language(
+        "tr",
+        {
+            text: "{{low}} ile {{high}} arasında olmalı: {{field}}",
+            "tools.save_editor.level_field": "Seviye",
+        },
+    )
+    assert shown(refusal(level)["error"]) == "1 ile 9999 arasında olmalı: Seviye"
+
+
+def test_the_status_of_a_tool_says_when_it_counts_bytes(in_language):
+    api = Api()
+    in_language()
+    with api._tool_run(5, "bepinex_install"):
+        report = api._tool_progress(5)
+        for step, bytes_counted in (
+            (msg("tools.message.downloading_bepinex"), True),
+            (msg("tools.message.downloading", name="SW_Decensor"), True),
+            ("Downloading maps/a.png", False),
+        ):
+            report(1, 2, step)
+            assert api._tool_status[5]["downloading"] is bytes_counted
 
 
 def test_write_refusals(tmp_path, monkeypatch):

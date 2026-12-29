@@ -2,7 +2,7 @@
 
 Each file here is one language. You don't need to write code, and you can do everything on the GitHub website.
 
-wLib does not show other languages yet: some messages are not in these files, and most texts have no translation. What you translate now will be used once a language can be chosen.
+wLib does not show other languages yet, because most texts have no translation. What you translate now will be used once a language can be chosen.
 
 - `en.json` is the English text. Please don't change it, only read it.
 - Every other file is a translation. `tr.json` is Turkish, for example.
@@ -40,13 +40,19 @@ The first part of a name is the area of the app:
 | `game` | The window of one game |
 | `tools` | Mods, saves, recipes, and the tools for RPG Maker, Unity and videos |
 | `discover`, `updates`, `downloads`, `stats` | The pages with these names |
-| `add` | Adding games: the dialog, a folder of games, other apps, DLsite |
-| `install` | Installing a game from an archive |
+| `add` | Adding games: the dialog, a folder of games, other apps, DLsite, and installing a game from an archive |
 | `storage`, `sync`, `backup`, `extension`, `diagnostics` | The pages with these names; `backup` is Import / Export |
 | `news` | What's new, and updates of wLib itself |
 | `setup` | The steps of the first start |
 | `settings` | Settings; the next part is the section |
 | `tray` | The menu of the tray icon |
+| `notice` | Notifications of the desktop |
+| `window` | Small windows of wLib's own: moving the data folder, "wLib cannot start", the DLsite sign-in, and the player for web games |
+| `internal` | Rare technical errors, such as a broken file; the next part is the module |
+
+When the next part is `message` (`game.message.launch_failed`), wLib shows the text after something happened, most often an error. A value such as `{{reason}}` can be another text of the file, or a text of the system.
+
+**Start with the other areas.** `internal` can wait or stay empty: those texts almost never show, and English is fine there.
 
 **Search words:** a text whose name ends with `.keywords` is not a sentence and never shows. It has the words that find a row in the search of Settings. Write the words that people in your language would search for, with spaces between them. You don't need to keep the English ones: they always work too.
 

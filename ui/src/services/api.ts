@@ -189,10 +189,28 @@ export interface ApiErrorResult {
   mock?: boolean;
 }
 
+/** What the error of a download is about (`hint()` in core/downloads/failures.py). */
+export type DownloadErrorHint =
+  | "" | "lc_check" | "lc_sign_in" | "lc_downloads_off" | "lc_plus" | "lc_switch" | "complete" | "disk_space"
+  | "not_saved" | "quota" | "buzzheavier_off" | "rpdl_sign_in" | "f95_sign_in" | "sign_in" | "timed_out"
+  | "challenge" | "open_in_browser" | "old_extension" | "extension";
+
+/** What core/check_errors.py read in the error of an update check. */
+export interface UpdateCheckErrorFields {
+  /** The HTTP status that the error names. */
+  http_status?: number;
+  /** The seconds that F95Zone asked wLib to wait. */
+  retry_after?: number;
+  /** `error_code` is `run_failed`: why, without "Update check failed". */
+  error_reason?: string;
+}
+
 export interface ApiBasicResponse {
   success?: boolean;
   error?: string;
   error_code?: string;
+  /** For the download calls. */
+  error_hint?: DownloadErrorHint;
   mock?: boolean;
   code?: string;
 }
@@ -656,6 +674,8 @@ export interface LaunchGameResponse extends ApiBasicResponse {
   notice?: string;
   /** Set with code "web_media_unsupported". */
   media?: WebMediaInfo;
+  /** Where refused launch commands can be reviewed. */
+  open?: "settings" | "game";
 }
 
 export interface FfmpegInstallHint {
@@ -901,7 +921,7 @@ export interface GameModNotice {
   complete: boolean;
 }
 
-export interface UpdateCheckResponse extends ApiBasicResponse {
+export interface UpdateCheckResponse extends ApiBasicResponse, UpdateCheckErrorFields {
   latest_site?: GameRecord["latest_site"];
   note?: string;
   skipped?: boolean;
@@ -969,7 +989,7 @@ export interface BulkUpdateStartResponse extends ApiBasicResponse {
   delay_seconds?: number;
 }
 
-export interface BulkUpdateResultItem {
+export interface BulkUpdateResultItem extends UpdateCheckErrorFields {
   latest_site?: GameRecord["latest_site"];
   note?: string;
   id: number;
@@ -1006,7 +1026,7 @@ export interface RefreshInfoPrevious {
   user_f95_tags?: string;
 }
 
-export interface UpdateStatusResponse extends ApiBasicResponse {
+export interface UpdateStatusResponse extends ApiBasicResponse, UpdateCheckErrorFields {
   running: boolean;
   outcome?: "idle" | "running" | "completed" | "cancelled" | "failed";
   cancelling?: boolean;
@@ -1559,6 +1579,9 @@ export interface DownloadQueueJob {
   position: number;
   error_code: DownloadFailureCode | "";
   error_text: string;
+  error_hint?: DownloadErrorHint;
+  /** `file_type`: why wLib cannot install this type of file, as a sentence. */
+  error_detail?: string;
   bytes_done: number;
   bytes_total: number | null;
   /** Bytes per second while running. */
@@ -1721,6 +1744,8 @@ export interface ArchiveInstallStatus {
   /** Extracted bytes so far and the archive's unpacked size (0 when unknown). */
   done: number;
   total: number;
+  /** True while `done` counts toward `total` (extracting or copying). */
+  measured?: boolean;
   /** True until the new version starts moving into place. */
   cancellable?: boolean;
 }
@@ -3230,6 +3255,8 @@ export interface GameToolStatus extends ApiBasicResponse {
   done: number;
   total: number;
   current: string;
+  /** Then `done` and `total` are bytes. Every other step counts files. */
+  downloading: boolean;
   cancel: boolean;
 }
 
@@ -4514,7 +4541,7 @@ export interface DiscoverGameDetails extends Omit<DiscoverCard, "sites"> {
    * that provider and `identities` what Download saves for a new game (both
    * forum threads, or one other identity).
    */
-  download: { available: boolean; reason: string; site?: string; identities?: string[] };
+  download: { available: boolean; reason: string; download_code?: "lc_plus"; site?: string; identities?: string[] };
   /** Identities Wishlist can save (`key` is `site:id`), in site order. */
   identities?: GameMatchIdentity[];
   /** The identity Wishlist saves by default ("" for none). */

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DownloadFailureCode, DownloadQueueJob, DownloadQueueState, UpdateDownloadJob } from "../services/api";
+import { useLanguage } from "../i18n/index.ts";
+import type { DownloadErrorHint, DownloadFailureCode, DownloadQueueJob, DownloadQueueState, UpdateDownloadJob } from "../services/api";
 import {
   FAILURE_ACTION_LABELS,
   awaitsSeedAnswer,
@@ -89,7 +91,7 @@ test("a saved F95 download that needs a fresh link offers Continue in browser", 
 });
 
 test("an older extension prompts for an update", () => {
-  const waiting = job({ state: "attention", error_code: "extension", error_text: "Update the wLib extension to download in-app" });
+  const waiting = job({ state: "attention", error_code: "extension", error_text: "⟦Güncelle⟧", error_hint: "old_extension" });
   assert.equal(failureInfo(waiting).sentence, "Update the wLib extension to download in-app.");
 });
 
@@ -161,15 +163,29 @@ test("every failure code has a sentence and fitting actions", () => {
   assert.ok(!failureInfo(job({ state: "attention", error_code: "removed" })).actions.includes("retry"));
   assert.ok(failureInfo(job({ state: "attention", error_code: "mirror_gone" })).actions.includes("another"));
   assert.ok(failureInfo(job({ state: "attention", kind: "torrent", error_code: "sign_in" })).actions.includes("settings"));
-  assert.match(failureInfo(job({ state: "attention", error_code: "sign_in", error_text: "Sign in to F95Zone in your browser" })).sentence, /F95Zone/);
+  assert.match(failureInfo(job({ state: "attention", error_code: "sign_in", error_text: "⟦Oturum aç⟧", error_hint: "f95_sign_in" })).sentence, /F95Zone/);
+});
+
+test("each error of a download has the sentence and the buttons of its code and hint", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/download_errors.json", import.meta.url), "utf8")) as {
+    error: string; site?: "f95" | "lc"; kind?: "host" | "torrent"; code: DownloadFailureCode; hint: DownloadErrorHint; detail: string; row: unknown;
+  }[];
+  for (const { error, site, kind, code, hint, detail, row } of cases) {
+    const failed = job({
+      state: "attention", kind: kind ?? "host", error_code: code, error_text: error, error_hint: hint, error_detail: detail,
+      source: site ? { site } : {},
+    });
+    assert.deepEqual(failureInfo(failed), row, error);
+  }
 });
 
 test("a refused file type names the type and does not blame the mirror", () => {
-  const refused = (error_text: string) => failureInfo(job({ state: "attention", error_code: "file_type", error_text }));
-  const apk = refused("File type not supported: wLib cannot install .apk files");
+  const refused = (error_detail: string) =>
+    failureInfo(job({ state: "attention", error_code: "file_type", error_text: "⟦Dosya türü⟧", error_detail }));
+  const apk = refused("wLib cannot install .apk files.");
   assert.equal(apk.sentence, "wLib cannot install .apk files.");
   assert.deepEqual(apk.actions, ["another", "remove"]);
-  assert.equal(refused("File type not supported: an .AppImage file runs only on Linux").sentence, "An .AppImage file runs only on Linux.");
+  assert.equal(refused("An .AppImage file runs only on Linux.").sentence, "An .AppImage file runs only on Linux.");
   assert.equal(refused("").sentence, "wLib cannot install this type of file.");
   for (const info of [apk, refused("")]) assert.doesNotMatch(info.sentence, /mirror|damaged|valid/i);
   assert.doesNotMatch(failureInfo(job({ state: "attention", error_code: "invalid" })).sentence, /valid archive/);
@@ -179,7 +195,7 @@ test("download switch failures offer the extension guide first", () => {
   const buzzheavier = job({ state: "attention", error_code: "permission", source: { host: "buzzheavier" } });
   const lewdCorner = job({
     state: "attention", error_code: "unknown", source: { site: "lc" },
-    error_text: "Turn on LewdCorner downloads in the wLib extension settings",
+    error_text: "⟦LewdCorner⟧", error_hint: "lc_downloads_off",
   });
   const removed = job({ state: "attention", error_code: "removed", source: { host: "buzzheavier" } });
   assert.deepEqual(rowActions(buzzheavier), ["extension", "retry", "another", "remove"]);
@@ -194,6 +210,17 @@ test("a failure says how far the download got", () => {
   const disk = failureInfo(job({ state: "attention", error_code: "disk", bytes_done: 0, bytes_total: 10 * MIB }), 2 * MIB);
   assert.match(disk.sentence, /needs 10\.0 MiB and 2\.0 MiB is free/);
   assert.match(failureInfo(job({ state: "attention", error_code: "unknown", error_text: "Odd" })).sentence, /^Odd\./);
+});
+
+test("an unknown failure shows its reason, with the full stop that English had", context => {
+  context.after(() => useLanguage("en", {}, []));
+  const sentence = (error_text: string, bytes_done = 0) => failureInfo(job({ state: "attention", error_code: "unknown", error_text, bytes_done, bytes_total: 100 })).sentence;
+  assert.equal(sentence("Odd"), "Odd.");
+  assert.equal(sentence("Odd."), "Odd.");
+  assert.equal(sentence("Odd.", 43), "Odd.. It stopped at 43%.");
+  useLanguage("tr", {}, []);
+  assert.equal(sentence("Garip"), "Garip");
+  assert.equal(sentence("Bekleniyor..."), "Bekleniyor...");
 });
 
 test("progress text with known and unknown sizes", () => {
@@ -393,11 +420,11 @@ test("LewdCorner checks and failures appear under Needs you", () => {
   assert.equal(sectionOf(checking), "needs");
   assert.equal(stateText(checking), check);
   assert.match(failureInfo(checking).sentence, /Finish the LewdCorner check/);
-  const expired = job({source: {site: "lc"}, state: "attention", error_code: "check_timeout", error_text: check});
+  const expired = job({source: {site: "lc"}, state: "attention", error_code: "check_timeout", error_text: "⟦Denetim⟧", error_hint: "lc_check"});
   assert.equal(failureInfo(expired).sentence, check);
   assert.ok(failureInfo(expired).actions.includes("retry"));
   const signIn = "Sign in to LewdCorner in your browser";
-  assert.equal(failureInfo(job({error_code: "sign_in", error_text: signIn})).sentence, signIn);
+  assert.equal(failureInfo(job({error_code: "sign_in", error_text: "⟦Oturum aç⟧", error_hint: "lc_sign_in"})).sentence, signIn);
 });
 
 test("finished host download carries its saved archive password into the install request", () => {

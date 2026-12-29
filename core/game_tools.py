@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Final, Protocol
 
 from core.drive_names import NameMapper, has_unsafe_drive_part
+from core.messages import msg, size_text
 
 ENGINE_RENPY = "renpy"
 ENGINE_RPGM = "rpgm"
@@ -54,7 +55,9 @@ def create_temp_file(path: str, suffix: str = PARTIAL_SUFFIX) -> tuple[int, str]
             return os.open(temporary, _TEMP_FLAGS, 0o666), temporary
         except FileExistsError:
             continue
-    raise FileExistsError(errno.EEXIST, "No free temporary file name", path)
+    raise FileExistsError(
+        errno.EEXIST, msg("internal.game_tools.no_free_temporary_file_name"), path
+    )
 
 
 class GameToolError(Exception):
@@ -65,7 +68,7 @@ def game_tool_folder(row: Mapping[str, object]) -> str:
     """The folder of the stored executable, where engine files are looked up."""
     exe_path = str(row.get("exe_path") or "").strip()
     if not exe_path:
-        raise ValueError("Game has no executable path")
+        raise ValueError(msg("tools.message.game_has_no_executable_path"))
     return os.path.dirname(os.path.abspath(exe_path))
 
 
@@ -138,11 +141,11 @@ def detect_engine(folder: str, exe_path: str = "") -> str:
 
 def format_bytes(size: int) -> str:
     value = float(size)
-    for unit in ("B", "KB", "MB", "GB"):
-        if value < 1024 or unit == "GB":
-            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+    for unit in ("b", "kb", "mb"):
+        if value < 1024:
+            return size_text(value, unit)
         value /= 1024
-    return f"{value:.1f} GB"
+    return size_text(value, "gb")
 
 
 # ── Shared extraction helpers ──
@@ -166,14 +169,12 @@ def is_inside(parent: str, child: str) -> bool:
 def validate_output_folder(game_folder: str, output: str) -> str:
     """The real path of an existing absolute folder outside the game folder."""
     if not output or not os.path.isabs(output):
-        raise GameToolError("Choose an output folder")
+        raise GameToolError(msg("tools.message.choose_output_folder"))
     if not os.path.isdir(output):
-        raise GameToolError("The output folder does not exist")
+        raise GameToolError(msg("tools.message.output_folder_does_not_exist"))
     real_output = os.path.realpath(output)
     if is_inside(os.path.realpath(game_folder), real_output):
-        raise GameToolError(
-            "Choose a folder outside the game folder, or extract into the game folder"
-        )
+        raise GameToolError(msg("tools.message.choose_folder_outside_game_folder"))
     return real_output
 
 
@@ -296,6 +297,9 @@ def check_free_space(
             continue
         if free < total:
             raise GameToolError(
-                f"Not enough free space: need {format_bytes(total)}, "
-                + f"have {format_bytes(free)}."
+                msg(
+                    "common.message.not_enough_free_space",
+                    needed=format_bytes(total),
+                    free=format_bytes(free),
+                )
             )

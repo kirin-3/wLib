@@ -491,3 +491,22 @@ def test_network_folder(
     result = _install(library, _file(tmp_path / "in"), game_id=game_id)
     assert result["removed_old"] is True
     assert _files(library / "Game" / "1.0") == {"Game.exe"}
+
+
+def test_the_step_of_a_copied_folder_is_translated(tmp_path: Path, in_language) -> None:
+    source = tmp_path / "torrent"
+    staging = tmp_path / "staging"
+    source.mkdir()
+    staging.mkdir()
+    _ = _file(source)
+    stages: list[str] = []
+    _ = ai._place_folder(  # pyright: ignore[reportPrivateUsage]
+        str(source),
+        str(staging),
+        seeding=True,
+        workers=1,
+        cancel=None,
+        progress=stages.append,
+    )
+    assert stages == ["copying"]
+    assert in_language()(stages) == ["⟦copying⟧"]

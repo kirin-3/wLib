@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Literal, final, override
 from urllib.parse import quote, unquote, urlsplit
 
 from core.host_platform import is_windows
+from core.i18n import LANGUAGE_ARGUMENT, file_type, start_helper, t
 
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QApplication
@@ -37,10 +38,15 @@ FLASH_PAGE = "__wlib_flash__.html"
 EXPORTS_DIR = "exports"
 _EXTERNAL_LINK_SCHEMES = ("http", "https", "mailto")
 USAGE = (
-    "Usage: wlib --play-web --root <game dir> --entry <relative path> "
+    "Usage: wlib --play-web --root <game dir> --entry <relative path> "  # i18n-ignore: the command line
     "--profile <storage dir> --title <title> [--flash] [--offline] "
-    "[--links open|ignore] [--devtools] [--sandboxed]"
+    "[--links open|ignore] [--devtools] [--sandboxed] [--language <code>]"
 )
+VALUE_ARGUMENTS = {
+    *("--root", "--entry", "--profile", "--title", "--links"),
+    LANGUAGE_ARGUMENT,
+}
+APP_TITLE = "wLib Web Player"  # i18n-ignore: the name of the app
 
 EXTRA_CONTENT_TYPES = {
     ".wasm": "application/wasm",
@@ -83,6 +89,8 @@ class PlayerArgs:
     links: LinkMode = "open"
     devtools: bool = False
     sandboxed: bool = False
+    # The code of the language of wLib, "" for English.
+    language: str = ""
 
 
 def parse_args(argv: list[str]) -> PlayerArgs:
@@ -95,7 +103,7 @@ def parse_args(argv: list[str]) -> PlayerArgs:
         if arg in ("--flash", "--offline", "--devtools", "--sandboxed"):
             flags.add(arg)
             index += 1
-        elif arg in ("--root", "--entry", "--profile", "--title", "--links"):
+        elif arg in VALUE_ARGUMENTS:
             if index + 1 >= len(argv):
                 raise UsageError(f"{arg} needs a value")
             values[arg] = argv[index + 1]
@@ -117,7 +125,8 @@ def parse_args(argv: list[str]) -> PlayerArgs:
         root=root,
         entry=entry,
         profile=os.path.abspath(values["--profile"]),
-        title=values.get("--title", "").strip() or "wLib Web Player",
+        title=values.get("--title", "").strip() or APP_TITLE,
+        language=values.get(LANGUAGE_ARGUMENT, ""),
         flash="--flash" in flags,
         offline="--offline" in flags,
         links=links,  # type: ignore[arg-type]
@@ -166,9 +175,11 @@ def file_picker_filter(accepted: Iterable[str | None]) -> str:
         and len(entry) > 1
         and all(char.isalnum() or char in ".-_" for char in entry)
     ]
-    all_files = "All files (*)"
+    all_files = file_type("common.file_type.all_files", "*")
     return (
-        f"Accepted files ({' '.join(patterns)});;{all_files}" if patterns else all_files
+        f"{t('window.player.accepted_files')} ({' '.join(patterns)});;{all_files}"
+        if patterns
+        else all_files
     )
 
 
@@ -295,7 +306,7 @@ window.addEventListener("load", function () {{
   player.load({{url: "{SCHEME}://{GAME_HOST}/{src}", autoplay: "on", unmuteOverlay: "hidden", openUrlMode: "deny"}});
 }});
 </script></body></html>
-"""
+"""  # i18n-ignore: a page
     return body.encode("utf-8")
 
 
@@ -329,7 +340,7 @@ def ruffle_bootstrap_source() -> str:
     observer.observe(document, {{childList: true}});
   }}
 }})();
-"""
+"""  # i18n-ignore: a script
 
 
 def classify_navigation(
@@ -376,7 +387,9 @@ def _open_system_target(target: str) -> bool:
     if is_windows():
         opened, _error = host_platform.open_windows_system_target(target)
         return bool(opened)
-    opened, _error = host_platform.open_on_host(target, "No opener found")
+    opened, _error = host_platform.open_on_host(
+        target, "No opener found"
+    )  # i18n-ignore: for the log
     return opened
 
 
@@ -509,6 +522,7 @@ def pane_sizes(width: int, variables: bool | None, devtools: bool | None) -> lis
 
 def run(args: PlayerArgs) -> int:
     """Open the player window and block until it closes."""
+    start_helper(args.language)
     # Qt types are imported here so the helpers above need no display or Qt.
     from PyQt6.QtCore import (
         QByteArray,
@@ -551,7 +565,7 @@ def run(args: PlayerArgs) -> int:
 
     os.makedirs(args.profile, exist_ok=True)
     app = QApplication([sys.argv[0]])
-    app.setApplicationName("wLib Web Player")
+    app.setApplicationName("wLib Web Player")  # i18n-ignore: the name of the app
 
     ruffle_dir = ruffle_root()
     exports = os.path.join(args.profile, EXPORTS_DIR)
@@ -561,7 +575,7 @@ def run(args: PlayerArgs) -> int:
 
     def ensure_exports_folder() -> None:
         if os.path.islink(exports):
-            raise OSError("The exports folder is a symbolic link.")
+            raise OSError(t("window.player.exports_folder_symbolic_link"))
         os.makedirs(exports, exist_ok=True)
 
     class SchemeHandler(QWebEngineUrlSchemeHandler):
@@ -626,7 +640,9 @@ def run(args: PlayerArgs) -> int:
             try:
                 ensure_exports_folder()
             except OSError as exc:
-                show_export_message("Could not open exports folder", str(exc))
+                show_export_message(
+                    t("window.player.could_not_open_exports_folder"), str(exc)
+                )
                 return []
 
             start = self.last_pick_folder or exports
@@ -635,7 +651,7 @@ def run(args: PlayerArgs) -> int:
             if mode == selection.FileSelectUploadFolder:
                 folder = QFileDialog.getExistingDirectory(
                     window,
-                    "Choose folder",
+                    t("window.player.choose_folder"),
                     start,
                     options=picker_options | QFileDialog.Option.ShowDirsOnly,
                 )
@@ -643,7 +659,7 @@ def run(args: PlayerArgs) -> int:
             elif mode == selection.FileSelectOpenMultiple:
                 files, _ = QFileDialog.getOpenFileNames(
                     window,
-                    "Choose files",
+                    t("window.player.choose_files"),
                     start,
                     name_filter,
                     options=picker_options,
@@ -651,7 +667,7 @@ def run(args: PlayerArgs) -> int:
             elif mode == selection.FileSelectOpen:
                 path, _ = QFileDialog.getOpenFileName(
                     window,
-                    "Choose file",
+                    t("window.player.choose_file"),
                     start,
                     name_filter,
                     options=picker_options,
@@ -752,7 +768,10 @@ def run(args: PlayerArgs) -> int:
                 # attached, and it cannot make the pane, so use ours: it shows
                 # the pane first and then inspects.
                 replacement = QAction(
-                    inspect.text() if inspect is not None else "Inspect", menu
+                    inspect.text()
+                    if inspect is not None
+                    else t("window.player.inspect"),
+                    menu,
                 )
                 _ = replacement.triggered.connect(inspect_element)
                 if listed:
@@ -763,7 +782,7 @@ def run(args: PlayerArgs) -> int:
             if listed:
                 menu.removeAction(inspect)
             if edit_key.isEnabled():
-                edit = QAction("Edit variables", menu)
+                edit = QAction(t("window.player.edit_variables"), menu)
                 _ = edit.triggered.connect(toggle_variables)
                 menu.addAction(edit)
             # Keep the Python wrapper alive until Qt closes the popup.
@@ -850,7 +869,9 @@ def run(args: PlayerArgs) -> int:
                     )
 
             action = message.addButton(
-                "Copy path" if args.sandboxed else "Open folder",
+                t("window.player.copy_path")
+                if args.sandboxed
+                else t("window.player.open_folder"),
                 QMessageBox.ButtonRole.ActionRole,
             )
             if action is not None:
@@ -859,7 +880,9 @@ def run(args: PlayerArgs) -> int:
         message.show()
 
     report_folder_failure = gui_thread_relay(
-        lambda folder: show_export_message("Could not open exports folder", folder)
+        lambda folder: show_export_message(
+            t("window.player.could_not_open_exports_folder"), folder
+        )
     )
 
     taken: set[str] = set()
@@ -870,7 +893,7 @@ def run(args: PlayerArgs) -> int:
             ensure_exports_folder()
         except OSError as exc:
             request.cancel()
-            show_export_message("Download failed", str(exc))
+            show_export_message(t("window.player.download_failed"), str(exc))
             return
         if args.sandboxed:
             path = unique_export_path(exports, name, taken)
@@ -878,7 +901,7 @@ def run(args: PlayerArgs) -> int:
         else:
             path, _ = QFileDialog.getSaveFileName(
                 window,
-                "Save as",
+                t("window.player.save_as"),
                 os.path.join(exports, name),
                 options=picker_options,
             )
@@ -901,11 +924,14 @@ def run(args: PlayerArgs) -> int:
                 saved_path = os.path.join(
                     request.downloadDirectory(), request.downloadFileName()
                 )
-                show_export_message("Download saved", saved_path, saved_path)
+                show_export_message(
+                    t("window.player.download_saved"), saved_path, saved_path
+                )
             else:
                 show_export_message(
-                    "Download failed",
-                    request.interruptReasonString() or "The download did not finish.",
+                    t("window.player.download_failed"),
+                    request.interruptReasonString()
+                    or t("window.player.download_did_not_finish"),
                 )
 
         _ = request.isFinishedChanged.connect(on_finished)

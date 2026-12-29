@@ -13,9 +13,11 @@ import os
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from core.messages import msg
+
 _log = logging.getLogger(__name__)
 
-PREFIX_IN_FOLDER = "The folder contains the Wine prefix that this game uses."
+PREFIX_IN_FOLDER = msg("settings.message.folder_contains_wine_prefix_game_uses")
 
 
 def _absolute(path: object) -> str:
@@ -133,8 +135,8 @@ class InstallPrefixes:
                 continue
             except OSError as exc:
                 _log.error("Could not move the Wine prefix to the new version: %s", exc)
-            problem = (
-                f"The game's Wine prefix could not be moved, so it stays at {kept_at}."
+            problem = msg(
+                "settings.message.games_wine_prefix_could_not_moved", folder=kept_at
             )
             self._point_settings_at(backup, rel, game_id)
         return problem

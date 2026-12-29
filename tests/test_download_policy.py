@@ -327,7 +327,7 @@ def test_a_preferred_site_that_is_not_offered_is_explained_and_not_turned_on():
         game,
         [_option("f95", "1.2")],
         policy,
-        unavailable={"lc": "it is turned off in Settings"},
+        unavailable={"lc": "off"},
     )
     assert ranking["recommended"] == "f95"
     assert [site["site"] for site in ranking["sites"]] == ["f95"]
@@ -441,7 +441,7 @@ def test_f95_opens_before_the_primary_source_without_one_latest_site(latest):
 def test_a_tracked_site_that_is_not_offered_is_explained():
     game = {"latest_site": "lc", "latest_version": "1.2"}
     options = [_option("f95", "1.1"), _option("ryuugames", "V1.2")]
-    ranking = _rank(game, options, unavailable={"lc": "it is turned off in Settings"})
+    ranking = _rank(game, options, unavailable={"lc": "off"})
     assert ranking["fallback"] == (
         "LewdCorner has the tracked version, but it is turned off in Settings."
     )
@@ -481,12 +481,30 @@ def test_purchase_preference_promotes_only_an_exact_verified_purchase():
         {"latest_site": ""},
         [_option("f95")],
         prefer,
-        unavailable={"dlsite": "you are not signed in to DLsite"},
+        unavailable={"dlsite": "purchase_signed_out"},
     )
     assert lost["recommended"] == "f95"
     assert lost["fallback"] == (
         "No verified DLsite purchase can be used: you are not signed in to DLsite."
     )
+
+
+@pytest.mark.parametrize(
+    ("why", "text"),
+    [
+        ("off", "it is turned off in Settings"),
+        ("purchase_expired", "your DLsite sign-in expired"),
+        ("purchase_signed_out", "you are not signed in to DLsite"),
+        ("purchase_missing", "this DLsite account has no purchase of this game"),
+    ],
+)
+def test_a_tracked_dlsite_version_that_cannot_be_downloaded_is_explained(why, text):
+    ranking = _rank(
+        {"latest_site": "dlsite", "latest_version": "1.2"},
+        [_option("f95", "1.2")],
+        unavailable={"dlsite": why},
+    )
+    assert ranking["fallback"] == f"DLsite has the tracked version, but {text}."
 
 
 def test_only_an_uncertain_site_is_still_offered_for_review():

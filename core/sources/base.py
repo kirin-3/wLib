@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Literal, NotRequired, Protocol, TypedDict, cast
 
 from core.changelog import ParsedChangelog
+from core.messages import msg
 from core.source_choices import BUILTIN_PROVIDER_ORDER
 from core.sources.fields import FieldContract
 
@@ -148,7 +149,10 @@ def build_read_from_thread(result: Mapping[str, object]) -> BuildRead:
     if not result.get("success"):
         code = result.get("code")
         return build_read_failure(
-            str(result.get("error") or "Could not load download links"),
+            str(
+                result.get("error")
+                or msg("common.message.could_not_load_download_links")
+            ),
             code if isinstance(code, str) else "",
         )
     builds = result.get("builds")

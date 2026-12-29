@@ -7,7 +7,7 @@ async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(`${step}: ${message}`); };
   const viewport = page.viewportSize();
   const keys = [
-    "wlib-mock-games", "wlib-mock-launch-targets", "wlib-mock-platform", "wlib-mock-settings", "wlib-mock-source-hints",
+    "wlib-mock-games", "wlib-mock-launch-targets", "wlib-mock-platform", "wlib-mock-settings", "wlib-mock-source-hints", "wlib-mock-source-kind",
     "wlib-mock-browse-archive", "wlib-interface-scale", "wlib-tv-mode", "wlib-library-view-state", "wlib-theme", "wlib-ui-motion",
   ];
   const previous = await page.evaluate((list) => list.map((key) => [key, localStorage.getItem(key)]), keys);
@@ -106,6 +106,20 @@ async (page) => {
       await dialog.getByRole("progressbar", { name: "Install progress" }).waitFor();
       await dialog.getByText("Installed to").waitFor({ timeout: 8000 });
       await close();
+
+      step = `${theme} a folder has no percent`;
+      await page.evaluate(() => localStorage.setItem("wlib-mock-source-kind", "folder"));
+      await open();
+      await choose("/downloads/Torrent-1.0.zip");
+      await installButton("Install game").click();
+      // The second look at the progress has a size.
+      await dialog.getByText("copying").waitFor({ timeout: 5000 });
+      await page.waitForTimeout(1500);
+      check(/copying(?! \d)/.test(await dialog.innerText()), "a copied folder shows a percent");
+      check(await dialog.getByRole("progressbar").count() === 0, "a copied folder shows a progress bar");
+      await dialog.getByText("Installed to").waitFor({ timeout: 8000 });
+      await close();
+      await page.evaluate(() => localStorage.removeItem("wlib-mock-source-kind"));
 
       step = `${theme} archive as before`;
       await open();

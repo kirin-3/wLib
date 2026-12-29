@@ -30,6 +30,7 @@ from core.host_platform import (
     host_which,
     proton_compat_data_path,
 )
+from core.messages import msg
 
 _log = logging.getLogger("wlib.umu")
 
@@ -146,8 +147,10 @@ def required_runtime(runner: str) -> str:
         return "steamrt4"
     except UnicodeDecodeError as exc:
         raise _RuntimeManifestError(
-            f"Proton manifest {manifest_path} contains invalid UTF-8. "
-            + "Repair the file or reinstall the selected Proton build."
+            msg(
+                "settings.message.proton_manifest_contains_invalid_utf_8",
+                path=manifest_path,
+            )
         ) from exc
     match = re.search(r'"require_tool_appid"\s*"(\d+)"', content)
     return _RUNTIME_FOLDERS.get(match.group(1) if match else "", "steamrt4")
@@ -226,9 +229,7 @@ def resolve_codename(runner: str) -> str:
         ]
 
     if not candidates:
-        raise ValueError(
-            f"No installed {runner} build was found. Prepare it in Settings first."
-        )
+        raise ValueError(msg("settings.message.no_installed_build_found", name=runner))
     return os.path.dirname(max(candidates, key=version_key))
 
 
@@ -276,12 +277,12 @@ def build_umu_invocation(
 ) -> tuple[list[str], dict[str, str]]:
     umu, _ = locate_umu()
     if not umu:
-        raise ValueError("umu-launcher is missing. Install it in Settings.")
+        raise ValueError(msg("game.message.umu_launcher_missing"))
     compat = proton_compat_data_path(prefix)
     pfx = os.path.join(compat, "pfx")
     if os.path.islink(pfx) and os.path.realpath(pfx) != os.path.realpath(compat):
         raise ValueError(
-            f"The pfx link in {compat} points elsewhere and umu would replace it."
+            msg("settings.message.pfx_link_in_points_elsewhere", folder=compat)
         )
     os.makedirs(compat, exist_ok=True)
     selected = (
@@ -300,13 +301,17 @@ def build_umu_invocation(
         (
             "PROTONPATH",
             proton_path,
-            "select the Proton version in the game's settings instead",
+            "select the Proton version in the game's settings instead",  # i18n-ignore: for the log
         ),
-        ("PROTON_VERB", "waitforexitandrun", "wLib needs it to track playtime"),
+        (
+            "PROTON_VERB",
+            "waitforexitandrun",
+            "wLib needs it to track playtime",  # i18n-ignore: for the log
+        ),
         (
             "UMU_FOLDERS_PATH",
             umu_folders_path,
-            "the shared runtime folder is set before launch; prepare it in Settings",
+            "the shared runtime folder is set before launch; prepare it in Settings",  # i18n-ignore: for the log
         ),
     ):
         value = env.get(key)
@@ -370,15 +375,15 @@ def download_release(progress: Callable[[str, int, int], None]) -> str:
             ),
         )
 
-    progress("Fetching release info", 0, 0)
+    progress(msg("settings.message.fetching_release_info"), 0, 0)
     with request(_RELEASE_URL) as response:
         release = cast(object, json.load(response))
     if not isinstance(release, dict):
-        raise ValueError("Invalid release metadata.")
+        raise ValueError(msg("internal.umu.invalid_release_metadata"))
     release_data = cast(dict[str, object], release)
     raw_assets = release_data.get("assets")
     if not isinstance(raw_assets, list):
-        raise ValueError("Invalid release assets.")
+        raise ValueError(msg("internal.umu.invalid_release_assets"))
     assets: list[dict[str, str]] = []
     for item in cast(list[object], raw_assets):
         if isinstance(item, dict):
@@ -388,11 +393,11 @@ def download_release(progress: Callable[[str, int, int], None]) -> str:
         (a for a in assets if a.get("name", "").endswith("-zipapp.tar")), None
     )
     if not archive:
-        raise ValueError("The release has no zipapp archive.")
+        raise ValueError(msg("internal.umu.release_has_no_zipapp_archive"))
     name = archive["name"]
     digest = archive.get("digest") or ""
     if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
-        raise ValueError("The release has no valid SHA-256 digest.")
+        raise ValueError(msg("internal.umu.release_has_no_valid_sha_256"))
     expected: dict[str, str] = {"sha256": digest[7:].lower()}
     for algorithm in ("sha512", "sha256"):
         checksum = next(
@@ -415,10 +420,12 @@ def download_release(progress: Callable[[str, int, int], None]) -> str:
                 checksum_text,
             )
             if not match:
-                raise ValueError(f"Invalid {algorithm} checksum file.")
+                raise ValueError(
+                    msg("internal.umu.invalid_checksum_file", name=algorithm)
+                )
             value = match.group(1).lower()
             if algorithm == "sha256" and value != expected["sha256"]:
-                raise ValueError("Release SHA-256 checksums do not match.")
+                raise ValueError(msg("settings.message.release_sha_256_checksums_do"))
             expected[algorithm] = value
 
     folder = os.path.join(get_data_dir(), "umu")
@@ -436,22 +443,24 @@ def download_release(progress: Callable[[str, int, int], None]) -> str:
                 while chunk := response.read(1024 * 1024):
                     done += len(chunk)
                     if done > _MAX_ARCHIVE:
-                        raise ValueError("The umu archive is too large.")
+                        raise ValueError(msg("settings.message.umu_archive_too_large"))
                     _ = output.write(chunk)
-                    progress("Downloading umu", done, total)
-        progress("Verifying download", 0, 0)
+                    progress(msg("settings.message.downloading_umu"), done, total)
+        progress(msg("settings.message.verifying_download"), 0, 0)
         for algorithm, value in expected.items():
             with open(archive_path, "rb") as source:
                 actual = hashlib.file_digest(source, algorithm).hexdigest()
             if actual != value:
-                raise ValueError(f"The umu archive failed its {algorithm} check.")
-        progress("Extracting", 0, 0)
+                raise ValueError(
+                    msg("settings.message.umu_archive_failed_check", name=algorithm)
+                )
+        progress(msg("settings.message.extracting"), 0, 0)
         with tarfile.open(archive_path, "r:*") as tar:
             selected = None
             for member in tar:
                 path = PurePosixPath(member.name)
                 if path.is_absolute() or ".." in path.parts:
-                    raise ValueError("Unsafe path in umu archive.")
+                    raise ValueError(msg("internal.umu.unsafe_path_in_umu_archive"))
                 if member.name == "umu/umu-run":
                     if (
                         selected is not None
@@ -459,13 +468,15 @@ def download_release(progress: Callable[[str, int, int], None]) -> str:
                         or member.size <= 0
                         or member.size > _MAX_EXECUTABLE
                     ):
-                        raise ValueError("Invalid umu-run archive member.")
+                        raise ValueError(
+                            msg("internal.umu.invalid_umu_run_archive_member")
+                        )
                     selected = member
             if selected is None:
-                raise ValueError("The umu archive does not contain umu/umu-run.")
+                raise ValueError(msg("internal.umu.umu_archive_does_not_contain_umu"))
             source = tar.extractfile(selected)
             if source is None:
-                raise ValueError("Cannot read umu-run from the archive.")
+                raise ValueError(msg("internal.umu.cannot_read_umu_run_from_archive"))
             with (
                 source,
                 tempfile.NamedTemporaryFile(
@@ -477,7 +488,9 @@ def download_release(progress: Callable[[str, int, int], None]) -> str:
                 while remaining:
                     chunk = source.read(min(1024 * 1024, remaining))
                     if not chunk:
-                        raise ValueError("Incomplete umu-run archive member.")
+                        raise ValueError(
+                            msg("internal.umu.incomplete_umu_run_archive_member")
+                        )
                     _ = output.write(chunk)
                     remaining -= len(chunk)
         os.chmod(executable_path, 0o755)
@@ -510,9 +523,16 @@ class UmuDownload:
     def start(self) -> dict[str, object]:
         with self._lock:
             if self._status["running"]:
-                return {"success": False, "error": "umu is already downloading."}
+                return {
+                    "success": False,
+                    "error": msg("settings.message.umu_already_downloading"),
+                }
             self._status.update(
-                running=True, stage="Fetching release info", done=0, total=0, error=""
+                running=True,
+                stage=msg("settings.message.fetching_release_info"),
+                done=0,
+                total=0,
+                error="",
             )
         threading.Thread(target=self._run, daemon=True).start()
         return {"success": True}
@@ -558,10 +578,10 @@ def _prepare_failure(returncode: int, output: str) -> str:
         for word in (
             "network",
             "connection",
-            "timed out",
-            "name resolution",
-            "http error",
-            "urlopen error",
+            "timed out",  # i18n-ignore: words of errors
+            "name resolution",  # i18n-ignore: words of errors
+            "http error",  # i18n-ignore: words of errors
+            "urlopen error",  # i18n-ignore: words of errors
         )
     ):
         return "network"
@@ -641,17 +661,22 @@ class UmuRuntimePrepare:
     def start(self, prefix: str, runner: str) -> dict[str, object]:
         path, _ = locate_umu()
         if not path:
-            return {"success": False, "error": "umu-launcher is missing."}
+            return {
+                "success": False,
+                "error": msg("settings.message.umu_launcher_missing"),
+            }
         with self._lock:
             if self._status["running"]:
                 return {
                     "success": False,
-                    "error": "Runtime preparation is already running.",
+                    "error": msg(
+                        "settings.message.runtime_preparation_already_running"
+                    ),
                 }
             self._cancel.clear()
             self._status.update(
                 running=True,
-                stage="Preparing runtime",
+                stage=msg("settings.message.preparing_runtime"),
                 done=0,
                 error="",
                 error_class="",
@@ -667,7 +692,7 @@ class UmuRuntimePrepare:
             if not self._status["running"]:
                 return {
                     "success": False,
-                    "error": "Runtime preparation is not running.",
+                    "error": msg("settings.message.runtime_preparation_not_running"),
                 }
             self._cancel.set()
         return {"success": True}
@@ -744,7 +769,8 @@ class UmuRuntimePrepare:
                     else:
                         with self._lock:
                             self._status.update(
-                                error=tail.strip() or "Runtime preparation failed.",
+                                error=tail.strip()
+                                or msg("settings.umu.runtime_preparation_failed"),
                                 error_class=_prepare_failure(process.returncode, tail),
                             )
         except OSError as exc:

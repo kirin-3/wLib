@@ -14,6 +14,7 @@ from typing import cast
 
 from core import database
 from core.api_mixins.base import ApiBase
+from core.messages import msg
 from core.metadata_locks import effective_locked_fields
 from core.metadata_preferences import (
     COPYABLE_FIELDS,
@@ -48,7 +49,11 @@ def _load_game(game_id: int) -> dict[str, object] | None:
 
 
 def _not_found() -> dict[str, object]:
-    return {"success": False, "error": "Game not found", "error_code": "game_not_found"}
+    return {
+        "success": False,
+        "error": msg("common.message.no_such_game"),
+        "error_code": "game_not_found",
+    }
 
 
 def _error(exc: PreferenceError, field: object = None) -> dict[str, object]:
@@ -164,7 +169,10 @@ class FieldPreferencesMixin(ApiBase):
         name, sites = parsed
         written = write_field_orders({name: sites})
         if written is None:  # pragma: no cover - no expectation was given
-            return {"success": False, "error": "Could not save the order"}
+            return {
+                "success": False,
+                "error": msg("settings.field_order.could_not_save_the_order"),
+            }
         before, after = written
         changed = before.get(name, []) != after.get(name, [])
         token = ""
@@ -190,7 +198,9 @@ class FieldPreferencesMixin(ApiBase):
         if not isinstance(orders, dict) or not orders:
             return {
                 "success": False,
-                "error": "The orders must list at least one field.",
+                "error": msg(
+                    "internal.field_preferences.orders_must_list_at_least_one_text"
+                ),
                 "error_code": "invalid_order",
             }
         changes: dict[str, list[str]] = {}
@@ -201,7 +211,10 @@ class FieldPreferencesMixin(ApiBase):
             changes[parsed[0]] = parsed[1]
         written = write_field_orders(changes)
         if written is None:  # pragma: no cover - no expectation was given
-            return {"success": False, "error": "Could not save the orders"}
+            return {
+                "success": False,
+                "error": msg("settings.field_order.could_not_save_the_orders"),
+            }
         before, after = written
         changed = [
             field for field in changes if before.get(field, []) != after.get(field, [])
@@ -224,7 +237,10 @@ class FieldPreferencesMixin(ApiBase):
         """Reset every field to the automatic order. Returns an Undo token."""
         written = write_field_orders({field: [] for field in ORDERABLE_FIELDS})
         if written is None:  # pragma: no cover - no expectation was given
-            return {"success": False, "error": "Could not reset the orders"}
+            return {
+                "success": False,
+                "error": msg("settings.field_order.could_not_reset_the_orders"),
+            }
         before, after = written
         token = ""
         if before:
@@ -240,13 +256,16 @@ class FieldPreferencesMixin(ApiBase):
     def undo_metadata_field_order(self, token: object) -> dict[str, object]:
         """Put back the orders a change replaced, if nothing changed them since."""
         if not isinstance(token, str) or not token:
-            return {"success": False, "error": "Invalid undo token"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_undo_token"),
+            }
         with self._field_order_undo_lock:
             snapshot = self._field_order_undo.pop(token, None)
         if snapshot is None:
             return {
                 "success": False,
-                "error": "This change can no longer be undone.",
+                "error": msg("common.message.change_can_no_longer_undone"),
                 "error_code": "undo_expired",
             }
         written = write_field_orders(
@@ -256,7 +275,7 @@ class FieldPreferencesMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": "The order changed again since; it was kept.",
+                "error": msg("settings.message.order_changed_again_since"),
                 "error_code": "changed_since",
             }
         self._field_orders_changed()
@@ -278,7 +297,10 @@ class FieldPreferencesMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = _load_game(gid)
         if game is None:
             return _not_found()
@@ -289,7 +311,7 @@ class FieldPreferencesMixin(ApiBase):
         if normalized and name in effective_locked_fields(game):
             return {
                 "success": False,
-                "error": "Unlock this field before it can follow a source.",
+                "error": msg("settings.message.unlock_field_before_can_follow_source"),
                 "error_code": "field_locked",
                 "locked_fields": [name],
             }
@@ -307,7 +329,7 @@ class FieldPreferencesMixin(ApiBase):
             ):
                 return {
                     "success": False,
-                    "error": "This listing is not a source of the game now.",
+                    "error": msg("settings.message.listing_not_source_of_game_now"),
                     "error_code": "unavailable_listing",
                 }
         before = database.field_snapshot(game, [name])
@@ -349,11 +371,14 @@ class FieldPreferencesMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if not isinstance(field, str) or field not in COPYABLE_FIELDS:
             return {
                 "success": False,
-                "error": "This field cannot be copied.",
+                "error": msg("settings.message.field_cannot_copied"),
                 "error_code": "invalid_field",
             }
         if not isinstance(site, str) or site.strip().lower() not in (
@@ -361,7 +386,7 @@ class FieldPreferencesMixin(ApiBase):
         ):
             return {
                 "success": False,
-                "error": "This source cannot give this field.",
+                "error": msg("settings.message.source_cannot_give_field"),
                 "error_code": "incapable_provider",
             }
         site_id = site.strip().lower()
@@ -370,7 +395,7 @@ class FieldPreferencesMixin(ApiBase):
             return {
                 "success": False,
                 "error_code": "invalid_listing",
-                "error": "Invalid source listing.",
+                "error": msg("internal.field_preferences.invalid_source_listing"),
             }
         game = _load_game(gid)
         if game is None:
@@ -391,7 +416,7 @@ class FieldPreferencesMixin(ApiBase):
         if not value:
             return {
                 "success": False,
-                "error": "This source has no value for this field now.",
+                "error": msg("settings.message.source_has_no_value_for_field"),
                 "error_code": "unavailable_listing",
             }
         before = database.field_snapshot(game, [field])
@@ -406,7 +431,10 @@ class FieldPreferencesMixin(ApiBase):
         try:
             _ = database.update_game(gid, updates)
         except (ValueError, TypeError) as exc:
-            return {"success": False, "error": str(exc) or "Could not copy the value"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("settings.message.could_not_copy_value"),
+            }
         self.cover_cache.wake()
         self._schedule_steam_sync()
         return {

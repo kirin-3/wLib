@@ -12,11 +12,12 @@ import sqlite3
 
 from core import catalog_discover, database, discover_seen
 from core.api_mixins.discover import DiscoverMixin
+from core.messages import msg
 
-_BAD_DATE = "Unknown date"
-_NO_DATES = "This game catalog does not say when it added its games"
-_SAVE_FAILED = "Could not mark the games as seen"
-_UNDO_FAILED = "Could not bring back the new games"
+_BAD_DATE = msg("internal.discover_seen.unknown_date")
+_NO_DATES = msg("discover.message.game_catalog_does_not_say_when")
+_SAVE_FAILED = msg("discover.message.could_not_mark_games_as_seen")
+_UNDO_FAILED = msg("discover.message.could_not_bring_back_new_games")
 
 
 def _failed(error: str, code: str = "") -> dict[str, object]:

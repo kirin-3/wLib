@@ -16,6 +16,7 @@ from typing import NamedTuple
 from core import database
 from core import native_drop as drop
 from core.api_mixins.library import LibraryMixin
+from core.messages import msg
 
 
 def _failure(error_code: str, error: str) -> dict[str, object]:
@@ -48,7 +49,7 @@ class NativeDropMixin(LibraryMixin):
         if target_name == "cover":
             cover_game = self._coerce_db_id(game_id)
             if cover_game is None or database.get_game(cover_game) is None:
-                return _failure("game_not_found", "Game was not found")
+                return _failure("game_not_found", msg("common.message.game_not_found"))
         plan = drop.check_target(drop.plan_drop(paths, target_name), target_name)
         if not plan.ok:
             return _failure(plan.error_code, plan.error)
@@ -112,7 +113,7 @@ class NativeDropMixin(LibraryMixin):
             return _failure("drop_expired", drop.EXPIRED_MESSAGE)
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None or database.get_game(coerced_id) is None:
-            return _failure("game_not_found", "Game was not found")
+            return _failure("game_not_found", msg("common.message.game_not_found"))
         if cover.game_id != coerced_id:
             return _failure("drop_wrong_target", drop.EDITOR_CHANGED_MESSAGE)
         data = drop.checked_cover_bytes(cover)

@@ -546,7 +546,7 @@ def test_open_on_host_counts_running_opener_as_started(host_openers):
     thread.return_value.start.assert_called_once()
 
 
-def test_open_on_host_reports_every_failure(host_openers):
+def test_open_on_host_reports_every_failure(host_openers, in_language):
     processes = [_opener_process(4), _opener_process(2), _opener_process(-6)]
     with patch("subprocess.Popen", side_effect=processes):
         opened, error = host_openers.open_on_host("/games/g", "none")
@@ -554,6 +554,10 @@ def test_open_on_host_reports_every_failure(host_openers):
     assert error == (
         "xdg-open exited with code 4; gio exited with code 2; "
         "kde-open exited with code -6"
+    )
+    assert in_language()(error) == (
+        "⟦xdg-open exited with code 4⟧; ⟦gio exited with code 2⟧; "
+        "⟦kde-open exited with code -6⟧"
     )
 
 

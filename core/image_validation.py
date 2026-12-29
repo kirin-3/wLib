@@ -5,9 +5,11 @@ import io
 import os
 from typing import BinaryIO
 
+from core.messages import msg
+
 MAX_COVER_SIZE = 20 * 1024 * 1024
 MAX_TYPE_BOX_SIZE = 64 * 1024
-UNSUPPORTED_IMAGE = "The file is not a supported image (JPEG, PNG, WebP, GIF or AVIF)."
+UNSUPPORTED_IMAGE = msg("game.message.file_not_supported_image_jpeg_png")
 
 COVER_TYPES = {
     "jpg": "image/jpeg",
@@ -75,7 +77,7 @@ def inspect_image(stream: BinaryIO) -> tuple[str, bytes]:
         else os.fstat(stream.fileno()).st_size
     )
     if source_size > MAX_COVER_SIZE:
-        raise ValueError("The image is larger than 20 MiB.")
+        raise ValueError(msg("game.screenshots.image_is_larger_than_20"))
     header = stream.read(12)
     if header[4:8] == b"ftyp":
         size = int.from_bytes(header[:4], "big")

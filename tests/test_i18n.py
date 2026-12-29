@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from core import host_platform, i18n
+from core import host_platform, i18n, messages
 from core import translation_files as files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,8 +100,9 @@ def test_a_file_that_wlib_cannot_read(test_languages, capsys):
 
 
 def test_without_the_english_file_the_names_show(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(i18n, "locales_dir", lambda: str(tmp_path / "none"))
-    monkeypatch.setattr(i18n, "strict", False)
+    monkeypatch.setattr(messages, "_english", None)
+    monkeypatch.setattr(messages, "locales_dir", lambda: str(tmp_path / "none"))
+    monkeypatch.setattr(messages, "strict", False)
     i18n.start("", "")
     assert i18n.t("tray.open") == "tray.open"
     assert "Could not read the English texts" in capsys.readouterr().out
@@ -145,7 +146,7 @@ def test_an_unknown_name(monkeypatch, capsys):
     ):
         with pytest.raises(KeyError):
             call()
-    monkeypatch.setattr(i18n, "strict", False)
+    monkeypatch.setattr(messages, "strict", False)
     for _ in range(2):
         assert i18n.t("tray.nothing") == "tray.nothing"
         assert i18n.t_count("tray.open", 1) == "tray.open"
@@ -157,7 +158,7 @@ def test_an_unknown_name(monkeypatch, capsys):
 def test_numbers_look_as_on_the_page(code, monkeypatch):
     rule = files.language_rule(code)
     assert rule is not None
-    monkeypatch.setattr(i18n, "_in_use", i18n._InUse(code, rule))
+    monkeypatch.setattr(i18n, "_in_use", i18n._InUse(messages.Language(code, rule)))
     for value, decimals, expected in CASES[code]["numbers"]:
         if code == "en":
             # As before languages existed.
@@ -172,7 +173,7 @@ def test_another_thread_never_sees_half_a_change(test_languages):
 
     def read():
         while not stop.is_set():
-            used = i18n._in_use
+            used = i18n._in_use.language
             seen.add((used.code, used.texts.get("tray.open")))
 
     thread = threading.Thread(target=read)
@@ -188,7 +189,7 @@ def test_another_thread_never_sees_half_a_change(test_languages):
 
 
 def test_the_folder_of_a_built_app(monkeypatch, tmp_path):
-    assert Path(i18n.locales_dir()) == ROOT / "locales"
+    assert Path(messages.locales_dir()) == ROOT / "locales"
     monkeypatch.setattr("sys.frozen", True, raising=False)
     monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
-    assert Path(i18n.locales_dir()) == tmp_path / "locales"
+    assert Path(messages.locales_dir()) == tmp_path / "locales"

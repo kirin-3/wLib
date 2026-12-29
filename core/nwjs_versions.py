@@ -8,6 +8,8 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from core.messages import msg
+
 VERSION_ARG = "--nwjsversion"
 # Runner arguments that choose the NW.js folder. The runner refuses each of
 # them together with NWJSPATH.
@@ -42,9 +44,7 @@ class MissingVersionError(ValueError):
 
     def __init__(self, version: str) -> None:
         super().__init__(
-            f"NW.js {version} is not installed. In the game window, open "
-            + "Compatibility → Runner options, then download this version again or "
-            + "choose the default."
+            msg("settings.message.nw_js_not_installed_choose_again", version=version)
         )
 
 

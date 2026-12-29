@@ -1627,6 +1627,7 @@ export class MockBackend {
           done: run?.done ?? 0,
           total: run?.total ?? 0,
           current: run?.current ?? "",
+          downloading: false,
           cancel: run?.cancel ?? false,
         };
       }
@@ -2587,7 +2588,7 @@ export class MockBackend {
                   { error: "Rate limited by F95Zone; try again later.", error_code: "rate_limited" },
                   { error: "Thread not found; it may have been deleted or moved", error_code: "not_found" },
                   { error: "Login is required to access this thread. The wLib browser extension is not connected; keep the browser where it is installed open and try again.", error_code: "login_required", browser_fallback: "unavailable" },
-                  { error: "[Errno -3] Temporary failure in name resolution", error_code: "scraper_error" },
+                  { error: "[Errno -3] Temporary failure in name resolution", error_code: "network_error" },
                 ];
                 if (Array.isArray(args[0]) || !showErrors) failures.length = 0;
                 results = checkedGames.map((game, index) => ({
@@ -3129,7 +3130,8 @@ export class MockBackend {
           version,
           creator,
           engine,
-          source_kind: singleFile ? "file" : "archive",
+          // Preview helper: "wlib-mock-source-kind" = "folder" for a finished torrent.
+          source_kind: singleFile ? "file" : localStorage.getItem("wlib-mock-source-kind") === "folder" ? "folder" : "archive",
           // Preview helper: "wlib-mock-source-hints" lists hint codes (installer, self_extractor, needs_files).
           source_hints: singleFile ? (localStorage.getItem("wlib-mock-source-hints") || "").split(" ").filter(Boolean) : [],
           downloaded_by_wlib: false,
@@ -3159,7 +3161,7 @@ export class MockBackend {
         return mockAddedGameFiles(args[1]);
       case "cancel_archive_install":
         if (!this._mockArchiveStatus.running) return { success: false, mock: true, error: "No install is running.", error_code: "not_running" };
-        this._mockArchiveStatus = { ...this._mockArchiveStatus, stage: "cancelling", cancellable: false };
+        this._mockArchiveStatus = { ...this._mockArchiveStatus, stage: "cancelling", measured: false, cancellable: false };
         return { success: true, mock: true };
       case "install_archive": {
         // Like the backend, answer only when the install ends; the dialog
@@ -3181,7 +3183,7 @@ export class MockBackend {
             launch_candidates: ["PC/Game/Game.exe", "Mac/Game/Game.sh"],
           };
         }
-        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" ? "copying" : "extracting", done: 0, total, cancellable: true };
+        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" || options.source_kind === "folder" ? "copying" : "extracting", done: 0, total, measured: true, cancellable: true };
         const installMods = localStorage.getItem("wlib-mock-install-mods") ?? "";
         return new Promise((resolve) => {
           let step = 0;

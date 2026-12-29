@@ -89,6 +89,7 @@ from core.gallery_choice import (
 from core.source_tags import normalize_source_tags
 from core.update_frequency import FREQUENCY_SETTING, LEGACY_FREQUENCY_SETTING
 from core.launch_commands import COMMAND_MAX
+from core.messages import msg, msg_count
 from core.series import SERIES_NAME_MAX, SERIES_ORDER_MAX, clean_series_text
 from core.metadata_preferences import (
     FIELD_ORDER_SETTING,
@@ -367,7 +368,9 @@ IMPORTABLE_GAME_FIELDS = (
 
 def derive_backup_key(passphrase: str, salt: bytes) -> bytes:
     if not passphrase:
-        raise BackupValidationError("Enter a passphrase.", "passphrase_required")
+        raise BackupValidationError(
+            msg("sync.panel.enter_a_passphrase"), "passphrase_required"
+        )
     return hashlib.scrypt(
         passphrase.encode("utf-8"),
         salt=salt,
@@ -394,7 +397,8 @@ def encrypted_backup_salt(envelope: Mapping[str, object]) -> bytes:
     version = envelope.get("format_version")
     if isinstance(version, int) and version > 1:
         raise BackupValidationError(
-            "This encrypted file needs a newer wLib.", "unsupported_format_version"
+            msg("backup.message.encrypted_file_needs_newer"),
+            "unsupported_format_version",
         )
     try:
         kdf = _coerce_mapping(envelope.get("kdf"))
@@ -415,11 +419,11 @@ def encrypted_backup_salt(envelope: Mapping[str, object]) -> bytes:
             or len(salt) != 16
             or len(nonce) != 12
         ):
-            raise ValueError("Invalid encryption header")
+            raise ValueError(msg("internal.library_backup.invalid_encryption_header"))
         return salt
     except (ValueError, TypeError) as exc:
         raise BackupValidationError(
-            "The file could not be decrypted.", "decrypt_failed"
+            msg("backup.message.file_could_not_decrypted"), "decrypt_failed"
         ) from exc
 
 
@@ -433,7 +437,9 @@ def encrypt_library_backup(
     salt = salt if salt is not None else secrets.token_bytes(16)
     key = key if key is not None else derive_backup_key(passphrase or "", salt)
     if len(key) != 32 or len(salt) != 16:
-        raise BackupValidationError("Invalid encryption key.", "decrypt_failed")
+        raise BackupValidationError(
+            msg("backup.message.invalid_encryption_key"), "decrypt_failed"
+        )
     nonce = secrets.token_bytes(12)
     envelope: dict[str, object] = {
         "format": ENCRYPTED_FORMAT,
@@ -464,7 +470,7 @@ def decrypt_library_backup(
     salt = encrypted_backup_salt(envelope)
     if key is None and passphrase is None:
         raise BackupValidationError(
-            "Enter the passphrase for this file.", "passphrase_required"
+            msg("backup.message.enter_passphrase_for_file"), "passphrase_required"
         )
     key = key if key is not None else derive_backup_key(passphrase or "", salt)
     try:
@@ -476,7 +482,7 @@ def decrypt_library_backup(
         payload = cast(object, json.loads(plaintext))
     except (InvalidTag, ValueError, TypeError, KeyError) as exc:
         raise BackupValidationError(
-            "The file could not be decrypted.", "decrypt_failed"
+            msg("backup.message.file_could_not_decrypted"), "decrypt_failed"
         ) from exc
     return validate_library_backup(payload)
 
@@ -573,7 +579,7 @@ def _select_sections(
     selected &= supported
     if reject_empty_selection and has_section_option and not selected:
         raise BackupValidationError(
-            "Select at least one section to import.", "empty_selection"
+            msg("backup.page.select_at_least_one_section"), "empty_selection"
         )
     return selected
 
@@ -759,7 +765,8 @@ def _resolve_export_destination(destination_path: object) -> str:
     raw_path = str(destination_path or "").strip()
     if not raw_path:
         raise BackupValidationError(
-            "Choose where to save the JSON export.", "missing_destination"
+            msg("backup.message.choose_where_to_save_json_export"),
+            "missing_destination",
         )
 
     expanded = os.path.expanduser(raw_path)
@@ -771,7 +778,8 @@ def _resolve_export_destination(destination_path: object) -> str:
     parent_dir = os.path.dirname(expanded) or "."
     if not os.path.isdir(parent_dir):
         raise BackupValidationError(
-            f"Export folder does not exist: {parent_dir}", "invalid_destination"
+            msg("backup.message.export_folder_does_not_exist", folder=parent_dir),
+            "invalid_destination",
         )
 
     return expanded
@@ -814,7 +822,8 @@ def write_library_backup(
             except OSError:
                 pass
         raise BackupValidationError(
-            f"Could not write export file: {exc}", "write_failed"
+            msg("backup.message.could_not_write_export_file", reason=exc),
+            "write_failed",
         ) from exc
     except BaseException:
         if tmp_path is not None:
@@ -944,9 +953,13 @@ def load_library_backup(
 ) -> dict[str, object]:
     backup_path = os.path.expanduser(str(path or "").strip())
     if not backup_path:
-        raise BackupValidationError("Choose a JSON backup file.", "missing_path")
+        raise BackupValidationError(
+            msg("backup.message.choose_json_backup_file"), "missing_path"
+        )
     if not os.path.isfile(backup_path):
-        raise BackupValidationError("Backup file does not exist.", "file_not_found")
+        raise BackupValidationError(
+            msg("backup.message.backup_file_does_not_exist"), "file_not_found"
+        )
 
     try:
         # utf-8-sig also accepts a byte-order mark, which Windows editors add.
@@ -954,20 +967,22 @@ def load_library_backup(
             payload = cast(object, json.load(backup_file))
     except json.JSONDecodeError as exc:
         raise BackupValidationError(
-            f"Backup file is not valid JSON: {exc}", "invalid_json"
+            msg("backup.message.backup_file_not_valid_json", reason=exc),
+            "invalid_json",
         ) from exc
     except UnicodeError as exc:
         raise BackupValidationError(
-            f"Backup file is not valid UTF-8 JSON: {exc}", "invalid_json"
+            msg("backup.message.backup_file_not_valid_utf_8", reason=exc),
+            "invalid_json",
         ) from exc
     except RecursionError as exc:
         raise BackupValidationError(
-            "Backup file is not valid JSON: it is nested too deeply.",
+            msg("backup.message.backup_file_nested_too_deeply"),
             "invalid_json",
         ) from exc
     except OSError as exc:
         raise BackupValidationError(
-            f"Could not read backup file: {exc}", "read_failed"
+            msg("backup.message.could_not_read_backup_file", reason=exc), "read_failed"
         ) from exc
 
     backup = _coerce_mapping(payload)
@@ -979,44 +994,54 @@ def load_library_backup(
 def validate_library_backup(payload: object) -> dict[str, object]:
     backup = _coerce_mapping(payload)
     if not backup:
-        raise BackupValidationError("Backup file is not a supported wLib export.")
+        raise BackupValidationError(
+            msg("backup.message.backup_file_not_supported_wlib_export")
+        )
 
     if backup.get("format") != BACKUP_FORMAT:
-        raise BackupValidationError("Backup file is not a supported wLib export.")
+        raise BackupValidationError(
+            msg("backup.message.backup_file_not_supported_wlib_export")
+        )
 
     try:
         raw_version = backup.get("format_version", "0")
         if isinstance(raw_version, bool):
-            raise ValueError("non-integer version")
+            raise ValueError("non-integer version")  # i18n-ignore: never shown
         if isinstance(raw_version, int):
             version = raw_version
         elif isinstance(raw_version, float):
             if not raw_version.is_integer():
-                raise ValueError("non-integer version")
+                raise ValueError("non-integer version")  # i18n-ignore: never shown
             version = int(raw_version)
         else:
             text = str(raw_version or "0").strip()
             if "." in text:
                 float_value = float(text)
                 if not float_value.is_integer():
-                    raise ValueError("non-integer version")
+                    raise ValueError("non-integer version")  # i18n-ignore: never shown
                 version = int(float_value)
             else:
                 version = int(text)
     except (ValueError, TypeError, OverflowError) as exc:
-        raise BackupValidationError("Backup format version is invalid.") from exc
+        raise BackupValidationError(
+            msg("internal.library_backup.backup_format_version_invalid")
+        ) from exc
 
     if version > BACKUP_FORMAT_VERSION:
         raise BackupValidationError(
-            "This backup was created by a newer wLib format and cannot be imported by this version.",
+            msg("backup.message.backup_created_by_newer_wlib_format"),
             "unsupported_format_version",
         )
     if version < 1:
-        raise BackupValidationError("Backup format version is invalid.")
+        raise BackupValidationError(
+            msg("internal.library_backup.backup_format_version_invalid")
+        )
 
     games = backup.get("games")
     if not isinstance(games, list):
-        raise BackupValidationError("Backup file does not contain a game list.")
+        raise BackupValidationError(
+            msg("backup.message.backup_file_does_not_contain_game")
+        )
 
     for index, raw_game in enumerate(cast(list[object], games), start=1):
         game = _coerce_mapping(raw_game)
@@ -1026,13 +1051,15 @@ def validate_library_backup(payload: object) -> dict[str, object]:
             for field in ("title", "f95_url", "lc_url")
         ):
             raise BackupValidationError(
-                f"Game record {index} must contain a title or thread URL in metadata."
+                msg("backup.message.game_record_must_contain_title", number=index)
             )
         try:
             _ = lewdcorner.validated_thread_url(metadata.get("lc_url"))
             _ = lewdcorner.normalize_mode(metadata.get("lc_mode"))
         except ValueError as exc:
-            raise BackupValidationError(f"Game record {index}: {exc}") from exc
+            raise BackupValidationError(
+                msg("backup.message.game_record", number=index, reason=exc)
+            ) from exc
         if SECTION_LAUNCH_TARGETS in game:
             targets = game[SECTION_LAUNCH_TARGETS]
             if not isinstance(targets, list) or any(
@@ -1040,7 +1067,10 @@ def validate_library_backup(payload: object) -> dict[str, object]:
                 for target in cast(list[object], targets)
             ):
                 raise BackupValidationError(
-                    f"Game record {index} has invalid launch targets; each needs a label and executable path."
+                    msg(
+                        "backup.message.game_record_has_invalid_launch_targets",
+                        number=index,
+                    )
                 )
 
     return backup
@@ -1275,9 +1305,9 @@ def _match_imported_game(
             "status": "ambiguous",
             "game": imported_game,
             "title": title,
-            "reason": "The F95 and LewdCorner threads match different local games."
+            "reason": msg("backup.message.f95_and_lewdcorner_threads_match_different")
             if only_threads
-            else "The game's threads and store links match different local games.",
+            else msg("backup.message.games_threads_and_store_links_match"),
             "candidate_count": len(matched_ids),
             "candidate_ids": sorted(matched_ids),
             "thread_conflict": True,
@@ -1294,7 +1324,7 @@ def _match_imported_game(
             "status": "ambiguous",
             "game": imported_game,
             "title": title,
-            "reason": "Multiple local games share this thread identity.",
+            "reason": msg("backup.message.multiple_local_games_share_thread_identity"),
             "candidate_count": len(thread_matches),
             "candidate_ids": sorted(thread_matches),
         }
@@ -1307,7 +1337,7 @@ def _match_imported_game(
             "status": "ambiguous",
             "game": imported_game,
             "title": title,
-            "reason": "Multiple local games share a store identity.",
+            "reason": msg("backup.message.multiple_local_games_share_store_identity"),
             "candidate_count": len(linked_games),
             "candidate_ids": [game["id"] for game in linked_games],
         }
@@ -1355,7 +1385,7 @@ def _match_imported_game(
                 "status": "ambiguous",
                 "game": imported_game,
                 "title": title,
-                "reason": "Multiple local games share this title and developer.",
+                "reason": msg("backup.message.same_title_and_developer"),
                 "candidate_count": len(url_less_matches),
                 "candidate_ids": [game["id"] for game in url_less_matches],
             }
@@ -1388,7 +1418,11 @@ def _match_imported_game(
                 "status": "ambiguous",
                 "game": imported_game,
                 "title": title,
-                "reason": f"Multiple local games share this title and {second_key}.",
+                "reason": (
+                    msg("backup.message.same_title_and_developer")
+                    if developer_key
+                    else msg("backup.message.same_title_and_executable")
+                ),
                 "candidate_count": len(fallback_matches),
                 "candidate_ids": [game["id"] for game in fallback_matches],
             }
@@ -1421,7 +1455,7 @@ def _match_imported_game(
                 "status": "ambiguous",
                 "game": imported_game,
                 "title": title,
-                "reason": "Multiple local games share this title.",
+                "reason": msg("backup.message.same_title"),
                 "candidate_count": len(title_matches),
                 "candidate_ids": [game["id"] for game in title_matches],
             }
@@ -1566,7 +1600,11 @@ def _plan_cover_files(
                     "type": "invalid_cover",
                     "scope": "game",
                     "title": title,
-                    "message": f"{title or 'Game'}: cover skipped: {exc}",
+                    "message": msg(
+                        "backup.message.cover_skipped",
+                        title=title or msg("common.message.game"),
+                        reason=exc,
+                    ),
                 }
             )
         else:
@@ -1605,7 +1643,11 @@ def _path_warning(
             "field": field,
             "title": title,
             "path": path_text,
-            "message": f"{field} does not exist on this machine: {path_text}",
+            "message": msg(
+                "backup.message.does_not_exist_on_machine",
+                field=field,
+                path=path_text,
+            ),
         }
     )
 
@@ -1637,7 +1679,11 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
                     "type": "invalid_play_session",
                     "scope": "game",
                     "title": title,
-                    "message": f"{title or 'Game'}: {invalid_sessions} invalid play session(s) will be skipped.",
+                    "message": msg_count(
+                        "backup.message.invalid_play_sessions",
+                        invalid_sessions,
+                        title=title or msg("common.message.game"),
+                    ),
                 }
             )
 
@@ -1681,7 +1727,10 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
                             "field": "install_root",
                             "title": target_title,
                             "path": install_root_text,
-                            "message": f"install_root is not a valid path on this system and will not be imported: {install_root_text}",
+                            "message": msg(
+                                "backup.message.install_root_not_valid_path",
+                                path=install_root_text,
+                            ),
                         }
                     )
                 else:
@@ -1716,7 +1765,11 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
                         "field": key,
                         "title": "",
                         "path": path_text,
-                        "message": f"{key} is not a valid path on this system and will not be imported: {path_text}",
+                        "message": msg(
+                            "backup.message.not_valid_path_on_system",
+                            field=key,
+                            path=path_text,
+                        ),
                     }
                 )
                 continue
@@ -1729,7 +1782,7 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
                 {
                     "type": "invalid_companion_tool",
                     "scope": "settings",
-                    "message": "Malformed custom tool will be skipped.",
+                    "message": msg("backup.message.malformed_custom_tool_will_skipped"),
                 }
             )
             continue
@@ -1742,7 +1795,9 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
                 {
                     "type": "non_host_companion_tool",
                     "scope": "settings",
-                    "message": f"{tool['name']}: tool path is for another host and will be skipped.",
+                    "message": msg(
+                        "backup.message.tool_path_for_another_host", name=tool["name"]
+                    ),
                 }
             )
         elif tool["kind"] != "command":
@@ -1759,7 +1814,9 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
             {
                 "type": "cover_references",
                 "scope": "library",
-                "message": "Cover references are included, but image files are not embedded. Run update checks after migration to refresh stale metadata and covers.",
+                "message": msg(
+                    "backup.message.cover_references_included_but_image_files"
+                ),
             }
         )
 
@@ -1768,7 +1825,9 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
             {
                 "type": "machine_specific_settings",
                 "scope": "settings",
-                "message": "Machine-specific settings paths may need adjustment on the destination machine.",
+                "message": msg(
+                    "backup.message.machine_specific_settings_paths_may_need"
+                ),
             }
         )
 
@@ -1862,7 +1921,9 @@ def _screenshots_json_text(value: object, *, limit: int = 20) -> str:
 
 def _normalize_game_field(field: str, value: object) -> object:
     if field == "title":
-        return _coerce_text(value).strip() or "Imported Game"
+        return (
+            _coerce_text(value).strip() or "Imported Game"
+        )  # i18n-ignore: saved with the game
     if field == "f95_url":
         return normalize_thread_url(value)
     if field == "lc_url":
@@ -2067,7 +2128,7 @@ def _import_fields_for_game(
         # LC's engine "Other" is the engine F95 and wLib name "Others".
         engine = fields.get("engine")
         if isinstance(engine, str) and engine.strip() == "Other":
-            fields["engine"] = "Others"
+            fields["engine"] = "Others"  # i18n-ignore: saved with the game
 
     if SECTION_USER_STATE in sections:
         user_state = _game_section(imported_game, SECTION_USER_STATE)
@@ -2141,7 +2202,9 @@ def _insert_game(
     ):
         insert_fields["f95_latest_version"] = fields["latest_version"]
         insert_fields["latest_site"] = "f95"
-    _ = insert_fields.setdefault("title", "Imported Game")
+    _ = insert_fields.setdefault(
+        "title", "Imported Game"
+    )  # i18n-ignore: saved with the game
     _ = insert_fields.setdefault("exe_path", "")
     insert_fields["ownership"] = database.resolve_ownership(
         insert_fields.get("ownership"), insert_fields.get("exe_path")
@@ -2329,7 +2392,9 @@ def _replace_launch_targets(
         for target in _coerce_sequence(imported_game.get(SECTION_LAUNCH_TARGETS))
     ]
     if any(target is None for target in targets):
-        raise BackupValidationError("Invalid launch targets.")
+        raise BackupValidationError(
+            msg("internal.library_backup.invalid_launch_targets")
+        )
     existing_rows = cast(
         list[sqlite3.Row],
         cursor.execute(
@@ -3137,7 +3202,8 @@ def _resolve_merge_mode(
             resolved = candidate.strip().lower()
     if resolved not in MERGE_MODES:
         raise BackupValidationError(
-            "Merge mode must be 'overwrite' or 'fill_missing'.", "invalid_merge_mode"
+            msg("internal.library_backup.merge_mode_must_overwrite_or_fill"),
+            "invalid_merge_mode",
         )
     return resolved
 
@@ -3467,7 +3533,7 @@ def apply_library_backup(
                     get_setting("sync_local_modified_at") or ""
                 ) != expected_local_modified_at:
                     raise BackupValidationError(
-                        "The local library changed during sync. Try again.",
+                        msg("backup.message.local_library_changed_during_sync"),
                         "sync_conflict",
                     )
             plan = _build_import_plan(backup, sync=sync)
@@ -3606,7 +3672,10 @@ def apply_library_backup(
                                     "type": "duplicate_url",
                                     "scope": "game",
                                     "title": title,
-                                    "message": f"{title or 'Game'}: thread URL kept unchanged because another game already uses it.",
+                                    "message": msg(
+                                        "backup.message.thread_url_kept",
+                                        title=title or msg("common.message.game"),
+                                    ),
                                 }
                             )
                     if "version" in fields and database.store_synced_version(

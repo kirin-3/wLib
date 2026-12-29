@@ -29,6 +29,7 @@ from core.archive_formats import ARCHIVE_SUFFIXES as _ARCHIVE_SUFFIXES
 from core.downloads import roots, seeding, torrent_settings
 from core.downloads.bencode import TorrentMeta, parse_torrent
 from core.downloads.transfer import DownloadError
+from core.messages import msg, read_message, size_text, to_record
 from core.network_policy import explicit_network_scope
 from core.source_choices import local_only
 
@@ -62,12 +63,12 @@ EXTRA_SUFFIXES = (
     ".webp",
 )
 
-MSG_UNAVAILABLE = "Torrent downloads are unavailable in this build"
-MSG_KEEPS_STOPPING = "Torrent engine keeps stopping"
-MSG_RESTARTING = "Torrent engine stopped, restarting"
-MSG_INVALID = "Invalid torrent"
-MSG_LOW_DISK = "Free disk space, then resume"
-MSG_START_FAILED = "The torrent download could not start"
+MSG_UNAVAILABLE = msg("downloads.message.torrent_downloads_unavailable_in_build")
+MSG_KEEPS_STOPPING = msg("downloads.message.torrent_engine_keeps_stopping")
+MSG_RESTARTING = msg("downloads.message.torrent_engine_stopped_restarting")
+MSG_INVALID = msg("downloads.message.invalid_torrent")
+MSG_LOW_DISK = msg("downloads.message.free_disk_space_then_resume")
+MSG_START_FAILED = msg("downloads.message.torrent_download_could_not_start")
 
 ACTIVE_STAGES = ("fetching", "downloading", "paused")
 
@@ -108,11 +109,11 @@ def free_space(path: Path) -> int:
 
 def _size_text(size: int) -> str:
     value = float(size)
-    for unit in ("B", "KiB", "MiB", "GiB"):
-        if value < 1024 or unit == "GiB":
-            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+    for unit in ("b", "kib", "mib"):
+        if value < 1024:
+            return size_text(int(value) if unit == "b" else value, unit)
         value /= 1024
-    return f"{value:.1f} GiB"
+    return size_text(value, "gib")
 
 
 def find_payload(data_dir: Path) -> tuple[str, str]:
@@ -214,7 +215,7 @@ class _Job:
         if self.restarting:
             return MSG_RESTARTING
         if self.stage == "fetching":
-            return "Fetching the torrent"
+            return msg("downloads.message.fetching_torrent")
         if self.stage != "downloading" or self.bytes >= self.total > 0:
             return ""
         if (
@@ -222,15 +223,15 @@ class _Job:
             and self.peerless_since is not None
             and now - self.peerless_since >= PEER_HINT_SECONDS
         ):
-            return "Looking for peers"
+            return msg("downloads.message.looking_for_peers")
         if (
             self.peers > 0
             and self.idle_since is not None
             and now - self.idle_since >= NO_DATA_HINT_SECONDS
         ):
-            return "Connected, but no data is arriving"
+            return msg("downloads.message.connected_but_no_data_arriving")
         if self.peers == 0:
-            return "Finding peers"
+            return msg("downloads.message.finding_peers")
         return ""
 
     def snapshot(self, now: float) -> dict[str, object]:
@@ -352,7 +353,7 @@ class TorrentSupervisor:
                     encoding="utf-8",
                 )
             except (OSError, ValueError):
-                _log("helper could not start")
+                _log("helper could not start")  # i18n-ignore: for the log
                 return False
             if self._proc is not None:
                 # The old helper exited but its reader has not run `_on_exit` yet,
@@ -404,7 +405,9 @@ class TorrentSupervisor:
                 job.added = False
             if self._closing:
                 return
-            _log(f"helper exited with code {proc.returncode}")
+            _log(
+                f"helper exited with code {proc.returncode}"
+            )  # i18n-ignore: for the log
             if self._engine_missing:
                 return
             if local_only():
@@ -566,7 +569,7 @@ class TorrentSupervisor:
             else:
                 job.idle_since = None
             if item.get("state") == "error" and not job.paused:
-                self._fail(job, "Files could not be written")
+                self._fail(job, msg("downloads.message.files_could_not_written"))
                 continue
             if now - job.saved_at >= STATE_SAVE_SECONDS:
                 self._save_state(job)
@@ -706,7 +709,8 @@ class TorrentSupervisor:
             if code == "unsafe_paths":
                 self._delete_folder(job)
         else:
-            self._fail(job, str(event.get("message") or "Torrent download failed"))
+            text = read_message(str(event.get("message") or ""), event.get("record"))
+            self._fail(job, text or msg("downloads.message.torrent_download_failed"))
 
     def _fail(self, job: _Job, message: str) -> None:
         self._permitted_jobs.discard(job.id)
@@ -738,6 +742,7 @@ class TorrentSupervisor:
             "phase": job.phase,
             "paused": job.paused,
             "error": job.error,
+            "error_message": to_record(job.error),
             "downloaded": job.bytes,
             "uploaded": job.uploaded,
             "seeding_seconds": job.seeding_seconds,
@@ -809,7 +814,7 @@ class TorrentSupervisor:
         paused; it moves data only after `resume()` (the download queue's slot).
         """
         if local_only() and not allow_network_once:
-            raise DownloadError("Local only is enabled on this device.")
+            raise DownloadError(msg("common.message.local_only_enabled_on_device"))
         target_root = root if root is not None else roots.current_root()
         if not roots.is_available(target_root):
             raise DownloadError(roots.MSG_ROOT_MISSING)
@@ -818,12 +823,16 @@ class TorrentSupervisor:
                 j.game_id == game_id and j.stage in ACTIVE_STAGES
                 for j in self._jobs.values()
             ):
-                raise DownloadError("A download is already running for this game")
+                raise DownloadError(
+                    msg("downloads.message.download_already_running_for_game")
+                )
             job = _Job(game_id, title, version, rpdl_id)
             if job_id:
                 old = self._jobs.get(job_id)
                 if old is not None and old.stage in ACTIVE_STAGES:
-                    raise DownloadError("A download is already running for this game")
+                    raise DownloadError(
+                        msg("downloads.message.download_already_running_for_game")
+                    )
                 job.id = job_id
             job.area = roots.torrent_area(target_root)
             job.paused = paused
@@ -864,13 +873,15 @@ class TorrentSupervisor:
                     self._fail(job, str(exc))
         except OSError:
             with self._lock:
-                self._fail(job, "Files could not be written")
+                self._fail(job, msg("downloads.message.files_could_not_written"))
                 self._delete_folder(job)
         except (
             Exception
         ) as exc:  # The thread ends here: never leave the job in "fetching".
             # Only the type: the message could hold the passkey or a tracker URL.
-            _log(f"torrent start failed: {type(exc).__name__}")
+            _log(
+                f"torrent start failed: {type(exc).__name__}"
+            )  # i18n-ignore: for the log
             with self._lock:
                 if job.cancel.is_set():
                     job.stage, job.phase, job.error = "cancelled", "cancelled", ""
@@ -891,7 +902,11 @@ class TorrentSupervisor:
         free = self._free_space(area)
         if free < meta.size:
             raise DownloadError(
-                f"Not enough disk space: {_size_text(meta.size)} needed, {_size_text(free)} free"
+                msg(
+                    "downloads.message.not_enough_disk_space",
+                    needed=_size_text(meta.size),
+                    free=_size_text(free),
+                )
             )
         with self._lock:
             if job.cancel.is_set():
@@ -905,7 +920,7 @@ class TorrentSupervisor:
             ]
             if any(self._holds_torrent(j) for j in same):
                 raise DownloadError(
-                    "This torrent is already in your downloads. Install, retry or remove that download first."
+                    msg("downloads.message.torrent_already_in_downloads")
                 )
             # A failed or finished job that nothing uses hands its folder (and
             # any data already in it) over to this job.
@@ -1366,7 +1381,9 @@ class TorrentSupervisor:
                 job.uploaded = _int(state.get("uploaded"))
                 job.seeding_seconds = _int(state.get("seeding_seconds"))
                 job.created = _float(state.get("created")) or time.time()
-                job.error = str(state.get("error") or "")
+                job.error = read_message(
+                    str(state.get("error") or ""), state.get("error_message")
+                )
                 job.seed_state = str(state.get("seed_state") or "")
                 job.paused = bool(state.get("paused"))
                 job.installed = bool(state.get("installed"))
@@ -1397,7 +1414,7 @@ class TorrentSupervisor:
                 else:
                     job.stage = phase if phase in ("done",) else "failed"
                     if job.stage == "failed" and not job.error:
-                        job.error = "Download was interrupted"
+                        job.error = msg("downloads.message.download_interrupted")
                 with self._lock:
                     self._jobs[job.id] = job
         with self._lock:

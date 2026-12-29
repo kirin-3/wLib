@@ -13,9 +13,11 @@ from core import i18n, ui_events
 from core.api_mixins.base import ApiBase
 from core.bridge_exposure import python_only
 from core.host_platform import is_linux
+from core.i18n import file_type
+from core.messages import msg
 from core.page_unload import page_state
 
-_HIDDEN = "Languages are not shown in this wLib"
+_HIDDEN = msg("settings.message.languages_not_shown")
 
 
 class LanguageMixin(ApiBase):
@@ -42,7 +44,10 @@ class LanguageMixin(ApiBase):
         self._background.page.load_again(page_state(state))
         if not ui_events.load_page(i18n.page_query()):
             self._background.page.stays()
-            return {"success": False, "error": "The page cannot load again now"}
+            return {
+                "success": False,
+                "error": msg("settings.message.page_cannot_load_again_now"),
+            }
         return {"success": True}
 
     # --- Try a translation file -------------------------------------------
@@ -62,7 +67,10 @@ class LanguageMixin(ApiBase):
             return {"success": False, "error": _HIDDEN}
         tried = i18n.tried_file()
         directory = os.path.dirname(tried.path) if tried is not None else ""
-        file_types = ("Language files (*.json)", "All files (*.*)")
+        file_types = (
+            file_type("common.file_type.language_files", "*.json"),
+            file_type("common.file_type.all_files", "*.*"),
+        )
         browse = self._browse_linux_dialog if is_linux() else self._browse_qt_dialog
         path = browse("file", directory=directory, file_types=file_types)
         if not path:
@@ -82,7 +90,10 @@ class LanguageMixin(ApiBase):
         texts that were read before stay."""
         found = i18n.load_again()
         if found is None:
-            return {"success": False, "error": "No translation file is in use"}
+            return {
+                "success": False,
+                "error": msg("settings.message.no_translation_file_in_use"),
+            }
         if found.error:
             return self._translation_failure(found)
         return self._translation_changed()
@@ -107,10 +118,12 @@ class LanguageMixin(ApiBase):
         }
 
     def _translation_failure(self, found: i18n.TriedFile) -> dict[str, object]:
-        at_line = f"Line {found.error_line}: " if found.error_line else ""
+        error = found.error
+        if found.error_line:
+            error = msg("settings.message.line", line=found.error_line, reason=error)
         return {
             "success": False,
-            "error": f"{at_line}{found.error}",
+            "error": error,
             "file": self._translation_file(),
         }
 

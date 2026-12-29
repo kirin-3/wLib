@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DOWNLOAD_SITE_NAMES,inAppMirror,isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,pickerTitle,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
-import type {UpdateBuild} from '../services/api.ts';
+import {useLanguage} from '../i18n/index.ts';
+import type {DownloadErrorHint,DownloadSite,UpdateBuild} from '../services/api.ts';
 const build = (platform: string, kind = 'full'): UpdateBuild => ({label:platform,section:'',platform,kind,mirrors:[{link_id:platform,host:'mega',label:'MEGA',part:'',split:false,in_app:true}]});
 test('prefers native full builds and separates unsuitable platforms',()=>{
   const builds = [build('windows'),build('linux'),build('mac'),build('android')];
@@ -10,22 +12,31 @@ test('prefers native full builds and separates unsuitable platforms',()=>{
   assert.deepEqual(orderBuilds(builds,'linux').other.map(x=>x.platform),['mac','android']);
   assert.equal(preselect([build('linux','patch')],'linux'),null);
 });
-test('failure causes give a next step',()=>{
-  for (const error of ['removed','quota','challenge','network error','file invalid','sign in','extension','permission']) assert.ok(downloadFailureMessage(error).length > error.length);
+// Which hint core/downloads/failures.py gives an error is tested in tests/test_download_failures.py.
+interface DownloadErrorCase {
+  error: string; site?: DownloadSite; kind?: 'host' | 'torrent'; code: string; hint: DownloadErrorHint; message: string; guide: boolean;
+}
+const downloadErrors = JSON.parse(
+  readFileSync(new URL('../../../tests/fixtures/download_errors.json', import.meta.url), 'utf8'),
+) as DownloadErrorCase[];
+test('the error of a download gives the next step that fits its hint',()=>{
+  for (const {error, site, hint, message, guide} of downloadErrors) {
+    assert.equal(downloadFailureMessage(error, hint, site), message);
+    assert.equal(needsExtensionSwitch(hint), guide, error);
+    // The words of the error decide nothing: it is in the language in use.
+    const ownWords = hint !== 'lc_switch' && (hint.startsWith('lc_') || (hint === 'timed_out' && site === 'lc'));
+    assert.equal(downloadFailureMessage('⟦Hata⟧', hint, site), ownWords ? message : message.replace(error, '⟦Hata⟧'), error);
+  }
 });
-test('failure messages pick the most specific next step',()=>{
-  assert.match(downloadFailureMessage('Enable Buzzheavier downloads in the wLib extension settings'),/Turn on Buzzheavier/);
-  assert.match(downloadFailureMessage('unsupported host; open in browser'),/Open in browser/);
-  assert.match(downloadFailureMessage('Open a browser with the wLib extension'),/Open a browser with the wLib extension and retry/);
+test('only an English error gets a full stop', context => {
+  context.after(() => useLanguage('en', {}, []));
+  assert.equal(downloadFailureMessage('It timed out', 'timed_out'), 'It timed out.');
+  useLanguage('tr', {}, []);
+  assert.equal(downloadFailureMessage('Süre doldu', 'timed_out'), 'Süre doldu');
 });
 test('the guide is offered for Buzzheavier and LewdCorner download switches', () => {
   assert.equal(needsExtensionSwitch('', 'permission'), true);
-  assert.equal(needsExtensionSwitch('Permission denied'), true);
-  assert.equal(needsExtensionSwitch('Enable Buzzheavier downloads in the wLib extension settings'), true);
-  assert.equal(needsExtensionSwitch('Turn on LewdCorner downloads in the wLib extension settings'), true);
-  assert.equal(needsExtensionSwitch('The file was removed', 'removed'), false);
-  assert.equal(needsExtensionSwitch('Buzzheavier downloads quota reached'), false);
-  assert.equal(needsExtensionSwitch('Sign in to LewdCorner to use LewdCorner downloads'), false);
+  assert.equal(needsExtensionSwitch('', 'removed'), false);
 });
 test('bulk download starts the preselected build',()=>{
   const decision = bulkDownloadDecision({success:true,builds:[build('windows'),build('linux')]},'linux');
@@ -59,17 +70,6 @@ test('only a first install falls back to the stored version for RPDL', () => {
   assert.equal(pickerTargetVersion({ ...game, latest_version: ' 0.9 ' }), '0.9');
   assert.equal(pickerTargetVersion({ ...game, exe_path: 'game.exe' }), '');
   assert.equal(pickerTargetVersion({ ...game, exe_path: 'game.exe', latest_version: '0.9' }), '0.9');
-});
-
-test("LewdCorner failures explain the required browser action", () => {
-  const check = "Finish the LewdCorner check in your browser";
-  assert.equal(downloadFailureMessage(check), check);
-  assert.equal(downloadFailureMessage("Resolving the link timed out", "lc"), check);
-  assert.equal(downloadFailureMessage("lc_login_required"), "Sign in to LewdCorner in your browser");
-  assert.equal(downloadFailureMessage("Sign in to LewdCorner in your browser"), "Sign in to LewdCorner in your browser");
-  const permission = "Turn on LewdCorner downloads in the wLib extension settings";
-  assert.equal(downloadFailureMessage(permission), permission);
-  assert.equal(downloadFailureMessage("lc_plus_required"), "This is an LC Plus thread. Use F95Zone or an LC Plus account.");
 });
 
 test('a site the game no longer offers falls back to the default', () => {
@@ -129,7 +129,7 @@ test('a late download answer only changes the picker that started it',async()=>{
       refresh: () => { events.push('refresh'); },
       close: () => { events.push('close'); },
       notify: () => { events.push('notify'); },
-      showError: message => { events.push(`error:${message}`); },
+      showError: (message, hint) => { events.push(`error:${message}:${hint}`); },
     });
     release(response);
     await settled;
@@ -137,8 +137,8 @@ test('a late download answer only changes the picker that started it',async()=>{
   };
   // The picker that started the download is still open.
   assert.deepEqual(await run({success: true}, true), ['refresh','close','notify']);
-  assert.deepEqual(await run({success: false, error: 'Already queued'}, true), ['error:Already queued']);
-  assert.deepEqual(await run({success: false}, true), ['error:Could not start download']);
+  assert.deepEqual(await run({success: false, error: 'Already queued'}, true), ['error:Already queued:']);
+  assert.deepEqual(await run({success: false}, true), ['error:Could not start download:']);
   // Game A's picker closed and game B's opened before A's answer came.
   assert.deepEqual(await run({success: true}, false), ['refresh','notify']);
   assert.deepEqual(await run({success: false, error: 'Already queued'}, false), []);

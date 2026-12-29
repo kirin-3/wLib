@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from typing import Literal, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
 
+from core.messages import msg
 from core.sources.identity import thread_identity
 from core.store_links import (
     KNOWN_SITE_LABELS,
@@ -75,41 +76,40 @@ def validate_web_url(
     hosts, invalid ports and oversized addresses.
     """
     if not isinstance(raw, str):
-        raise PersonalBookmarkError(error_code, "Enter a web address.")
+        raise PersonalBookmarkError(error_code, msg("game.links.enter_a_web_address"))
     if _has_control_chars(raw):
         raise PersonalBookmarkError(
-            error_code, "Web addresses cannot contain control characters."
+            error_code,
+            msg("game.message.web_addresses_cannot_contain_control_characters"),
         )
     text = raw.strip()
     if not text:
-        raise PersonalBookmarkError(error_code, "Enter a web address.")
+        raise PersonalBookmarkError(error_code, msg("game.links.enter_a_web_address"))
     if len(text) > MAX_BOOKMARK_URL_CHARS:
         raise PersonalBookmarkError(
             error_code,
-            f"Web addresses can be at most {MAX_BOOKMARK_URL_CHARS} characters.",
+            msg("game.links.web_addresses", max=MAX_BOOKMARK_URL_CHARS),
         )
     if "\\" in text or any(
         ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text
     ):
-        raise PersonalBookmarkError(
-            error_code, "Enter a valid http:// or https:// web address."
-        )
+        raise PersonalBookmarkError(error_code, msg("game.links.enter_a_valid_http"))
     try:
         parts = urlsplit(text)
         port = parts.port
     except ValueError as exc:
         raise PersonalBookmarkError(
-            error_code, "Enter a valid http:// or https:// web address."
+            error_code, msg("game.links.enter_a_valid_http")
         ) from exc
 
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https"):
         raise PersonalBookmarkError(
-            error_code, "Only http:// and https:// web addresses are supported."
+            error_code, msg("game.links.only_http_and_https_web")
         )
     if parts.username is not None or parts.password is not None:
         raise PersonalBookmarkError(
-            error_code, "Web links cannot contain a username or password."
+            error_code, msg("game.links.web_links_cannot_contain")
         )
     host = (parts.hostname or "").lower()
     if (
@@ -118,16 +118,12 @@ def validate_web_url(
         or ".." in host
         or any(ch in host for ch in "%<>^|")
     ):
-        raise PersonalBookmarkError(
-            error_code, "Enter a valid http:// or https:// web address."
-        )
+        raise PersonalBookmarkError(error_code, msg("game.links.enter_a_valid_http"))
     # A fully qualified hostname may end in a DNS root dot. Compare it
     # with the same provider rules as the ordinary spelling.
     host = host.removesuffix(".")
     if "[" in parts.netloc and ":" not in host:
-        raise PersonalBookmarkError(
-            error_code, "Enter a valid http:// or https:// web address."
-        )
+        raise PersonalBookmarkError(error_code, msg("game.links.enter_a_valid_http"))
 
     default_port = (scheme == "http" and port == 80) or (
         scheme == "https" and port == 443
@@ -157,18 +153,19 @@ def _validate_label(raw: object) -> str:
         return ""
     if not isinstance(raw, str):
         raise PersonalBookmarkError(
-            "invalid_personal_bookmarks", "Bookmark labels must be text."
+            "invalid_personal_bookmarks",
+            msg("internal.personal_bookmarks.bookmark_labels_must_text"),
         )
     if _has_control_chars(raw):
         raise PersonalBookmarkError(
             "invalid_personal_bookmarks",
-            "Bookmark labels cannot contain control characters.",
+            msg("game.links.bookmark_labels_cannot_contain_control"),
         )
     label = raw.strip()
     if len(label) > MAX_BOOKMARK_LABEL_CHARS:
         raise PersonalBookmarkError(
             "invalid_personal_bookmarks",
-            f"Bookmark labels can be at most {MAX_BOOKMARK_LABEL_CHARS} characters.",
+            msg("game.links.bookmark_labels", max=MAX_BOOKMARK_LABEL_CHARS),
         )
     return label
 
@@ -184,7 +181,8 @@ def validate_personal_bookmarks(value: object) -> list[PersonalBookmark]:
     """Strictly validate an ordered list of `{label, url}` personal bookmarks."""
     if not isinstance(value, list):
         raise PersonalBookmarkError(
-            "invalid_personal_bookmarks", "Personal bookmarks must be a list."
+            "invalid_personal_bookmarks",
+            msg("internal.personal_bookmarks.personal_bookmarks_must_list"),
         )
     cleaned: list[PersonalBookmark] = []
     seen: set[str] = set()
@@ -192,7 +190,7 @@ def validate_personal_bookmarks(value: object) -> list[PersonalBookmark]:
         if not isinstance(item, Mapping):
             raise PersonalBookmarkError(
                 "invalid_personal_bookmarks",
-                "Each personal bookmark must be an object with a URL.",
+                msg("internal.personal_bookmarks.each_personal_bookmark_must_object"),
             )
         entry = cast(Mapping[str, object], item)
         normalized_url, _host = validate_web_url(
@@ -207,7 +205,10 @@ def validate_personal_bookmarks(value: object) -> list[PersonalBookmark]:
         if len(cleaned) > MAX_PERSONAL_BOOKMARKS:
             raise PersonalBookmarkError(
                 "invalid_personal_bookmarks",
-                f"Save at most {MAX_PERSONAL_BOOKMARKS} personal bookmarks per game.",
+                msg(
+                    "game.links.save_at_most_personal_bookmarks",
+                    max=MAX_PERSONAL_BOOKMARKS,
+                ),
             )
     return cleaned
 
@@ -282,7 +283,7 @@ def classify_manual_link_url(
         return {
             "kind": "invalid",
             "error_code": "invalid_site_url",
-            "error": "Enter a web address.",
+            "error": msg("game.links.enter_a_web_address"),
         }
     text = raw_url.strip(" ")
     candidate = (
@@ -310,7 +311,7 @@ def classify_manual_link_url(
                 "kind": "malformed_known_site",
                 "site": known_site,
                 "error_code": "malformed_known_site",
-                "error": f"This is not a valid {site_label} thread URL.",
+                "error": msg("game.message.not_valid_thread_url", site=site_label),
             }
         existing = f95_url if known_site == "f95" else lc_url
         current_ref = thread_identity(known_site, existing)
@@ -321,7 +322,9 @@ def classify_manual_link_url(
                 "kind": "thread_conflict",
                 "site": known_site,
                 "error_code": "thread_conflict",
-                "error": f"This game already has a different {site_label} thread.",
+                "error": msg(
+                    "common.message.game_already_has_different_thread", site=site_label
+                ),
             }
         return {
             "kind": "thread",
@@ -349,7 +352,7 @@ def classify_manual_link_url(
             "kind": "malformed_known_site",
             "site": known_site,
             "error_code": "malformed_known_site",
-            "error": f"This is not a supported {site_label} page URL.",
+            "error": msg("game.message.not_supported_page_url", site=site_label),
         }
 
     return {
@@ -357,5 +360,5 @@ def classify_manual_link_url(
         "url": normalized_url,
         "host": host,
         "error_code": "unknown_site",
-        "error": "wLib does not know this site. Save it as a personal bookmark instead.",
+        "error": msg("add.form.wlib_does_not_know"),
     }

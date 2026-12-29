@@ -26,6 +26,7 @@ from core.download_notifications import (
 from core.host_platform import is_windows
 from core.page_unload import PageUnload
 from core.keep_awake import KEEP_AWAKE_SETTING, DownloadKeepAwake
+from core.messages import msg, msg_join, msg_list
 from core.running_work import WorkItem, WorkSource, running_work, work_payload
 from core.tray import MAX_RECENT_GAMES, RecentGame, TrayActions, TrayIcon, TrayState
 
@@ -70,15 +71,15 @@ def _work_text(work: Sequence[WorkItem]) -> str:
     parts = [
         text
         for kind, text in (
-            ("download", "your downloads"),
-            ("files", "a file job"),
-            ("import", "an import"),
-            ("game", "your game"),
-            ("ui", "a library change"),
+            ("download", msg("notice.work.downloads")),
+            ("files", msg("notice.work.file_job")),
+            ("import", msg("notice.work.import")),
+            ("game", msg("notice.work.game")),
+            ("ui", msg("notice.work.library_change")),
         )
         if kind in kinds
     ]
-    return " and ".join([", ".join(parts[:-1]), parts[-1]] if parts[1:] else parts)
+    return msg_list(parts, "and")
 
 
 def _startable(game: Mapping[str, object]) -> bool:
@@ -206,12 +207,12 @@ class Background:
         """Why the hidden page must stay loaded, or "". The page shows the
         countdown of an app update, and offers the install of a download."""
         if self.close is None or self.close.asking:
-            return "wLib asks about closing"
+            return "wLib asks about closing"  # i18n-ignore: why the page stays loaded, for the log
         work = running_work(self._api)
         if work:
-            return f"{work[0].kind} work runs"
+            return f"{work[0].kind} work runs"  # i18n-ignore: why the page stays loaded, for the log
         if self._api._app_update_pending():
-            return "an update of wLib is not done"
+            return "an update of wLib is not done"  # i18n-ignore: why the page stays loaded, for the log
         return ""
 
     def _closing(self) -> bool:
@@ -307,11 +308,14 @@ class Background:
         running = set(self._api.get_running_games())
         # More than needed: a browser game takes no place in the list.
         games = read_while_unchanged(
-            "tray games", lambda: get_recent_games(MAX_RECENT_GAMES * 4)
+            "tray games",  # i18n-ignore: for the log
+            lambda: get_recent_games(MAX_RECENT_GAMES * 4),
         )
         recent = [
             RecentGame(
-                game_id, str(game.get("title") or "Game"), running=game_id in running
+                game_id,
+                str(game.get("title") or msg("common.message.game")),
+                running=game_id in running,
             )
             for game in games
             if (game_id := int(str(game.get("id") or 0))) and _startable(game)
@@ -362,7 +366,11 @@ class Background:
         main_window.show_main_window()
         self._api._post_ui_event(
             "wlib-launch-error",
-            {"error": str(result.get("error") or "The game could not be started.")},
+            {
+                "error": str(
+                    result.get("error") or msg("game.message.game_could_not_started")
+                )
+            },
         )
 
     # --- downloads --------------------------------------------------------
@@ -396,13 +404,13 @@ class Background:
     def _notify_running(self, work: Sequence[WorkItem]) -> None:
         # Not a download notification: it says how to get the window back.
         reason = (
-            f"It finishes {_work_text(work)}, then quits."
+            msg("notice.finishes_work", work=_work_text(work))
             if work
-            else "Its downloads are paused."
+            else msg("notice.downloads_paused")
         )
         desktop_notify.send_notification(
-            "wLib is still running",
-            f"{reason} Start wLib again to open the window.",
+            msg("notice.still_running"),
+            msg_join([reason, msg("notice.start_again")]),
             "",
         )
 

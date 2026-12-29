@@ -538,13 +538,17 @@ const syncRetryClock = () => {
 };
 watch(providerLines, syncRetryClock, { immediate: true });
 
+const statusFailure = computed(() => {
+  const { error, error_code, http_status, retry_after, error_reason } = status.value;
+  return { error, error_code, http_status, retry_after, error_reason };
+});
 // The one statement of a finished check (see updateCheckSummary); the
 // announcer starts with the same words.
 const checkSummary = computed(() => (status.value.running ? null : updateCheckSummary({
   outcome: status.value.outcome,
   total: status.value.total,
   checked: status.value.checked,
-  error: status.value.error,
+  ...statusFailure.value,
   errors: gamesWithErrors.value.length,
 })));
 const TONE_COLOR: Record<UpdateCheckTone, string> = {
@@ -868,7 +872,7 @@ watch(() => status.value.running, (running, wasRunning) => {
     total: status.value.total,
     checked: status.value.checked,
     outcome: status.value.outcome,
-    error: status.value.error,
+    ...statusFailure.value,
     updates: gamesWithUpdates.value.length,
     errors: gamesWithErrors.value.length,
   }));

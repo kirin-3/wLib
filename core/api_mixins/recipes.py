@@ -14,6 +14,8 @@ from collections.abc import Callable, Mapping
 from typing import cast
 
 from core.api_mixins.mods import ModsMixin, _options  # pyright: ignore[reportPrivateUsage]
+from core.i18n import file_type
+from core.messages import msg, msg_join
 
 
 def _recipe_payload(recipe: object) -> dict[str, object]:
@@ -40,7 +42,10 @@ class RecipesMixin(ModsMixin):
         """A native file dialog for a `.wlib-recipe.json` file."""
         import sys
 
-        file_types = ("wLib recipes (*.wlib-recipe.json;*.json)", "All files (*.*)")
+        file_types = (
+            file_type("common.file_type.wlib_recipes", "*.wlib-recipe.json;*.json"),
+            file_type("common.file_type.all_files", "*.*"),
+        )
         start = start_path if isinstance(start_path, str) else ""
         if sys.platform.startswith("linux"):
             return self._browse_linux_dialog(
@@ -59,7 +64,7 @@ class RecipesMixin(ModsMixin):
         from core.recipes import RecipeError, RecipeExists, import_recipe_file
 
         if not isinstance(path, str) or not path.strip():
-            return {"success": False, "error": "Choose a recipe file."}
+            return {"success": False, "error": msg("tools.message.choose_recipe_file")}
         try:
             recipe = import_recipe_file(
                 os.path.expanduser(path.strip()), replace=replace is True
@@ -87,13 +92,13 @@ class RecipesMixin(ModsMixin):
             return {
                 "success": False,
                 "error_code": "recipe_not_found",
-                "error": "The recipe was not found.",
+                "error": msg("tools.message.recipe_not_found"),
             }
         if not isinstance(folder, str) or not folder.strip():
-            return {"success": False, "error": "Choose a folder."}
+            return {"success": False, "error": msg("common.message.choose_folder")}
         target_dir = os.path.abspath(os.path.expanduser(folder.strip()))
         if not os.path.isdir(target_dir):
-            return {"success": False, "error": "The folder was not found."}
+            return {"success": False, "error": msg("tools.message.folder_not_found")}
         name = export_file_name(recipe)
         stem = name.removesuffix(".wlib-recipe.json")
         path = os.path.join(target_dir, name)
@@ -110,7 +115,9 @@ class RecipesMixin(ModsMixin):
         except OSError as exc:
             return {
                 "success": False,
-                "error": f"Could not write the recipe: {exc.strerror or exc}",
+                "error": msg(
+                    "tools.message.could_not_write_recipe", reason=exc.strerror or exc
+                ),
             }
         return {"success": True, "path": path}
 
@@ -122,7 +129,7 @@ class RecipesMixin(ModsMixin):
             return {
                 "success": False,
                 "error_code": "recipe_not_found",
-                "error": "The recipe was not found.",
+                "error": msg("tools.message.recipe_not_found"),
             }
         return {"success": True}
 
@@ -148,9 +155,15 @@ class RecipesMixin(ModsMixin):
         if not isinstance(mod_ids, list) or not all(
             isinstance(i, str) for i in cast(list[object], mod_ids)
         ):
-            return {"success": False, "error": "Choose the mods for the recipe."}
+            return {
+                "success": False,
+                "error": msg("tools.message.choose_mods_for_recipe"),
+            }
         if not isinstance(name, str) or not name.strip():
-            return {"success": False, "error": "Enter a name for the recipe."}
+            return {
+                "success": False,
+                "error": msg("tools.message.enter_name_for_recipe"),
+            }
         notes = payload.get("notes")
         try:
             recipe = make_recipe(
@@ -205,7 +218,7 @@ class RecipesMixin(ModsMixin):
             return {
                 "success": False,
                 "error_code": "recipe_not_found",
-                "error": "The recipe was not found.",
+                "error": msg("tools.message.recipe_not_found"),
             }
         identities = [ref.key for ref in game_identities(row)]
         version = str(row.get("version") or "")
@@ -257,7 +270,7 @@ class RecipesMixin(ModsMixin):
             return {
                 "success": False,
                 "error_code": "recipe_not_found",
-                "error": "The recipe was not found.",
+                "error": msg("tools.message.recipe_not_found"),
             }
         if step == "preview":
             return self._preview_recipe(coerced_id, root, row, recipe, payload)
@@ -265,7 +278,7 @@ class RecipesMixin(ModsMixin):
             return self._apply_recipe_now(
                 coerced_id, root, row, recipe, payload, self._coerce_db_id(target_id)
             )
-        return {"success": False, "error": "Unknown recipe step."}
+        return {"success": False, "error": msg("internal.recipes.unknown_recipe_step")}
 
     def get_recipe_apply_status(
         self, game_id: object = None, target_id: object = None
@@ -303,7 +316,7 @@ class RecipesMixin(ModsMixin):
         ):
             return {
                 "success": False,
-                "error": "Choose a file for every piece of the recipe.",
+                "error": msg("tools.message.choose_file_for_every_piece"),
             }
         chosen = cast(list[str], files)
         accept = payload.get("accept_warnings") is True
@@ -325,14 +338,16 @@ class RecipesMixin(ModsMixin):
                 return {
                     "success": False,
                     "error_code": "recipe_blocked",
-                    "error": "Files the recipe needs are missing or different in the game folder.",
+                    "error": msg(
+                        "tools.message.files_recipe_needs_missing_or_different"
+                    ),
                     "requires": checked["requires"],
                 }
             if checked["warnings"] and not accept:
                 return {
                     "success": False,
                     "error_code": "recipe_warnings",
-                    "error": " ".join(cast(list[str], checked["warnings"])),
+                    "error": msg_join(cast(list[str], checked["warnings"])),
                 }
             staged = stage_recipe(root, typed, chosen, cancel=cancel, progress=progress)
             with self._status_lock:
@@ -365,7 +380,7 @@ class RecipesMixin(ModsMixin):
         if entry is None or entry[0] != typed.id or entry[1] != root:
             return {
                 "success": False,
-                "error": "This recipe preview is not valid any more. Apply the recipe again.",
+                "error": msg("tools.message.recipe_preview_not_valid_any_more"),
             }
         staged = entry[2]
         launch = payload.get("launch")

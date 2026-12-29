@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from core.api_mixins.base import ApiBase
 from core.bridge_exposure import python_only
+from core.messages import msg
 
 
 class LoginMixin(ApiBase):
@@ -27,9 +28,12 @@ class LoginMixin(ApiBase):
         from core.login_entry import LoginEntryError, this_wlib
 
         if not isinstance(enabled, bool):
-            return {"success": False, "error": "Choose on or off"}
+            return {"success": False, "error": msg("internal.login.choose_on_or_off")}
         if enabled and not self._background.tray_available():
-            return {"success": False, "error": "This desktop has no tray"}
+            return {
+                "success": False,
+                "error": msg("settings.message.desktop_has_no_tray"),
+            }
         entry = this_wlib()
         try:
             if enabled:

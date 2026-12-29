@@ -30,6 +30,7 @@ from collections.abc import Mapping, Sequence
 from typing import TypedDict
 
 from core.download_policy import EffectiveDownloadPolicy
+from core.messages import msg, msg_join
 from core.sources.base import THREAD_COLUMNS, BuildSite
 from core.versions import actionable_remote_version, compare_versions
 
@@ -47,6 +48,25 @@ DIFFERENT_VERSION = "different_version"
 UNKNOWN_VERSION = "unknown_version"
 INCOMPARABLE = "incomparable"
 EDITION_UNCERTAIN = "edition_uncertain"
+
+# Why a site that the game could use is not offered.
+SITE_OFF = "off"
+NO_THREAD = "no_thread"
+LC_PLUS = "lc_plus"
+NO_LINK = "no_link"
+PURCHASE_EXPIRED = "purchase_expired"
+PURCHASE_SIGNED_OUT = "purchase_signed_out"
+PURCHASE_MISSING = "purchase_missing"
+
+# The end of the names of the texts in `downloads.ranking`. `first_but_` and
+# `tracked_but_` go before them, and before the reasons above.
+_REVIEW_TEXTS: dict[str, str] = {
+    OLDER_VERSION: "older",
+    DIFFERENT_VERSION: "different",
+    UNKNOWN_VERSION: "no_version",
+    INCOMPARABLE: "incomparable",
+    EDITION_UNCERTAIN: "related_purchase",
+}
 
 
 class RankedSite(TypedDict):
@@ -83,7 +103,7 @@ def _name(site: str) -> str:
 
 
 def tracked_reason(site: str, target: str) -> str:
-    return f"{_name(site)} has the tracked version {target}."
+    return msg("downloads.ranking.has_tracked", name=_name(site), target=target)
 
 
 def target_of(
@@ -128,32 +148,20 @@ def review_of(
     return False, DIFFERENT_VERSION
 
 
+def _review_text(code: str, site: str) -> str:
+    """The text of a review code, as `en.json` names it; "" for none."""
+    if code == UNKNOWN_VERSION and site == "dlsite":
+        return "purchase_no_version"
+    return _REVIEW_TEXTS.get(code, "")
+
+
 def review_message(code: str, site: str, version: str, target: str) -> str:
-    name = _name(site)
-    if code == OLDER_VERSION:
-        return f"{name} has {version}, older than the tracked version {target}."
-    if code == DIFFERENT_VERSION:
-        return f"{name} has {version}, not the tracked version {target}."
-    if code == UNKNOWN_VERSION:
-        if site == "dlsite":
-            return (
-                "Your DLsite purchase gives no version, so it may not be the "
-                f"tracked version {target}."
-            )
-        return (
-            f"{name} gives no version, so it may not be the tracked version {target}."
-        )
-    if code == INCOMPARABLE:
-        return (
-            f"{name} has {version}, which wLib cannot compare with the tracked "
-            f"version {target}."
-        )
-    if code == EDITION_UNCERTAIN:
-        return (
-            "This DLsite purchase is a related listing, not this game's own "
-            "DLsite link. It can be another edition or language."
-        )
-    return ""
+    text = _review_text(code, site)
+    if not text:
+        return ""
+    return msg(
+        f"downloads.ranking.{text}", name=_name(site), version=version, target=target
+    )
 
 
 def automatic_site(
@@ -187,7 +195,8 @@ def rank_download_sites(
 
     `options` are `download_sites()` results in switch order. `purchase` is
     "exact" or "related" when DLsite is offered. `unavailable` maps a site
-    that is not offered to the reason, for the fallback line.
+    that is not offered to the reason (`SITE_OFF` and the others), for the
+    fallback line.
     """
     why_not = unavailable or {}
     versions = {
@@ -240,26 +249,25 @@ def rank_download_sites(
         name = _name(recommended)
         if promoted and recommended == "dlsite":
             reason_code = "purchase"
-            reason = "Your verified DLsite purchase comes first."
+            reason = msg("downloads.ranking.purchase_first")
         elif recommended in ordered:
-            scope = " for this game" if policy.order_from == "game" else ""
-            reason_code = (
-                "game_order" if policy.order_from == "game" else "global_order"
-            )
-            reason = (
-                f"{name} is the first available site in your download order{scope}."
-            )
+            if policy.order_from == "game":
+                reason_code = "game_order"
+                reason = msg("downloads.ranking.first_in_game_order", name=name)
+            else:
+                reason_code = "global_order"
+                reason = msg("downloads.ranking.first_in_order", name=name)
         elif not target:
             reason_code = "automatic"
-            reason = f"{name} opens first by default."
+            reason = msg("downloads.ranking.opens_first", name=name)
         elif not by_site[recommended]["review"]:
             reason_code = "tracked"
             reason = tracked_reason(recommended, target)
         else:
             reason_code = "automatic"
-            reason = f"{name} is the only site with downloads for this game."
+            reason = msg("downloads.ranking.only_site", name=name)
             if len(ranked) > 1:
-                reason = f"No site has a verified match; {name} opens first."
+                reason = msg("downloads.ranking.no_match", name=name)
 
     fallback = _fallback(
         policy,
@@ -300,24 +308,31 @@ def _fallback(
             item = by_site["dlsite"]
             if item["review"]:
                 notes.append(
-                    f"Your DLsite purchase is not chosen: {item['review_message']}"
+                    msg(
+                        "downloads.ranking.purchase_not_chosen",
+                        reason=item["review_message"],
+                    )
                 )
+        elif why_not.get("dlsite") == SITE_OFF:
+            notes.append(msg("downloads.ranking.purchase_off"))
         elif why_not.get("dlsite"):
-            notes.append(
-                f"No verified DLsite purchase can be used: {why_not['dlsite']}."
-            )
+            notes.append(msg(f"downloads.ranking.{why_not['dlsite']}"))
     first = policy.order[0] if policy.order else ""
     if first and first != chosen and not (first == "dlsite" and notes):
-        name = _name(first)
         if first in by_site:
-            message = by_site[first]["review_message"]
-            if message:
-                notes.append(
-                    f"{name} is first in your download order, but {_lower(message)}"
-                )
-        elif why_not.get(first):
+            item = by_site[first]
+            text = _review_text(item["review"], first)
+            version = item["version"]
+        else:
+            text, version = why_not.get(first, ""), ""
+        if text:
             notes.append(
-                f"{name} is first in your download order, but {why_not[first]}."
+                msg(
+                    f"downloads.ranking.first_but_{text}",
+                    name=_name(first),
+                    version=version,
+                    target=target,
+                )
             )
     if (
         not policy.order
@@ -328,13 +343,9 @@ def _fallback(
         and why_not.get(target_site)
     ):
         notes.append(
-            f"{_name(target_site)} has the tracked version, but {why_not[target_site]}."
+            msg(
+                f"downloads.ranking.tracked_but_{why_not[target_site]}",
+                name=_name(target_site),
+            )
         )
-    return " ".join(notes)
-
-
-def _lower(message: str) -> str:
-    """A sentence as a clause: "Your DLsite…" → "your DLsite…" (names stay)."""
-    if message.startswith(("Your ", "This ")):
-        return message[0].lower() + message[1:]
-    return message
+    return msg_join(notes)

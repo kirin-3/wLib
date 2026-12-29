@@ -27,6 +27,7 @@ from typing import cast
 
 from core.game_tools import GameToolError, create_temp_file
 from core.host_platform import get_rpgm_plugins_dir
+from core.messages import msg
 
 SHELF_FORMAT = 1
 SHELF_FILENAME = "shelf.json"
@@ -57,7 +58,10 @@ class ShelfConflictError(ShelfError):
 
     def __init__(self, existing: ShelfPlugin) -> None:
         super().__init__(
-            f'The plugin shelf already has a different copy of "{existing.name}".'
+            msg(
+                "tools.message.plugin_shelf_already_has_different_copy",
+                name=existing.name,
+            )
         )
         self.existing: ShelfPlugin = existing
 
@@ -118,7 +122,7 @@ def _files_dir(root: str) -> str:
 
 def _file_path(root: str, sha256: str) -> str:
     if not _SHA256_RE.match(sha256):
-        raise ShelfError("Invalid plugin file hash")
+        raise ShelfError(msg("internal.rpgm_plugin_shelf.invalid_plugin_file_hash"))
     return os.path.join(_files_dir(root), f"{sha256}.js")
 
 
@@ -129,28 +133,30 @@ def _read_regular_file(path: str, limit: int, label: str) -> bytes | None:
         return None
     except OSError as exc:
         raise ShelfUnavailableError(
-            f"{label} cannot be read: {exc.strerror or exc}"
+            msg("tools.message.cannot_read", name=label, reason=exc.strerror or exc)
         ) from exc
     if stat.S_ISLNK(info.st_mode):
-        raise ShelfUnavailableError(f"{label} is a symbolic link")
+        raise ShelfUnavailableError(msg("tools.message.symbolic_link", name=label))
     if not stat.S_ISREG(info.st_mode):
-        raise ShelfUnavailableError(f"{label} is not a regular file")
+        raise ShelfUnavailableError(msg("tools.message.not_regular_file", name=label))
     if info.st_size > limit:
-        raise ShelfUnavailableError(f"{label} is too large to read")
+        raise ShelfUnavailableError(msg("tools.message.too_large_to_read", name=label))
     try:
         fd = os.open(path, _READ_FLAGS)
         with os.fdopen(fd, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                raise ShelfUnavailableError(f"{label} is not a regular file")
+                raise ShelfUnavailableError(
+                    msg("tools.message.not_regular_file", name=label)
+                )
             data = handle.read(limit + 1)
     except FileNotFoundError:
         return None
     except OSError as exc:
         raise ShelfUnavailableError(
-            f"{label} cannot be read: {exc.strerror or exc}"
+            msg("tools.message.cannot_read", name=label, reason=exc.strerror or exc)
         ) from exc
     if len(data) > limit:
-        raise ShelfUnavailableError(f"{label} is too large to read")
+        raise ShelfUnavailableError(msg("tools.message.too_large_to_read", name=label))
     return data
 
 
@@ -174,20 +180,20 @@ def _write_atomic(path: str, data: bytes) -> None:
 
 def _parse_entry_dict(raw: object) -> dict[str, object]:
     if not isinstance(raw, dict):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     raw_map = cast(dict[object, object], raw)
     name = raw_map.get("name")
     status = raw_map.get("status")
     description = raw_map.get("description", "")
     parameters = raw_map.get("parameters", {})
     if not isinstance(name, str) or not name:
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if type(status) is not bool:
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(description, str):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(parameters, dict):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     params_map = cast(dict[object, object], parameters)
     return {
         "name": name,
@@ -199,7 +205,7 @@ def _parse_entry_dict(raw: object) -> dict[str, object]:
 
 def _parse_shelf_plugin(raw: object) -> ShelfPlugin:
     if not isinstance(raw, dict):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     item = cast(dict[object, object], raw)
     name = item.get("name")
     sha256 = item.get("sha256")
@@ -208,20 +214,20 @@ def _parse_shelf_plugin(raw: object) -> ShelfPlugin:
     targets = item.get("targets", [])
     added_at = item.get("added_at", "")
     if not isinstance(name, str) or not name:
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(sha256, str) or not _SHA256_RE.match(sha256):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if type(size) is not int or size < 0:
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(description, str) or not isinstance(added_at, str):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(targets, list):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     target_list = cast(list[object], targets)
     parsed_targets: list[str] = []
     for target in target_list:
         if not isinstance(target, str):
-            raise ShelfUnavailableError("The plugin shelf file is damaged")
+            raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
         parsed_targets.append(target)
     return ShelfPlugin(
         name=name,
@@ -235,18 +241,18 @@ def _parse_shelf_plugin(raw: object) -> ShelfPlugin:
 
 def _parse_game_record(raw: object) -> GamePluginRecord:
     if not isinstance(raw, dict):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     item = cast(dict[object, object], raw)
     name = item.get("name")
     sha256 = item.get("sha256")
     wrote_file = item.get("wrote_file")
     entry = _parse_entry_dict(item.get("entry"))
     if not isinstance(name, str) or not name:
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if not isinstance(sha256, str) or not _SHA256_RE.match(sha256):
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     if type(wrote_file) is not bool:
-        raise ShelfUnavailableError("The plugin shelf file is damaged")
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_damaged"))
     return GamePluginRecord(
         name=name,
         sha256=sha256,
@@ -257,37 +263,35 @@ def _parse_game_record(raw: object) -> GamePluginRecord:
 
 def _read_shelf_unlocked(root: str) -> ShelfData:
     path = _shelf_path(root)
-    raw = _read_regular_file(path, MAX_SHELF_BYTES, "The plugin shelf")
+    raw = _read_regular_file(path, MAX_SHELF_BYTES, msg("tools.message.plugin_shelf"))
     if raw is None:
         return ShelfData(plugins=[], games={})
     try:
         decoded = cast(object, json.loads(raw.decode("utf-8")))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ShelfUnavailableError(
-            "The plugin shelf file is damaged and cannot be read"
+            msg("tools.message.plugin_shelf_file_damaged")
         ) from exc
     if not isinstance(decoded, dict):
-        raise ShelfUnavailableError(
-            "The plugin shelf file is damaged and cannot be read"
-        )
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged"))
     obj = cast(dict[object, object], decoded)
     fmt = obj.get("format")
     if type(fmt) is not int:
-        raise ShelfUnavailableError("The plugin shelf file has an unknown format")
+        raise ShelfUnavailableError(
+            msg("tools.message.plugin_shelf_file_has_unknown_format")
+        )
     if fmt > SHELF_FORMAT:
         raise ShelfUnavailableError(
-            f"The plugin shelf uses a newer format ({fmt}) that this version of wLib cannot read"
+            msg("tools.message.plugin_shelf_uses_newer_format_version", format=fmt)
         )
     if fmt != SHELF_FORMAT:
         raise ShelfUnavailableError(
-            f"The plugin shelf uses an unsupported format ({fmt})"
+            msg("tools.message.plugin_shelf_uses_unsupported_format", format=fmt)
         )
     raw_plugins = obj.get("plugins")
     raw_games = obj.get("games")
     if not isinstance(raw_plugins, list) or not isinstance(raw_games, dict):
-        raise ShelfUnavailableError(
-            "The plugin shelf file is damaged and cannot be read"
-        )
+        raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged"))
     plugins_list = cast(list[object], raw_plugins)
     games_map = cast(dict[object, object], raw_games)
 
@@ -295,9 +299,7 @@ def _read_shelf_unlocked(root: str) -> ShelfData:
     games: dict[str, list[GamePluginRecord]] = {}
     for uid, raw_records in games_map.items():
         if not isinstance(uid, str) or not uid or not isinstance(raw_records, list):
-            raise ShelfUnavailableError(
-                "The plugin shelf file is damaged and cannot be read"
-            )
+            raise ShelfUnavailableError(msg("tools.message.plugin_shelf_file_damaged"))
         record_list = cast(list[object], raw_records)
         games[uid] = [_parse_game_record(rec) for rec in record_list]
     return ShelfData(plugins=plugins, games=games)
@@ -400,7 +402,9 @@ def read_shelf_file_by_hash(sha256: str, shelf_dir: str | None = None) -> bytes 
     root = _dir(shelf_dir)
     path = _file_path(root, sha256)
     try:
-        data = _read_regular_file(path, MAX_PLUGIN_FILE_BYTES, "The shelf plugin file")
+        data = _read_regular_file(
+            path, MAX_PLUGIN_FILE_BYTES, msg("tools.message.shelf_plugin_file")
+        )
     except ShelfUnavailableError:
         return None
     if data is None:
@@ -423,10 +427,12 @@ def read_shelf_file(
             None,
         )
         if found is None:
-            raise ShelfError(f'"{name}" is not on the plugin shelf')
+            raise ShelfError(msg("tools.message.not_on_plugin_shelf", name=name))
         content = read_shelf_file_by_hash(found.sha256, root)
         if content is None:
-            raise ShelfError(f'The shelf copy of "{found.name}" is missing or damaged')
+            raise ShelfError(
+                msg("tools.message.shelf_copy_of_missing_or_damaged", name=found.name)
+            )
         return found, content
 
 
@@ -533,7 +539,7 @@ def save_game_record(
 ) -> None:
     """Insert or update one added-plugin record for `sync_uid`."""
     if not sync_uid:
-        raise ShelfError("Game has no sync_uid")
+        raise ShelfError(msg("internal.rpgm_plugin_shelf.game_has_no_sync_uid"))
     root = _dir(shelf_dir)
     with _LOCK:
         data = _read_shelf_unlocked(root)

@@ -36,6 +36,7 @@ from core.game_mods import (
     to_os,
     write_json_atomic,
 )
+from core.messages import msg, msg_join
 
 _log = logging.getLogger(__name__)
 
@@ -629,7 +630,7 @@ class InstallFiles:
         if not exe_dir or not self._keep:
             return
         self._check()
-        progress("looking for added files")
+        progress(msg("common.message.looking_for_added_files"))
         self._exe_rel = _rel_below(exe_dir, install_root) or ""
         try:
             self._found = find_added_files(
@@ -641,7 +642,9 @@ class InstallFiles:
                 check=self._check,
             )
         except OSError as exc:
-            self.error = f"Could not look for added files: {_reason(exc)}."
+            self.error = msg(
+                "game.message.could_not_look_for_added_files", reason=_reason(exc)
+            )
 
     def keep_added(
         self,
@@ -674,7 +677,7 @@ class InstallFiles:
             if not exe or _real(new_root) == _real(old_root):
                 # The game still runs from the previous folder, with its files.
                 return
-            progress("keeping added files")
+            progress(msg("game.message.keeping_added_files"))
             mod = add_carried_mod(
                 new_root,
                 old_root,
@@ -685,7 +688,7 @@ class InstallFiles:
             )
         except Exception as exc:
             _log.error("Could not keep the added files: %s", _reason(exc))
-            self.error = f"Could not copy the added files to the new version: {exc}"
+            self.error = msg("game.message.could_not_copy_added_files", reason=exc)
             return
         if mod is not None:
             self.kept = len(mod.files)
@@ -699,7 +702,12 @@ class InstallFiles:
             return dict(guard)
         return {
             "removable": False,
-            "reason": f"{self.error} The previous version was kept at {old_folder}.",
+            "reason": msg_join(
+                (
+                    self.error,
+                    msg("game.message.previous_version_kept_at", folder=old_folder),
+                )
+            ),
         }
 
 

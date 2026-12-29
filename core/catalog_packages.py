@@ -235,7 +235,7 @@ def gallery_references(
                 )
             )
             columns = (
-                "f.width, f.height, f.sexual, f.violence, f.votecount, f.release_id"
+                "f.width, f.height, f.sexual, f.violence, f.votecount, f.release_id"  # i18n-ignore: SQL
                 if facts
                 else "NULL,NULL,NULL,NULL,NULL,NULL"
             )

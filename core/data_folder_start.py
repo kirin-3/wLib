@@ -17,6 +17,7 @@ from contextlib import suppress
 from typing import IO, NoReturn, cast
 
 from core import data_folder as df
+from core import i18n
 from core.data_folder_check import (
     FolderPlan,
     FolderRefused,
@@ -42,10 +43,11 @@ from core.instance_lock import (
     lock_file,
     wait_for_previous_instance,
 )
+from core.messages import msg, msg_join
 
 # The old wLib finishes a last sync after its window closed.
 OLD_INSTANCE_WAIT_SECONDS = 90.0
-MSG_RUNNER = "A game that was started from Steam is running. Close it, then try again."
+MSG_RUNNER = msg("window.data_folder.game_started_from_steam_running")
 MSI_VALUE = "RequestedDataFolder"
 MSI_KEY = r"Software\wLib\wLib"
 
@@ -60,7 +62,10 @@ def _restart() -> NoReturn:
     try:
         _ = spawn_detached(restart_command(os.getpid()))
     except OSError as exc:
-        _tell("wLib could not start again", f"Start wLib yourself. ({exc})")
+        _tell(
+            msg("window.data_folder.wlib_could_not_start_again"),
+            msg("window.data_folder.start_wlib_yourself", reason=exc),
+        )
         raise SystemExit(1) from exc
     raise SystemExit(0)
 
@@ -96,7 +101,11 @@ def runner_problem(base: str) -> str:
     try:
         lock = _use_lock(base)
     except OSError as exc:
-        return f"wLib cannot write to {base}: {exc.strerror or exc}."
+        return msg(
+            "window.data_folder.wlib_cannot_write",
+            folder=base,
+            reason=exc.strerror or exc,
+        )
     if lock is None:
         return MSG_RUNNER
     lock.close()
@@ -117,7 +126,7 @@ def _wait_for_instance_lock(
             return lock
         if clock() >= deadline:
             raise MoveError(
-                f"Another wLib still uses {folder}. Close it, then try again."
+                msg("window.data_folder.another_wlib_still_uses", folder=folder)
             )
         sleep(0.25)
 
@@ -128,8 +137,13 @@ def _wait_for_instance_lock(
 def _error_text(exc: BaseException) -> str:
     if isinstance(exc, OSError):
         name = cast(object, exc.filename)
-        where = f" ({name})" if isinstance(name, str) else ""
-        return f"{exc.strerror or exc}{where}."
+        if isinstance(name, str):
+            return msg(
+                "window.data_folder.system_error_at",
+                reason=exc.strerror or exc,
+                path=name,
+            )
+        return f"{exc.strerror or exc}."
     return str(exc) or type(exc).__name__
 
 
@@ -162,7 +176,7 @@ def perform_move(base: str, move: DataMove) -> str:
     except (MoveError, *FAILURES) as exc:
         result, error = "failed", _error_text(exc)
     except Exception as exc:
-        result, error = "failed", f"Unexpected error: {exc}"
+        result, error = "failed", msg("window.data_folder.unexpected_error", reason=exc)
     finally:
         move.release()
     print(f"[wLib] The data folder was not moved: {error or 'cancelled'}")
@@ -191,7 +205,7 @@ def perform_move(base: str, move: DataMove) -> str:
     except OSError as exc:
         print(f"[wLib] Could not store how the move ended: {exc}")
         _forget_request(base)
-        return error or "The move was cancelled."
+        return error or msg("window.data_folder.move_cancelled")
     return ""
 
 
@@ -212,13 +226,15 @@ def _move(base: str, record: df.MoveRecord) -> str:
     except ImportError as exc:
         print(f"[wLib] Could not show the progress: {exc}")
         problems.append(perform_move(base, make(lambda _step, _done, _total: None)))
-    return "".join(problems)
+    return next(filter(None, problems), "")
 
 
 def _folder_changed(record: df.MoveRecord) -> str:
     """Time passed since the check in Settings: look at the drive again."""
     if is_network_folder(record.target) or is_memory_folder(record.target):
-        return f"{record.target} is not on a drive of this computer any more."
+        return msg(
+            "window.data_folder.not_on_drive_of_computer_any", folder=record.target
+        )
     return ""
 
 
@@ -233,7 +249,7 @@ def _handle_record(base: str, record: df.MoveRecord, argv: list[str]) -> None:
             else:
                 resolve_interrupted(base, record)
             return
-        _tell("wLib is moving its data", df.MSG_MOVING)
+        _tell(msg("window.data_folder.wlib_moving_data"), df.MSG_MOVING)
         raise SystemExit(1)
     held = [lock]
     restart = False
@@ -267,7 +283,7 @@ def _handle_record(base: str, record: df.MoveRecord, argv: list[str]) -> None:
             item.close()
         df.forget_choices()
     if problem:
-        _tell("The data folder was not changed", problem)
+        _tell(msg("window.data_folder.data_folder_not_changed"), problem)
         left = df.read_record(base)
         if left is not None and left.state == "requested":
             raise SystemExit(1)  # The next start would only try it again.
@@ -303,31 +319,25 @@ def _start_library(base: str, plan: FolderPlan) -> None:
 def _confirm(plan: FolderPlan, missing: str) -> bool:
     from core import data_folder_ui
 
-    exposed = (
-        "\n\nOther users of this computer may be able to read the files there, "
-        + "also saved logins."
-        if plan.exposed
-        else ""
-    )
+    texts: list[str] = []
+    if plan.action != "use" and missing:
+        texts.append(msg("window.data_folder.old_library_stays", folder=missing))
+    if plan.exposed:
+        texts.append(msg("window.data_folder.others_can_read"))
     if plan.action == "use":
+        first = msg("window.data_folder.library_is_there", folder=plan.target)
         return data_folder_ui.ask(
-            "Use this library?",
-            f"There is a wLib library in {plan.target}. wLib uses it as it is."
-            + exposed,
-            "Use this library",
-            "Cancel",
+            msg("window.data_folder.use_library_title"),
+            msg_join([first, *texts], "\n\n"),
+            msg("window.data_folder.use_library"),
+            msg("common.button.cancel"),
         )
-    old = (
-        f"\n\nYour library in {missing} stays there. wLib does not use it until you "
-        + "choose that folder again."
-        if missing
-        else ""
-    )
+    first = msg("window.data_folder.starts_empty", folder=plan.target)
     return data_folder_ui.ask(
-        "Start with a new library?",
-        f"wLib starts with an empty library in {plan.target}." + old + exposed,
-        "Start a new library",
-        "Cancel",
+        msg("window.data_folder.new_library_title"),
+        msg_join([first, *texts], "\n\n"),
+        msg("window.data_folder.start_new_library"),
+        msg("common.button.cancel"),
     )
 
 
@@ -355,7 +365,7 @@ def _choose(
             df.forget_choices()
             if solved is not None and solved():
                 _restart()
-            error = "The folder is still not available."
+            error = msg("window.data_folder.folder_still_not_available")
             continue
         if answer == "default":
             raw = base
@@ -366,9 +376,7 @@ def _choose(
         try:
             plan = validate_data_folder(raw, base=base, current="")
             if missing and df.same_path(plan.target, missing):
-                raise FolderRefused(
-                    "This is the missing folder. Connect its drive, then choose Retry."
-                )
+                raise FolderRefused(msg("window.data_folder.missing_folder"))
             if not _confirm(plan, missing):
                 continue
             _start_library(base, plan)
@@ -390,18 +398,15 @@ def _missing_folder(base: str, choice: df.Choice) -> NoReturn:
         path = os.path.join(base, df.CHOICE_FILE)
         _choose(
             base,
-            "wLib cannot find its data folder",
-            "You chose a folder for wLib's data, but wLib cannot read the file that "
-            + "names it. Your data is still in that folder. Choose the folder again.",
+            msg("window.data_folder.wlib_cannot_find_data_folder"),
+            msg("window.data_folder.chose_folder_for_wlibs_data_but"),
             path,
             solved=found,
         )
     _choose(
         base,
-        "wLib's data folder is missing",
-        "Your library is in this folder, and it is not available now. "
-        + "If it is on a drive that is not connected, connect the drive and "
-        + "choose Retry.",
+        msg("window.data_folder.wlibs_data_folder_missing"),
+        msg("window.data_folder.library_in_folder_and_not_available"),
         choice.path,
         missing=choice.path,
         solved=found,
@@ -431,15 +436,15 @@ def _handle_msi_request(base: str, read: Callable[[], str] = read_msi_request) -
     wanted = read()
     if not wanted or df.same_path(wanted, base):
         return
-    title = "Choose wLib's data folder"
-    text = "wLib cannot use the folder that you picked in the setup."
+    title = msg("window.data_folder.choose_wlibs_data_folder")
+    text = msg("window.data_folder.wlib_cannot_use_folder_picked")
     try:
         plan = validate_data_folder(wanted, base=base, current="", create=True)
         if plan.action == "new":
             os.makedirs(base, exist_ok=True)
             _start_library(base, plan)
             return  # No window was shown, so this process can go on.
-        text = "The folder that you picked in the setup already holds a library."
+        text = msg("window.data_folder.folder_picked_in_setup_already_holds")
         if _confirm(plan, ""):
             os.makedirs(base, exist_ok=True)
             _start_library(base, plan)
@@ -459,8 +464,11 @@ def _handle_msi_request(base: str, read: Callable[[], str] = read_msi_request) -
 def run(argv: list[str]) -> None:
     """See the module text. Raises SystemExit when this process must end."""
     base = get_base_data_dir()
+    i18n.start_from_computer()
     record = df.read_record(base)
     if record is not None and record.state in ("requested", "moving"):
+        if record.language:
+            i18n.set_language(record.language)
         try:
             _handle_record(base, record, argv)
         except OSError as exc:
@@ -468,6 +476,7 @@ def run(argv: list[str]) -> None:
             print(f"[wLib] Could not work on the change of the data folder: {exc}")
             _forget_request(base)
         df.forget_choices()
+        i18n.start_from_computer()
     choice = df.current_choice(base)
     if choice.broken or (choice.path and df.is_missing(choice.path)):
         _missing_folder(base, choice)
@@ -503,12 +512,16 @@ def prepare_runner(wait: float = RUNNER_LOCK_WAIT_SECONDS) -> str:
             break
         # wLib holds the lock for a moment when it checks for runners.
         if time.monotonic() >= deadline:
-            return f"{df.MSG_MOVING} Start the game again then."
+            return msg_join(
+                [df.MSG_MOVING, msg("window.data_folder.start_game_again_then")]
+            )
         time.sleep(0.1)
     df.forget_choices()
     choice = df.current_choice(base)
     if choice.broken:
-        return "wLib cannot read which folder holds its data."
+        return msg("window.data_folder.wlib_cannot_read_which_folder_holds")
     if choice.path and df.is_missing(choice.path):
-        return f"wLib's data folder is not available: {choice.path}"
+        return msg(
+            "window.data_folder.wlibs_data_folder_not_available", path=choice.path
+        )
     return ""

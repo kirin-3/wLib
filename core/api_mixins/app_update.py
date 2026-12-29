@@ -19,6 +19,7 @@ from core.api_mixins.settings import SettingsMixin
 from core.app_version import APP_VERSION
 from core.bridge_exposure import python_only
 from core.host_platform import host_open_env, host_which, no_console_window
+from core.messages import msg
 from core.running_work import file_jobs
 
 # The states the Updates page shows (design D12).
@@ -109,12 +110,12 @@ class AppUpdateMixin(SettingsMixin):
         kind is "game", "import" or "files". Downloads never count: they resume.
         """
         if self.get_running_games():
-            return "game", "A game is running. wLib restarts when it closes."
+            return "game", msg("news.message.game_running")
         jobs = file_jobs(self)
         if jobs.importing:
-            return "import", "A library import is running. wLib restarts when it ends."
+            return "import", msg("news.message.library_import_running")
         if jobs:
-            return "files", "wLib is changing game files. It restarts when that ends."
+            return "files", msg("news.message.wlib_changing_game_files")
         return "", ""
 
     def _app_update_busy_reason(self) -> str:
@@ -128,11 +129,13 @@ class AppUpdateMixin(SettingsMixin):
         if release.get("success") is not True:
             return {
                 "success": False,
-                "error": str(release.get("error") or "No release was found."),
+                "error": str(
+                    release.get("error") or msg("news.message.no_release_found")
+                ),
             }
         tag = str(release.get("tag") or release.get("version") or "")
         if not au.is_newer_version(tag, APP_VERSION):
-            return {"success": False, "error": "wLib is up to date."}
+            return {"success": False, "error": msg("news.message.wlib_up_to_date")}
         kind = self._app_update_kind()
         assets = au.parse_release_assets(release.get("assets"))
         plan = au.plan_update(kind, tag, assets)
@@ -146,7 +149,10 @@ class AppUpdateMixin(SettingsMixin):
         with self._app_update_lock:
             state = str(self._app_update_status.get("state") or "idle")
             if state not in ("idle", "failed"):
-                return {"success": False, "error": "An update is already running."}
+                return {
+                    "success": False,
+                    "error": msg("news.message.update_already_running"),
+                }
             self._app_update_status.clear()
             self._app_update_status.update(_idle_status())
             self._app_update_status.update(
@@ -191,7 +197,7 @@ class AppUpdateMixin(SettingsMixin):
                 self._app_update_watch_stop.set()
                 self._app_update_reset_locked()
                 return {"success": True}
-        return {"success": False, "error": "No update is running."}
+        return {"success": False, "error": msg("news.message.no_update_running")}
 
     def restart_app_for_update(self, force: object = False) -> dict[str, object]:
         """Restart into the installed update (design D10); refuses while busy unless forced."""
@@ -199,7 +205,7 @@ class AppUpdateMixin(SettingsMixin):
             state = str(self._app_update_status.get("state") or "idle")
             kind = str(self._app_update_status.get("kind") or "")
         if state not in READY_STATES:
-            return {"success": False, "error": "No update is ready."}
+            return {"success": False, "error": msg("news.message.no_update_ready")}
         busy_kind, busy = self._app_update_busy()
         # Only a running game may be overridden (its play time is lost); a job
         # that changes game files must finish first.
@@ -214,23 +220,35 @@ class AppUpdateMixin(SettingsMixin):
             pending = au.read_pending(pending_path)
             if pending is None:
                 self._app_update_clear_hidden()
-                return {"success": False, "error": "The staged update is missing."}
+                return {
+                    "success": False,
+                    "error": msg("news.message.staged_update_missing"),
+                }
             pending.relaunch = True
             try:
                 au.write_pending(pending_path, pending)
             except OSError as exc:
                 self._app_update_clear_hidden()
-                return {"success": False, "error": f"Could not save the update: {exc}"}
+                return {
+                    "success": False,
+                    "error": msg("news.message.could_not_save_update", reason=exc),
+                }
         else:
             command = self._app_update_restart_command(kind)
             if not command:
                 self._app_update_clear_hidden()
-                return {"success": False, "error": "wLib cannot find its new version."}
+                return {
+                    "success": False,
+                    "error": msg("news.message.wlib_cannot_find_new_version"),
+                }
             try:
                 _ = self._app_update_spawn(command)
             except OSError as exc:
                 self._app_update_clear_hidden()
-                return {"success": False, "error": f"Could not start wLib: {exc}"}
+                return {
+                    "success": False,
+                    "error": msg("common.message.could_not_start", reason=exc),
+                }
         self._app_update_set(state="restarting", busy_reason="", busy_kind="")
         timer = threading.Timer(0.3, self._app_update_close_window)
         timer.daemon = True
@@ -260,14 +278,17 @@ class AppUpdateMixin(SettingsMixin):
             path = str(self._app_update_status.get("manual_path") or "")
             kind = str(self._app_update_status.get("kind") or "")
         if state not in PACKAGE_WAIT_STATES or not path or not os.path.isfile(path):
-            return {"success": False, "error": "The downloaded package is missing."}
+            return {
+                "success": False,
+                "error": msg("news.message.downloaded_package_missing"),
+            }
         self._app_update_handoff(kind, path)
         state = self._app_update_state()
         if state == "waiting_installer":
             return {"success": True}
         return {
             "success": False,
-            "error": "No installer app was found. Use the command instead.",
+            "error": msg("news.message.no_installer_app_found"),
             "error_code": "no_installer",
         }
 
@@ -275,14 +296,20 @@ class AppUpdateMixin(SettingsMixin):
         with self._app_update_lock:
             path = str(self._app_update_status.get("manual_path") or "")
         if not path or not os.path.exists(path):
-            return {"success": False, "error": "The downloaded package is missing."}
+            return {
+                "success": False,
+                "error": msg("news.message.downloaded_package_missing"),
+            }
         result = self._open_path_with_system_handler(os.path.dirname(path))
         return dict(result)
 
     def recheck_app_update_install(self) -> dict[str, object]:
         """Read the installed version now (design D9)."""
         if self._app_update_state() not in PACKAGE_WAIT_STATES:
-            return {"success": False, "error": "wLib is not waiting for an install."}
+            return {
+                "success": False,
+                "error": msg("news.message.wlib_not_waiting_for_install"),
+            }
         installed = self._app_update_check_installed()
         return {"success": True, "installed": installed}
 
@@ -390,7 +417,7 @@ class AppUpdateMixin(SettingsMixin):
             print(f"[wLib] The app update failed: {exc}")
             self._app_update_set(
                 state="failed",
-                error=f"The update failed: {exc}",
+                error=msg("news.message.update_failed", reason=exc),
                 error_code="update_failed",
             )
 
@@ -439,7 +466,9 @@ class AppUpdateMixin(SettingsMixin):
             cleanup.append(staged)
             au.extract_zip(dest, staged, cancel)
             if not os.path.isfile(os.path.join(staged, "wLib.exe")):
-                raise au.AppUpdateError("The update archive has no wLib.exe.")
+                raise au.AppUpdateError(
+                    msg("news.message.update_archive_has_no_wlib_exe")
+                )
             au.remove_file(dest)
             au.write_pending(
                 self._app_update_paths().pending,

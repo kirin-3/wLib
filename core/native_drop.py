@@ -36,6 +36,8 @@ from dataclasses import dataclass
 from typing import Protocol, cast, final, override
 from urllib.parse import urlsplit
 
+from core.messages import msg
+
 DROP_EVENT = "wlib-native-drop"
 # A drop the page does not use in this time is gone.
 DROP_TOKEN_TTL_SECONDS = 120.0
@@ -66,41 +68,28 @@ TARGET_KINDS: dict[str, frozenset[str]] = {
     "cover": frozenset({KIND_IMAGE}),
 }
 _TARGET_WANTS = {
-    "add_game": "a game file or a cover image",
-    "import_folder": "a folder",
-    "install_archive": "an archive or a single game file",
-    "cover": "an image",
+    "add_game": msg("add.message.game_file_or_cover_image"),
+    "import_folder": msg("add.message.a_folder"),
+    "install_archive": msg("add.message.archive_or_single_game_file"),
+    "cover": msg("add.message.an_image"),
 }
 
-NOT_LOCAL_MESSAGE = "Only files and folders on this computer can be dropped."
-EXPIRED_MESSAGE = "This drop is no longer valid. Drop the item again."
-MIXED_MESSAGE = (
-    "Drop one type of item at a time: a game file, a folder, an archive or an image."
-)
-MULTIPLE_MESSAGE = "Drop one item at a time."
-MULTIPLE_FOLDERS_MESSAGE = (
-    "Drop one folder at a time. Import folder finds every game inside it."
-)
-IMAGE_TARGET_MESSAGE = (
-    "To use images, open the game and drop them there: one image as the cover "
-    "or a screenshot, several as screenshots. You can also use Choose image file… "
-    "in its Info tab, or Add beside Screenshots."
-)
-EDITOR_CHANGED_MESSAGE = (
-    "The editor changed after the drop. Nothing was changed. Drop the image again."
-)
-IMAGE_CHANGED_MESSAGE = "The image changed after the drop. Drop it again."
+NOT_LOCAL_MESSAGE = msg("frame.drop.only_files_and_folders")
+EXPIRED_MESSAGE = msg("add.message.drop_no_longer_valid")
+MIXED_MESSAGE = msg("frame.drop.drop_one_type_of_item")
+MULTIPLE_MESSAGE = msg("frame.drop.drop_one_item")
+MULTIPLE_FOLDERS_MESSAGE = msg("frame.drop.drop_one_folder")
+IMAGE_TARGET_MESSAGE = msg("frame.drop.to_use_images_open")
+EDITOR_CHANGED_MESSAGE = msg("add.message.editor_changed_after_drop")
+IMAGE_CHANGED_MESSAGE = msg("add.message.image_changed_after_drop")
 
 
 def _unreadable_message(name: str) -> str:
-    return (
-        f"wLib cannot read “{name}”. Check that it still exists and that "
-        + "wLib has access to its folder."
-    )
+    return msg("frame.drop.wlib_cannot_read_check", name=name)
 
 
 def _unsupported_message(name: str) -> str:
-    return f"“{name}” is not a game file, folder, archive or image that wLib can use."
+    return msg("frame.drop.not_usable", name=name)
 
 
 class LocalUrl(Protocol):
@@ -285,7 +274,7 @@ def check_target(plan: DropPlan, target: str) -> DropPlan:
     allowed = TARGET_KINDS.get(target)
     if allowed is None:
         return DropPlan(
-            error_code="drop_bad_target", error="This drop cannot be used here."
+            error_code="drop_bad_target", error=msg("add.message.drop_cannot_used_here")
         )
     if target == "install_archive" and plan.kind == KIND_GAME:
         from core.archive_install import single_file_problem
@@ -299,10 +288,10 @@ def check_target(plan: DropPlan, target: str) -> DropPlan:
         return DropPlan(
             error_code="drop_needs_cover_target", error=IMAGE_TARGET_MESSAGE
         )
-    wants = _TARGET_WANTS.get(target, "another item")
+    wants = _TARGET_WANTS.get(target, msg("add.message.another_item"))
     return DropPlan(
         error_code="drop_wrong_target",
-        error=f"This dialog takes {wants}. Close it first, or drop {wants}.",
+        error=msg("add.message.dialog_takes", wants=wants),
     )
 
 
@@ -446,7 +435,7 @@ def stage_cover(path: str, game_id: int | None) -> dict[str, object]:
         return {
             "success": False,
             "error_code": "drop_bad_image",
-            "error": str(exc) or "The image cannot be read.",
+            "error": str(exc) or msg("add.message.image_cannot_read"),
         }
     return {
         "success": True,
@@ -473,7 +462,7 @@ def save_draft_cover(stage_id: object, game_id: int) -> str:
     try:
         _ = set_cover(game_id, data)
     except (OSError, ValueError, sqlite3.Error) as exc:
-        return str(exc) or "Could not save the cover."
+        return str(exc) or msg("add.message.could_not_save_cover")
     return ""
 
 
@@ -763,7 +752,7 @@ class NativeDropHook:
 
         app = QCoreApplication.instance()
         if app is None:
-            raise RuntimeError("The Qt application does not run")
+            raise RuntimeError(msg("internal.native_drop.qt_application_does_not_run"))
         receiver = cast(
             object, _receiver_class()(self._view, self.on_drop, self._app_url())
         )

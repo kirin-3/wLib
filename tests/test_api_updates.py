@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from core.api import Api, normalize_version
+from core.messages import msg
 from core.scraper import Scraper
 from core.database import (
     RPGMAKER_LINUX_RUNNER_SETTING,
@@ -665,6 +666,24 @@ def test_download_cheat_engine_preserves_existing_install_on_download_failure(
     assert "network down" in str(result["error"])
     assert existing_executable.read_bytes() == b"old engine"
     assert not list(ce_dir.parent.glob("CheatEngine-download-*"))
+
+
+def test_a_failed_restore_of_cheat_engine_is_translated(
+    monkeypatch, tmp_path, in_language
+):
+    _redirect_cheat_engine_dir(monkeypatch, tmp_path)
+    api = Api()
+    restore = msg(
+        "settings.message.failed_to_restore_previous_cheat_engine", reason="x"
+    )
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("network down")),
+    )
+    monkeypatch.setattr(api, "_restore_cheat_engine_backup", lambda *_a: restore)
+    error = api.download_cheat_engine()["error"]
+    assert error == f"network down; {restore}"
+    assert in_language()(error) == f"network down; ⟦{restore}⟧"
 
 
 def test_download_cheat_engine_preserves_existing_install_when_verification_fails(
@@ -3210,7 +3229,7 @@ def test_open_url_with_targeted_tls_fallback_retries_komodo_with_intermediate(
 
 
 def test_install_rpgmaker_rtp_reports_manual_guidance_when_tls_fallback_fails(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, in_language
 ):
     api = Api()
     prefix_path = tmp_path / "prefix"
@@ -3246,6 +3265,9 @@ def test_install_rpgmaker_rtp_reports_manual_guidance_when_tls_fallback_fails(
     assert result["success"] is True
     assert "official RPG Maker file host" in error_text
     assert "https://www.rpgmakerweb.com/run-time-package" in error_text
+    # The reason for each package is in the language of the page.
+    translated = str(in_language()(rtp_status["error"]))
+    assert translated.count(": ⟦") == error_text.count("official RPG Maker file host")
 
 
 def test_install_rpgmaker_rtp_recovers_from_interrupted_download(monkeypatch, tmp_path):
@@ -6849,3 +6871,48 @@ def test_the_qt_picker_takes_several_files_only_when_asked(monkeypatch):
     Window.answer = None
     assert api._browse_qt_dialog("file", multiple=True) == []
     assert api._browse_qt_dialog("file") == ""
+
+
+def test_a_picker_label_keeps_its_marks_except_in_the_qt_dialog(monkeypatch):
+    """pywebview refuses "Game-List", a picker of Linux shows it."""
+    parse_file_type = pytest.importorskip("webview.util").parse_file_type
+    api = Api()
+    qt: list[str] = []
+    linux: list[str] = []
+
+    class Window:
+        def create_file_dialog(self, _kind, **options):
+            qt.extend(options["file_types"])
+
+    api.window = Window()
+    monkeypatch.setattr("sys.platform", "win32")
+    assert api.browse_external_library_file("gamelist") == ""
+    assert qt == ["Game List Games (*.fic)", "All files (*.*)"]
+    for entry in qt:
+        parse_file_type(entry)
+
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(
+        api,
+        "_browse_linux_dialog",
+        lambda _kind, **options: linux.extend(options["file_types"]) or "",
+    )
+    api.browse_external_library_file("gamelist")
+    assert linux == ["Game-List Games (*.fic)", "All files (*.*)"]
+
+
+def test_a_custom_status_cannot_have_the_name_of_another_one(in_language):
+    api = Api()
+    assert api.save_settings({"custom_play_statuses": ["Oynanıyor"]})["success"]
+    shown = in_language("tr", {"common.play_status.playing": "Oynanıyor"})
+
+    # One that is stored already stays, also when other statuses change.
+    saved = api.save_settings({"custom_play_statuses": ["Oynanıyor", "Later"]})
+    assert saved["success"], saved
+    assert api.save_settings({"custom_play_statuses": ["Later"]})["success"]
+    # Compared as Settings does it: without case and accents, dotted or not.
+    for name in ("OYNANIYOR", "oynaniyor", "Playing", "playing"):
+        refused = api.save_settings({"custom_play_statuses": ["Later", name]})
+        assert refused["success"] is False, name
+        assert shown(refused)["error"]
+    assert api.get_settings()["custom_play_statuses"] == ["Later"]

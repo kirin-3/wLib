@@ -8,6 +8,8 @@ characters round-trip through the same surrogate pairs the game writes.
 
 from __future__ import annotations
 
+from core.messages import msg
+
 _KEY = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
 _KEY_INDEX = {char: index for index, char in enumerate(_KEY)}
 _BITS_PER_CHAR = 6
@@ -117,7 +119,7 @@ def decompress_from_base64(data: str) -> str:
     for char in data.replace(" ", "+"):
         index = _KEY_INDEX.get(char)
         if index is None:
-            raise LZStringError("Not valid LZString Base64 data")
+            raise LZStringError(msg("internal.lzstring.not_valid_lzstring_base64_data"))
         bits_parts.append(format(index, "06b") if index < 64 else "000000")
     bits = "".join(bits_parts) + "0" * 12
     total = len(data) * _BITS_PER_CHAR
@@ -126,7 +128,7 @@ def decompress_from_base64(data: str) -> str:
     def read(count: int) -> int:
         nonlocal pos
         if pos > total + 6:
-            raise LZStringError("LZString data is truncated")
+            raise LZStringError(msg("internal.lzstring.lzstring_data_truncated"))
         chunk = bits[pos : pos + count]
         pos += count
         return int(chunk[::-1], 2)
@@ -136,7 +138,7 @@ def decompress_from_base64(data: str) -> str:
     if next_code == 2:
         return ""
     if next_code > 1:
-        raise LZStringError("Not valid LZString data")
+        raise LZStringError(msg("internal.lzstring.not_valid_lzstring_data"))
     c = chr(read(8 if next_code == 0 else 16))
     dictionary[3] = c
     w = c
@@ -159,7 +161,7 @@ def decompress_from_base64(data: str) -> str:
         entry = dictionary.get(code)
         if entry is None:
             if code != dict_size:
-                raise LZStringError("Not valid LZString data")
+                raise LZStringError(msg("internal.lzstring.not_valid_lzstring_data"))
             entry = w + w[0]
         result.append(entry)
         dictionary[dict_size] = w + entry[0]

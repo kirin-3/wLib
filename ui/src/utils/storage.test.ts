@@ -31,7 +31,6 @@ import {
   withoutVersions,
   groupStorageCategories,
   isCleanupActionAvailable,
-  labelInSentence,
   skippedEntriesNote,
   sortedStorageCategories,
   sortedStorageGames,
@@ -466,13 +465,21 @@ test("gameRowHint says what is wrong with a flagged row and what to do", () => {
   assert.match(gameRowHint(row({ uncertain: true })), /executable was counted.*Pick folder/);
 });
 
-test("labelInSentence and cleanupActionScopeNote", () => {
-  assert.equal(labelInSentence("Data of removed games"), "data of removed games");
-  assert.equal(labelInSentence("Unused Proton builds"), "unused Proton builds");
-  assert.equal(labelInSentence("BepInEx download cache"), "BepInEx download cache");
-  assert.equal(labelInSentence("Proton builds"), "Proton builds");
-  assert.equal(labelInSentence(""), "");
+test("the confirmation names the action inside a sentence", () => {
+  const title = (action: StorageCleanupAction["id"]) => buildCleanupConfirmOptions({ success: true, action }).title;
+  assert.equal(title("removed_game_data"), "Clean data of removed games?");
+  assert.equal(title("proton_builds"), "Clean unused Proton builds?");
+  assert.equal(title("bepinex_cache"), "Clean BepInEx download cache?");
+  assert.equal(buildCleanupConfirmOptions({ success: true }).title, "Clean storage?");
+});
 
+test("the page has its own label for each category", () => {
+  const cat = (id: string, label: string) => ({ id, label, bytes: 1, files: 1, percent: 1 });
+  const labels = visibleStorageCategories([cat("cover_cache", "from the file"), cat("made_later", "A new part")], true).map((item) => item.label);
+  assert.deepEqual(labels, ["Cover cache", "A new part"]);
+});
+
+test("cleanupActionScopeNote", () => {
   const GB = 1024 ** 3;
   const categories = [
     { id: "proton_builds", label: "Proton builds", bytes: 2.4 * GB, files: 1, percent: 0 },
@@ -567,6 +574,7 @@ test("single cleanup confirmation lists the previewed items and keeps danger off
   const risky = buildCleanupConfirmOptions({
     success: true,
     preview_id: "r",
+    action: "removed_game_data",
     label: "Data of removed games",
     tier: "risky",
     count: 12,

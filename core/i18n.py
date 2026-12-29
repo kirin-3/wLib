@@ -5,6 +5,10 @@
 the same two functions in ui/src/i18n/. Python decides the language in use for
 both, because the tray and the notifications have text without a page.
 
+Only what shows at once in this process uses `t()`. All other text of Python is
+a message (core/messages.py): English until `shown()` writes it in the language
+in use, where it leaves Python for the page or for a notification.
+
 A text without a translation shows in English. No call throws in a release: a
 name that English does not have gives the name and one log entry.
 
@@ -15,23 +19,30 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 import threading
+import unicodedata
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
+from typing import cast
 
-from core import host_platform, translation_files
+from core import host_platform, messages, translation_files
+from core.messages import (
+    ENGLISH,
+    Message,
+    Number,
+    counted_text,
+    english_texts,
+    msg,
+    plain_text,
+)
 from core.translation_files import (
     NAME_KEY,
     SOURCE_CODE,
-    VALUE,
     CheckedFile,
-    LanguageRule,
     Problem,
     Source,
     base_language,
     language_rule,
-    plural_form,
 )
 
 # Device-local (not in GENERAL_SETTINGS_KEYS or PATH_SETTINGS_KEYS): never
@@ -44,23 +55,13 @@ TRANSLATION_FILE_SETTING = "translation_file"
 # (change localization-base, design D5). `localization-languages` changes it.
 LANGUAGES_SHOWN = False
 SHOW_VARIABLE = "WLIB_LANGUAGES"
+LANGUAGE_ARGUMENT = "--language"
 # The page lists this many mistakes of a tried file.
 MAX_LISTED_PROBLEMS = 50
-
-# Tests set this: an unknown name or value is an error there.
-strict = False
 
 
 def languages_shown() -> bool:
     return LANGUAGES_SHOWN or os.environ.get(SHOW_VARIABLE) == "1"
-
-
-def locales_dir() -> str:
-    """`locales/` lies in the root of the app, beside `extension/`."""
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if getattr(sys, "frozen", False):
-        root = str(getattr(sys, "_MEIPASS", root))
-    return os.path.join(root, "locales")
 
 
 @dataclass(frozen=True)
@@ -86,9 +87,7 @@ class TriedFile:
 class _InUse:
     """What `t()` reads. Never changed, only replaced, so any thread can use it."""
 
-    code: str = SOURCE_CODE
-    rule: LanguageRule = translation_files.RULES[SOURCE_CODE]
-    texts: Mapping[str, str] = field(default_factory=dict[str, str])
+    language: messages.Language = ENGLISH
     # The texts come from a tried file, so the page must ask for them.
     from_file: bool = False
     # Another number: other texts.
@@ -101,7 +100,6 @@ _setting = ""
 _tried: TriedFile | None = None
 _source: Source | None = None
 _files: dict[str, CheckedFile] = {}
-_named: set[str] = set()
 
 
 def reset_for_tests() -> None:
@@ -109,29 +107,19 @@ def reset_for_tests() -> None:
     with _lock:
         _in_use, _setting, _tried, _source = _InUse(), "", None, None
         _files.clear()
-        _named.clear()
 
 
 # --- the files --------------------------------------------------------------
 
 
 def _english() -> Source:
+    """The English texts, as the check of another file needs them."""
     global _source
     source = _source
-    if source is not None:
-        return source
-    path = translation_files.file_path(locales_dir(), SOURCE_CODE)
-    try:
-        raw = translation_files.parse(translation_files.read_bytes(path))
-        problem = raw.problems[0].message if raw.broken else ""
-        texts = translation_files.strings(raw)
-    except OSError as exc:
-        texts, problem = {}, str(exc)
-    if problem:
-        print(f"[wLib] Could not read the English texts: {problem}")
-    source = Source(texts)
-    with _lock:
-        _source = source
+    if source is None:
+        source = Source(english_texts())
+        with _lock:
+            _source = source
     return source
 
 
@@ -143,7 +131,7 @@ def _shipped(code: str) -> CheckedFile:
             return known
         try:
             data = translation_files.read_bytes(
-                translation_files.file_path(locales_dir(), code)
+                translation_files.file_path(messages.locales_dir(), code)
             )
             checked = translation_files.check(
                 translation_files.parse(data), _english(), code
@@ -164,9 +152,11 @@ def _shipped(code: str) -> CheckedFile:
 
 def languages() -> list[Language]:
     """Every language that wLib has, English first."""
-    english = _english().texts.get(NAME_KEY, "English")
+    english = english_texts().get(
+        NAME_KEY, "English"
+    )  # i18n-ignore: the name of the language
     found = [Language(SOURCE_CODE, english)]
-    for code in translation_files.language_codes(locales_dir()):
+    for code in translation_files.language_codes(messages.locales_dir()):
         checked = _shipped(code)
         if not checked.broken:
             found.append(Language(code, checked.language))
@@ -174,7 +164,7 @@ def languages() -> list[Language]:
 
 
 def language_codes() -> list[str]:
-    return [SOURCE_CODE, *translation_files.language_codes(locales_dir())]
+    return [SOURCE_CODE, *translation_files.language_codes(messages.locales_dir())]
 
 
 # --- the language in use ----------------------------------------------------
@@ -223,7 +213,7 @@ def _apply() -> None:
         checked = _tried.checked if _tried is not None else None
         code = checked.code if checked is not None else _own_language(_setting)
         if code != SOURCE_CODE and os.path.isfile(
-            translation_files.file_path(locales_dir(), code)
+            translation_files.file_path(messages.locales_dir(), code)
         ):
             texts = _shipped(code).texts
         if checked is not None:
@@ -233,9 +223,7 @@ def _apply() -> None:
             own = {name: text for name, text in texts.items() if name not in wrong}
             texts, from_file = {**own, **checked.texts}, True
     _in_use = _InUse(
-        code,
-        language_rule(code) or translation_files.RULES[SOURCE_CODE],
-        texts,
+        messages.Language(code, language_rule(code) or ENGLISH.rule, texts),
         from_file,
         _in_use.revision + 1,
     )
@@ -254,7 +242,28 @@ def start(setting: object, tried_path: object) -> None:
                 print(f"[wLib] The tried translation file: {_tried.error}")
         _apply()
         if languages_shown():
-            print(f"[wLib] Language: {_in_use.code}")
+            print(f"[wLib] Language: {_in_use.language.code}")
+
+
+def start_from_computer() -> None:
+    """Before wLib can read its settings: the languages of the computer."""
+    global _setting, _tried
+    with _lock:
+        _setting, _tried = "", None
+        _apply()
+
+
+def language_arguments() -> list[str]:
+    """For a process of wLib that opens a window of its own and cannot read the
+    settings (the game player, the DLsite sign-in)."""
+    code = language()
+    return [] if code == SOURCE_CODE else [LANGUAGE_ARGUMENT, code]
+
+
+def start_helper(code: str) -> None:
+    """The other side of `language_arguments()`. It has wLib's own files only,
+    so a language that has none, of a tried file, shows in English."""
+    set_language(code if code in language_codes() else SOURCE_CODE)
 
 
 def set_language(setting: str) -> None:
@@ -266,7 +275,7 @@ def set_language(setting: str) -> None:
 
 def language() -> str:
     """The code of the language in use."""
-    return _in_use.code
+    return _in_use.language.code
 
 
 def revision() -> int:
@@ -277,7 +286,7 @@ def revision() -> int:
 def page_language() -> dict[str, object]:
     """The language in use, and whether the page must ask for its texts."""
     used = _in_use
-    return {"language": used.code, "from_file": used.from_file}
+    return {"language": used.language.code, "from_file": used.from_file}
 
 
 def page_query() -> dict[str, str]:
@@ -285,7 +294,7 @@ def page_query() -> dict[str, str]:
     D8); "" for a part that it must not have."""
     used = _in_use
     return {
-        "lang": "" if used.code == SOURCE_CODE else used.code,
+        "lang": "" if used.language.code == SOURCE_CODE else used.language.code,
         "langFile": "1" if used.from_file else "",
     }
 
@@ -295,15 +304,19 @@ def page_query() -> dict[str, str]:
 
 def _read_tried(path: str) -> TriedFile:
     if os.path.isdir(path):
-        return TriedFile(path, error="This is a folder, not a file.")
+        return TriedFile(path, error=msg("settings.message.folder_not_file"))
     try:
         data = translation_files.read_bytes(path)
     except FileNotFoundError:
-        return TriedFile(path, error="The file is missing.")
+        return TriedFile(path, error=msg("settings.message.file_missing"))
     except (OSError, ValueError) as exc:
         reason = exc.strerror if isinstance(exc, OSError) else ""
         return TriedFile(
-            path, error=f"The file could not be read: {reason or 'unknown reason'}."
+            path,
+            error=msg(
+                "settings.message.file_could_not_read",
+                reason=reason or msg("settings.message.unknown_reason"),
+            ),
         )
     checked = translation_files.check(translation_files.parse(data), _english())
     if checked.broken:
@@ -355,64 +368,71 @@ def tried_file() -> TriedFile | None:
 
 def page_texts() -> Mapping[str, str]:
     """The texts of the language in use, without the English ones."""
-    return _in_use.texts
+    return _in_use.language.texts
 
 
 # --- the texts --------------------------------------------------------------
 
 
-def _unknown(name: str, message: str) -> None:
-    if strict:
-        raise KeyError(message)
-    if name not in _named:
-        _named.add(name)
-        print(f"[wLib] {message}")
-
-
-def _fill(name: str, text: str, values: Mapping[str, object]) -> str:
-    """Put the values in, in one pass: braces inside a value stay."""
-
-    def value(match: re.Match[str]) -> str:
-        key = match.group(1)
-        if key in values:
-            return str(values[key])
-        _unknown(f"{name} {key}", f'The text "{name}" got no value for "{key}".')
-        return match.group()
-
-    return VALUE.sub(value, text)
-
-
 def t(name: str, /, **values: object) -> str:
     """The text `name` in the language in use, with its values."""
-    text = _in_use.texts.get(name) or _english().texts.get(name)
-    if text is None:
-        _unknown(name, f'locales/en.json has no text "{name}".')
-        return name
-    return _fill(name, text, values)
+    return plain_text(name, values, _in_use.language)
 
 
 def t_count(name: str, count: int, /, **values: object) -> str:
     """The form of the text `name` for `count`, which is also its {{count}}."""
-    used = _in_use
-    english = translation_files.RULES[SOURCE_CODE]
-    text = used.texts.get(f"{name}_{plural_form(used.rule, count)}") or (
-        _english().texts.get(f"{name}_{plural_form(english, count)}")
-    )
-    if text is None:
-        _unknown(name, f'locales/en.json has no text "{name}" with plural forms.')
-        return name
-    return _fill(name, text, {"count": format_number(count), **values})
+    return counted_text(name, count, values, _in_use.language)
 
 
 def format_number(value: float, decimals: int = 0) -> str:
     """A number with the marks of the language in use. In English it looks as
     it did before languages: without a mark for thousands."""
-    used = _in_use
-    text = f"{value:.{decimals}f}"
-    if used.code == SOURCE_CODE:
-        return text
-    sign, digits = ("-", text[1:]) if text.startswith("-") else ("", text)
-    whole, _, rest = digits.partition(".")
-    if len(whole) >= used.rule.group_from:
-        whole = f"{int(whole):,}".replace(",", used.rule.group)
-    return sign + whole + (used.rule.decimal + rest if rest else "")
+    return Number(value, decimals).write(_in_use.language)
+
+
+def file_type(name: str, patterns: str) -> str:
+    """An entry of a file picker, "Images (*.png;*.jpg)", in the language in use.
+    A bracket, `|` or `;` in the label would break the entry."""
+    label = " ".join(
+        re.sub(r"[()|;\r\n]+", " ", t(name)).split()
+    )  # i18n-ignore: the caller has it
+    return f"{label} ({patterns})"
+
+
+def fold_for_search(text: str) -> str:
+    """Without case and accents, as `foldForSearch()` of the page compares."""
+    plain = unicodedata.normalize("NFD", text.lower())
+    letters = "".join(mark for mark in plain if unicodedata.category(mark)[0] != "M")
+    return unicodedata.normalize("NFC", letters.replace("ı", "i"))
+
+
+def shown[T](value: T) -> T:
+    """A payload with each message in the language in use. In English it is the
+    payload itself. Lists and dicts are copied, never changed."""
+    language = _in_use.language
+    if language.is_english:
+        return value
+    return cast(T, _shown(value, language))
+
+
+# What an answer is mostly made of, and what can hold no message. A library of
+# 3,000 games has 400,000 of them, so they do not get a call each.
+_PLAIN = frozenset({str, int, float, bool, type(None)})
+
+
+def _shown(value: object, language: messages.Language) -> object:
+    if isinstance(value, str):
+        return value.in_language(language) if isinstance(value, Message) else value
+    if isinstance(value, dict):
+        return {
+            key: item if type(item) in _PLAIN else _shown(item, language)
+            for key, item in cast(dict[object, object], value).items()
+        }
+    if isinstance(value, list):
+        return [
+            item if type(item) in _PLAIN else _shown(item, language)
+            for item in cast(list[object], value)
+        ]
+    if isinstance(value, tuple):
+        return tuple(_shown(item, language) for item in cast(tuple[object, ...], value))
+    return value

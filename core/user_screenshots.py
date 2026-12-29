@@ -43,6 +43,7 @@ from core.manual_details import (
     decode_user_screenshots,
     is_valid_web_url,
 )
+from core.messages import msg
 
 _log = logging.getLogger(__name__)
 
@@ -53,11 +54,9 @@ THUMB_MAX_WIDTH = 640
 FILE_ITEM_PREFIX = "file:"
 USER_SCREENSHOT_ADDRESS = "http://127.0.0.1:8183/user-screenshots/"
 
-LIMIT_MESSAGE = (
-    f"A game can have at most {MAX_OWN_SCREENSHOTS} of your own screenshots."
-)
-TOO_LARGE_MESSAGE = "The image is larger than 20 MiB."
-BAD_FOLDER_MESSAGE = "wLib cannot use the screenshots folder of this game."
+LIMIT_MESSAGE = msg("game.message.game_can_have_at_most", limit=MAX_OWN_SCREENSHOTS)
+TOO_LARGE_MESSAGE = msg("game.screenshots.image_is_larger_than_20")
+BAD_FOLDER_MESSAGE = msg("game.message.wlib_cannot_use_screenshots_folder")
 
 _THUMB_NAME_RE = re.compile(r"[0-9a-f]{32}\.thumb\.webp\Z")
 _GAME_ID_RE = re.compile(r"[1-9][0-9]{0,17}\Z")
@@ -342,13 +341,13 @@ def _change_items(
         )
 
     if not database.change_own_screenshots(game_id, rewrite):
-        raise OwnScreenshotError("game_not_found", "Game was not found")
+        raise OwnScreenshotError("game_not_found", msg("common.message.game_not_found"))
 
 
 def _count_own(game_id: int) -> int:
     stored = database.get_own_screenshots(game_id)
     if stored is None:
-        raise OwnScreenshotError("game_not_found", "Game was not found")
+        raise OwnScreenshotError("game_not_found", msg("common.message.game_not_found"))
     return len(decode_user_screenshots(stored[0])) + len(list_files(game_id))
 
 
@@ -378,7 +377,7 @@ def add_images(game_id: int, sources: Iterable[tuple[str, str | bytes]]) -> AddR
                 result.refused.append(
                     {
                         "name": label,
-                        "reason": reason or "The image could not be saved.",
+                        "reason": reason or msg("game.message.image_could_not_saved"),
                         "code": "failed",
                     }
                 )
@@ -416,13 +415,13 @@ def _add_image(game_id: int, folder: Path, source: str | bytes) -> str:
 def decode_pasted_image(data: object) -> bytes:
     """The bytes of a base64 image from the page, size checked before decoding."""
     if not isinstance(data, str) or not data:
-        raise ValueError("There is no image to add.")
+        raise ValueError(msg("game.message.there_no_image_to_add"))
     if len(data) > (MAX_COVER_SIZE + 2) // 3 * 4:
         raise ValueError(TOO_LARGE_MESSAGE)
     try:
         decoded = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise ValueError("The pasted image could not be read.") from exc
+        raise ValueError(msg("game.message.pasted_image_could_not_read")) from exc
     if len(decoded) > MAX_COVER_SIZE:
         raise ValueError(TOO_LARGE_MESSAGE)
     return decoded
@@ -436,7 +435,7 @@ def arrange(game_id: int, order: Sequence[str], hidden: Collection[str]) -> None
         if arranged is None:
             raise OwnScreenshotError(
                 "screenshots_changed",
-                "Your screenshots changed in the meantime. Try again.",
+                msg("game.message.screenshots_changed_in_meantime"),
             )
         return arranged
 
@@ -455,7 +454,7 @@ def remove(game_id: int, item_id: str) -> int:
                 position = index
                 return [*items[:index], *items[index + 1 :]]
         raise OwnScreenshotError(
-            "screenshot_not_found", "This screenshot is no longer there."
+            "screenshot_not_found", msg("game.message.screenshot_no_longer_there")
         )
 
     with _lock:
@@ -463,11 +462,14 @@ def remove(game_id: int, item_id: str) -> int:
             name = item_id.removeprefix(FILE_ITEM_PREFIX)
             if name not in list_files(game_id):
                 raise OwnScreenshotError(
-                    "screenshot_not_found", "This screenshot is no longer there."
+                    "screenshot_not_found",
+                    msg("game.message.screenshot_no_longer_there"),
                 )
             stored = database.get_own_screenshots(game_id)
             if stored is None:
-                raise OwnScreenshotError("game_not_found", "Game was not found")
+                raise OwnScreenshotError(
+                    "game_not_found", msg("common.message.game_not_found")
+                )
             # The file goes first: a failed delete then changes nothing.
             position = [item.item_id for item in own_items(game_id, *stored)].index(
                 item_id
@@ -486,7 +488,7 @@ def restore_link(game_id: int, url: str, position: int) -> None:
     if not is_valid_web_url(url):
         raise OwnScreenshotError(
             "invalid_user_screenshots",
-            "Screenshot links must be http:// or https:// web URLs.",
+            msg("game.details.screenshot_links_must_be_http"),
         )
 
     def change(items: list[OwnItem]) -> list[OwnItem]:
@@ -496,7 +498,10 @@ def restore_link(game_id: int, url: str, position: int) -> None:
         if len(links) >= MAX_USER_SCREENSHOTS:
             raise OwnScreenshotError(
                 "invalid_user_screenshots",
-                f"Enter at most {MAX_USER_SCREENSHOTS} screenshot links.",
+                msg(
+                    "game.details.enter_at_most_screenshot_links",
+                    max=MAX_USER_SCREENSHOTS,
+                ),
             )
         index = min(max(position, 0), len(items))
         return [*items[:index], OwnItem(False, url), *items[index:]]

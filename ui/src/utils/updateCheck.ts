@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { formatList, t, tCountPlain, type TextName } from "../i18n/index.ts";
+import { endSentence, formatList, pageLanguage, t, tCountPlain, type TextName } from "../i18n/index.ts";
 import type {
   GameTracking,
   RefreshInfoPrevious,
@@ -124,15 +124,17 @@ export const updatesEmptyState = ({
   return "none-found";
 };
 
-// Failed checks carry the backend's message and, mostly, a code (see
-// core/scraper.py `_classify_page_issue` and `_urllib_f95_get`,
-// `ApiBase._build_scraper_error_payload`, and LC_UPDATE_ERRORS in
-// core/lewdcorner.py). Show plain words that say what to do. `detail` keeps
-// technical text (an HTTP status, a network error, an exception) visible for
-// bug reports; the view also puts the raw text in a title.
+// Failed checks carry the backend's message, which is in the language in use, and
+// mostly a code. core/check_errors.py reads the English message and adds what this
+// page needs. Show plain words that say what to do. `detail` keeps technical text (an
+// HTTP status, a network error, an exception) visible for bug reports; the view also
+// puts the raw text in a title.
 export interface UpdateCheckErrorInput {
   error?: string | null | undefined;
   error_code?: string | null | undefined;
+  http_status?: number | null | undefined;
+  retry_after?: number | null | undefined;
+  error_reason?: string | null | undefined;
   browser_fallback?: string | null | undefined;
   site?: string | null | undefined;
   source_state?: string | null | undefined;
@@ -143,35 +145,36 @@ export interface UpdateCheckErrorText {
   detail: string;
 }
 
-/** python-text: the backend's reason as a sentence. */
+/** The backend's reason as a sentence. A translated one is one already. */
 const sentence = (text: string): string => {
   const trimmed = text.trim();
-  if (!trimmed) return "";
-  const capital = trimmed[0]!.toUpperCase() + trimmed.slice(1);
-  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+  if (!trimmed || pageLanguage() !== "en") return trimmed;
+  return endSentence(trimmed[0]!.toUpperCase() + trimmed.slice(1));
 };
 
-// python-text: updateCheckErrorText() recognizes the backend's English errors, and those of Python itself.
-const NETWORK_ERROR = // i18n-ignore: errors that are recognized
-  /name or service not known|temporary failure in name resolution|getaddrinfo|nodename nor servname|network is unreachable|no route to host|connection (?:refused|reset|aborted)|remote end closed|urlopen error|certificate|ssl|eof occurred/i;
-const EXTENSION_LOGIN = t("updates.check.extension_login");
+const NO_ANSWER_CODES = [
+  "ryuugames_unreachable", "vndb_unreachable", "vndb_error", "steam_error", "scraper_error", "unreachable", "network_error",
+];
 
 export const updateCheckErrorText = ({
   error,
   error_code,
+  http_status,
+  retry_after,
+  error_reason,
   browser_fallback,
   site,
 }: UpdateCheckErrorInput): UpdateCheckErrorText => {
   const raw = (error ?? "").trim();
   const code = (error_code ?? "").trim();
   const siteKey = (site ?? "").trim().toLowerCase();
-  const status = Number(raw.match(/\bHTTP(?: Error)? (\d{3})\b/i)?.[1] ?? 0);
+  const status = http_status ?? 0;
   const plain = (message: string): UpdateCheckErrorText => ({ message, detail: "" });
   const technical = (message: string): UpdateCheckErrorText => ({ message, detail: raw });
 
   if (!raw && !code) return plain(t("updates.check.check_failed_wlib_got_no"));
   // LewdCorner messages are already plain and say what to do.
-  if (siteKey === "lc" || code.startsWith("lc_") || /lewdcorner/i.test(raw)) {
+  if (siteKey === "lc" || code.startsWith("lc_")) {
     return plain(sentence(raw) || t("updates.check.lewdcorner_check_failed_try_again"));
   }
 
@@ -181,7 +184,7 @@ export const updateCheckErrorText = ({
     const name = siteLabel(siteKey);
     const kept = (message: string): string =>
       siteKey === "vndb" || siteKey === "steam" ? `${message} ${t("updates.check.kept_details")}` : message;
-    if (code === "rate_limited" || status === 429 || /rate limit|too many requests/i.test(raw)) {
+    if (code === "rate_limited" || status === 429) {
       const message = kept(t("updates.check.site_limited", { site: name }));
       return status ? technical(message) : plain(message);
     }
@@ -193,63 +196,48 @@ export const updateCheckErrorText = ({
       const message = kept(t("updates.check.site_server_problem", { site: name }));
       return status ? technical(message) : plain(message);
     }
-    if (code === "navigation_timeout" || code === "timeout" || /timed out|timeout/i.test(raw)) {
+    if (code === "navigation_timeout" || code === "timeout") {
       return plain(kept(t("updates.check.site_too_slow", { site: name })));
     }
-    if (
-      code === "ryuugames_unreachable" ||
-      code === "vndb_unreachable" ||
-      code === "vndb_error" ||
-      code === "steam_error" ||
-      code === "network_error" ||
-      code === "scraper_error" ||
-      NETWORK_ERROR.test(raw) ||
-      /could not be reached|did not answer/i.test(raw)
-    ) {
-      return NETWORK_ERROR.test(raw)
-        ? technical(kept(t("updates.check.site_no_answer", { site: name })))
-        : plain(kept(t("updates.check.site_no_answer", { site: name })));
+    if (NO_ANSWER_CODES.includes(code)) {
+      const message = kept(t("updates.check.site_no_answer", { site: name }));
+      return code === "network_error" ? technical(message) : plain(message);
     }
     return plain(sentence(raw) || kept(t("updates.check.site_failed", { site: name })));
   }
 
-  if (code === "rate_limited" || status === 429 || /rate limit|too many requests/i.test(raw)) {
-    const wait = raw.match(/try again in (\d+) seconds?/i)?.[1];
-    const message = wait
-      ? tCountPlain("updates.check.f95_limited_wait", Number(wait))
+  if (code === "rate_limited" || status === 429) {
+    const message = retry_after
+      ? tCountPlain("updates.check.f95_limited_wait", retry_after)
       : t("updates.check.f95_limited");
     return status ? technical(message) : plain(message);
   }
-  if (code === "blocked" || /anti-bot|challenge|cloudflare|just a moment/i.test(raw)) {
+  if (code === "blocked") {
     const intro = t("updates.check.browser_check");
     if (browser_fallback === "unavailable") return plain(`${intro} ${t("updates.check.open_a_browser")}`);
     if (browser_fallback === "failed") return plain(`${intro} ${t("updates.check.complete_the_check")}`);
     return plain(`${intro} ${t("updates.check.try_again_later")}`);
   }
-  if (code === "login_required" || /login is required|must be logged.in|sign in to f95zone/i.test(raw)) {
+  if (code === "login_required") {
     const intro = t("updates.check.needs_login");
     if (browser_fallback === "unavailable") return plain(`${intro} ${t("updates.check.open_the_browser")}`);
     if (browser_fallback === "failed") return plain(`${intro} ${t("updates.check.extension_could_not_open")}`);
-    return plain(`${intro} ${EXTENSION_LOGIN}`);
+    return plain(`${intro} ${t("updates.check.extension_login")}`);
   }
-  if (code === "not_found" || status === 404 || /thread not found|could not be found/i.test(raw)) {
-    return plain(t("updates.check.f95zone_thread_not_found"));
-  }
+  if (code === "not_found" || status === 404) return plain(t("updates.check.f95zone_thread_not_found"));
   if (status === 403) return technical(t("updates.check.f95_refused"));
-  if (code === "navigation_timeout" || /timed out|timeout/i.test(raw)) {
-    return plain(t("updates.check.f95zone_did_not_answer"));
-  }
+  if (code === "navigation_timeout") return plain(t("updates.check.f95zone_did_not_answer"));
   if (code === "server_error" || status >= 500) return technical(t("updates.check.f95zone_has_a_server_problem"));
-  if (code === "extract_failed") return plain(t("updates.check.wlib_could_not_find"));
-  if (code === "db_write_failed") return technical(t("updates.check.wlib_could_not_save"));
-  if (/unexpected reply/i.test(raw)) return plain(t("updates.check.f95zone_sent_an_answer"));
-  if (NETWORK_ERROR.test(raw)) return technical(t("updates.check.wlib_could_not_connect"));
-  if (/^update check interrupted/i.test(raw)) return plain(t("updates.check.update_check_stopped_before"));
-  if (/^update check failed/i.test(raw)) {
-    return { message: t("updates.check.update_check_error_text.message"), detail: raw.replace(/^update check failed(?: to start)?:\s*/i, "") };
+  switch (code) {
+    case "extract_failed": return plain(t("updates.check.wlib_could_not_find"));
+    case "db_write_failed": return technical(t("updates.check.wlib_could_not_save"));
+    case "unexpected_reply": return plain(t("updates.check.f95zone_sent_an_answer"));
+    case "network_error": return technical(t("updates.check.wlib_could_not_connect"));
+    case "check_interrupted": return plain(t("updates.check.update_check_stopped_before"));
+    case "run_failed": return { message: t("updates.check.update_check_error_text.message"), detail: error_reason ?? "" };
+    case "some_failed": return plain(t("updates.check.some_games_could"));
+    case "batch_no_answer": return plain(t("updates.check.f95zone_did_not_answer_the_check"));
   }
-  if (/^some games could not be checked/i.test(raw)) return plain(t("updates.check.some_games_could"));
-  if (/^batch update check failed/i.test(raw)) return plain(t("updates.check.f95zone_did_not_answer_the_check"));
   if (status) return technical(t("updates.check.f95_error"));
   return plain(sentence(raw));
 };
@@ -260,11 +248,10 @@ export const updateCheckErrorText = ({
 // with failed checks, not a failed check.
 export type UpdateCheckTone = "success" | "warning" | "danger" | "neutral";
 
-export interface UpdateCheckSummaryInput {
+export interface UpdateCheckSummaryInput extends UpdateCheckErrorInput {
   outcome?: string | null | undefined;
   total: number;
   checked: number;
-  error?: string | null | undefined;
   errors: number;
 }
 
@@ -280,8 +267,8 @@ export const updateCheckSummary = ({
   outcome,
   total,
   checked,
-  error,
   errors,
+  ...failure
 }: UpdateCheckSummaryInput): UpdateCheckSummary | null => {
   if (!outcome || outcome === "idle" || outcome === "running") return null;
   const none = { reason: null, rawError: "" };
@@ -290,11 +277,11 @@ export const updateCheckSummary = ({
   const finished = tCountPlain("updates.summary.finished", total, { checked });
   if (outcome === "completed" && !errors) return { tone: "success", text: finished, ...none };
   if (ranThrough && errors > 0) return { tone: "warning", text: `${finished} ${tCountPlain("updates.summary.checks_failed", errors)}`, ...none };
-  const rawError = (error ?? "").trim();
+  const rawError = (failure.error ?? "").trim();
   return {
     tone: "danger",
     text: tCountPlain("updates.summary.failed", total, { checked }),
-    reason: rawError ? updateCheckErrorText({ error: rawError }) : null,
+    reason: rawError ? updateCheckErrorText(failure) : null,
     rawError,
   };
 };

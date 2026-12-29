@@ -31,6 +31,7 @@ from core.catalog_discover import DiscoverQuery, LibraryIdentity, RankingInputs
 from core.discover_hidden import HiddenList
 from core.discover_taste import TasteChoices
 from core.match_review import game_revision, rejected_keys
+from core.messages import msg
 from core.sources.base import THREAD_COLUMNS, SourceRef
 from core.sources.identity import (
     game_identities,
@@ -40,11 +41,19 @@ from core.sources.identity import (
 )
 from core.versions import actionable_remote_version, compare_versions
 
-_NOT_READY = "The game catalog is still loading"
-_CATALOG_OFF = "The game catalog is turned off"
-_UNKNOWN_GAME = "This game is no longer in the catalog"
+_NOT_READY = msg("discover.message.game_catalog_still_loading")
+_CATALOG_OFF = msg("common.message.game_catalog_turned_off")
+_UNKNOWN_GAME = msg("add.match_review.game_no_longer_in_catalog")
 _MAX_MATCH_ITEMS = 500
 _MIGRATE_UNDO_MAX = 200
+
+
+def _needs_lc_plus() -> dict[str, object]:
+    return {
+        "available": False,
+        "reason": msg("discover.message.needs_lc_plus"),
+        "download_code": "lc_plus",
+    }
 
 
 class DiscoverMixin(LibraryMixin):
@@ -123,7 +132,10 @@ class DiscoverMixin(LibraryMixin):
                 **catalog_discover.filters(self.discover_index.path),
             }
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
 
     def search_discover(self, params: object = None) -> dict[str, object]:
         if problem := self._discover_unavailable():
@@ -167,7 +179,10 @@ class DiscoverMixin(LibraryMixin):
                 ),
             }
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
 
     def _search_for_you(self, query: DiscoverQuery, token: object) -> dict[str, object]:
         """One page of "For you", with `ranking` (the token of the order) and
@@ -212,7 +227,7 @@ class DiscoverMixin(LibraryMixin):
 
         invalid: dict[str, object] = {
             "success": False,
-            "error": "Choose valid store links.",
+            "error": msg("discover.message.choose_valid_store_links"),
             "error_code": "invalid_identities",
         }
         if (
@@ -267,7 +282,7 @@ class DiscoverMixin(LibraryMixin):
         except (sqlite3.Error, OSError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not read the catalog",
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
                 "error_code": "catalog_error",
             }
 
@@ -291,14 +306,14 @@ class DiscoverMixin(LibraryMixin):
         what Download saves: every forum thread that offers a build, so the
         build picker has both sites, else the one other identity, so a
         non-forum build adds no forum partner. Without one, `reason` says why
-        ("Needs LC Plus") or is "".
+        ("Needs LC Plus", `download_code` "lc_plus") or is "".
         """
         from core.sources.issues import owned_dlsite_worknos
         from core.update_downloads import download_sites
 
         off = sites_off()
         lc_plus = database.lc_plus_effective()
-        reason = ""
+        needs_lc_plus = False
         library = card.get("library")
         if isinstance(library, dict):
             # The picker opens on the existing game. No catalog partner is
@@ -331,8 +346,8 @@ class DiscoverMixin(LibraryMixin):
                 and tier.casefold() == "premium"
                 and not lc_plus
             ):
-                reason = "Needs LC Plus"
-            return {"available": False, "reason": reason}
+                return _needs_lc_plus()
+            return {"available": False, "reason": ""}
 
         f95_url, lc_url, links = match_selection.discover_card_links(card)
         offered: list[dict[str, str]] = []
@@ -343,7 +358,7 @@ class DiscoverMixin(LibraryMixin):
             if site == "lc":
                 premium = str(card.get("lc_tier") or "").casefold() == "premium"
                 if premium and not lc_plus:
-                    reason = reason or "Needs LC Plus"
+                    needs_lc_plus = True
                     continue
             elif site == "dlsite":
                 if item["id"].upper() not in owned_dlsite_worknos():
@@ -352,7 +367,9 @@ class DiscoverMixin(LibraryMixin):
                 continue
             offered.append(item)
         if not offered:
-            return {"available": False, "reason": reason}
+            if needs_lc_plus:
+                return _needs_lc_plus()
+            return {"available": False, "reason": ""}
         threads = [item for item in offered if item["site"] in THREAD_COLUMNS]
         saved = threads or offered[:1]
         return {
@@ -377,7 +394,13 @@ class DiscoverMixin(LibraryMixin):
                 self.catalog.catalog_path, card, lc_plus=database.lc_plus_effective()
             )
         except (sqlite3.Error, OSError, ValueError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            if reason := str(exc):
+                return {"success": False, "error": reason}
+            return {
+                "success": False,
+                "error": msg("common.message.could_not_read_catalog"),
+                "error_code": "catalog_unreadable",
+            }
         identities = match_selection.match_identities(
             *match_selection.discover_card_links(card)
         )
@@ -406,7 +429,10 @@ class DiscoverMixin(LibraryMixin):
         try:
             card = self._discover_card(key)
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         if card is None:
             return {
                 "success": False,
@@ -515,7 +541,10 @@ class DiscoverMixin(LibraryMixin):
         try:
             card = self._discover_card(key)
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         if card is None:
             return {
                 "success": False,
@@ -535,11 +564,14 @@ class DiscoverMixin(LibraryMixin):
             if not set(chosen) <= {item["key"] for item in identities}:
                 return {
                     "success": False,
-                    "error": "A selected link does not belong to this game",
+                    "error": msg("add.match_review.selected_link_does_not_belong"),
                     "error_code": "not_eligible",
                 }
         else:
-            return {"success": False, "error": "Invalid selected links"}
+            return {
+                "success": False,
+                "error": msg("internal.discover.invalid_selected_links"),
+            }
         library = card.get("library")
         if isinstance(library, dict):
             from core.database import get_game
@@ -561,7 +593,10 @@ class DiscoverMixin(LibraryMixin):
             arguments = self._discover_add_arguments(card, chosen)
             _f95, _lc, partner_links = match_selection.discover_card_links(card)
         except (sqlite3.Error, OSError, KeyError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         result = self.add_game(
             **arguments,  # pyright: ignore[reportArgumentType]
             fetch_metadata=False,
@@ -591,7 +626,11 @@ class DiscoverMixin(LibraryMixin):
                 _ = database.update_game(game_id, {"thread_completed": completed})
             if f95_url and isinstance(rating, float) and isinstance(count, int):
                 _ = self._store_f95_rating_for_url(
-                    f95_url, {"rating": rating, "rating_count": f"{count} reviews"}
+                    f95_url,
+                    {
+                        "rating": rating,
+                        "rating_count": f"{count} reviews",  # i18n-ignore: as the site writes it
+                    },
                 )
             _ = self._fill_missing_f95_from_catalog([game_id])
             _ = self._fill_thread_details_from_catalog([game_id])
@@ -608,7 +647,10 @@ class DiscoverMixin(LibraryMixin):
 
         game = self._coerce_db_id(game_id)
         if game is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         games = self._discover_created
         with self._discover_lock:
             if game not in games:
@@ -764,12 +806,17 @@ class DiscoverMixin(LibraryMixin):
         if problem := self._discover_unavailable():
             return problem
         if not isinstance(items, list):
-            return {"success": False, "error": "Invalid items list"}
+            return {
+                "success": False,
+                "error": msg("internal.discover.invalid_items_list"),
+            }
         raw_items = cast(list[object], items)
         if len(raw_items) > _MAX_MATCH_ITEMS:
             return {
                 "success": False,
-                "error": f"Too many items (maximum {_MAX_MATCH_ITEMS})",
+                "error": msg(
+                    "discover.message.too_many_items_maximum", limit=_MAX_MATCH_ITEMS
+                ),
             }
         results: list[dict[str, object]] = []
         try:
@@ -794,7 +841,10 @@ class DiscoverMixin(LibraryMixin):
                         match_selection.build_match_result(conn, decision, version)
                     )
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         return {"success": True, "results": results}
 
     def match_library_games(
@@ -804,12 +854,17 @@ class DiscoverMixin(LibraryMixin):
         if problem := self._discover_unavailable():
             return problem
         if not isinstance(game_ids, list):
-            return {"success": False, "error": "Invalid game_ids list"}
+            return {
+                "success": False,
+                "error": msg("internal.discover.invalid_game_ids_list"),
+            }
         raw_ids = cast(list[object], game_ids)
         if len(raw_ids) > _MAX_MATCH_ITEMS:
             return {
                 "success": False,
-                "error": f"Too many games (maximum {_MAX_MATCH_ITEMS})",
+                "error": msg(
+                    "add.match_review.too_many_games_maximum", limit=_MAX_MATCH_ITEMS
+                ),
             }
         include_live_flag = include_live is True
         ids: list[int] = []
@@ -988,7 +1043,10 @@ class DiscoverMixin(LibraryMixin):
                                     )
                     results[str(gid)] = result
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         from core.sources.issues import owned_dlsite_worknos, partner_values
 
         values = partner_values(unseen)
@@ -1078,7 +1136,10 @@ class DiscoverMixin(LibraryMixin):
     ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if problem := self._discover_unavailable():
             return problem
         if not isinstance(key, str) or not key or len(key) > 200:
@@ -1096,7 +1157,7 @@ class DiscoverMixin(LibraryMixin):
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         with self._status_lock:
@@ -1114,10 +1175,13 @@ class DiscoverMixin(LibraryMixin):
                         return {
                             "success": False,
                             "error_code": "not_eligible",
-                            "error": "This match was rejected",
+                            "error": msg("discover.message.match_rejected"),
                         }
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         if card is None:
             return {
                 "success": False,
@@ -1132,7 +1196,9 @@ class DiscoverMixin(LibraryMixin):
         ):
             return {
                 "success": False,
-                "error": f"Already in your library as {conflict['title']}",
+                "error": msg(
+                    "add.form.already_in_your_library_hint", title=conflict["title"]
+                ),
                 "error_code": "conflict",
                 "conflict": conflict,
             }
@@ -1161,11 +1227,14 @@ class DiscoverMixin(LibraryMixin):
             if not chosen <= eligible:
                 return {
                     "success": False,
-                    "error": "A selected link does not belong to this game",
+                    "error": msg("add.match_review.selected_link_does_not_belong"),
                     "error_code": "not_eligible",
                 }
         else:
-            return {"success": False, "error": "Invalid selected links"}
+            return {
+                "success": False,
+                "error": msg("internal.discover.invalid_selected_links"),
+            }
         if not any(
             item["site"] == "f95" and item["key"] in chosen for item in identities
         ):
@@ -1236,7 +1305,10 @@ class DiscoverMixin(LibraryMixin):
             if refused_label and not add_f95 and not add_lc:
                 return {
                     "success": False,
-                    "error": f"Cannot replace a current {refused_label} thread",
+                    "error": msg(
+                        "discover.message.cannot_replace_current_thread",
+                        site=refused_label,
+                    ),
                     "error_code": "live_thread",
                 }
 
@@ -1254,13 +1326,13 @@ class DiscoverMixin(LibraryMixin):
                 return {
                     "success": False,
                     "error_code": "changed",
-                    "error": "The game changed after the review",
+                    "error": msg("add.match_review.game_changed_after_review"),
                 }
         snapshot_state = database.snapshot_thread_reset_state(gid)
         if snapshot_state is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         snapshot_cols, snapshot_f95_posts = snapshot_state
@@ -1282,7 +1354,10 @@ class DiscoverMixin(LibraryMixin):
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
         except (sqlite3.Error, ValueError) as exc:
-            return {"success": False, "error": str(exc) or "Could not save game links"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("discover.message.could_not_save_game_links"),
+            }
 
         changed = bool(updates or links_to_add)
         version_skipped = ""
@@ -1360,16 +1435,22 @@ class DiscoverMixin(LibraryMixin):
         """Remove a game's F95 or LC thread, keeping its other sources."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         site_key = site.strip().lower() if isinstance(site, str) else ""
         if site_key not in THREAD_COLUMNS:
-            return {"success": False, "error": "Invalid thread site"}
+            return {
+                "success": False,
+                "error": msg("internal.discover.invalid_thread_site"),
+            }
         allow_live_flag = allow_live is True
         game = database.get_game(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         with self._status_lock:
@@ -1403,7 +1484,9 @@ class DiscoverMixin(LibraryMixin):
                 label = "F95Zone" if site_key == "f95" else "LewdCorner"
                 return {
                     "success": False,
-                    "error": f"Cannot unlink a current {label} thread",
+                    "error": msg(
+                        "discover.message.cannot_unlink_current_thread", site=label
+                    ),
                     "error_code": "live_thread",
                 }
 
@@ -1411,7 +1494,7 @@ class DiscoverMixin(LibraryMixin):
         if snapshot_state is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         snapshot_cols, snapshot_f95_posts = snapshot_state
@@ -1424,7 +1507,8 @@ class DiscoverMixin(LibraryMixin):
         except (sqlite3.Error, ValueError) as exc:
             return {
                 "success": False,
-                "error": str(exc) or "Could not unlink game thread",
+                "error": str(exc)
+                or msg("discover.message.could_not_unlink_game_thread"),
             }
 
         after_f95 = "" if site_key == "f95" else existing_f95
@@ -1477,7 +1561,10 @@ class DiscoverMixin(LibraryMixin):
     ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
 
         resolved_token = ""
         if isinstance(token, str) and token.strip():
@@ -1493,7 +1580,7 @@ class DiscoverMixin(LibraryMixin):
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         with self._status_lock:
@@ -1509,7 +1596,9 @@ class DiscoverMixin(LibraryMixin):
             if snapshot is None or snapshot.game_id != gid:
                 return {
                     "success": False,
-                    "error": "Undo information is no longer available",
+                    "error": msg(
+                        "add.match_review.undo_information_no_longer_available"
+                    ),
                     "error_code": "undo_expired",
                 }
             current_f95 = str(game.get("f95_url") or "").strip()
@@ -1521,7 +1610,9 @@ class DiscoverMixin(LibraryMixin):
             ):
                 return {
                     "success": False,
-                    "error": "The game's threads changed after the migrate",
+                    "error": msg(
+                        "discover.message.games_threads_changed_after_migrate"
+                    ),
                     "error_code": "thread_changed",
                 }
             # A normal migration restores tracking for the previous thread.
@@ -1537,7 +1628,9 @@ class DiscoverMixin(LibraryMixin):
                 return {
                     "success": False,
                     "error_code": "details_changed",
-                    "error": "The game's thread details changed after approval",
+                    "error": msg(
+                        "discover.message.games_thread_details_changed_after_approval"
+                    ),
                 }
             if review_snapshot is not None or snapshot.added_links:
                 # Review starts from an unlinked game. A later store link
@@ -1552,7 +1645,9 @@ class DiscoverMixin(LibraryMixin):
                     return {
                         "success": False,
                         "error_code": "links_changed",
-                        "error": "The game's links changed after approval",
+                        "error": msg(
+                            "discover.message.games_links_changed_after_approval"
+                        ),
                     }
             url_updates: dict[str, object] = {}
             if not self._thread_field_matches(
@@ -1599,7 +1694,8 @@ class DiscoverMixin(LibraryMixin):
             except (sqlite3.Error, ValueError) as exc:
                 return {
                     "success": False,
-                    "error": str(exc) or "Could not undo game migration",
+                    "error": str(exc)
+                    or msg("discover.message.could_not_undo_game_migration"),
                 }
             if resolved_token:
                 with self._migrate_undo_lock:
@@ -1617,7 +1713,10 @@ class DiscoverMixin(LibraryMixin):
             }
 
         if not isinstance(added, Mapping):
-            return {"success": False, "error": "Invalid undo payload"}
+            return {
+                "success": False,
+                "error": msg("internal.discover.invalid_undo_payload"),
+            }
         payload = cast(Mapping[str, object], added)
         raw_f95 = payload.get("f95_url")
         raw_lc = payload.get("lc_url")
@@ -1665,7 +1764,10 @@ class DiscoverMixin(LibraryMixin):
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
         except (sqlite3.Error, ValueError) as exc:
-            return {"success": False, "error": str(exc) or "Could not undo game links"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("discover.message.could_not_undo_game_links"),
+            }
         changed = bool(updates or removed_links)
         if changed:
             self._game_links_changed(gid)

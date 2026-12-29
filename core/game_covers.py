@@ -31,6 +31,7 @@ from core.image_validation import (
     inspect_image as _inspect_image,
     validate_image_bytes as validate_image_bytes,
 )
+from core.messages import msg
 
 COVER_NAME_RE = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp|gif|avif)\Z")
 # Covers of games that a sync or a restored library copy removed wait here as
@@ -141,7 +142,7 @@ def read_cover_preview(path: str) -> tuple[bytes, int]:
         stamp = os.fstat(stream.fileno()).st_mtime_ns
         data = stream.read(MAX_COVER_SIZE + 1)
     if len(data) > MAX_COVER_SIZE:
-        raise ValueError("The image is larger than 20 MiB.")
+        raise ValueError(msg("game.screenshots.image_is_larger_than_20"))
     return data, stamp
 
 
@@ -171,7 +172,7 @@ def store_image(source: BinaryIO, folder: Path, stem: str = "") -> str:
             while chunk := source.read(1024 * 1024):
                 total += len(chunk)
                 if total > MAX_COVER_SIZE:
-                    raise ValueError("The image is larger than 20 MiB.")
+                    raise ValueError(msg("game.screenshots.image_is_larger_than_20"))
                 _ = dest.write(chunk)
         os.replace(temp_name, folder / name)
         temp_name = None
@@ -358,7 +359,7 @@ def lc_copy_file(key: str) -> Path | None:
 
 def store_lc_copy(key: str, data: bytes) -> Path:
     if not LC_KEY_RE.fullmatch(key):
-        raise ValueError("Invalid LewdCorner image key")
+        raise ValueError(msg("internal.game_covers.invalid_lewdcorner_image_key"))
     with io.BytesIO(data) as source:
         return cache_covers_dir() / store_image(source, cache_covers_dir(), f"lc-{key}")
 
@@ -373,16 +374,22 @@ def fetch_lc_image(url: str, *, background: bool) -> bytes:
     answer = extension_bridge.fetch_image(url, background=background)
     content_type = answer.content_type.split(";", 1)[0].strip().lower()
     if answer.status != 200:
-        raise ValueError(f"LewdCorner answered HTTP {answer.status}")
+        raise ValueError(
+            msg("game.message.lewdcorner_answered_http", status=answer.status)
+        )
     if content_type not in COVER_TYPES.values():
         raise ValueError(
-            f"LewdCorner answered {content_type or 'no content type'}, not an image"
+            msg(
+                "internal.game_covers.lewdcorner_answered_not_image",
+                content_type=content_type
+                or msg("internal.game_covers.no_content_type"),
+            )
         )
     if not answer.body or len(answer.body) > MAX_COVER_SIZE:
-        raise ValueError("The LewdCorner image is empty or larger than 20 MiB")
+        raise ValueError(msg("game.message.lewdcorner_image_empty_or_larger"))
     _ = validate_image_bytes(answer.body)
     if not image_looks_complete(answer.body):
-        raise ValueError("The LewdCorner image was cut off")
+        raise ValueError(msg("game.message.lewdcorner_image_cut_off"))
     return answer.body
 
 
@@ -789,7 +796,7 @@ class CoverCacheService:
             data = download(url)
             if not image_looks_complete(data):
                 # Cached for good otherwise: the URL never changes.
-                raise ValueError("The cover download was cut off")
+                raise ValueError(msg("common.message.cover_download_cut_off"))
             with self._store_lock:
                 if self.disabled or self._stop.is_set():
                     return False

@@ -168,11 +168,12 @@ const launchCandidates = ref<string[]>([]);
 const installStage = ref("");
 const installDone = ref(0);
 const installTotal = ref(0);
+const installMeasured = ref(false);
 const installCancellable = ref(false);
 const cancelRequested = ref(false);
 // Whole percent of the archive extracted or the file copied, or null while the size is unknown.
 const installPercent = computed(() =>
-  (installStage.value === "extracting" || (sourceKind.value === "file" && installStage.value === "copying")) && installTotal.value > 0
+  installMeasured.value && sourceKind.value !== "folder" && installTotal.value > 0
     ? Math.min(99, Math.floor((installDone.value / installTotal.value) * 100))
     : null,
 );
@@ -759,6 +760,7 @@ const pollStatus = () => {
       if (status?.stage) installStage.value = status.stage;
       installDone.value = status?.done ?? 0;
       installTotal.value = status?.total ?? 0;
+      installMeasured.value = Boolean(status?.measured);
       installCancellable.value = Boolean(status?.cancellable);
     } catch (e) {
       console.error("Failed to poll install status", e);
@@ -787,8 +789,9 @@ const install = async (exeRelpath = "") => {
   phase.value = "installing";
   installError.value = "";
   launchCandidates.value = [];
-  installStage.value = "starting";
+  installStage.value = t("add.progress.starting");
   installDone.value = installTotal.value = 0;
+  installMeasured.value = false;
   installCancellable.value = true;
   cancelRequested.value = false;
   duplicateGameId.value = null;

@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from typing import BinaryIO, cast
 
 from core import database
+from core.messages import msg
 
 
 class AttachmentMissingError(FileNotFoundError):
@@ -78,31 +79,35 @@ def remove_game_attachments(game_id: int) -> None:
 def _check_attachment_name(name: object) -> str:
     text = str(name or "")
     if not text:
-        raise ValueError("Attachment name is required")
+        raise ValueError(msg("game.message.attachment_name_required"))
     if "\x00" in text:
-        raise ValueError("Invalid attachment name")
+        raise ValueError(msg("common.message.invalid_attachment_name"))
     if text in (".", ".."):
-        raise ValueError("Invalid attachment name")
+        raise ValueError(msg("common.message.invalid_attachment_name"))
     if text.startswith("."):
-        raise ValueError("Invalid attachment name")
+        raise ValueError(msg("common.message.invalid_attachment_name"))
     # Same separators that os.path.basename splits on when adding, so a Linux
     # name with a literal backslash can still be opened and removed.
     if any(sep and sep in text for sep in (os.sep, os.altsep, "/")):
-        raise ValueError("Invalid attachment name")
+        raise ValueError(msg("common.message.invalid_attachment_name"))
     return text
 
 
 def resolve_attachment(game_id: int, name: object) -> str:
     safe_name = _check_attachment_name(name)
     if os.path.splitext(safe_name)[1].lower() not in ATTACHMENT_TYPES:
-        raise UnsupportedAttachmentError("Only PDF, TXT and MD files can be attached")
+        raise UnsupportedAttachmentError(
+            msg("common.message.only_pdf_txt_and_md_files")
+        )
     folder = attachments_dir(game_id)
     folder_real = os.path.realpath(folder)
     candidate = os.path.realpath(os.path.join(folder, safe_name))
     if os.path.dirname(candidate) != folder_real:
-        raise ValueError("Invalid attachment name")
+        raise ValueError(msg("common.message.invalid_attachment_name"))
     if not os.path.isfile(candidate):
-        raise AttachmentMissingError(f"Attachment not found: {safe_name}")
+        raise AttachmentMissingError(
+            msg("game.message.attachment_not_found", name=safe_name)
+        )
     return candidate
 
 
@@ -110,14 +115,20 @@ def remove_attachment(game_id: int, name: object) -> None:
     """Remove the listed folder entry itself; a symlink loses only the link."""
     safe_name = _check_attachment_name(name)
     if os.path.splitext(safe_name)[1].lower() not in ATTACHMENT_TYPES:
-        raise UnsupportedAttachmentError("Only PDF, TXT and MD files can be attached")
+        raise UnsupportedAttachmentError(
+            msg("common.message.only_pdf_txt_and_md_files")
+        )
     entry = os.path.join(attachments_dir(game_id), safe_name)
     try:
         mode = os.lstat(entry).st_mode
     except FileNotFoundError as exc:
-        raise AttachmentMissingError(f"Attachment not found: {safe_name}") from exc
+        raise AttachmentMissingError(
+            msg("game.message.attachment_not_found", name=safe_name)
+        ) from exc
     if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
-        raise AttachmentMissingError(f"Attachment not found: {safe_name}")
+        raise AttachmentMissingError(
+            msg("game.message.attachment_not_found", name=safe_name)
+        )
     try:
         os.remove(entry)
     except FileNotFoundError as exc:
@@ -159,7 +170,7 @@ def _open_attachment_source(path: str) -> BinaryIO:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise UnsupportedAttachmentError(
-                "Only PDF, TXT and MD files can be attached"
+                msg("common.message.only_pdf_txt_and_md_files")
             )
     except BaseException:
         os.close(fd)
@@ -171,24 +182,26 @@ def add_attachment(game_id: int, source_path: object) -> dict[str, object]:
     source = os.path.expanduser(str(source_path or "").strip())
     check = ATTACHMENT_TYPES.get(os.path.splitext(source)[1].lower())
     if check is None:
-        raise UnsupportedAttachmentError("Only PDF, TXT and MD files can be attached")
+        raise UnsupportedAttachmentError(
+            msg("common.message.only_pdf_txt_and_md_files")
+        )
     try:
         handle = _open_attachment_source(source)
     except UnsupportedAttachmentError:
         raise
     except OSError as exc:
-        raise OSError(str(exc) or "Could not read file") from exc
+        raise OSError(str(exc) or msg("game.message.could_not_read_file")) from exc
 
     with handle:
         if not check(handle):
             raise UnsupportedAttachmentError(
-                "Only PDF, TXT and MD files can be attached"
+                msg("common.message.only_pdf_txt_and_md_files")
             )
 
         base_name = os.path.basename(source)
         if not base_name or base_name.startswith("."):
             raise UnsupportedAttachmentError(
-                "Only PDF, TXT and MD files can be attached"
+                msg("common.message.only_pdf_txt_and_md_files")
             )
         folder = attachments_dir(game_id)
         os.makedirs(folder, exist_ok=True)

@@ -29,6 +29,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import cast
 
+from core.messages import msg
 from core.source_choices import (
     BUILTIN_PROVIDER_ORDER,
     FORUM_PROVIDERS,
@@ -164,24 +165,34 @@ def validate_field_order(field: object, order: object) -> tuple[str, list[str]]:
     order never replaces the stored one in part. An empty list is a reset.
     """
     if not isinstance(field, str) or field not in ORDERABLE_FIELDS:
-        raise PreferenceError("invalid_field", "This field has no source order.")
+        raise PreferenceError(
+            "invalid_field",
+            msg("internal.metadata_preferences.field_has_no_source_order"),
+        )
     if not isinstance(order, list):
-        raise PreferenceError("invalid_order", "The order must be a list of sources.")
+        raise PreferenceError(
+            "invalid_order",
+            msg("internal.metadata_preferences.order_must_list_of_sources"),
+        )
     allowed = set(eligible_providers(field))
     seen: list[str] = []
     for item in cast(list[object], order):
         if not isinstance(item, str) or not item.strip():
-            raise PreferenceError("invalid_order", "The order has an unknown source.")
+            raise PreferenceError(
+                "invalid_order", msg("settings.field_sources.error_unknown")
+            )
         site = item.strip().lower()
         if site in seen:
             raise PreferenceError(
-                "duplicate_provider", "Each source can be in the order only once."
+                "duplicate_provider", msg("settings.field_sources.error_twice")
             )
         if site not in BUILTIN_PROVIDER_ORDER:
-            raise PreferenceError("invalid_order", "The order has an unknown source.")
+            raise PreferenceError(
+                "invalid_order", msg("settings.field_sources.error_unknown")
+            )
         if site not in allowed:
             raise PreferenceError(
-                "incapable_provider", "A source in the order cannot give this field."
+                "incapable_provider", msg("settings.field_sources.error_cannot_give")
             )
         seen.append(site)
     return field, seen
@@ -291,15 +302,20 @@ def field_choices_written(value: object) -> bool:
 def validate_choice(field: object, choice: object) -> tuple[str, str]:
     """Check a submitted per-game choice; '' clears it. Raises `PreferenceError`."""
     if not isinstance(field, str) or field not in ORDERABLE_FIELDS:
-        raise PreferenceError("invalid_field", "This field cannot follow a source.")
+        raise PreferenceError(
+            "invalid_field",
+            msg("internal.metadata_preferences.field_cannot_follow_source"),
+        )
     if choice is None or choice == "":
         return field, ""
     if not isinstance(choice, str):
-        raise PreferenceError("invalid_choice", "Choose a source listing.")
+        raise PreferenceError(
+            "invalid_choice", msg("settings.message.choose_source_listing")
+        )
     normalized = normalize_choice(field, choice)
     if not normalized:
         raise PreferenceError(
-            "incapable_provider", "This source cannot give this field."
+            "incapable_provider", msg("settings.message.source_cannot_give_field")
         )
     return field, normalized
 
@@ -358,7 +374,9 @@ def write_field_orders(
     the orders `(before, after)`.
     """
     if _setting_io is None:
-        raise RuntimeError("The settings store is not ready")
+        raise RuntimeError(
+            msg("internal.metadata_preferences.settings_store_not_ready")
+        )
     modify_setting = _setting_io[1]
     conflict = False
 

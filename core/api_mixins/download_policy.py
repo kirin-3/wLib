@@ -28,6 +28,7 @@ from core.download_policy import (
     validate_download_policy,
 )
 from core.download_ranking import SITE_NAMES
+from core.messages import msg
 from core.source_choices import sites_off
 
 
@@ -128,12 +129,15 @@ class DownloadPolicyMixin(ApiBase):
         """One game's own policy (None when it inherits), the global one and the result."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = database.get_game(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         own = normalize_download_policy(game.get("download_policy"))
@@ -164,7 +168,10 @@ class DownloadPolicyMixin(ApiBase):
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         cleared: set[str] = set()
         wanted = DownloadPolicy()
         clear_all = policy is None or policy == "inherit"
@@ -172,7 +179,8 @@ class DownloadPolicyMixin(ApiBase):
             if not isinstance(policy, Mapping):
                 return _error(
                     DownloadPolicyError(
-                        "invalid_policy", "The download choice is not valid."
+                        "invalid_policy",
+                        msg("downloads.message.download_choice_not_valid"),
                     )
                 )
             raw = cast(Mapping[object, object], policy)
@@ -204,7 +212,7 @@ class DownloadPolicyMixin(ApiBase):
         if written is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "game_not_found",
             }
         before, after = written

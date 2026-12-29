@@ -26,7 +26,7 @@ import {
   DOWNLOAD_POLICY_SITE_NAMES,
   normalizeOrder,
 } from "../../utils/downloadPolicy.ts";
-import { effectivePolicy, rankDownloadSites } from "./downloadRanking.ts";
+import { effectivePolicy, rankDownloadSites, type WhyNot } from "./downloadRanking.ts";
 import { sourceInUse } from "../../utils/gameSources.ts";
 import { isRecord, readMockGames } from "./games";
 import { readMockSettings } from "./settings";
@@ -188,16 +188,16 @@ export function mockRankSites(game: GameRecord, offered: DownloadSiteOption[]) {
   const account = mockDlsiteAccount();
   if (account.expired) offered = offered.filter((item) => item.site !== "dlsite");
   const offeredSites = offered.map((option) => option.site);
-  const unavailable: Partial<Record<DownloadSite, string>> = {};
+  const unavailable: Partial<Record<DownloadSite, WhyNot>> = {};
   for (const site of DOWNLOAD_POLICY_SITES) {
     if (offeredSites.includes(site)) continue;
-    if (off.includes(site)) unavailable[site] = "it is turned off in Settings";
+    if (off.includes(site)) unavailable[site] = "off";
     else if (site === "f95" || site === "lc") {
-      if (!sourceInUse(game, site, off)) unavailable[site] = `this game has no ${DOWNLOAD_POLICY_SITE_NAMES[site]} thread`;
-      else if (site === "lc") unavailable[site] = "this is an LC Plus thread";
+      if (!sourceInUse(game, site, off)) unavailable[site] = "no_thread";
+      else if (site === "lc") unavailable[site] = "lc_plus";
     } else if (site === "dlsite") {
-      unavailable[site] = account.expired ? "your DLsite sign-in expired" : account.connected ? "this DLsite account has no purchase of this game" : "you are not signed in to DLsite";
-    } else unavailable[site] = "this game has no Ryuugames link";
+      unavailable[site] = account.expired ? "purchase_expired" : account.connected ? "purchase_missing" : "purchase_signed_out";
+    } else unavailable[site] = "no_link";
   }
   const purchase = offeredSites.includes("dlsite") ? (storage(PURCHASE_KEY) === "related" ? "related" : "exact") : "";
   return rankDownloadSites(game, offered, effectivePolicy(game.download_policy, readMockDownloadPolicy()), { purchase, unavailable });

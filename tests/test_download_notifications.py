@@ -157,3 +157,36 @@ def test_a_notification_names_the_part_of_the_game():
         "Download needs you",
         "Alpha (Season 1): the host stopped responding",
     )
+
+
+def test_three_games_give_one_whole_sentence(in_language):
+    shown = in_language(
+        "tr",
+        {
+            "notice.games_ready_one": "{{count}} oyun kuruluma hazır",
+            "notice.games_ready_other": "{{count}} oyun kuruluma hazır",
+            "common.names_and_more": "{{names}} ve {{number}} oyun daha",
+        },
+    )
+    changes = [Change(name, True) for name in ("Alpha", "Beta", "Gamma")]
+    text = build_notification(changes)
+    assert text == ("3 games are ready to install", "Alpha, Beta and 1 more")
+    assert shown(text) == ("3 oyun kuruluma hazır", "Alpha, Beta ve 1 oyun daha")
+
+
+@pytest.mark.parametrize("ready", [1, 2, 0])
+@pytest.mark.parametrize("stuck", [1, 2, 0])
+@pytest.mark.parametrize("mod", [True, False])
+def test_all_of_a_notification_is_translated(in_language, ready, stuck, mod):
+    """Only the names stand without brackets."""
+    shown = in_language()
+    reason = change_from_job({"error_code": failures.DISK}, "").reason
+    text = build_notification(
+        [Change("Alpha", True, mod=mod)] * ready
+        + [Change("Beta", False, mod=mod, reason=reason)] * stuck
+    )
+    if text is None:
+        assert not ready and not stuck
+        return
+    for part in shown(text):
+        assert part in {"Alpha", "Beta"} or (part[0], part[-1]) == ("⟦", "⟧")

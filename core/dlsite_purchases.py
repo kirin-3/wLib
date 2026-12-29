@@ -23,6 +23,7 @@ from typing import cast
 
 from core import dlsite_account
 from core.dlsite_account import DlsiteError
+from core.messages import msg
 
 COUNT_URL = f"{dlsite_account.API_ROOT}/content/count"
 SALES_URL = f"{dlsite_account.API_ROOT}/content/sales"
@@ -196,12 +197,18 @@ class PurchaseReader:
         from core.source_choices import local_only, site_enabled
 
         if not site_enabled("dlsite"):
-            return _error("provider_disabled", "DLsite is turned off in Settings.")
+            return _error(
+                "provider_disabled", msg("add.dlsite.dlsite_turned_off_in_settings")
+            )
         if local_only() and not allow_network_once:
-            return _error("local_only", "Local only is enabled on this device.")
+            return _error(
+                "local_only", msg("common.message.local_only_enabled_on_device")
+            )
         with self._lock:
             if self._state == "running":
-                return _error("busy", "wLib is already reading your DLsite purchases.")
+                return _error(
+                    "busy", msg("add.dlsite.wlib_already_reading_dlsite_purchases")
+                )
             if not dlsite_account.load_session():
                 return _error("not_connected", dlsite_account.NOT_CONNECTED_MESSAGE)
             self._read_id = uuid.uuid4().hex
@@ -257,10 +264,12 @@ class PurchaseReader:
                 raise ReadCancelled
             if not site_enabled("dlsite"):
                 raise DlsiteError(
-                    "DLsite is turned off in Settings.", "provider_disabled"
+                    msg("add.dlsite.dlsite_turned_off_in_settings"), "provider_disabled"
                 )
             if local_only() and not allow_network_once:
-                raise DlsiteError("Local only is enabled on this device.", "local_only")
+                raise DlsiteError(
+                    msg("common.message.local_only_enabled_on_device"), "local_only"
+                )
             if dlsite_account.load_session() is None:
                 # Signed out during the read: sign-out keeps no purchase.
                 raise DlsiteError(dlsite_account.NOT_CONNECTED_MESSAGE, "not_connected")
@@ -278,7 +287,7 @@ class PurchaseReader:
             self._finish(
                 read_id,
                 "cancelled",
-                error=_error("cancelled", "The read was cancelled."),
+                error=_error("cancelled", msg("add.dlsite.read_cancelled")),
             )
             return
         except DlsiteError as exc:
@@ -338,7 +347,7 @@ class PurchaseReader:
                 payload.update(
                     _error(
                         "expired",
-                        "The preview expired. Read your DLsite purchases again.",
+                        msg("add.dlsite.preview_expired"),
                     )
                 )
             return payload
@@ -359,7 +368,7 @@ class PurchaseReader:
         with self._lock:
             if self._state != "running":
                 return _error(
-                    "not_running", "wLib is not reading your DLsite purchases."
+                    "not_running", msg("add.dlsite.wlib_not_reading_dlsite_purchases")
                 )
             self._cancel.set()
         return {"success": True}
@@ -380,13 +389,15 @@ class PurchaseReader:
         with self._lock:
             self._expire_locked()
             if not read_id or read_id != self._read_id:
-                return _error("unknown_read", "Read your DLsite purchases again.")
-            if self._state == "expired":
                 return _error(
-                    "expired", "The preview expired. Read your DLsite purchases again."
+                    "unknown_read", msg("add.dlsite.read_dlsite_purchases_again")
                 )
+            if self._state == "expired":
+                return _error("expired", msg("add.dlsite.preview_expired"))
             if self._state != "done" or self._result is None:
-                return _error("not_ready", "The DLsite read has not finished.")
+                return _error(
+                    "not_ready", msg("add.dlsite.dlsite_read_has_not_finished")
+                )
             return self._result
 
     def set_preview(self, read_id: str, preview: dict[str, object]) -> None:

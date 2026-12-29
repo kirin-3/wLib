@@ -55,6 +55,8 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Protocol, cast, final, override
 
+from core.i18n import shown
+
 if TYPE_CHECKING:
     from PyQt6.QtCore import QUrl
 
@@ -158,12 +160,13 @@ def _reads_again(script: str) -> bool:
 
 
 def event_script(name: str, detail: object = None) -> str:
-    """The script that dispatches `name` with `detail` (JSON) on `window`."""
+    """The script that dispatches `name` with `detail` (JSON) on `window`.
+    Messages in `detail` are in the language in use."""
     if detail is None:
-        return f"window.dispatchEvent(new Event({json.dumps(name)}));"
+        return f"window.dispatchEvent(new Event({json.dumps(name)}));"  # i18n-ignore: a script
     return (
-        f"window.dispatchEvent(new CustomEvent({json.dumps(name)}, "
-        + f"{EVENT_DETAIL}{json.dumps(detail)}}}));"
+        f"window.dispatchEvent(new CustomEvent({json.dumps(name)}, "  # i18n-ignore: a script
+        + f"{EVENT_DETAIL}{json.dumps(shown(detail))}}}));"
     )
 
 
@@ -437,7 +440,7 @@ def _dispatcher_class() -> type:
             try:
                 page = self._page()
                 if page is None:
-                    raise RuntimeError("there is no page")
+                    raise RuntimeError("there is no page")  # i18n-ignore: for the log
                 view = cast(_Page, page)
                 self._state.queue_first(list(self._held))
                 self._held.clear()
@@ -626,7 +629,9 @@ class UiEvents:
 
         app = QCoreApplication.instance()
         if app is None:
-            raise RuntimeError("The Qt application does not run")
+            raise RuntimeError(
+                "The Qt application does not run"
+            )  # i18n-ignore: for the log
         dispatcher = cast(object, _dispatcher_class()(page, native, self))
         # Move it to the GUI thread before connecting, so the queued
         # connection runs the slot there whatever thread emits.

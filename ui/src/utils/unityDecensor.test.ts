@@ -128,11 +128,11 @@ test("buttons", () => {
 });
 
 test("progress text and auto scan", () => {
-  assert.equal(decensorProgress("decensor_scan", 0, 0, ""), "Scanning game files…");
-  assert.equal(decensorProgress("decensor_scan", 3, 48, "level0"), "Scanning 3 of 48 files - level0");
-  assert.equal(decensorProgress("decensor_install", 50, 200, "Downloading SW_Decensor …"), "Downloading SW_Decensor … 25%");
-  assert.equal(decensorProgress("decensor_install", 1, 3, "BepInEx/core/BepInEx.dll"), "Installing the decensor pack…");
-  assert.equal(decensorProgress("decensor_next", 0, 0, ""), "Switching option…");
+  assert.equal(decensorProgress("decensor_scan", { running: true, done: 0, total: 0, current: "" }), "Scanning game files…");
+  assert.equal(decensorProgress("decensor_scan", { running: true, done: 3, total: 48, current: "level0" }), "Scanning 3 of 48 files - level0");
+  assert.equal(decensorProgress("decensor_install", { running: true, done: 50, total: 200, current: "⟦SW_Decensor⟧", downloading: true }), "⟦SW_Decensor⟧ 25%");
+  assert.equal(decensorProgress("decensor_install", { running: true, done: 1, total: 3, current: "BepInEx/core/BepInEx.dll" }), "Installing the decensor pack…");
+  assert.equal(decensorProgress("decensor_next", { running: true, done: 0, total: 0, current: "" }), "Switching option…");
   assert.equal(takeAutoScan(41), true);
   assert.equal(takeAutoScan(41), false);
   assert.equal(takeAutoScan(42), true);

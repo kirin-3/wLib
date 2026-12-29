@@ -19,10 +19,11 @@ from typing import Literal, TypedDict, cast
 
 from core.database import get_setting
 from core.host_platform import get_host_name
+from core.messages import msg
 
 LEPROC_NAME = "LEProc.exe"
 RELEASES_URL = "https://github.com/xupefei/Locale-Emulator/releases"
-WRONG_FILE_ERROR = "Choose the Locale Emulator LEProc.exe executable."
+WRONG_FILE_ERROR = msg("settings.message.choose_locale_emulator_leproc_exe_executable")
 
 # LEInstaller.exe registers its context-menu handler as a .NET COM class.
 # "CodeBase" is a file:/// URL of LEContextMenuHandler.dll, which sits in the
@@ -87,7 +88,7 @@ def _probe(host: str, custom: str) -> LocaleEmulatorStatus:
         return {
             "status": "unusable",
             "path": "",
-            "reason": "Locale Emulator is only used on Windows.",
+            "reason": msg("settings.message.locale_emulator_only_used_on_windows"),
         }
     if custom:
         if not is_leproc_path(custom):
@@ -97,7 +98,7 @@ def _probe(host: str, custom: str) -> LocaleEmulatorStatus:
         return {
             "status": "missing",
             "path": custom,
-            "reason": f"Locale Emulator was not found at {custom}.",
+            "reason": msg("settings.message.locale_emulator_not_found", path=custom),
         }
     for candidate in [*_registry_candidates(), *_program_files_candidates()]:
         if _is_file(candidate):
@@ -105,7 +106,7 @@ def _probe(host: str, custom: str) -> LocaleEmulatorStatus:
     return {
         "status": "missing",
         "path": "",
-        "reason": "Locale Emulator is not installed, or LEProc.exe could not be found.",
+        "reason": msg("settings.message.locale_emulator_not_installed_or_leproc"),
     }
 
 

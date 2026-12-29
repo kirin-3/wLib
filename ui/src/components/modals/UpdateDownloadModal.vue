@@ -3,7 +3,7 @@
 import {computed, ref, useId, useTemplateRef, watch} from 'vue';
 import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCopy, IconDeviceFloppy, IconDownload, IconExternalLink, IconInfoCircle, IconLoader2, IconPuzzle, IconRefresh, IconSend, IconSettings, IconX} from '@tabler/icons-vue';
 import {useRouter} from 'vue-router';
-import {api, type DownloadRanking, type DownloadReview, type DownloadSite, type DownloadSiteOption, type GameChangelogView, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
+import {api, type DownloadErrorHint, type DownloadRanking, type DownloadReview, type DownloadSite, type DownloadSiteOption, type GameChangelogView, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
 import { formatFixed, t } from '../../i18n';
 import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
@@ -51,6 +51,8 @@ const ranking = ref<DownloadRanking | null>(null);
 const review = ref<DownloadReview | null>(null);
 const siteNames = DOWNLOAD_SITE_NAMES;
 const error = ref('');
+const errorHint = ref<DownloadErrorHint>('');
+const showError = (message: string, hint: DownloadErrorHint = '') => { error.value = message; errorHint.value = hint; };
 const loading = ref(false);
 const rpdl = ref<RpdlSearchResponse | null>(null);
 const rpdlLoading = ref(false);
@@ -132,14 +134,14 @@ const openRpdlSettings = () => {
   close();
   void router.push(RPDL_SETTINGS_ROUTE);
 };
-const showExtensionHelp = computed(() => needsExtensionSwitch(error.value, undefined, activeSite.value || undefined));
+const showExtensionHelp = computed(() => needsExtensionSwitch(errorHint.value));
 useModalKeyboard(modal,()=>!!game.value,close);
 async function loadLinks(site: DownloadSite | '' = activeSite.value) {
   if (!game.value) return;
   const current = ++generation;
   activeSite.value = site;
   review.value = null;
-  loading.value = true; error.value = ''; version.value = ''; archivePassword.value = ''; passwordCopied.value = false; builds.value = []; extraStatus.value = {};
+  loading.value = true; showError(''); version.value = ''; archivePassword.value = ''; passwordCopied.value = false; builds.value = []; extraStatus.value = {};
   changelog.value = null; changelogOpen.value = false;
   chosenBuild.value = null; chosenMirror.value = null;
   // A selected torrent remains selected when changing thread sites.
@@ -155,7 +157,7 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
     // The asked-for site is gone (LC turned off, or an LC Plus thread): show the default site.
     if (!response.success && !response.site && siteUnavailable(site, response.sites)) { void loadLinks(''); return; }
     if (response.site) activeSite.value = response.site;
-    if (!response.success) throw new Error(response.error || t('downloads.picker.could_not_load_links'));
+    if (!response.success) { showError(response.error || t('downloads.picker.could_not_load_links'), response.error_hint); return; }
     platform.value = capabilities.platform === 'windows' ? 'windows' : 'linux';
     builds.value = response.builds || []; version.value = response.version || '';
     archivePassword.value = visibleArchivePassword(response.archive_password);
@@ -164,7 +166,7 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
       : null;
     const choice = modMode.value ? null : preselect(builds.value,platform.value);
     if (!userChose && !chosenTorrent.value) { chosenBuild.value = choice?.build || null; chosenMirror.value = choice?.mirror || null; }
-  } catch (e) { if (current === generation) error.value = String(e instanceof Error ? e.message : e); }
+  } catch (e) { if (current === generation) showError(String(e instanceof Error ? e.message : e)); }
   finally {
     if (current === generation) {
       loading.value = false;
@@ -254,7 +256,7 @@ async function passkeyWarningAccepted(): Promise<boolean> {
 async function runExport(action: (torrentId: number) => Promise<void>) {
   const torrent = chosenTorrent.value;
   if (!game.value || !torrent || exporting.value || busy.value) return;
-  error.value = ''; exportError.value = ''; exportNotice.value = ''; sentMessage.value = '';
+  showError(''); exportError.value = ''; exportNotice.value = ''; sentMessage.value = '';
   if (!(await passkeyWarningAccepted())) return;
   exporting.value = true;
   try { await action(torrent.id); }
@@ -297,7 +299,7 @@ async function start(inApp = false) {
   if (!game.value || busy.value || exporting.value || !canDownload.value) return;
   if (chosenTorrent.value && !inApp && primaryAction.value === 'send') { await sendToClient(); return; }
   if (!(await reviewAccepted())) return;
-  busy.value=true; error.value=''; exportError.value=''; exportNotice.value=''; sentMessage.value='';
+  busy.value=true; showError(''); exportError.value=''; exportNotice.value=''; sentMessage.value='';
   const current = game.value;
   const replaces = downloads.replacing.value;
   const session = pickerSession;
@@ -317,7 +319,7 @@ async function start(inApp = false) {
         const waits = !!settings?.download_pause_while_playing && downloads.runningGames.value.includes(current.id);
         notify(addedNotice(current.title, waits), 'success', '', {label: t('downloads.picker.open_downloads'), run: () => { void router.push('/downloads'); }});
       },
-      showError: message => { error.value = message; },
+      showError,
     });
   } finally { if (stillOpen()) busy.value=false; }
 }
@@ -349,7 +351,7 @@ async function openBrowser() {
   const forMod = modMode.value;
   const modLabel = chosenBuild.value?.label || '';
   busy.value = true;
-  error.value='';
+  showError('');
   try {
     const response = mirror
       ? forMod
@@ -366,10 +368,10 @@ async function openBrowser() {
         run: () => { void router.push('/downloads'); },
       });
     } else if (!response.success && session === pickerSession) {
-      error.value = response.error || t('downloads.picker.could_not_open_browser');
+      showError(response.error || t('downloads.picker.could_not_open_browser'), response.error_hint);
     }
   } catch (e) {
-    if (session === pickerSession) error.value = e instanceof Error ? e.message : t('downloads.picker.could_not_open_browser');
+    if (session === pickerSession) showError(e instanceof Error ? e.message : t('downloads.picker.could_not_open_browser'));
   } finally {
     if (session === pickerSession) busy.value = false;
   }
@@ -470,7 +472,7 @@ async function copyArchivePassword() {
         <div v-else-if="error && !builds.length" class="callout callout-danger">
           <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <div class="flex-1 min-w-0">
-            <p>{{ downloadFailureMessage(error, activeSite || undefined) }}</p>
+            <p>{{ downloadFailureMessage(error, errorHint, activeSite || undefined) }}</p>
             <div class="flex flex-wrap gap-2 mt-3">
               <button v-if="showExtensionHelp" type="button" class="ui-card-btn modal-btn" @click="openSiteSettings">
                 <IconPuzzle class="w-4 h-4" aria-hidden="true" />{{ FAILURE_ACTION_LABELS.extension }}
@@ -629,7 +631,7 @@ async function copyArchivePassword() {
           <div v-if="error" role="alert" class="callout callout-danger">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <div class="flex-1 min-w-0">
-              <p>{{ downloadFailureMessage(error, activeSite || undefined) }}</p>
+              <p>{{ downloadFailureMessage(error, errorHint, activeSite || undefined) }}</p>
               <button v-if="showExtensionHelp" type="button" class="ui-card-btn modal-btn mt-2" @click="openSiteSettings">
                 <IconPuzzle class="w-4 h-4" aria-hidden="true" />{{ FAILURE_ACTION_LABELS.extension }}
               </button>

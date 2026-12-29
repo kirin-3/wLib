@@ -396,9 +396,10 @@ def test_steam_runner_records_an_older_default_part(monkeypatch, tmp_path):
 @pytest.mark.parametrize("command", ["", "after-command"])
 @pytest.mark.parametrize("fails", [False, True])
 def test_steam_runner_makes_the_automatic_save_backup(
-    monkeypatch, tmp_path, command, fails
+    monkeypatch, tmp_path, command, fails, in_language
 ):
     from core import database, desktop_notify, game_saves, launch_commands, launcher
+    from core.messages import msg
     from core.save_backup_folder import current_root, game_backup_dir
 
     exe = tmp_path / "game.sh"
@@ -429,7 +430,9 @@ def test_steam_runner_makes_the_automatic_save_backup(
     def slow_backup(*args, **kwargs):
         time.sleep(0.3)
         if fails:
-            raise game_saves.GameSavesError("Backup failed: disk full")
+            raise game_saves.GameSavesError(
+                msg("tools.message.backup_failed", reason="disk full")
+            )
         info = real(*args, **kwargs)
         order.append("backup")
         return info
@@ -461,6 +464,10 @@ def test_steam_runner_makes_the_automatic_save_backup(
         if fails
         else []
     )
+    if fails:
+        assert in_language()(notifications[0][1]) == (
+            "⟦Steam game: ⟦Backup failed: disk full⟧⟧"
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
@@ -517,3 +524,91 @@ def test_a_stop_signal_ends_a_hanging_backup_only_after_the_game(
         assert took < 5
         assert "automatic save backup" in out and "next launch" in out
     give_up.set()
+
+
+def _runner_event(monkeypatch, payload):
+    """What the open window gets from the runner's request."""
+    from tests.test_bughunt_launcher02 import TOKEN, _post
+
+    from core import extension_server, ui_events
+
+    posted = []
+    monkeypatch.setattr(steam_runner, "runner_token", lambda: TOKEN)
+    monkeypatch.setattr(
+        ui_events, "post_event", lambda name, detail=None: posted.append((name, detail))
+    )
+    monkeypatch.setattr(extension_server, "window_ref", object())
+    monkeypatch.setattr(extension_server, "api_ref", None)
+    handler = _post("/api/runner-event", payload)
+    assert handler.send_response.call_args.args == (200,)
+    return dict(posted)["wlib-launch-error"]
+
+
+def test_an_open_window_shows_the_error_of_a_steam_launch_in_its_language(
+    in_language, monkeypatch
+):
+    from core.messages import msg
+
+    sent = {}
+    notified = []
+    monkeypatch.setattr(
+        steam_runner,
+        "_window_request",
+        lambda path, payload=None: sent.update(payload) or {"success": True},
+    )
+    monkeypatch.setattr(
+        "core.desktop_notify.send_notification", lambda *args: notified.append(args)
+    )
+    steam_runner.report_error(
+        8, msg("game.message.already_running", title="Alpha"), "launch"
+    )
+    # English and the record cross the border.
+    payload = json.loads(json.dumps(sent))
+    assert payload["error"] == "Alpha is already running."
+
+    shown = in_language("tr", {"game.message.already_running": "{{title}} çalışıyor."})
+    detail = _runner_event(monkeypatch, payload)
+    assert shown(detail) == {"error": "Alpha çalışıyor."}
+    # The notification of the runner itself is a message too.
+    assert shown(notified[0]) == ("Game launch failed", "Alpha çalışıyor.")
+
+    # An older wLib sends no record.
+    del payload["errorMessage"]
+    assert shown(_runner_event(monkeypatch, payload)) == {
+        "error": "Alpha is already running."
+    }
+
+
+def test_a_new_window_shows_the_error_of_a_steam_launch(in_language, monkeypatch):
+    from core.api import Api
+    from core.messages import msg
+
+    started = []
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+    monkeypatch.setattr(
+        "subprocess.run", lambda command, **kwargs: started.append((command, kwargs))
+    )
+    steam_runner.report_error(8, msg("game.message.already_running", title="Alpha"))
+    command, kwargs = started[0]
+    shown = in_language("tr", {"game.message.already_running": "{{title}} çalışıyor."})
+    monkeypatch.setattr(sys, "argv", command)
+    for name in ("WLIB_LAUNCH_ERROR", "WLIB_LAUNCH_ERROR_MESSAGE"):
+        monkeypatch.setenv(name, kwargs["env"][name])
+    api = Api()
+    assert shown(api.get_startup_launch_error()) == {"error": "Alpha çalışıyor."}
+    assert api.get_startup_launch_error() == {"error": ""}
+
+
+def test_the_window_answers_a_launch_check_with_a_message(in_language, monkeypatch):
+    from tests.test_bughunt_launcher02 import TOKEN, _post
+
+    from core import extension_server
+    from core.messages import read_error
+
+    monkeypatch.setattr(steam_runner, "runner_token", lambda: TOKEN)
+    monkeypatch.setattr(extension_server, "api_ref", None)
+    shown = in_language("tr", {"game.message.wlib_still_starting": "wLib açılıyor."})
+    handler = _post("/api/launch-check", {"gameId": 8})
+    answer = json.loads(handler.wfile.getvalue())
+    assert answer["error"] == "wLib is still starting. Try again in a moment."
+    assert shown(read_error(answer)) == "wLib açılıyor."

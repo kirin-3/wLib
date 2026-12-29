@@ -218,7 +218,7 @@ def _read_rows(
     site_marks = ",".join("?" for _ in sites)
     query = (
         "SELECT game_id, source, external_id, latest_version, latest_at, "
-        + "dev_status, status_at FROM game_source_state "
+        + "dev_status, status_at FROM game_source_state "  # i18n-ignore: SQL
         + f"WHERE source IN ({site_marks})"
     )
     raw: list[tuple[object, ...]] = []

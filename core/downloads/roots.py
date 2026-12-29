@@ -19,12 +19,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 from core.host_platform import get_data_subdir
+from core.messages import msg
 
 # Device-local settings keys: never exported or synced.
 FOLDER_SETTING = "in_app_download_folder"
 ROOTS_SETTING = "download_roots"
-SUBFOLDER = "wLib downloads"
-MSG_ROOT_MISSING = "Download folder not available"
+SUBFOLDER = "wLib downloads"  # i18n-ignore: name of a folder
+MSG_ROOT_MISSING = msg("downloads.message.download_folder_not_available")
 
 _roots_lock = threading.Lock()
 
@@ -40,7 +41,13 @@ def default_root() -> Path:
 def __getattr__(name: str) -> object:
     if name == "DEFAULT_ROOT":
         return default_root()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    raise AttributeError(
+        msg(
+            "internal.roots.module_has_no_attribute",
+            module=repr(__name__),
+            name=repr(name),
+        )
+    )
 
 
 def root_identity(path: Path | str) -> str:
@@ -284,14 +291,14 @@ def validate_folder_for_save(
     if raw is None:
         return "", None, ""
     if not isinstance(raw, str):
-        return "", None, "In-app download folder must be a string"
+        return "", None, msg("internal.roots.in_app_download_folder_must_string")
     text = raw.strip()
     if not text:
         return "", None, ""
     if not os.path.isabs(text):
-        return "", None, "In-app download folder must be an absolute path"
+        return "", None, msg("downloads.message.in_app_download_folder_must_absolute")
     if not os.path.isdir(text):
-        return "", None, "In-app download folder must be an existing folder"
+        return "", None, msg("downloads.message.in_app_download_folder_must_existing")
     chosen_id = root_identity(text)
     for lib in library_folders:
         lib_clean = str(lib or "").strip()
@@ -302,7 +309,10 @@ def validate_folder_for_save(
             return (
                 "",
                 None,
-                f"In-app download folder cannot be inside your library folder ({lib_clean})",
+                msg(
+                    "downloads.message.in_app_download_folder_cannot_inside",
+                    folder=lib_clean,
+                ),
             )
     return text, root_for_folder(text), ""
 
@@ -316,9 +326,15 @@ def prepare_folder_for_save(root: Path) -> str:
     try:
         root.mkdir(exist_ok=True)
     except OSError as exc:
-        return f"Cannot create download folder: {exc.strerror or exc}"
+        return msg(
+            "downloads.message.cannot_create_download_folder",
+            reason=exc.strerror or exc,
+        )
     if not root.is_dir():
-        return f"Cannot create '{SUBFOLDER}' because a file with that name exists"
+        return msg(
+            "downloads.message.cannot_create_because_file_with_name",
+            name=SUBFOLDER,
+        )
     probe = root / f".wlib-write-test-{uuid.uuid4().hex}"
     try:
         fd = os.open(probe, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -333,5 +349,8 @@ def prepare_folder_for_save(root: Path) -> str:
         if not existed:
             with suppress(OSError):
                 root.rmdir()
-        return f"Cannot write to download folder: {exc.strerror or exc}"
+        return msg(
+            "downloads.message.cannot_write_to_download_folder",
+            reason=exc.strerror or exc,
+        )
     return ""

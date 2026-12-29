@@ -166,11 +166,15 @@ class BackgroundSchedule:
     def tick(self) -> None:
         now = self._clock()
         quiet = self._is_quiet(now)
-        self._guard("game update check", lambda: self._check_games(now, quiet))
+        self._guard(
+            "game update check", lambda: self._check_games(now, quiet)
+        )  # i18n-ignore: for the log
         if quiet or not self._online():
             return
-        self._guard("catalog check", self._check_catalog)
-        self._guard("release check", lambda: self._look_for_release(now))
+        self._guard("catalog check", self._check_catalog)  # i18n-ignore: for the log
+        self._guard(
+            "release check", lambda: self._look_for_release(now)
+        )  # i18n-ignore: for the log
 
     def _is_quiet(self, now: float) -> bool:
         """Whether the computer woke up, or the clock jumped, a moment ago."""

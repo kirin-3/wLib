@@ -416,7 +416,9 @@ def _rows(conn: sqlite3.Connection, query: str) -> list[dict[str, object]]:
 
 
 def _optional(columns: set[str], alias: str, name: str) -> str:
-    return f"{alias}.{name}" if name in columns else f"NULL AS {name}"
+    return (
+        f"{alias}.{name}" if name in columns else f"NULL AS {name}"
+    )  # i18n-ignore: SQL
 
 
 def _first_seen(conn: sqlite3.Connection, table: str, alias: str = "") -> str:
@@ -443,7 +445,7 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
         join = "LEFT JOIN f95_thread_details d ON d.thread_id = t.thread_id AND d.status = 'ok'"
     else:
         fields = (
-            "NULL AS original_title, NULL AS aliases, NULL AS rating_count, "
+            "NULL AS original_title, NULL AS aliases, NULL AS rating_count, "  # i18n-ignore: SQL
             + "NULL AS external_ids, NULL AS languages, NULL AS language"
         )
         join = ""
@@ -451,7 +453,7 @@ def _read_f95(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     for row in _rows(
         conn,
         "SELECT t.thread_id, t.title, t.creator, t.version, t.ts, t.rating, t.prefixes, "
-        + f"t.tags, t.cover_url, {_first_seen(conn, 'f95_threads', 't')}, "
+        + f"t.tags, t.cover_url, {_first_seen(conn, 'f95_threads', 't')}, "  # i18n-ignore: SQL
         + f"{fields} FROM f95_threads t {join} WHERE t.removed_at IS NULL",
     ):
         prefixes = _named(row["prefixes"], prefix_names)
@@ -508,13 +510,13 @@ def _read_lc(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     if "lc_thread_details" in tables:
         details = _columns(conn, "lc_thread_details")
         fields = (
-            "d.developer, d.released_at, d.external_ids, "
+            "d.developer, d.released_at, d.external_ids, "  # i18n-ignore: SQL
             + f"{_optional(details, 'd', 'languages')}, {_optional(details, 'd', 'language')}"
         )
         join = "LEFT JOIN lc_thread_details d ON d.thread_id = t.thread_id AND d.status = 'ok'"
     else:
         fields = (
-            "NULL AS developer, NULL AS released_at, NULL AS external_ids, "
+            "NULL AS developer, NULL AS released_at, NULL AS external_ids, "  # i18n-ignore: SQL
             + "NULL AS languages, NULL AS language"
         )
         join = ""
@@ -522,7 +524,7 @@ def _read_lc(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     for row in _rows(
         conn,
         "SELECT t.thread_id, t.title, t.creator, t.version, t.ts, t.tier, t.prefixes, "
-        + f"t.tags, t.cover_url, {_first_seen(conn, 'lc_threads', 't')}, "
+        + f"t.tags, t.cover_url, {_first_seen(conn, 'lc_threads', 't')}, "  # i18n-ignore: SQL
         + f"{fields} FROM lc_threads t {join} WHERE t.removed_at IS NULL",
     ):
         prefixes = _lc_prefixes(row["prefixes"], prefix_names)
@@ -747,7 +749,7 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
     if "game_groups" in tables:
         placed = (
             " AND CAST(thread_id AS TEXT) IN "
-            + "(SELECT id FROM game_groups WHERE src = 'animesharing')"
+            + "(SELECT id FROM game_groups WHERE src = 'animesharing')"  # i18n-ignore: SQL
         )
     entries: list[Entry] = []
     for row in _rows(
@@ -1399,18 +1401,18 @@ PAGE_SIZE = 120
 ADDED = "added"
 SORTS: dict[str, str] = {
     # SQLite puts NULL and "" last in a descending order.
-    "updated": "updated_ts DESC, sort_title, key",
-    "rating": "score DESC, sort_title, key",
-    "released": "released_at DESC, sort_title, key",
-    "title": "sort_title, key",
-    ADDED: "added_at DESC, sort_title, key",
+    "updated": "updated_ts DESC, sort_title, key",  # i18n-ignore: SQL
+    "rating": "score DESC, sort_title, key",  # i18n-ignore: SQL
+    "released": "released_at DESC, sort_title, key",  # i18n-ignore: SQL
+    "title": "sort_title, key",  # i18n-ignore: SQL
+    ADDED: "added_at DESC, sort_title, key",  # i18n-ignore: SQL
     # The games that nothing matches; the ranked ones come before them.
-    "for_you": "score DESC, sort_title, key",
+    "for_you": "score DESC, sort_title, key",  # i18n-ignore: SQL
 }
 FOR_YOU = "for_you"
 RATING_STEPS = (3.5, 4.0, 4.5)
 _CARD_COLUMNS = (
-    "key, title, developer, version, version_site, cover_url, sites, f95_id, lc_id, "
+    "key, title, developer, version, version_site, cover_url, sites, f95_id, lc_id, "  # i18n-ignore: SQL
     + "lc_tier, dlsite_id, vndb_id, ryuu_id, steam_id, itch_id, animesharing_id, "
     + "status, engine, rating, rating_count, "
     + "wrating, score, released_at, updated_ts, added_at"
@@ -1515,7 +1517,7 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
     terms: list[str] = []
     args: list[object] = []
     for word in normalize_text(query.search).split():
-        terms.append("search_text LIKE ? ESCAPE '\\'")
+        terms.append("search_text LIKE ? ESCAPE '\\'")  # i18n-ignore: SQL
         args.append(_like(word))
     if query.include_sites:
         terms.append("(sites & ?) != 0")
@@ -1527,33 +1529,39 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
     if query.include_tags:
         if query.tag_match == "any":
             terms.append(
-                "("
-                + " OR ".join("tags LIKE ? ESCAPE '\\'" for _ in query.include_tags)
+                "("  # i18n-ignore: SQL
+                + " OR ".join(
+                    "tags LIKE ? ESCAPE '\\'" for _ in query.include_tags
+                )  # i18n-ignore: SQL
                 + ")"
             )
             args.extend(_like(f"|{tag}|") for tag in query.include_tags)
         else:
             for tag in query.include_tags:
-                terms.append("tags LIKE ? ESCAPE '\\'")
+                terms.append("tags LIKE ? ESCAPE '\\'")  # i18n-ignore: SQL
                 args.append(_like(f"|{tag}|"))
     for tag in query.exclude_tags:
-        terms.append("tags NOT LIKE ? ESCAPE '\\'")
+        terms.append("tags NOT LIKE ? ESCAPE '\\'")  # i18n-ignore: SQL
         args.append(_like(f"|{tag}|"))
     if query.statuses:
-        terms.append(f"status IN ({', '.join('?' * len(query.statuses))})")
+        terms.append(
+            f"status IN ({', '.join('?' * len(query.statuses))})"
+        )  # i18n-ignore: SQL
         args.extend(query.statuses)
     if query.engines:
-        terms.append(f"engine IN ({', '.join('?' * len(query.engines))})")
+        terms.append(
+            f"engine IN ({', '.join('?' * len(query.engines))})"
+        )  # i18n-ignore: SQL
         args.extend(query.engines)
     if query.languages:
-        matches = ["languages LIKE ?"] * len(query.languages)
+        matches = ["languages LIKE ?"] * len(query.languages)  # i18n-ignore: SQL
         args.extend(f"%|{name}|%" for name in query.languages)
         if query.unknown_language:
             matches.append("languages = ''")
         terms.append(f"({' OR '.join(matches)})")
     if query.developers:
         terms.append(
-            "key IN (SELECT key FROM developers WHERE dev IN "
+            "key IN (SELECT key FROM developers WHERE dev IN "  # i18n-ignore: SQL
             + f"({', '.join('?' * len(query.developers))}))"
         )
         args.extend(query.developers)
@@ -1561,7 +1569,9 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
         terms.append("score >= ?")
         args.append(query.min_rating)
     if query.hide_library:
-        terms.append("key NOT IN (SELECT key FROM temp.library_keys)")
+        terms.append(
+            "key NOT IN (SELECT key FROM temp.library_keys)"
+        )  # i18n-ignore: SQL
     if query.added_after:
         terms.append("added_at > ?")
         args.append(query.added_after)
@@ -1775,7 +1785,7 @@ def own_listing_ids(card: Mapping[str, object]) -> list[str]:
     ]
 
 
-_NOT_HIDDEN = "key NOT IN (SELECT key FROM temp.hidden_keys)"
+_NOT_HIDDEN = "key NOT IN (SELECT key FROM temp.hidden_keys)"  # i18n-ignore: SQL
 
 
 def _fill_hidden_keys(conn: sqlite3.Connection, hidden: HiddenList) -> None:
@@ -2244,7 +2254,7 @@ def _for_you_rows(
         before = cast(
             tuple[int], conn.execute(f"SELECT COUNT(*) {ranked}", args).fetchone()
         )[0]
-        rest = (" AND " if where else " WHERE ") + (
+        rest = (" AND " if where else " WHERE ") + (  # i18n-ignore: SQL
             "key NOT IN (SELECT game FROM temp.for_you)"
         )
         rows += _rows_with_args(
@@ -2383,7 +2393,9 @@ def search(
         if prioritize_title:
             # Apply Add game's exact and prefix priority before the page limit.
             needle = normalize_text(query.search)
-            order = "sort_title = ? DESC, instr(sort_title, ?) = 1 DESC, " + order
+            order = (
+                "sort_title = ? DESC, instr(sort_title, ?) = 1 DESC, " + order
+            )  # i18n-ignore: SQL
             args.extend((needle, needle))
         fits: dict[str, dict[str, object]] = {}
         if for_you:
@@ -2472,7 +2484,7 @@ def search_developers(
         return _rows_with_args(
             conn,
             "SELECT name, count FROM developer_names WHERE "
-            + " AND ".join("dev LIKE ? ESCAPE '\\'" for _ in words)
+            + " AND ".join("dev LIKE ? ESCAPE '\\'" for _ in words)  # i18n-ignore: SQL
             + " ORDER BY dev = ? DESC, instr(dev, ?) = 1 DESC, count DESC, dev LIMIT ?",
             [*map(_like, words), needle, needle, DEVELOPER_RESULTS],
         )

@@ -220,6 +220,32 @@ def test_version_stage_failure_restores_default(lib, monkeypatch):
     assert database.list_game_launch_targets(gid)
 
 
+def test_a_warning_about_every_version_is_translated(lib, monkeypatch, in_language):
+    from core import database
+
+    library, ctx = lib
+    main = library / "current" / "game.exe"
+    gid = _add(main)
+    old = library / "old" / "game.exe"
+    old.parent.mkdir()
+    old.write_bytes(b"MZ")
+    database.add_game_launch_target(gid, "old", str(old), version_kind="kept")
+    monkeypatch.setattr(
+        gf,
+        "folder_users",
+        lambda root: [gf.FolderUser(1, os.path.basename(str(root)), False)],
+    )
+    warning = gf.plan_uninstall([gid], {}, _hooks(), ctx)[0]["in_use_warning"]
+    assert warning == (
+        "Open in current. wLib can still delete it. "
+        "Open in old. wLib can still delete it."
+    )
+    assert in_language()(warning) == (
+        "⟦Open in current. wLib can still delete it.⟧ "
+        "⟦Open in old. wLib can still delete it.⟧"
+    )
+
+
 def test_full_uninstall_takes_a_version_inside_the_default(lib):
     from core import database
 

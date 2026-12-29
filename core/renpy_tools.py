@@ -34,6 +34,7 @@ from core.game_tools import (
     resolve_destination,
     validate_output_folder,
 )
+from core.messages import msg
 
 URM_ARCHIVE_NAME = "0x52_urm.rpa"
 CONSOLE_RPY = "zzz_wlib_console.rpy"
@@ -59,7 +60,7 @@ def console_paths(game_folder: str) -> tuple[str, str]:
 
 def console_script(developer: bool) -> str:
     lines = [
-        "# Written by wLib. Turn the console off in wLib to remove this file.",
+        "# Written by wLib. Turn the console off in wLib to remove this file.",  # i18n-ignore: a comment in a file
         "init 999 python:",
         "    config.console = True",
     ]
@@ -161,7 +162,9 @@ def parse_rpa_header(line: bytes) -> RpaHeader:
         parts = line.decode("ascii").split()
         magic = parts[0]
         if magic not in SUPPORTED_MAGICS:
-            raise RpaUnsupportedError(f"Unsupported archive format {magic}")
+            raise RpaUnsupportedError(
+                msg("tools.message.unsupported_archive_format", format=magic)
+            )
         offset = int(parts[1], 16)
         key = 0
         if magic == "RPA-3.0":
@@ -173,7 +176,9 @@ def parse_rpa_header(line: bytes) -> RpaHeader:
         for value in key_fields:
             key ^= int(value, 16)
     except (UnicodeDecodeError, IndexError, ValueError) as exc:
-        raise RpaUnsupportedError("Unreadable archive header") from exc
+        raise RpaUnsupportedError(
+            msg("tools.message.unreadable_archive_header")
+        ) from exc
     return RpaHeader(magic, offset, key)
 
 
@@ -192,19 +197,27 @@ def inflate_capped(file: BinaryIO, cap: int = MAX_INDEX_BYTES) -> bytes:
         while not decompressor.eof:
             chunk = file.read(64 * 1024)
             if not chunk:
-                raise RpaUnsupportedError("Archive index is truncated")
+                raise RpaUnsupportedError(
+                    msg("internal.renpy_tools.archive_index_truncated")
+                )
             output += decompressor.decompress(chunk, cap - len(output) + 1)
             if len(output) > cap:
-                raise RpaUnsupportedError("Archive index is too large")
+                raise RpaUnsupportedError(
+                    msg("internal.renpy_tools.archive_index_too_large")
+                )
     except zlib.error as exc:
-        raise RpaUnsupportedError("Archive index does not decompress") from exc
+        raise RpaUnsupportedError(
+            msg("internal.renpy_tools.archive_index_does_not_decompress")
+        ) from exc
     return bytes(output)
 
 
 def _latin1_encode(text: object, encoding: object = "latin-1") -> bytes:
     # Protocol 2 stores non-empty bytes as _codecs.encode(text, "latin1").
     if not isinstance(text, str) or str(encoding).replace("-", "").lower() != "latin1":
-        raise pickle.UnpicklingError("Unexpected encode call in archive index")
+        raise pickle.UnpicklingError(
+            msg("internal.renpy_tools.unexpected_encode_call_in_archive_index")
+        )
     return codecs.encode(text, "latin-1")
 
 
@@ -212,7 +225,9 @@ def _empty_bytes(*args: object) -> bytes:
     # Protocol 2 stores b"" as bytes() (rpatool writes such prefixes). Any
     # argument could ask for a huge allocation, so only the empty form is allowed.
     if args:
-        raise pickle.UnpicklingError("Unexpected bytes call in archive index")
+        raise pickle.UnpicklingError(
+            msg("internal.renpy_tools.unexpected_bytes_call_in_archive_index")
+        )
     return b""
 
 
@@ -225,14 +240,22 @@ class _IndexUnpickler(pickle.Unpickler):
             return cast(object, _latin1_encode)
         if module in ("__builtin__", "builtins") and name == "bytes":
             return cast(object, _empty_bytes)
-        raise pickle.UnpicklingError(f"Blocked {module}.{name} in archive index")
+        raise pickle.UnpicklingError(
+            msg(
+                "internal.renpy_tools.blocked_in_archive_index",
+                module=module,
+                name=name,
+            )
+        )
 
 
 def load_index(data: bytes) -> object:
     try:
         return cast(object, _IndexUnpickler(io.BytesIO(data), encoding="bytes").load())
     except Exception as exc:
-        raise RpaUnsupportedError("Archive index cannot be read safely") from exc
+        raise RpaUnsupportedError(
+            msg("internal.renpy_tools.archive_index_cannot_read_safely")
+        ) from exc
 
 
 def _as_int(value: object) -> int | None:
@@ -282,7 +305,9 @@ def _segment(raw: object, key: int, file_size: int) -> Segment | None:
 
 def normalize_index(raw: object, header: RpaHeader, file_size: int) -> RpaIndex:
     if not isinstance(raw, dict):
-        raise RpaUnsupportedError("Archive index has an unexpected shape")
+        raise RpaUnsupportedError(
+            msg("internal.renpy_tools.archive_index_has_unexpected_shape")
+        )
     index = RpaIndex(header.magic, file_size)
     for raw_name, raw_segments in cast(Mapping[object, object], raw).items():
         name = _entry_name(raw_name)
@@ -309,7 +334,9 @@ def read_rpa_index(path: str) -> RpaIndex:
             file_size = os.fstat(file.fileno()).st_size
             header = read_rpa_header(file)
             if header.offset >= file_size:
-                raise RpaUnsupportedError("Archive index lies outside the file")
+                raise RpaUnsupportedError(
+                    msg("internal.renpy_tools.archive_index_lies_outside_file")
+                )
             _ = file.seek(header.offset)
             data = inflate_capped(file)
     except OSError as exc:
@@ -380,7 +407,7 @@ def _write_entry(
                         raise _Cancelled
                     chunk = archive.read(min(CHUNK_SIZE, remaining))
                     if not chunk:
-                        raise OSError("Archive ended unexpectedly")
+                        raise OSError(msg("tools.message.archive_ended_unexpectedly"))
                     _ = out.write(chunk)
                     remaining -= len(chunk)
         os.replace(temporary, destination)
@@ -405,13 +432,13 @@ def extract_archives(
 ) -> dict[str, object]:
     """Extract every listed archive; `mode` is "folder" or "in_place"."""
     if mode not in ("folder", "in_place"):
-        raise GameToolError("Unknown extraction mode")
+        raise GameToolError(msg("internal.renpy_tools.unknown_extraction_mode"))
     output_real = (
         validate_output_folder(game_folder, output) if mode == "folder" else ""
     )
     archives = list_archives(game_folder)
     if not archives:
-        raise GameToolError("There are no archives to extract")
+        raise GameToolError(msg("tools.message.there_no_archives_to_extract"))
     game_root = _game_dir(game_folder)
     game_real = os.path.realpath(game_folder)
     limit_names = drive_limits_names(output_real if mode == "folder" else game_folder)

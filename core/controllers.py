@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import cast, final
 
 from core import steam_env
+from core.messages import msg
 
 _SYS_INPUT = Path("/sys/class/input")
 _UDEV_DATA = Path("/run/udev/data")
@@ -270,7 +271,9 @@ class ControllerWatcher:
             if self._thread is not None or self._stopped:
                 return
             self._thread = threading.Thread(
-                target=self._run, name="Controller presence", daemon=True
+                target=self._run,
+                name=msg("game.message.controller_presence"),
+                daemon=True,
             )
             self._thread.start()
 

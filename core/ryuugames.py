@@ -32,15 +32,14 @@ from core.network_policy import open_game_request as urlopen
 
 from core import download_links
 from core.app_version import APP_VERSION
+from core.messages import msg
 
 API_ROOT = "https://www.ryuugames.com/wp-json/wp/v2"
 BATCH_SIZE = 100
 PACE_SECONDS = 2.0
 TIMEOUT_SECONDS = 20
 MAX_ANSWER_BYTES = 8 * 1024 * 1024
-UNREACHABLE_MESSAGE = (
-    "Ryuugames could not be reached. Try again later or open the post."
-)
+UNREACHABLE_MESSAGE = msg("updates.message.ryuugames_could_not_reached")
 USER_AGENT = f"wLib/{APP_VERSION} (+https://github.com/kirin-3/wLib)"
 
 # --- Copied from catalog_server/sources/ryuugames.py (keep both the same) ---
@@ -173,18 +172,18 @@ def _get_json(url: str) -> object:
                 isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
             )
             raise RyuugamesError(
-                "network error",
+                msg("common.message.network_error"),
                 code="timeout" if is_timeout else "ryuugames_unreachable",
             ) from exc
         finally:
             _pacer.last = time.monotonic()
     if "json" not in kind or len(body) > MAX_ANSWER_BYTES:
         # A challenge page or an error page in place of the API answer.
-        raise RyuugamesError("not a JSON answer")
+        raise RyuugamesError(msg("common.message.not_json_answer"))
     try:
         return cast(object, json.loads(body))
     except ValueError:
-        raise RyuugamesError("not a JSON answer") from None
+        raise RyuugamesError(msg("common.message.not_json_answer")) from None
 
 
 def _rendered(value: object) -> str:
@@ -274,7 +273,9 @@ def _link_mirror(href: str, text: str) -> PostMirror | None:
         return PostMirror(url, "ryuucloud", "RyuuCloud", False)
     if host_name in _MASKED_HOSTS:
         host = _host_of_button(text)
-        return PostMirror(url, host or "other", text or "Mirror", False)
+        return PostMirror(
+            url, host or "other", text or msg("downloads.message.mirror"), False
+        )
     host = download_links.host_of_domain(host_name)
     label = download_links.HOST_DOMAINS[host][0] if host else (text or host_name)
     return PostMirror(url, host or "other", label, host in download_links.IN_APP_HOSTS)
@@ -321,12 +322,12 @@ def read_post(post_id: str, page_url: str) -> PostDownloads:
     """The download section of one post. Raises RyuugamesError."""
     clean_id = _post_id(post_id)
     if not clean_id:
-        raise RyuugamesError("not a post ID")
+        raise RyuugamesError(msg("internal.ryuugames.not_post_id"))
     answer = _get_json(
         f"{API_ROOT}/posts/{clean_id}?_fields=id,title,content,modified_gmt"
     )
     if not isinstance(answer, dict):
-        raise RyuugamesError("not a post")
+        raise RyuugamesError(msg("internal.ryuugames.not_post"))
     post = cast(dict[str, object], answer)
     _title, version = clean_title(unescape(_rendered(post.get("title"))))
     mirrors, password = read_post_section(_rendered(post.get("content")), page_url)

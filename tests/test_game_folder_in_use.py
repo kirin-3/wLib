@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -162,3 +163,51 @@ def test_plans_block_a_live_game_script(lib, tmp_path):
         proc.kill()
         _ = proc.communicate()
     assert gf.plan_uninstall([game_id], {}, _hooks(), ctx)[0]["blocked_reason"] == ""
+
+
+def _whole(text):
+    """One text of the language, without English around it."""
+    return text.startswith("⟦") and text.endswith("⟧")
+
+
+def test_a_blocked_move_is_one_sentence_in_the_language_in_use(
+    lib, tmp_path, monkeypatch, in_language
+):
+    library, ctx = lib
+    game_id = _install(library / "Game")
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    shown = in_language()
+    for games, english in (
+        (["Game.exe"], "Game.exe still runs from this folder. Close it first."),
+        (["A", "B"], "A, B still run from this folder. Close it first."),
+    ):
+        users = [gf.FolderUser(pid, name, True) for pid, name in enumerate(games)]
+        monkeypatch.setattr(gf, "folder_users", lambda _root, users=users: users)
+        entry = gf.plan_move([game_id], str(dest), {}, _hooks(), ctx)[0]
+        assert entry["blocked_reason"] == english
+        assert _whole(shown(entry)["blocked_reason"])
+
+
+def test_a_move_that_keeps_files_says_so_in_the_language_in_use(
+    lib, tmp_path, monkeypatch, in_language
+):
+    library, ctx = lib
+    root = library / "Game"
+    game_id = _install(root)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    monkeypatch.setattr(gf, "_same_device", lambda _a, _b: False)
+    monkeypatch.setattr(gf, "trash_root", lambda _root, _folders: "kept")
+    shown = in_language()
+    outcome = gf.run_move_job(
+        gf.MoveJob(game_id, str(dest)),
+        threading.Event(),
+        lambda _done: None,
+        lambda _total: None,
+        gf.MoveHooks(running=lambda _gid: False, busy=lambda _gid: None),
+        ctx,
+    )
+    assert outcome.status == "moved"
+    assert outcome.warning.startswith(f"The old folder {root} could not be moved")
+    assert _whole(shown(outcome.warning))

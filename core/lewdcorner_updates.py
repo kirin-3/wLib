@@ -29,7 +29,7 @@ class _Category:
     cursor_key: str
 
 
-_GAMES = _Category("Games", "Games", FEED_READ_AT)
+_GAMES = _Category("Games", "Games", FEED_READ_AT)  # i18n-ignore: names of the site
 _AI = _Category("AI", "AI", AI_FEED_READ_AT)
 _AI_PLUS = _Category("AI+", "AI%2B", AI_PLUS_FEED_READ_AT)
 
@@ -77,17 +77,21 @@ def _check_ai_page(category: _Category, page: lc.FeedPage, games_total: int) -> 
     error. The catalog builder has the same rules (`_check_category` there).
     """
     if page.total is None:
-        raise _CategoryRefused("the answer has no total")
+        raise _CategoryRefused("the answer has no total")  # i18n-ignore: for the log
     if page.total * 2 >= games_total:
         raise _CategoryRefused(
-            f"{page.total} threads next to {games_total} in Games; "
-            + "LewdCorner may no longer know this category"
+            f"{page.total} threads next to {games_total} in Games; "  # i18n-ignore: for the log
+            + "LewdCorner may no longer know this category"  # i18n-ignore: for the log
         )
     if category is _AI_PLUS and any(not item.premium for item in page.items.values()):
-        raise _CategoryRefused("it lists a thread that is not Plus")
+        raise _CategoryRefused(
+            "it lists a thread that is not Plus"
+        )  # i18n-ignore: for the log
     if not page.total and (page.items or category is not _AI_PLUS):
         # Without Plus, `AI+` is empty; `AI` never is.
-        raise _CategoryRefused("the answer has a total of 0")
+        raise _CategoryRefused(
+            "the answer has a total of 0"
+        )  # i18n-ignore: for the log
 
 
 def _read_category(

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import sqlite3
@@ -79,6 +80,9 @@ from core.api_mixins.types import (
     WebviewModule,
     URLResponseContext,
 )
+from core.check_errors import explained
+from core.i18n import t
+from core.messages import msg
 
 if TYPE_CHECKING:
     from webview import Window
@@ -133,12 +137,12 @@ class _UpdateCheckProgress:
 
     def append_result(self, result: dict[str, object]) -> None:
         with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
-            self._api._update_results.append(result)  # pyright: ignore[reportPrivateUsage]
+            self._api._update_results.append(explained(result))  # pyright: ignore[reportPrivateUsage]
 
     def finish_game(self, result: dict[str, object], next_title: str) -> None:
         # One critical section, so a status poll never sees half of it.
         with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
-            self._api._update_results.append(result)  # pyright: ignore[reportPrivateUsage]
+            self._api._update_results.append(explained(result))  # pyright: ignore[reportPrivateUsage]
             self._api._update_checked += 1  # pyright: ignore[reportPrivateUsage]
             self._api._update_current = next_title  # pyright: ignore[reportPrivateUsage]
 
@@ -327,6 +331,12 @@ class UpdateCheckSink:
 # Auto detect starts these on Linux without Wine or Proton (the UI has the same
 # list in utils/launchMode.ts).
 _AUTO_NATIVE_EXTENSIONS = (".sh", ".jar", ".html", ".htm", ".swf")
+
+
+def _webview_file_type(entry: str) -> str:
+    """Pywebview refuses a picker entry with a mark in its label, such as "Game-List"."""
+    label, bracket, patterns = entry.partition("(")
+    return " ".join(re.sub(r"[^\w ]+", " ", label).split()) + f" {bracket}{patterns}"
 
 
 def _custom_command_beside_wine(game: Mapping[str, object]) -> bool:
@@ -890,9 +900,7 @@ class ApiBase:
                 # can plant DLLs or registry entries there. Prefix tools and
                 # installers run on the host without the sandbox and would run
                 # that planted code (game_sandbox.sandbox_wine_prefix).
-                raise ValueError(
-                    "Wine prefix tools are not available for sandboxed games. Turn off the sandbox for this game first."
-                )
+                raise ValueError(msg("game.message.wine_prefix_tools_not_available"))
 
         # Like the launcher, an empty per-game value (what the UI sends when no
         # override is set) means "use the global setting", not "use nothing".
@@ -948,9 +956,11 @@ class ApiBase:
             _ = env.pop("WINE", None)
             _ = env.pop("WINESERVER", None)
             if not locate_umu()[0]:
-                raise ValueError("umu-launcher is missing. Install it in Settings.")
+                raise ValueError(msg("game.message.umu_launcher_missing"))
             if not runtime_status(target["proton_path"])["ready"]:
-                raise ValueError("Prepare the Steam Linux Runtime in Settings first.")
+                raise ValueError(
+                    msg("game.message.prepare_steam_linux_runtime_in_settings")
+                )
             _, env = build_umu_invocation(
                 "winetricks",
                 prefix=target["base_prefix"],
@@ -1025,7 +1035,7 @@ class ApiBase:
     def _open_path_with_system_handler(self, path: str) -> OpenPathResult:
         normalized_path = os.path.abspath(path)
         return self._open_with_system_handler(
-            normalized_path, "No file manager opener found"
+            normalized_path, msg("common.message.no_file_manager_opener_found")
         )
 
     def _normalize_selected_path(self, value: object) -> str:
@@ -1103,7 +1113,7 @@ class ApiBase:
             return {
                 "success": False,
                 "cancelled": True,
-                "error": "Picker completed without a selected path",
+                "error": msg("internal.base.picker_completed_without_selected_path"),
                 "stderr": stderr,
                 "returncode": completed.returncode,
             }
@@ -1112,7 +1122,7 @@ class ApiBase:
             return {
                 "success": False,
                 "cancelled": True,
-                "error": stderr or "Picker cancelled",
+                "error": stderr or msg("internal.base.picker_cancelled"),
                 "stderr": stderr,
                 "returncode": completed.returncode,
             }
@@ -1120,7 +1130,11 @@ class ApiBase:
         return {
             "success": False,
             "cancelled": False,
-            "error": stderr or f"Picker exited with status {completed.returncode}",
+            "error": stderr
+            or msg(
+                "internal.base.picker_exited_with_status",
+                status=completed.returncode,
+            ),
             "stderr": stderr,
             "returncode": completed.returncode,
         }
@@ -1219,7 +1233,7 @@ class ApiBase:
                 label, _, raw_patterns = file_type.partition("(")
                 patterns = raw_patterns.rstrip(")").replace(";", " ").strip()
                 normalized_patterns = patterns if patterns not in {"*.*", ""} else "*"
-                filter_label = label.strip() or "Files"
+                filter_label = label.strip() or msg("common.file_type.files")
                 zenity_filters.append(
                     f"--file-filter={filter_label} | {normalized_patterns}"
                 )
@@ -1227,10 +1241,15 @@ class ApiBase:
 
         zenity_path = shutil.which("zenity")
         if zenity_path:
+            title = (
+                t("common.file_picker.select_folder")
+                if dialog_kind == "directory"
+                else t("common.file_picker.select_file")
+            )
             zenity_command = [
                 zenity_path,
                 "--file-selection",
-                f"--title={'Select Folder' if dialog_kind == 'directory' else 'Select File'}",
+                f"--title={title}",
                 f"--filename={normalized_directory.rstrip(os.sep) + os.sep}",
             ]
             if dialog_kind == "directory":
@@ -1252,11 +1271,11 @@ class ApiBase:
                         "continue_on_cancel_error": True,
                         "cancel_error_markers": (
                             "org.freedesktop.portal.desktop",
-                            "failed to talk to portal",
-                            "cannot open display",
-                            "no such name",
-                            "service unknown",
-                            "name has no owner",
+                            "failed to talk to portal",  # i18n-ignore: text of other tools
+                            "cannot open display",  # i18n-ignore: text of other tools
+                            "no such name",  # i18n-ignore: text of other tools
+                            "service unknown",  # i18n-ignore: text of other tools
+                            "name has no owner",  # i18n-ignore: text of other tools
                         ),
                     }
                 )
@@ -1354,7 +1373,7 @@ class ApiBase:
                 dialog_type,
                 allow_multiple=multiple,
                 directory=start_directory,
-                file_types=file_types,
+                file_types=[_webview_file_type(entry) for entry in file_types],
             )
         else:
             result = self.window.create_file_dialog(
@@ -1416,12 +1435,10 @@ class ApiBase:
                 return result.get("paths", []) if multiple else result.get("path", "")
             if result.get("cancelled"):
                 if self._should_continue_after_cancel(backend, result):
-                    errors.append(
-                        f"{backend['name']}: {result.get('error', 'unknown error')}"
-                    )
+                    errors.append(f"{backend['name']}: {result.get('error', '')}")
                     continue
                 return nothing
-            errors.append(f"{backend['name']}: {result.get('error', 'unknown error')}")
+            errors.append(f"{backend['name']}: {result.get('error', '')}")
 
         qt_result = (
             self._browse_qt_dialog(
@@ -1468,7 +1485,10 @@ class ApiBase:
                     return {
                         "success": True,
                         "reachable": False,
-                        "error": f"Unexpected status: {getattr(response, 'status', 'unknown')}",
+                        "error": msg(
+                            "extension.message.unexpected_status",
+                            status=getattr(response, "status", "unknown"),
+                        ),
                     }
 
                 response_bytes = response.read()
@@ -1480,7 +1500,7 @@ class ApiBase:
                     return {
                         "success": True,
                         "reachable": False,
-                        "error": "Unexpected response payload",
+                        "error": msg("extension.message.unexpected_response_payload"),
                     }
 
                 return {"success": True, "reachable": True}
@@ -2004,7 +2024,7 @@ class ApiBase:
         if not built_at:
             return []
 
-        where = "f95_url IS NOT NULL AND f95_url != ''"
+        where = "f95_url IS NOT NULL AND f95_url != ''"  # i18n-ignore: SQL
         params: list[object] = []
         if wanted is not None:
             marks = ",".join("?" for _ in wanted)
@@ -2217,7 +2237,7 @@ class ApiBase:
                 database.THREAD_STATES_AT_COLUMN,
             )
         )
-        where = "(f95_url != '' OR lc_url != '')"
+        where = "(f95_url != '' OR lc_url != '')"  # i18n-ignore: SQL
         params: list[object] = []
         if not new_snapshot:
             wanted = sorted({int(game_id) for game_id in game_ids})
@@ -2387,7 +2407,7 @@ class ApiBase:
         from core.personal_bookmarks import PersonalBookmarkError, validate_web_url
 
         if not isinstance(url, str) or not url.strip():
-            return {"success": False, "error": "URL is required"}
+            return {"success": False, "error": msg("common.message.url_required")}
 
         # Stored URLs can come from imports or personal bookmarks; revalidate
         # scheme, host, credentials and control characters before opening.
@@ -2407,7 +2427,7 @@ class ApiBase:
 
         if not link_browser and not private:
             return self._open_with_system_handler(
-                validated_url, "No browser opener found"
+                validated_url, msg("settings.message.no_browser_opener_found")
             )
 
         logger = logging.getLogger("wlib.browser")
@@ -2425,8 +2445,9 @@ class ApiBase:
                 return {
                     "success": False,
                     "error": (
-                        "Could not identify the system default browser. "
-                        "Choose a browser in Settings."
+                        msg(
+                            "settings.message.could_not_identify_system_default_browser"
+                        )
                     ),
                     "error_code": "default_browser_unknown",
                 }
@@ -2443,10 +2464,7 @@ class ApiBase:
                 )
                 return {
                     "success": False,
-                    "error": (
-                        f"{display_name} is not installed. "
-                        "Choose another browser in Settings."
-                    ),
+                    "error": (msg("settings.message.not_installed", name=display_name)),
                     "error_code": "browser_not_installed",
                 }
 
@@ -2458,7 +2476,10 @@ class ApiBase:
             )
             return {
                 "success": False,
-                "error": f"{browser.name} has no private window option.",
+                "error": msg(
+                    "settings.link_browser.has_no_private_window_option",
+                    label=browser.name,
+                ),
                 "error_code": "private_window_unsupported",
             }
 
@@ -2487,9 +2508,7 @@ class ApiBase:
         )
         return {
             "success": False,
-            "error": (
-                f"Could not start {browser.name}. Choose another browser in Settings."
-            ),
+            "error": (msg("settings.message.could_not_start", name=browser.name)),
             "error_code": "browser_launch_failed",
         }
 
@@ -2588,12 +2607,16 @@ class ApiBase:
         if automatic and local_only():
             return {
                 "success": False,
-                "error": "Local only is enabled on this device.",
+                "error": msg("common.message.local_only_enabled_on_device"),
                 "error_code": "local_only",
             }
         if not automatic:
             if blocked := require_explicit_network_action(
-                action="F95 info refresh" if refresh_info else "update check",
+                action=(
+                    msg("common.network_action.f95_info_refresh")
+                    if refresh_info
+                    else msg("common.network_action.update_check")
+                ),
                 site="f95" if refresh_info else "",
                 allow_network_once=allow_network_once,
             ):
@@ -2682,7 +2705,10 @@ class ApiBase:
         # until the worker exits (even after cancel), so runs never overlap.
         with self._update_lock:
             if self._update_running:
-                return {"success": False, "error": "Update check already in progress"}
+                return {
+                    "success": False,
+                    "error": msg("updates.message.update_check_already_in_progress"),
+                }
             self._update_running = True
             self._update_cancelled = False
             self._update_cancelled_by_user = False
@@ -2694,7 +2720,9 @@ class ApiBase:
             self._update_checked = 0
             # The callback fires after a game finishes, so show the game being checked now.
             self._update_current = (
-                "Reading LewdCorner" if selected_by_site.get("lc") else first_f95_title
+                msg("updates.message.reading_lewdcorner")
+                if selected_by_site.get("lc")
+                else first_f95_title
             )
             self._update_results = []
             self._update_source_failures = []
@@ -2712,7 +2740,7 @@ class ApiBase:
 
         def run_checks() -> None:
             outcome = "failed"
-            error = "Update check interrupted before completion"
+            error = msg("updates.message.update_check_interrupted_before_completion")
             # A notification says what the check found.
             notified = False
             worked = False
@@ -2812,10 +2840,11 @@ class ApiBase:
                     error = ""
                 elif batch_error:
                     error = str(
-                        batch_error_payload.get("error") or "Batch update check failed"
+                        batch_error_payload.get("error")
+                        or msg("updates.message.batch_update_check_failed")
                     )
                 elif any(result["error"] for result in self._update_results):
-                    error = "Some games could not be checked; see results for details"
+                    error = msg("updates.message.some_games_could_not_checked")
                 if ran_through:
                     from core.database import get_setting
                     from core.desktop_notify import (
@@ -2851,7 +2880,7 @@ class ApiBase:
                     ):
                         send_notification(*summary)
             except Exception as e:
-                error = f"Update check failed: {e}"
+                error = msg("updates.message.update_check_failed", reason=e)
             finally:
                 # An info refresh reads only F95, so it is no full check. Saved
                 # before the check ends, so the page's last refresh shows it.
@@ -2887,8 +2916,16 @@ class ApiBase:
         try:
             thread.start()
         except Exception as exc:
-            self._end_update_run("failed", f"Update check failed to start: {exc}")
-            return {"success": False, "error": f"Update check failed to start: {exc}"}
+            self._end_update_run(
+                "failed",
+                msg("updates.message.update_check_failed_to_start", reason=exc),
+            )
+            return {
+                "success": False,
+                "error": msg(
+                    "updates.message.update_check_failed_to_start", reason=exc
+                ),
+            }
         with self._update_lock:
             total = self._update_total
             delay_seconds = self._update_delay_seconds
@@ -2918,7 +2955,7 @@ class ApiBase:
         # Check system wine
         system_wine = host_which("wine")
         if system_wine:
-            add_runner("System Wine", "wine", system_wine)
+            add_runner(msg("settings.message.system_wine"), "wine", system_wine)
         runners.extend(
             [
                 {"name": "GE-Proton (latest)", "path": "GE-Proton"},
@@ -3132,9 +3169,7 @@ class ApiBase:
             runner = resolve_codename(target["proton_path"])
             folder = runner if os.path.isdir(runner) else os.path.dirname(runner)
             if not os.path.isfile(os.path.join(folder, "protonfixes", "winetricks")):
-                raise ValueError(
-                    "Pick GE-Proton or UMU-Proton with Winetricks installed."
-                )
+                raise ValueError(msg("game.message.pick_ge_proton_with_winetricks"))
             return build_umu_invocation(
                 "winetricks",
                 prefix=target["base_prefix"],
@@ -3145,14 +3180,10 @@ class ApiBase:
         # installer and the launcher, so one prefix never gets two Wines.
         wine = self._plain_wine_binary(target)
         if not wine:
-            raise ValueError(
-                "Wine is not installed. Install Wine first, then try again."
-            )
+            raise ValueError(msg("game.message.wine_not_installed"))
         path = host_which("winetricks")
         if not path:
-            raise ValueError(
-                "Winetricks is not installed. Install it first, then try again."
-            )
+            raise ValueError(msg("game.message.winetricks_not_installed"))
         env = dict(env)
         env["WINE"] = wine
         # Wine builds ship wineserver beside wine; otherwise use the one on PATH.
@@ -3176,8 +3207,9 @@ class ApiBase:
         if not prefix:
             return None
         if self._prefix_tool_running() and prefix == self._prefix_tool_prefix:
-            return (
-                f"{self._prefix_tool_name} is open on this Wine prefix. Close it first."
+            return msg(
+                "game.message.open_on_wine_prefix",
+                name=self._prefix_tool_name,
             )
         # winetricks and the RTP setups end with wineserver -k, which kills the game.
         if (
@@ -3185,7 +3217,7 @@ class ApiBase:
         ) or (
             self._rtp_install_status["running"] and prefix == self._rtp_install_prefix
         ):
-            return "A Wine runtime install is running on this prefix. Wait for it to finish."
+            return msg("game.message.wine_runtime_install_running_on_prefix")
         return None
 
     @contextmanager
@@ -3208,10 +3240,12 @@ class ApiBase:
                 raise SaveBackupsMovingError(MSG_MOVING)
             if game_id in self._saves_busy:
                 raise SaveOperationBusyError(
-                    "A save operation is already running for this game"
+                    msg("tools.message.save_operation_already_running_for_game")
                 )
             if writes and game_id in self.get_running_games():
-                raise GameSavesError("Close the game before changing its saves")
+                raise GameSavesError(
+                    msg("tools.message.close_game_before_changing_saves")
+                )
             if writes:
                 files_busy = self._game_files_busy_reason(game_id)
                 if files_busy:
@@ -3260,7 +3294,7 @@ class ApiBase:
             waited = waited or self._save_backup_mover.moving()
             _ = self._save_backup_mover.wait_idle()
             if waited and (is_starting(game_id) or game_id in self.get_running_games()):
-                raise GameRunsAgainError("The game runs again")
+                raise GameRunsAgainError(msg("tools.message.game_runs_again"))
             with self._status_lock, self._saves_busy_lock:
                 if (
                     not self._save_backup_mover.moving()
@@ -3310,7 +3344,7 @@ class ApiBase:
         if game_id in self._uninstalling:
             return UNINSTALLING_BUSY
         if game_id in self._removing:
-            return "This game is being removed from the library."
+            return msg("game.message.game_removed_from_library")
         if not ignore_move and (queued := self._game_moves.busy_reason(game_id)):
             return queued
         if game_id in self._web_media_jobs:
@@ -3338,7 +3372,7 @@ class ApiBase:
             row = None
             with suppress(Exception):
                 row = get_game(change.game_id)
-            title = str((row or {}).get("title") or "A game")
+            title = str((row or {}).get("title") or msg("common.message.a_game"))
             with self._status_lock:
                 self._mod_notices.append(
                     {
@@ -3375,17 +3409,15 @@ class ApiBase:
             return files_busy
         with self._tool_lock:
             if game_id in self._tool_status:
-                return (
-                    "A mod tool is changing this game's files. Wait for it to finish."
-                )
+                return msg("game.message.mod_tool_changing_games_files")
         with self._saves_busy_lock:
             if game_id in self._saves_writing:
-                return "Saves are being restored for this game. Wait for it to finish."
+                return msg("game.message.saves_restored_for_game")
         if (
             self._archive_install_status["running"]
             and self._archive_install_game_id == game_id
         ):
-            return "This game is being updated. Wait for the install to finish."
+            return msg("game.message.game_updated")
         return None
 
     def _effective_saves_folder(self, game_id: int) -> str:
@@ -3782,5 +3814,7 @@ class ApiBase:
                 # in "fetching"; report the same error as the supervisor's parse.
                 raise DownloadError(MSG_INVALID) from exc
             if hex_hash != parsed_hash:
-                raise rpdl.RpdlError(rpdl.KIND_INVALID, "RPDL sent an invalid response")
+                raise rpdl.RpdlError(
+                    rpdl.KIND_INVALID, msg("updates.message.rpdl_sent_invalid_response")
+                )
         return data

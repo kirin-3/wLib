@@ -10,6 +10,7 @@ from typing import cast, final
 
 from core import database, steam_env
 from core.host_platform import get_steam_script_path
+from core.messages import msg
 from core.steam_shortcuts import add_wlib, sync_games
 
 
@@ -108,7 +109,7 @@ class SteamSync:
                 if not root or not account:
                     result: dict[str, object] = {
                         "success": False,
-                        "error": "Steam account not found",
+                        "error": msg("common.message.steam_account_not_found"),
                     }
                 else:
                     result = sync_games(
@@ -160,7 +161,10 @@ class SteamSync:
     def add_wlib(self) -> dict[str, object]:
         env = environment()
         if not env["root"] or not env["account_id"]:
-            return {"success": False, "error": "Steam account not found"}
+            return {
+                "success": False,
+                "error": msg("common.message.steam_account_not_found"),
+            }
         with self._lock:
             result = add_wlib(
                 Path(str(env["root"])), str(env["account_id"]), self.script, self.icon

@@ -16,6 +16,7 @@ from contextlib import suppress
 from typing import cast
 
 from core.host_platform import get_data_subdir
+from core.messages import msg
 
 SETTING = "rpgmaker_runner_scripts"
 NO_SCRIPTS = "none"
@@ -133,7 +134,7 @@ def write_loader(files_dir: str) -> str:
     with open(source, encoding="utf-8") as stream:
         raw = cast(object, json.load(stream))
     if not isinstance(raw, dict):
-        raise ValueError("The runner's package.json is not an object.")
+        raise ValueError(msg("internal.runner_scripts.runners_package_json_not_object"))
     folder = loader_folder()
     os.makedirs(folder, exist_ok=True)
     loader = os.path.join(folder, "loader.js")
@@ -165,17 +166,23 @@ def launch_options(
     if not scripts:
         return [], {}, ""
     if own_package_file(args, environment):
-        return [], {}, "Runner scripts skipped: the game uses its own package file"
+        return (
+            [],
+            {},
+            "Runner scripts skipped: the game uses its own package file",
+        )  # i18n-ignore: for the log
     have = installed_scripts(files_dir)
     usable = [script for script in scripts if script in have]
     missing = [script for script in scripts if script not in have]
     note = (
-        f"Runner scripts missing in the runner: {', '.join(missing)}" if missing else ""
+        f"Runner scripts missing in the runner: {', '.join(missing)}"  # i18n-ignore: for the log
+        if missing
+        else ""  # i18n-ignore: for the log
     )
     if not usable:
         return [], {}, note
     try:
         package = write_loader(files_dir)
     except (OSError, ValueError) as exc:
-        return [], {}, f"Runner scripts skipped: {exc}"
+        return [], {}, f"Runner scripts skipped: {exc}"  # i18n-ignore: for the log
     return [PACKAGE_ARG, package], {SCRIPTS_ENV: ",".join(usable)}, note

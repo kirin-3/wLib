@@ -29,6 +29,7 @@ def _no_process_wide_startup_effects(monkeypatch):
     # The page server patch changes pywebview for the whole test process.
     monkeypatch.setattr(main, "install_page_server_adapter", lambda _module: True)
     monkeypatch.setattr(main, "install_daemon_bridge_threads", lambda _module: True)
+    monkeypatch.setattr(main, "install_shown_answers", lambda _module: True)
     # start_webview() adds Chromium flags; restore them after each test.
     monkeypatch.setenv(
         "QTWEBENGINE_CHROMIUM_FLAGS", os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")

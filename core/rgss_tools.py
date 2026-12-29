@@ -31,13 +31,14 @@ from core.game_tools import (
     resolve_destination,
     validate_output_folder,
 )
+from core.messages import msg
 
 ARCHIVE_EXTENSIONS = (".rgssad", ".rgss2a", ".rgss3a")
 BACKUP_SUFFIX = ".wlib-backup"
 RGSS_MAGIC = b"RGSSAD\x00"
 HEADER_SIZE = 8
-FORMAT_V1 = "RGSSAD v1"
-FORMAT_V3 = "RGSSAD v3"
+FORMAT_V1 = "RGSSAD v1"  # i18n-ignore: name of a format
+FORMAT_V3 = "RGSSAD v3"  # i18n-ignore: name of a format
 VERSION_FORMATS = {
     1: FORMAT_V1,
     3: FORMAT_V3,
@@ -100,11 +101,15 @@ def decode_entry_name(raw: bytes) -> str | None:
 
 def parse_rgss_header(data: bytes) -> RgssHeader:
     if len(data) < HEADER_SIZE or data[: len(RGSS_MAGIC)] != RGSS_MAGIC:
-        raise RgssUnsupportedError("Unrecognized RGSS archive header")
+        raise RgssUnsupportedError(
+            msg("internal.rgss_tools.unrecognized_rgss_archive_header")
+        )
     version = data[7]
     fmt = VERSION_FORMATS.get(version)
     if fmt is None:
-        raise RgssUnsupportedError(f"Unsupported RGSS archive version {version}")
+        raise RgssUnsupportedError(
+            msg("internal.rgss_tools.unsupported_rgss_archive_version", version=version)
+        )
     return RgssHeader(version=version, format=fmt)
 
 
@@ -122,26 +127,36 @@ def _read_v1_index(file: BinaryIO, file_size: int) -> RgssIndex:
         if not raw_len:
             break
         if len(raw_len) < 4:
-            raise RgssUnsupportedError("RGSSAD v1 entry header is truncated")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v1_entry_header_truncated")
+            )
         name_len = struct.unpack("<I", raw_len)[0] ^ key
         key = _advance_key(key)
         if name_len == 0 or name_len > MAX_NAME_LENGTH:
-            raise RgssUnsupportedError("Invalid RGSSAD v1 entry name length")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.invalid_rgssad_v1_entry_name_length")
+            )
         enc_name = file.read(name_len)
         if len(enc_name) < name_len:
-            raise RgssUnsupportedError("RGSSAD v1 entry name is truncated")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v1_entry_name_truncated")
+            )
         name_buf = bytearray(name_len)
         for i, byte in enumerate(enc_name):
             name_buf[i] = byte ^ (key & 0xFF)
             key = _advance_key(key)
         raw_size = file.read(4)
         if len(raw_size) < 4:
-            raise RgssUnsupportedError("RGSSAD v1 entry size is truncated")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v1_entry_size_truncated")
+            )
         size = struct.unpack("<I", raw_size)[0] ^ key
         key = _advance_key(key)
         seen += 1
         if seen > MAX_ENTRIES:
-            raise RgssUnsupportedError("RGSSAD v1 archive has too many entries")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v1_archive_has_too_many_text")
+            )
         data_offset = file.tell()
         if data_offset + size > file_size:
             index.skipped_invalid += 1
@@ -161,7 +176,9 @@ def _read_v1_index(file: BinaryIO, file_size: int) -> RgssIndex:
 def _read_v3_index(file: BinaryIO, file_size: int) -> RgssIndex:
     raw_seed = file.read(4)
     if len(raw_seed) < 4:
-        raise RgssUnsupportedError("RGSSAD v3 header seed is truncated")
+        raise RgssUnsupportedError(
+            msg("internal.rgss_tools.rgssad_v3_header_seed_truncated")
+        )
     seed = struct.unpack("<I", raw_seed)[0]
     key = (seed * 9 + 3) & MASK32
     key_bytes = key.to_bytes(4, "little")
@@ -170,25 +187,35 @@ def _read_v3_index(file: BinaryIO, file_size: int) -> RgssIndex:
     while True:
         raw_offset = file.read(4)
         if len(raw_offset) < 4:
-            raise RgssUnsupportedError("RGSSAD v3 index is truncated")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v3_index_truncated")
+            )
         offset = struct.unpack("<I", raw_offset)[0] ^ key
         if offset == 0:
             break
         raw_rest = file.read(12)
         if len(raw_rest) < 12:
-            raise RgssUnsupportedError("RGSSAD v3 index is truncated")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v3_index_truncated")
+            )
         enc_size, enc_file_key, enc_name_len = struct.unpack("<III", raw_rest)
         size = enc_size ^ key
         file_key = enc_file_key ^ key
         name_len = enc_name_len ^ key
         if name_len == 0 or name_len > MAX_NAME_LENGTH:
-            raise RgssUnsupportedError("Invalid RGSSAD v3 entry name length")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.invalid_rgssad_v3_entry_name_length")
+            )
         enc_name = file.read(name_len)
         if len(enc_name) < name_len:
-            raise RgssUnsupportedError("RGSSAD v3 index is truncated")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v3_index_truncated")
+            )
         seen += 1
         if seen > MAX_ENTRIES:
-            raise RgssUnsupportedError("RGSSAD v3 archive has too many entries")
+            raise RgssUnsupportedError(
+                msg("internal.rgss_tools.rgssad_v3_archive_has_too_many_text")
+            )
         raw_name = bytes(byte ^ key_bytes[i % 4] for i, byte in enumerate(enc_name))
         name = decode_entry_name(raw_name)
         if name is None or offset + size > file_size:
@@ -252,12 +279,12 @@ def _read_exact(file: BinaryIO, count: int) -> bytes:
     if len(chunk) == count:
         return chunk
     if not chunk:
-        raise OSError("Archive ended unexpectedly")
+        raise OSError(msg("tools.message.archive_ended_unexpectedly"))
     buf = bytearray(chunk)
     while len(buf) < count:
         part = file.read(count - len(buf))
         if not part:
-            raise OSError("Archive ended unexpectedly")
+            raise OSError(msg("tools.message.archive_ended_unexpectedly"))
         buf += part
     return bytes(buf)
 
@@ -355,11 +382,11 @@ def extract_archives(
 ) -> dict[str, object]:
     """Extract every listed RGSS archive; `mode` is "folder" or "in_place"."""
     if mode not in ("folder", "in_place"):
-        raise GameToolError("Unknown extraction mode")
+        raise GameToolError(msg("internal.rgss_tools.unknown_extraction_mode"))
     output_real = validate_output_folder(folder, output) if mode == "folder" else ""
     archives = discover_archives(folder)
     if not archives:
-        raise GameToolError("There are no archives to extract")
+        raise GameToolError(msg("tools.message.there_no_archives_to_extract"))
     folder_real = os.path.realpath(folder)
     limit_names = drive_limits_names(output_real if mode == "folder" else folder)
     reject_drive_unsafe = mode == "in_place" and limit_names
@@ -549,7 +576,11 @@ def _rename_with_rollback(pairs: list[tuple[str, str]]) -> None:
                 except OSError:
                     pass
             raise GameToolError(
-                f"Could not rename {os.path.basename(src)}: {exc}"
+                msg(
+                    "tools.message.could_not_rename",
+                    folder=os.path.basename(src),
+                    reason=exc,
+                )
             ) from exc
         completed.append((src, dst))
 
@@ -558,7 +589,7 @@ def set_use_extracted(folder: str, enabled: bool) -> bool:
     """Rename archives to/from `.wlib-backup`, returning the new switch state."""
     discovered = discover_archives(folder)
     if not discovered:
-        raise GameToolError("There are no RGSS archives in this game folder")
+        raise GameToolError(msg("tools.message.there_no_rgss_archives_in_game"))
 
     if enabled:
         pairs: list[tuple[str, str]] = []
@@ -567,8 +598,11 @@ def set_use_extracted(folder: str, enabled: bool) -> bool:
                 target = archive.path + BACKUP_SUFFIX
                 if os.path.lexists(target):
                     raise GameToolError(
-                        f"Cannot rename {archive.filename}: "
-                        + f"{archive.filename}{BACKUP_SUFFIX} already exists"
+                        msg(
+                            "tools.message.cannot_rename_already_exists",
+                            name=archive.filename,
+                            suffix=BACKUP_SUFFIX,
+                        )
                     )
                 pairs.append((archive.path, target))
 
@@ -578,12 +612,14 @@ def set_use_extracted(folder: str, enabled: bool) -> bool:
                 indexes.append(read_rgss_index(archive.path))
             except RgssUnsupportedError as exc:
                 raise GameToolError(
-                    f"Cannot use extracted files: {archive.name} is unsupported"
+                    msg("tools.message.cannot_use_extracted_files", name=archive.name)
                 ) from exc
 
         missing, _differs = _count_loose_files(folder, indexes)
         if missing:
-            raise GameToolError(f"{missing} file(s) still need extracting first")
+            raise GameToolError(
+                msg("tools.message.file_s_still_need_extracting_first", names=missing)
+            )
 
         _rename_with_rollback(pairs)
         return True
@@ -594,7 +630,11 @@ def set_use_extracted(folder: str, enabled: bool) -> bool:
             target = os.path.join(folder, archive.name)
             if os.path.lexists(target):
                 raise GameToolError(
-                    f"Cannot restore {archive.filename}: {archive.name} already exists"
+                    msg(
+                        "tools.message.cannot_restore_already_exists",
+                        name=archive.filename,
+                        path=archive.name,
+                    )
                 )
             pairs.append((archive.path, target))
 

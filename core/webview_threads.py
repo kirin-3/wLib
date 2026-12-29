@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Keep pywebview's bridge threads from holding the process open.
+"""What wLib changes in the way pywebview answers the page.
+
+Its bridge threads must not hold the process open, and its answers must be in
+the language in use.
 
 pywebview 6.2 runs each JavaScript-to-Python call on a new `threading.Thread`
 in `webview.util` (`js_bridge_call`), and sends the result back with
@@ -12,15 +15,23 @@ before `webview.start()`; `util.py` reads the name each time it starts one.
 Long work never runs on these threads (it has its own daemon threads), and the
 final sync runs after the window closes while these threads still run, so
 making them daemon threads only drops a reply that nobody can receive.
+
+`js_bridge_call` writes each answer with `json.dumps()`. wLib puts its own
+`json` in that module slot, which writes the messages in an answer in the
+language in use first (core/messages.py, `core.i18n.shown()`). `Api` methods
+themselves give English messages, for the log, the extension and the tests.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import threading
 from collections.abc import Callable
 from types import ModuleType
 from typing import cast, final, override
+
+from core.i18n import shown
 
 _MARKER = "_wlib_daemon_thread"
 _REPLY = re.compile(
@@ -80,4 +91,36 @@ def install_daemon_bridge_threads(util_module: ModuleType | None) -> bool:
     if getattr(current, _MARKER, False):
         return True
     setattr(util_module, "Thread", DaemonThread)
+    return True
+
+
+@final
+class ShownJson(ModuleType):
+    """`json`, whose `dumps()` writes messages in the language in use."""
+
+    def __init__(self) -> None:
+        super().__init__("json")
+
+    def dumps(self, value: object, *args: object, **kwargs: object) -> str:
+        write = cast(Callable[..., str], json.dumps)
+        return write(shown(value), *args, **kwargs)
+
+    @override
+    def __getattr__(self, name: str) -> object:
+        return cast(object, getattr(json, name))
+
+
+def install_shown_answers(util_module: ModuleType | None) -> bool:
+    """Replace `webview.util.json`; True when wLib's one is in place.
+
+    Without it, the messages of Python show in English in every language.
+    """
+    current = cast(object, getattr(util_module, "json", None))
+    if util_module is None or not (current is json or isinstance(current, ShownJson)):
+        print(
+            "[wLib] pywebview has no util.json; messages show in English in every language."
+        )
+        return False
+    if current is json:
+        setattr(util_module, "json", ShownJson())
     return True

@@ -25,6 +25,13 @@ from core.download_policy import (
     normalize_download_policy,
 )
 from core.download_ranking import (
+    LC_PLUS,
+    NO_LINK,
+    NO_THREAD,
+    PURCHASE_EXPIRED,
+    PURCHASE_MISSING,
+    PURCHASE_SIGNED_OUT,
+    SITE_OFF,
     Ranking,
     automatic_site,
     rank_download_sites,
@@ -47,6 +54,7 @@ from core.downloads.queue import (
     QueueJob,
 )
 from core.downloads.transfer import DownloadError
+from core.messages import msg
 from core.sources.base import (
     BuildRead,
     BuildServices,
@@ -212,7 +220,7 @@ def unavailable_reasons(
     lc_plus: bool,
     catalog_tier: str,
 ) -> dict[str, str]:
-    """Why each build site the game does not offer is missing (a clause).
+    """Why each build site the game does not offer is missing.
 
     Read only for the picker's fallback line: a preferred site that cannot
     give a usable build is explained, and no site is turned on for it.
@@ -227,21 +235,21 @@ def unavailable_reasons(
         if site in offered:
             continue
         if site in off:
-            reasons[site] = "it is turned off in Settings"
+            reasons[site] = SITE_OFF
         elif site in ("f95", "lc"):
             if not uses_source(game, site):
-                reasons[site] = f"this game has no {provider.display_name} thread"
+                reasons[site] = NO_THREAD
             elif site == "lc" and catalog_tier.casefold() == "premium" and not lc_plus:
-                reasons[site] = "this is an LC Plus thread"
+                reasons[site] = LC_PLUS
         elif site == "dlsite":
             if dlsite_account.session_state() == dlsite_account.EXPIRED:
-                reasons[site] = "your DLsite sign-in expired"
+                reasons[site] = PURCHASE_EXPIRED
             elif not dlsite_account.session_state():
-                reasons[site] = "you are not signed in to DLsite"
+                reasons[site] = PURCHASE_SIGNED_OUT
             else:
-                reasons[site] = "this DLsite account has no purchase of this game"
+                reasons[site] = PURCHASE_MISSING
         elif site == "ryuugames":
-            reasons[site] = "this game has no Ryuugames link"
+            reasons[site] = NO_LINK
     return reasons
 
 
@@ -299,7 +307,7 @@ def read_site_builds(game: Mapping[str, object], site: BuildSite) -> BuildRead:
         getattr(provider, "read_builds", None),
     )
     if read is None:
-        return build_read_failure("This site offers no downloads")
+        return build_read_failure(msg("downloads.message.site_offers_no_downloads"))
     # The scraper module itself: its functions are looked up at call time.
     return read(game, BuildServices(threads=scraper))
 
@@ -339,12 +347,12 @@ def _in_app(host: str, url: str) -> bool:
 
 def _not_in_app_error(host: str) -> str:
     if host == "pixeldrain":
-        return "Pixeldrain folder links are not supported; open in browser"
+        return msg("downloads.message.pixeldrain_folder_links_not_supported")
     if host == "mega":
-        return "unsupported MEGA link: folders cannot be downloaded in-app; open in browser"
+        return msg("downloads.message.unsupported_mega_folder_link")
     if host == "buzzheavier":
-        return "This Buzzheavier link cannot be downloaded in-app; open in browser"
-    return "This mirror cannot be downloaded in-app; open in browser"
+        return msg("downloads.message.buzzheavier_link_cannot_downloaded_in_app")
+    return msg("downloads.message.mirror_cannot_downloaded_in_app")
 
 
 @final
@@ -442,19 +450,23 @@ class UpdateDownloads:
         except sqlite3.Error:
             game = database.get_game(game_id)
         if not game:
-            return {"success": False, "code": "not_found", "error": "Game not found"}
+            return {
+                "success": False,
+                "code": "not_found",
+                "error": msg("common.message.no_such_game"),
+            }
         if not uses_source(game, site):
             return {
                 "success": False,
                 "code": "no_thread",
-                "error": "This game does not use that site",
+                "error": msg("downloads.message.game_does_not_use_site"),
             }
         ref = next((item for item in game_identities(game) if item.site == site), None)
         if ref is None or not ref.url:
             return {
                 "success": False,
                 "code": "no_thread",
-                "error": "This game does not use that site",
+                "error": msg("downloads.message.game_does_not_use_site"),
             }
         installed = (
             str(game.get("version") or "") if database.is_game_installed(game) else ""
@@ -473,7 +485,8 @@ class UpdateDownloads:
                     "latest": latest,
                     "code": code if isinstance(code, str) else None,
                     "error": str(
-                        fetched.get("error") or "Could not load the changelog"
+                        fetched.get("error")
+                        or msg("downloads.message.could_not_load_changelog")
                     ),
                 }
             raw_parsed = fetched.get("changelog")
@@ -508,7 +521,7 @@ class UpdateDownloads:
         except sqlite3.Error:
             game = database.get_game(game_id)
         if not game:
-            return {"success": False, "error": "Game not found"}
+            return {"success": False, "error": msg("common.message.no_such_game")}
         lc_id = lewdcorner.extract_thread_id(game.get("lc_url"))
         catalog = game_lookup.lc_thread_entries([lc_id]).get(lc_id, {}) if lc_id else {}
         lc_enabled = bool(lc_id) and lewdcorner.setting_enabled(
@@ -555,12 +568,12 @@ class UpdateDownloads:
                     **decision,
                 }
             error = (
-                "This is an LC Plus thread. Use F95Zone or an LC Plus account."
+                msg("downloads.picker.this_is_an_lc_plus")
                 if site in ("", "lc")
                 and tier.casefold() == "premium"
                 and not lc_plus
                 and uses_source(game, "lc")
-                else "This game has no available thread for downloads"
+                else msg("downloads.message.game_has_no_available_thread")
             )
             return {"success": False, "error": error, **decision}
         with self.lock:
@@ -576,7 +589,8 @@ class UpdateDownloads:
                 "site": selected,
                 **decision,
                 "code": result["code"] or None,
-                "error": result["error"] or "Could not load download links",
+                "error": result["error"]
+                or msg("common.message.could_not_load_download_links"),
             }
         # The freshly read release replaces the stored observation used to open
         # the picker, whether it agrees with the requested target or not. A
@@ -683,11 +697,14 @@ class UpdateDownloads:
             )
         with self.lock:
             if picker and self.generations.get(game_id, 0) != generation:
-                return {"success": False, "error": "Download picker was closed"}
+                return {
+                    "success": False,
+                    "error": msg("downloads.message.download_picker_closed"),
+                }
             if picker and self.picker_fetches.get(game_id) != fetch:
                 return {
                     "success": False,
-                    "error": "The picker has changed download sites",
+                    "error": msg("downloads.message.picker_has_changed_download_sites"),
                 }
             # Retain stale identities for refresh matching, but discard their URLs.
             # A read that finished after a newer one keeps the newer links.
@@ -735,14 +752,19 @@ class UpdateDownloads:
         with self.lock:
             link = self.links.get(link_id)
             if not link or link.game_id != game_id:
-                raise DownloadError("Download link is unavailable; reload the picker")
+                raise DownloadError(msg("downloads.message.download_link_unavailable"))
             if link.url and time.monotonic() - link.created < LINK_SECONDS:
                 return link
             key, version = link.key, link.version
             link.url = ""
         result = self.get_links(game_id, link.site)
         if not result.get("success"):
-            raise DownloadError(str(result.get("error") or "Could not reload links"))
+            raise DownloadError(
+                str(
+                    result.get("error")
+                    or msg("downloads.message.could_not_reload_links")
+                )
+            )
         with self.lock:
             matches = self._matches(game_id, _full_match(key), version)
         if not matches:
@@ -794,15 +816,15 @@ class UpdateDownloads:
                 except extension_bridge.BridgeUnavailable as exc:
                     if not extension_bridge.is_available(site="lc"):
                         raise DownloadError(
-                            "Open a browser with the wLib extension and turn on its LewdCorner switch"
+                            msg("common.message.open_browser_with_wlib_extension")
                         ) from exc
                     raise DownloadError(
-                        "Turn on LewdCorner downloads in the wLib extension settings"
+                        msg("downloads.picker.turn_on_lewdcorner_downloads")
                     ) from exc
                 except extension_bridge.BridgeFailed as exc:
                     if "time" in str(exc).lower():
                         raise DownloadError(
-                            "Finish the LewdCorner check in your browser"
+                            msg("downloads.picker.finish_the_lewdcorner_check")
                         ) from exc
                     raise
                 if result.get("ok") is not True:
@@ -811,7 +833,7 @@ class UpdateDownloads:
                         error == "cancelled" and not cancel.is_set()
                     ):
                         raise DownloadError(
-                            "Finish the LewdCorner check in your browser"
+                            msg("downloads.picker.finish_the_lewdcorner_check")
                         )
                     if "LewdCorner downloads" in error:
                         raise DownloadError(error)
@@ -839,14 +861,16 @@ class UpdateDownloads:
         from core.source_choices import site_enabled
 
         if self.queue is None:
-            raise DownloadError("Downloads are not ready yet")
+            raise DownloadError(msg("downloads.message.downloads_not_ready_yet"))
         link = self._find(game_id, link_id)
         if not site_enabled(link.key.site):
             raise DownloadError(
-                f"{provider_display_name(link.key.site)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(link.key.site))
             )
         if link.key.part:
-            raise DownloadError("Split archives are not supported yet; open in browser")
+            raise DownloadError(
+                msg("downloads.message.split_archives_not_supported_yet")
+            )
         url, host = link.url, link.key.host
         if not _in_app(host, url):
             raise DownloadError(_not_in_app_error(host))
@@ -861,9 +885,7 @@ class UpdateDownloads:
                 )
                 != link.target
             ):
-                raise DownloadError(
-                    "The tracked version changed. Reload the download list."
-                )
+                raise DownloadError(msg("downloads.message.tracked_version_changed"))
             if link.site == "lc":
                 lc_id = lewdcorner.extract_thread_id(current.get("lc_url"))
                 if lc_id and not database.lc_plus_effective():
@@ -874,7 +896,7 @@ class UpdateDownloads:
                     )
                     if str(tier).casefold() == "premium":
                         raise DownloadError(
-                            "This thread requires LC Plus. Reload the download list."
+                            msg("downloads.message.thread_requires_lc_plus")
                         )
             if link.site != "dlsite" and link.listing:
                 if not uses_source(current, link.site) or not any(
@@ -882,7 +904,7 @@ class UpdateDownloads:
                     for ref in game_identities(current)
                 ):
                     raise DownloadError(
-                        "The download source changed. Reload the download list."
+                        msg("downloads.message.download_source_changed")
                     )
         source = _link_source(link)
         resolve = self._resolver(url, host)
@@ -924,7 +946,7 @@ class UpdateDownloads:
         )
         if not site_enabled(site):
             raise DownloadError(
-                f"{provider_display_name(site)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(site))
             )
         if job.source.get("host") == "dlsite":
             workno = str(job.source.get("workno") or "")
@@ -1005,7 +1027,10 @@ class UpdateDownloads:
             result = self.get_links(job.game_id, site, picker=False)
             if not result.get("success"):
                 raise DownloadError(
-                    str(result.get("error") or "Could not reload links")
+                    str(
+                        result.get("error")
+                        or msg("downloads.message.could_not_reload_links")
+                    )
                 )
             with self.lock:
                 links = self._matches(job.game_id, same, job.version)
@@ -1037,9 +1062,7 @@ class UpdateDownloads:
                     and (copy is None or link.key.copy == copy)
                 ] or links
             if len({link.key for link in links}) > 1:
-                raise DownloadError(
-                    "Mirror no longer available: the thread has more than one such mirror; choose another mirror"
-                )
+                raise DownloadError(msg("downloads.message.mirror_unclear"))
         if not links:
             raise DownloadError(_gone(job.version))
         if len({link.key for link in links}) > 1:
@@ -1048,9 +1071,7 @@ class UpdateDownloads:
                 or "kind" in source
                 or len({link.key.kind for link in links}) > 1
             ):
-                raise DownloadError(
-                    "Mirror no longer available: the thread has more than one such mirror; choose another mirror"
-                )
+                raise DownloadError(msg("downloads.message.mirror_unclear"))
             # Within a single kind, legacy copy numbers use the same order.
             links = [link for link in links if link.key.copy == copy]
             if not links:
@@ -1066,12 +1087,12 @@ class UpdateDownloads:
         site = build_site(job.source.get("site")) or "f95"
         if not site_enabled(site):
             raise DownloadError(
-                f"{provider_display_name(site)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(site))
             )
         chosen = self._find_saved_mirror(job, refresh=True)
         if not site_enabled(chosen.key.site):
             raise DownloadError(
-                f"{provider_display_name(chosen.key.site)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(chosen.key.site))
             )
         response, open_id = self._open_browser_url(chosen.url, open_url)
         if response.get("success"):
@@ -1125,7 +1146,7 @@ class UpdateDownloads:
         link = self._find(game_id, link_id)
         if not site_enabled(link.key.site):
             raise DownloadError(
-                f"{provider_display_name(link.key.site)} is turned off in Settings."
+                msg("add.lookup.site_off", site=provider_display_name(link.key.site))
             )
         response, open_id = self._open_browser_url(link.url, open_url)
         if not response.get("success"):
@@ -1136,7 +1157,7 @@ class UpdateDownloads:
                 self._track_browser_window(game_id, open_id)
             return response, None
         if self.queue is None:
-            raise DownloadError("Downloads are not ready yet")
+            raise DownloadError(msg("downloads.message.downloads_not_ready_yet"))
         source = _link_source(link)
         if mod:
             source["purpose"] = MOD_PURPOSE
@@ -1165,10 +1186,7 @@ def _dlsite_work(url: str) -> tuple[str, str] | None:
     return match.group(2), match.group(1)
 
 
-PURCHASE_CHANGED_MESSAGE = (
-    "This DLsite purchase is no longer available for this game. "
-    "Reload the download list."
-)
+PURCHASE_CHANGED_MESSAGE = msg("downloads.message.dlsite_purchase_no_longer_available")
 
 
 def check_dlsite_access(game_id: int, workno: str, site_id: str) -> list[str]:
@@ -1231,7 +1249,8 @@ def _full_match(key: _LinkKey) -> Callable[[_LinkKey], bool]:
 
 def _gone(version: str) -> str:
     if version.strip():
-        return (
-            f"Mirror no longer available for {version.strip()}; choose another mirror"
+        return msg(
+            "downloads.message.mirror_no_longer_available_for_version",
+            version=version.strip(),
         )
-    return "Mirror no longer available; choose another mirror"
+    return msg("downloads.message.mirror_no_longer_available")

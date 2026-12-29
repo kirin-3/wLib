@@ -54,13 +54,13 @@ LAUNCHER_REASON_ENV = "WLIB_GPU_REASON"
 GPU_FAILURE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
-        r"Failed to create GBM buffer",
-        r"Failed to create (an )?OpenGL context",
-        r"Failed to initialize graphics backend",
-        r"Failed to create QRhi",
-        r"Failed to get a QRhi",
-        r"Failed to create RHI",
-        r"D3D11 smoke test",
+        r"Failed to create GBM buffer",  # i18n-ignore: words of Qt
+        r"Failed to create (an )?OpenGL context",  # i18n-ignore: words of Qt
+        r"Failed to initialize graphics backend",  # i18n-ignore: words of Qt
+        r"Failed to create QRhi",  # i18n-ignore: words of Qt
+        r"Failed to get a QRhi",  # i18n-ignore: words of Qt
+        r"Failed to create RHI",  # i18n-ignore: words of Qt
+        r"D3D11 smoke test",  # i18n-ignore: words of Qt
     )
 )
 

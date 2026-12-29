@@ -31,6 +31,7 @@ from core.host_platform import (
     is_windows,
     no_console_window,
 )
+from core.messages import msg, msg_count
 
 MEDIA_EXTENSIONS = (".mp4", ".m4v", ".m4a")
 PARTIAL_SUFFIX = ".wlib-partial"
@@ -44,9 +45,7 @@ UNSUPPORTED_CODECS = frozenset({"avc1", "avc3", "hvc1", "hev1"})
 MP3_OBJECT_TYPES = frozenset({0x69, 0x6B})
 _CONTAINER_BOXES = frozenset({b"trak", b"mdia", b"minf", b"stbl"})
 
-WEB_MEDIA_BUSY = (
-    "This game's videos are being converted. Wait for the conversion to finish."
-)
+WEB_MEDIA_BUSY = msg("tools.message.games_videos_being_converted")
 
 # ── MP4 box reader ──
 
@@ -295,7 +294,7 @@ def scan_cache_dir() -> str:
 
 def scan_cache_path(game_id: int) -> str:
     if isinstance(game_id, bool) or game_id <= 0:
-        raise ValueError("The check cache needs a valid library game ID.")
+        raise ValueError(msg("internal.web_video.check_cache_needs_valid_library_game"))
     return os.path.join(scan_cache_dir(), f"{game_id}.json")
 
 
@@ -521,15 +520,15 @@ class FfmpegInfo(TypedDict):
 VIDEO_ENCODERS = ("libsvtav1", "libvpx-vp9")
 AUDIO_ENCODER = "libopus"
 LINUX_INSTALL_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("rpm-ostree", "rpm-ostree install ffmpeg-free"),
-    ("pacman", "sudo pacman -S ffmpeg"),
-    ("apt", "sudo apt install ffmpeg"),
-    ("dnf", "sudo dnf install ffmpeg --allowerasing"),
-    ("zypper", "sudo zypper install ffmpeg"),
-    ("xbps-install", "sudo xbps-install ffmpeg"),
+    ("rpm-ostree", "rpm-ostree install ffmpeg-free"),  # i18n-ignore: commands
+    ("pacman", "sudo pacman -S ffmpeg"),  # i18n-ignore: commands
+    ("apt", "sudo apt install ffmpeg"),  # i18n-ignore: commands
+    ("dnf", "sudo dnf install ffmpeg --allowerasing"),  # i18n-ignore: commands
+    ("zypper", "sudo zypper install ffmpeg"),  # i18n-ignore: commands
+    ("xbps-install", "sudo xbps-install ffmpeg"),  # i18n-ignore: commands
 )
 NIXOS_INSTALL = "environment.systemPackages = [ pkgs.ffmpeg ];"
-WINDOWS_INSTALL = "winget install Gyan.FFmpeg"
+WINDOWS_INSTALL = "winget install Gyan.FFmpeg"  # i18n-ignore: commands
 
 
 def parse_encoders(text: str) -> set[str]:
@@ -657,11 +656,10 @@ def launch_check(game_id: int, root: str) -> dict[str, object] | None:
     if not result["needs"] or result["play_anyway"]:
         return None
     count = len(result["needs"])
-    noun = "video uses" if count == 1 else "videos use"
     return {
         "success": False,
         "code": "web_media_unsupported",
-        "error": f"{count} {noun} a format the built-in player cannot play.",
+        "error": msg_count("tools.message.videos_need_conversion", count),
         "media": {"count": count, "ffmpeg": ffmpeg_info()},
     }
 
@@ -682,10 +680,7 @@ class LowDiskSpace(ConversionError):
 
 def portal_path_error(root: str, flatpak: bool | None = None) -> str | None:
     if (is_flatpak() if flatpak is None else flatpak) and DOC_PORTAL_RE.match(root):
-        return (
-            "This game folder was opened through the Flatpak document portal, so ffmpeg on "
-            "the host cannot find it. Give wLib access to the folder, then add the game again."
-        )
+        return msg("tools.message.game_folder_opened_through_flatpak_document")
     return None
 
 
@@ -771,20 +766,20 @@ def verify_output(source: StreamInfo, output: StreamInfo) -> str | None:
     if bool(source["video"]) != bool(output["video"]) or bool(source["audio"]) != bool(
         output["audio"]
     ):
-        return "streams are missing"
+        return msg("tools.message.streams_missing")
     if len(source.get("subtitle", [])) != len(output.get("subtitle", [])):
-        return "subtitles are missing"
+        return msg("tools.message.subtitles_missing")
     if any(name not in SUPPORTED_VIDEO for name in output["video"]):
-        return "video codec is wrong"
+        return msg("tools.message.video_codec_wrong")
     if any(name not in SUPPORTED_AUDIO for name in output["audio"]):
-        return "audio codec is wrong"
+        return msg("tools.message.audio_codec_wrong")
     if source["duration"] is not None:
         if output["duration"] is None:
-            return "duration is missing"
+            return msg("tools.message.duration_missing")
         if abs(output["duration"] - source["duration"]) > max(
             0.5, source["duration"] * 0.02
         ):
-            return "duration does not match"
+            return msg("tools.message.duration_does_not_match")
     return None
 
 
@@ -885,7 +880,9 @@ class Converter:
             return (
                 message[-1]
                 if message
-                else f"ffmpeg exited with code {process.returncode}"
+                else msg(
+                    "tools.message.ffmpeg_exited_with_code", code=process.returncode
+                )
             )
         return None
 
@@ -919,7 +916,7 @@ class Converter:
         free = shutil.disk_usage(folder).free
         if free < source_stat.st_size + FREE_SPACE_MARGIN:
             raise LowDiskSpace(
-                f"Not enough free space on {_mount_point(folder)} to convert the next video."
+                msg("tools.message.not_enough_free_space", folder=_mount_point(folder))
             )
         partial = path + PARTIAL_SUFFIX
         with self._lock:
@@ -946,7 +943,7 @@ class Converter:
                 source_stat.st_size,
                 source_stat.st_mtime_ns,
             ):
-                failed["error"] = "the file changed while it was converted"
+                failed["error"] = msg("tools.message.file_changed_while_converted")
                 return failed
             os.chmod(partial, stat.S_IMODE(source_stat.st_mode))
             os.replace(partial, path)

@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from core.messages import msg, msg_list
+
 TOKENS = ("creator", "title", "version", "engine")
 MAX_LEVELS = 6
 MAX_TOKEN_USES = 2
@@ -51,10 +53,6 @@ class FolderPattern:
     levels: tuple[PatternLevel, ...]
 
 
-def _joined(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-
 def _found(regex: re.Pattern[str], text: str) -> list[str]:
     return [match.group() for match in regex.finditer(text)]
 
@@ -83,7 +81,11 @@ def _parse_level(text: str) -> PatternLevel:
         token = match.group(1)
         if tokens and not between:
             raise FolderPatternError(
-                f"Put text between {{{tokens[-1]}}} and {{{token}}}, so wLib can tell them apart."
+                msg(
+                    "settings.message.pattern_needs_text_between",
+                    first=f"{{{tokens[-1]}}}",
+                    second=f"{{{token}}}",
+                )
             )
         regex += _literal(between) + _token_regex(token, alone)
         tokens.append(token)
@@ -106,18 +108,25 @@ def parse_folder_pattern(text: str) -> FolderPattern:
         for name in _found(_ANY_TOKEN_RE, _KNOWN_TOKEN_RE.sub("", part))
     ]
     if unknown:
-        valid = _joined([f"{{{token}}}" for token in TOKENS])
         raise FolderPatternError(
-            f"wLib does not know {_joined(list(dict.fromkeys(unknown)))}. Use only {valid}."
+            msg(
+                "settings.message.pattern_unknown_parts",
+                unknown=msg_list(dict.fromkeys(unknown), "and"),
+                known=msg_list([f"{{{token}}}" for token in TOKENS], "and"),
+            )
         )
     used = [name for part in parts for name in _found(_KNOWN_TOKEN_RE, part)]
     if "{title}" not in used:
-        raise FolderPatternError("The pattern needs {title}.")
+        raise FolderPatternError(
+            msg("settings.message.pattern_needs_title", title="{title}")
+        )
     for token in TOKENS:
         if used.count(f"{{{token}}}") > MAX_TOKEN_USES:
-            raise FolderPatternError(f"Use {{{token}}} at most twice.")
+            raise FolderPatternError(
+                msg("settings.message.pattern_at_most_twice", part=f"{{{token}}}")
+            )
     if len(parts) > MAX_LEVELS:
         raise FolderPatternError(
-            f"The pattern can have at most {MAX_LEVELS} folder levels."
+            msg("settings.message.pattern_levels", number=MAX_LEVELS)
         )
     return FolderPattern(tuple(_parse_level(part) for part in parts))

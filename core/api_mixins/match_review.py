@@ -17,11 +17,12 @@ from typing import cast
 from core import database, game_match, match_review
 from core.api_mixins.discover import DiscoverMixin
 from core.api_mixins.types import MigrateUndoSnapshot
+from core.messages import msg
 from core.source_choices import sites_off
 
 _MAX_REVIEW_ITEMS = 500
 _REVIEW_UNDO_MAX = 50
-_STALE = "This suggestion is no longer current"
+_STALE = msg("common.message.suggestion_no_longer_current")
 
 
 class MatchReviewMixin(DiscoverMixin):
@@ -81,11 +82,14 @@ class MatchReviewMixin(DiscoverMixin):
         """Never suggest this catalog group, or one sharing an ID with it, for the game."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if not isinstance(key, str) or not key or len(key) > 200:
             return {
                 "success": False,
-                "error": "This game is no longer in the catalog",
+                "error": msg("add.match_review.game_no_longer_in_catalog"),
                 "error_code": "unknown_game",
             }
         if problem := self._discover_unavailable():
@@ -106,18 +110,21 @@ class MatchReviewMixin(DiscoverMixin):
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         try:
             with closing(game_match.open_index(self.discover_index.path)) as conn:
                 identities = game_match.group_identity_keys(conn, key)
         except (sqlite3.Error, OSError) as exc:
-            return {"success": False, "error": str(exc) or "Could not read the catalog"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_read_catalog"),
+            }
         if not identities:
             return {
                 "success": False,
-                "error": "This game is no longer in the catalog",
+                "error": msg("add.match_review.game_no_longer_in_catalog"),
                 "error_code": "unknown_game",
             }
         if (
@@ -142,7 +149,10 @@ class MatchReviewMixin(DiscoverMixin):
                     gid, {database.MATCH_REJECTIONS_COLUMN: [*current, *added]}
                 )
             except (sqlite3.Error, ValueError) as exc:
-                return {"success": False, "error": str(exc) or "Could not save"}
+                return {
+                    "success": False,
+                    "error": str(exc) or msg("common.message.could_not_save"),
+                }
         # Preserve the other choices immediately, even during a long pass.
         game[database.MATCH_REJECTIONS_COLUMN] = [*current, *added]
         try:
@@ -171,19 +181,28 @@ class MatchReviewMixin(DiscoverMixin):
         """Mark a game local only: no unsolicited suggestions, explicit search still works."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         if not isinstance(excluded, bool):
-            return {"success": False, "error": "Invalid value"}
+            return {
+                "success": False,
+                "error": msg("internal.match_review.invalid_value"),
+            }
         if database.get_game(gid) is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         try:
             _ = database.update_game(gid, {database.MATCH_EXCLUDED_COLUMN: excluded})
         except (sqlite3.Error, ValueError) as exc:
-            return {"success": False, "error": str(exc) or "Could not save"}
+            return {
+                "success": False,
+                "error": str(exc) or msg("common.message.could_not_save"),
+            }
         self.match_review.forget([gid])
         if not excluded:
             self._recheck_match_review()
@@ -193,12 +212,15 @@ class MatchReviewMixin(DiscoverMixin):
         """Forget every catalog match the user rejected for this game."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
-            return {"success": False, "error": "Invalid game id"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_game_id"),
+            }
         game = database.get_game(gid)
         if game is None:
             return {
                 "success": False,
-                "error": "Game not found",
+                "error": msg("common.message.no_such_game"),
                 "error_code": "not_found",
             }
         cleared = len(
@@ -210,7 +232,10 @@ class MatchReviewMixin(DiscoverMixin):
             try:
                 _ = database.update_game(gid, {database.MATCH_REJECTIONS_COLUMN: []})
             except (sqlite3.Error, ValueError) as exc:
-                return {"success": False, "error": str(exc) or "Could not save"}
+                return {
+                    "success": False,
+                    "error": str(exc) or msg("common.message.could_not_save"),
+                }
             self.match_review.forget([gid])
             self._recheck_match_review()
         return {
@@ -259,11 +284,16 @@ class MatchReviewMixin(DiscoverMixin):
             return problem
         parsed = self._parse_review_items(items)
         if parsed is None:
-            return {"success": False, "error": "Invalid review items"}
+            return {
+                "success": False,
+                "error": msg("internal.match_review.invalid_review_items"),
+            }
         if len(parsed) > _MAX_REVIEW_ITEMS:
             return {
                 "success": False,
-                "error": f"Too many games (maximum {_MAX_REVIEW_ITEMS})",
+                "error": msg(
+                    "add.match_review.too_many_games_maximum", limit=_MAX_REVIEW_ITEMS
+                ),
             }
         applied: list[int] = []
         failed: list[dict[str, object]] = []
@@ -282,24 +312,32 @@ class MatchReviewMixin(DiscoverMixin):
                     games = database.get_games_by_ids([gid]) if gid is not None else []
                     game = games[0] if games else None
                     if gid is None or game is None:
-                        fail(gid, "not_found", "Game not found")
+                        fail(gid, "not_found", msg("common.message.no_such_game"))
                         continue
                     row = self.match_review.row(gid)
                     if row is None:
                         fail(gid, "stale", _STALE)
                         continue
                     if match_review.is_excluded(game):
-                        fail(gid, "excluded", "The game is marked local only")
+                        fail(gid, "excluded", msg("add.match_review.game_marked_local"))
                         continue
                     if not match_review.is_unlinked(game):
-                        fail(gid, "linked", "The game already has a source")
+                        fail(
+                            gid,
+                            "linked",
+                            msg("add.match_review.game_already_has_source"),
+                        )
                         continue
                     if (
                         revision
                         and revision
                         != row.preview_revision(self.match_review.generation)
                     ) or match_review.game_revision(game) != row.revision:
-                        fail(gid, "changed", "The game changed after the review")
+                        fail(
+                            gid,
+                            "changed",
+                            msg("add.match_review.game_changed_after_review"),
+                        )
                         continue
                     fresh = match_review.match_game(
                         conn, self.discover_index.path, self._game_match_cache, game
@@ -331,7 +369,7 @@ class MatchReviewMixin(DiscoverMixin):
                         fail(
                             gid,
                             "conflict",
-                            f"Already in your library as {title}",
+                            msg("add.form.already_in_your_library_hint", title=title),
                             conflict=conflict,
                         )
                         continue
@@ -345,18 +383,26 @@ class MatchReviewMixin(DiscoverMixin):
                                     identity.get("site")
                                 )
                     if not selected:
-                        fail(gid, "nothing_selected", "No link was selected")
+                        fail(
+                            gid,
+                            "nothing_selected",
+                            msg("add.match_review.no_link_selected"),
+                        )
                         continue
                     if any(item not in sites for item in selected):
                         fail(
                             gid,
                             "not_eligible",
-                            "A selected link does not belong to this game",
+                            msg("add.match_review.selected_link_does_not_belong"),
                         )
                         continue
                     off = sites_off()
                     if any(sites[item] in off for item in selected):
-                        fail(gid, "site_off", "A selected site is turned off")
+                        fail(
+                            gid,
+                            "site_off",
+                            msg("add.match_review.selected_site_turned_off"),
+                        )
                         continue
                     if (
                         self.match_review.row(gid) is not row
@@ -378,17 +424,20 @@ class MatchReviewMixin(DiscoverMixin):
                         fail(
                             gid,
                             str(response.get("error_code") or "failed"),
-                            str(response.get("error") or "Could not save the links"),
+                            str(
+                                response.get("error")
+                                or msg("add.match_review.could_not_save_links")
+                            ),
                         )
                         continue
                     if not response.get("changed_game_ids"):
-                        fail(gid, "unchanged", "Nothing was saved")
+                        fail(gid, "unchanged", msg("add.match_review.nothing_saved"))
                         continue
                     applied.append(gid)
                     forget.append(gid)
         except (sqlite3.Error, OSError) as exc:
             # An unavailable index must not strand earlier successes without Undo.
-            message = str(exc) or "Could not read the catalog"
+            message = str(exc) or msg("common.message.could_not_read_catalog")
             if not snapshots:
                 return {"success": False, "error": message}
             for raw_id, *_ in parsed[len(applied) + len(failed) :]:
@@ -414,13 +463,16 @@ class MatchReviewMixin(DiscoverMixin):
     def undo_match_review(self, token: object = "") -> dict[str, object]:
         """Undo an approved batch; a game edited since then keeps its newer links."""
         if not isinstance(token, str) or not token.strip():
-            return {"success": False, "error": "Invalid undo token"}
+            return {
+                "success": False,
+                "error": msg("internal.arguments.invalid_undo_token"),
+            }
         with self._migrate_undo_lock:
             entries = self._match_review_undo_store.pop(token.strip(), None)
         if entries is None:
             return {
                 "success": False,
-                "error": "Undo information is no longer available",
+                "error": msg("add.match_review.undo_information_no_longer_available"),
                 "error_code": "undo_expired",
             }
         restored: list[int] = []
@@ -434,7 +486,10 @@ class MatchReviewMixin(DiscoverMixin):
                 kept.append(
                     {
                         "game_id": gid,
-                        "error": str(response.get("error") or "Could not undo"),
+                        "error": str(
+                            response.get("error")
+                            or msg("add.match_review.could_not_undo")
+                        ),
                         "error_code": str(response.get("error_code") or "failed"),
                     }
                 )

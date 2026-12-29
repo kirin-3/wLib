@@ -26,17 +26,18 @@ from core.f95zone import (
     normalize_prefix_label,
     split_thread_title,
 )
+from core.messages import msg
 from core.versions import actionable_remote_version
 
 ListName = Literal["watched", "bookmarks"]
 LIST_NAMES: tuple[ListName, ...] = ("watched", "bookmarks")
 LIST_LABELS: dict[ListName, str] = {
-    "watched": "Watched games",
-    "bookmarks": "Bookmarks",
+    "watched": msg("updates.message.watched_games"),
+    "bookmarks": msg("add.message.bookmarks"),
 }
 LIST_TAGS: dict[ListName, str] = {
-    "watched": "Watched on F95",
-    "bookmarks": "Bookmarked on F95",
+    "watched": "Watched on F95",  # i18n-ignore: names of tags
+    "bookmarks": "Bookmarked on F95",  # i18n-ignore: names of tags
 }
 LIST_TAG_COLORS: dict[str, str] = {
     "Watched on F95": "orange",
@@ -51,15 +52,15 @@ MAX_PAGES = 200
 LIST_TEMPLATE = "f95wg_watched"
 
 ERROR_MESSAGES: dict[str, str] = {
-    "no_extension": "No paired wLib browser extension is connected.",
-    "extension_outdated": "The wLib browser extension is too old to read F95 lists.",
-    "login_required": "The browser is not signed in to F95Zone.",
-    "blocked": "F95Zone blocked the request with an anti-bot check.",
-    "not_a_list": "F95Zone did not return a list page.",
-    "rate_limited": "F95Zone asked wLib to slow down.",
-    "timeout": "The browser extension did not answer in time.",
-    "fetch_failed": "The browser extension could not read the page.",
-    "cancelled": "Reading the F95 lists was cancelled.",
+    "no_extension": msg("add.message.no_paired_wlib_browser_extension_connected"),
+    "extension_outdated": msg("add.message.wlib_browser_extension_too_old"),
+    "login_required": msg("add.message.browser_not_signed_in_to_f95zone"),
+    "blocked": msg("add.message.f95zone_blocked_request_with_anti_bot"),
+    "not_a_list": msg("add.message.f95zone_did_not_return_list_page"),
+    "rate_limited": msg("add.message.f95zone_asked_wlib_to_slow_down"),
+    "timeout": msg("add.message.browser_extension_did_not_answer"),
+    "fetch_failed": msg("updates.message.browser_extension_could_not_read_page"),
+    "cancelled": msg("updates.message.reading_f95_lists_cancelled"),
 }
 
 
@@ -655,12 +656,17 @@ class AccountReader:
         from core.source_choices import local_only, site_enabled
 
         if not site_enabled("f95"):
-            return _error("provider_disabled", "F95Zone is turned off in Settings.")
+            return _error(
+                "provider_disabled",
+                msg("updates.message.f95zone_turned_off_in_settings"),
+            )
         if local_only() and not allow_network_once:
-            return _error("local_only", "Local only is enabled on this device.")
+            return _error(
+                "local_only", msg("common.message.local_only_enabled_on_device")
+            )
         with self._lock:
             if self._state == "running":
-                return _error("busy", "wLib is already reading your F95 lists.")
+                return _error("busy", msg("add.f95.wlib_is_already_reading"))
             reason = self._preflight()
             if reason:
                 return _error(reason)
@@ -718,7 +724,8 @@ class AccountReader:
                     read_id,
                     "error",
                     error=_error(
-                        "provider_disabled", "F95Zone is turned off in Settings."
+                        "provider_disabled",
+                        msg("updates.message.f95zone_turned_off_in_settings"),
                     ),
                 )
                 return
@@ -726,7 +733,9 @@ class AccountReader:
                 self._finish(
                     read_id,
                     "error",
-                    error=_error("local_only", "Local only is enabled on this device."),
+                    error=_error(
+                        "local_only", msg("common.message.local_only_enabled_on_device")
+                    ),
                 )
                 return
             preview = build_preview(result)
@@ -794,14 +803,16 @@ class AccountReader:
                 payload.update(self._error)
             if self._state == "expired":
                 payload.update(
-                    _error("expired", "The preview expired. Read your F95 lists again.")
+                    _error("expired", msg("updates.message.preview_expired"))
                 )
             return payload
 
     def cancel(self) -> dict[str, object]:
         with self._lock:
             if self._state != "running":
-                return _error("not_running", "wLib is not reading your F95 lists.")
+                return _error(
+                    "not_running", msg("updates.message.wlib_not_reading_f95_lists")
+                )
             self._cancel.set()
         return {"success": True}
 
@@ -810,23 +821,25 @@ class AccountReader:
         with self._lock:
             self._expire_locked()
             if self._state == "running":
-                return _error("busy", "wLib is still reading your F95 lists.")
+                return _error(
+                    "busy", msg("updates.message.wlib_still_reading_f95_lists")
+                )
             if not read_id or read_id != self._read_id:
                 return _error(
                     "not_found",
-                    "This preview is no longer available. Read your F95 lists again.",
+                    msg("add.f95.this_preview_is_no_longer"),
                 )
             if self._state == "expired":
-                return _error(
-                    "expired", "The preview expired. Read your F95 lists again."
-                )
+                return _error("expired", msg("updates.message.preview_expired"))
             if self._state != "done" or self._result is None:
                 return _error(
                     "not_found",
-                    "This preview is no longer available. Read your F95 lists again.",
+                    msg("add.f95.this_preview_is_no_longer"),
                 )
             if not self._result.entries:
-                return _error("empty", "No watched or bookmarked games were found.")
+                return _error(
+                    "empty", msg("updates.message.no_watched_or_bookmarked_games_found")
+                )
             result = self._result
             self._state = "imported"
             self._result = None

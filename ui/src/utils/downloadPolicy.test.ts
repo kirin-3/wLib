@@ -73,12 +73,12 @@ test("a verified unversioned purchase is used for a first download but never rep
 
 test("a lost session or a turned-off preferred site is explained and nothing is turned on", () => {
   const lost = rankDownloadSites({ latest_site: "" }, [option("f95")], effectivePolicy({ prefer_purchases: true }, null), {
-    unavailable: { dlsite: "you are not signed in to DLsite" },
+    unavailable: { dlsite: "purchase_signed_out" },
   });
   assert.equal(lost.ranking.recommended, "f95");
   assert.equal(lost.ranking.fallback, "No verified DLsite purchase can be used: you are not signed in to DLsite.");
   const off = rankDownloadSites({ latest_site: "both", latest_version: "1" }, [option("f95", "1")], effectivePolicy({ order: ["lc"] }, null), {
-    unavailable: { lc: "it is turned off in Settings" },
+    unavailable: { lc: "off" },
   });
   assert.deepEqual(off.sites.map((site) => site.site), ["f95"]);
   assert.equal(off.ranking.fallback, "LewdCorner is first in your download order, but it is turned off in Settings.");

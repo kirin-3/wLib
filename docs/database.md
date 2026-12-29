@@ -24,7 +24,7 @@ Local settings keys, all excluded from manual exports/imports and the sync file:
 - `sync_encryption_key`, `sync_encryption_salt`: base64 derived key and salt, never a passphrase.
 - `sync_encryption_change`: pending encryption-format change requiring a write.
 - `sync_local_modified_at`, `sync_last_synced_at`, `sync_last_revision`: change detection and successful file revision.
-- `sync_last_error`, `sync_last_device`: display status.
+- `sync_last_error`, `sync_last_device`: display status. `sync_last_error_message` holds the record of `sync_last_error` (`to_record()` in `core/messages.py`), so that it shows in the language in use.
 
 `update_settings` commits several state keys atomically. Mirror imports use one write transaction, preserve local launch data, delete unmatched games with foreign-key cascade to their targets, and protect ambiguous candidates. Pulls set the winning timestamps in that transaction to cancel self-triggered change bumps. Snapshots in `<data dir>/sync/snapshots/` (the last five, written before each pull or sync merge) contain all allowlisted backup sections for undoing a mistaken pull.
 
@@ -418,7 +418,8 @@ The device-local download queue that `core/downloads/queue.py` owns. One row per
 | `position` | `INTEGER NOT NULL DEFAULT 0` | Queue order, lowest first (indexed). |
 | `state` | `TEXT NOT NULL` | `preparing`, `queued`, `retry_wait`, `held`, `running`, `paused`, `attention` or `ready`. |
 | `reason` | `TEXT NOT NULL DEFAULT ''` | Extra state detail, such as `game` or `battery` for `held`, or `seed_prompt`. |
-| `error_code`, `error_text` | `TEXT NOT NULL DEFAULT ''` | Failure code from `core/downloads/failures.py` and the original message. |
+| `error_code`, `error_text` | `TEXT NOT NULL DEFAULT ''` | Failure code from `core/downloads/failures.py` and the original message, in English. |
+| `error_message` | `TEXT NOT NULL DEFAULT ''` | JSON. The same message with its name and values (`to_record()` in `core/messages.py`), so that the reason shows in the language in use. When its English text is not `error_text`, an older wLib changed the row, and `error_text` counts. Empty for a text that is no message. Added with `ALTER TABLE`; older versions ignore it. |
 | `source` | `TEXT NOT NULL DEFAULT '{}'` | JSON. Host: the build identity (`site`, `label`, `section`, `platform`, `host`, `part`, plus the mirror's own label `mirror` and `copy`, the count of earlier identical mirrors in the thread). `site` is `f95`, `lc`, `dlsite` or `ryuugames`; a job without it is F95. A DLsite job adds `workno` and `site_id`, and when it is done `archive_parts` (the file names of every part). Torrent: `rpdl_id` and `info_hash`. |
 | `bytes_done`, `bytes_total` | `INTEGER` | Last known progress; `bytes_total` is null when unknown. |
 | `retries`, `retry_at` | `INTEGER`, `REAL` | Automatic network retries used, and the epoch time of the next one. |

@@ -19,6 +19,7 @@ from core.database import (
 from core.display_server import DisplayMode
 from core.gamescope import GamescopeOptions
 from core.launcher import Launcher
+from core.messages import msg
 from core.web_launch import resolve_web_player as resolve_web_player
 
 _log = logging.getLogger(__name__)
@@ -114,7 +115,7 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
     """
     path = str(game.get("exe_path") or "").strip()
     if not path:
-        raise ValueError("Uninstalled games cannot be launched.")
+        raise ValueError(msg("game.message.uninstalled_games_cannot_launched"))
     mode = normalize_launch_mode(game.get("launch_mode"))
     from core.database import html_builtin_player_enabled
 
@@ -127,7 +128,7 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
         )
         == "browser"
     ):
-        raise ValueError("Browser games cannot be launched by the runner.")
+        raise ValueError(msg("game.message.browser_games_cannot_launched_by_runner"))
     return {
         "exe_path": path,
         "require_tracked": True,
@@ -162,7 +163,7 @@ def _default_save_operation(game_id: int) -> Generator[None]:
     with _fallback_saves_busy_lock:
         if game_id in _fallback_saves_busy:
             raise SaveOperationBusyError(
-                "A save operation is already running for this game"
+                msg("tools.message.save_operation_already_running_for_game")
             )
         _fallback_saves_busy.add(game_id)
     try:
@@ -341,7 +342,7 @@ def _catch_up_missed_backup(
         return
     except Exception as exc:
         print(f"Automatic save backup of game {game_id} failed: {exc}")
-        error = str(exc) or "The backup failed"
+        error = str(exc) or msg("game.message.backup_failed")
     finally:
         if staged and on_stage is not None:
             on_stage("")
@@ -428,13 +429,8 @@ def _maybe_backup_saves_before_switch(
     return None, True
 
 
-REVIEW_GAME_ERROR = (
-    "This game has launch commands from a backup. Review them in the game's Launch tab."
-)
-REVIEW_GLOBAL_ERROR = (
-    "Launch commands for every game came from a backup. "
-    "Review them in Settings → Running games → Launch commands."
-)
+REVIEW_GAME_ERROR = msg("game.message.game_has_launch_commands_from_backup")
+REVIEW_GLOBAL_ERROR = msg("game.message.launch_commands_for_every_game_came")
 
 
 def _review_error(game: Mapping[str, object], settings: Mapping[str, str]) -> str:
@@ -538,7 +534,7 @@ def launch_tracked(
         if not is_default_request and existing:
             return {
                 "success": False,
-                "error": f"Executable not found at {target_path}",
+                "error": msg("game.message.executable_not_found", path=target_path),
             }
         target_path = next(
             iter(existing),
@@ -603,7 +599,7 @@ def launch_tracked(
         if gamescope_options is not None:
             display_skip = "gamescope"
         elif steam_env.gaming_mode():
-            display_skip = "Steam Gaming Mode"
+            display_skip = "Steam Gaming Mode"  # i18n-ignore: for the log
     if display_skip or is_windows():
         mode = "auto"
 
@@ -621,7 +617,7 @@ def launch_tracked(
     ):
         return {
             "success": False,
-            "error": "Browser games cannot be launched by the runner.",
+            "error": msg("game.message.browser_games_cannot_launched_by_runner"),
         }
 
     from core.host_platform import is_linux
@@ -686,7 +682,7 @@ def launch_tracked(
             return
         except Exception as exc:
             print(f"Automatic save backup of game {game_id} failed: {exc}")
-            error = str(exc) or "The backup failed"
+            error = str(exc) or msg("game.message.backup_failed")
         if on_save_backup is not None:
             on_save_backup(error)
 
@@ -845,7 +841,7 @@ def launch_tracked(
                 return {
                     "success": False,
                     "code": "already_running",
-                    "error": "Game is already running",
+                    "error": msg("game.message.game_already_running"),
                 }
 
         if game_id is not None:
@@ -854,7 +850,7 @@ def launch_tracked(
                     return {
                         "success": False,
                         "code": "starting",
-                        "error": "Game is still starting",
+                        "error": msg("game.message.game_still_starting"),
                     }
                 _starting.add(game_id)
                 owns_starting = True
@@ -864,6 +860,8 @@ def launch_tracked(
                     "success": False,
                     "code": "launch_commands_review",
                     "error": review,
+                    # Where the page sends the user.
+                    "open": "settings" if review == REVIEW_GLOBAL_ERROR else "game",
                 }
             if not request.get("skip_switch_backup"):
                 hold_saves = save_operation or _default_save_operation
@@ -976,7 +974,10 @@ def launch_tracked(
         # example creating the default Wine prefix). Keep the bridge
         # contract: report a failure payload instead of rejecting the call.
         print(f"Failed to launch game {game_id}: {exc}")
-        return {"success": False, "error": str(exc) or "Could not launch the game."}
+        return {
+            "success": False,
+            "error": str(exc) or msg("game.message.could_not_launch_game"),
+        }
     finally:
         if owns_starting:
             with _starting_lock:

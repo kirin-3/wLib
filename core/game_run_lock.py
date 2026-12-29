@@ -8,6 +8,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+from core.messages import msg
+
 # Held alone while no game may start; each launch passes it once.
 _GATE_NAME = "launch-gate"
 
@@ -32,7 +34,7 @@ def acquire_launch_lock(game_id: int) -> int | None:
     import fcntl
 
     if game_id <= 0:
-        raise ValueError("Invalid game ID")
+        raise ValueError(msg("internal.arguments.invalid_game_id_capital"))
     folder = _runs_folder()
     fd = _open(folder / f"{game_id}.lock")
     try:

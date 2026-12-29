@@ -32,13 +32,13 @@ from core.downloads.transfer import (
     DownloadError,
     DownloadPaused,
     FileInfo,
-    MSG_FILE_TYPE,
     delete_part,
     file_type_problem,
     resume_part_name,
     safe_download_name,
     transfer,
 )
+from core.messages import msg
 
 Resolve = Callable[[Callable[[str], None], threading.Event], dict[str, object]]
 
@@ -72,12 +72,15 @@ def _resolve_failure(error: str) -> str:
     """Turn an extension or bridge resolve error into a user-facing cause."""
     lower = error.lower()
     if "time" in lower:
-        return "Resolving the link timed out; finish any check in the browser or try another mirror"
+        return msg("downloads.message.resolving_link_timed_out")
     if "disconnect" in lower:
-        return "The browser extension disconnected; keep the browser open and try again"
+        return msg("downloads.message.browser_extension_disconnected")
     if lower == "cancelled":
-        return "The browser window was closed before the link resolved"
-    return f"Could not resolve the link ({error or 'unknown error'}); try another mirror or open it in the browser"
+        return msg("downloads.message.browser_window_closed_before_link_resolved")
+    return msg(
+        "downloads.message.could_not_resolve_link",
+        reason=error or msg("common.message.unknown_error"),
+    )
 
 
 def _valid_user_agent(value: object) -> str:
@@ -108,8 +111,8 @@ def _failure_text(exc: BaseException) -> str:
         errno.ENOSPC,
         getattr(errno, "EDQUOT", -1),
     ):
-        return "Not enough disk space for the download"
-    return "network error"
+        return msg("downloads.message.not_enough_disk_space_for_download")
+    return msg("common.message.network_error")
 
 
 @final
@@ -350,7 +353,7 @@ class DownloadManager:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
-                raise DownloadError("Download not found")
+                raise DownloadError(msg("downloads.message.no_such_download"))
             return job
 
     def _spawn(self, job: _Job, work: Callable[[_Signals], None]) -> None:
@@ -405,10 +408,10 @@ class DownloadManager:
             except extension_bridge.BridgeUnavailable as exc:
                 if exc.reason == "extension_outdated":
                     raise DownloadError(
-                        "Update the wLib extension to download in-app"
+                        msg("downloads.message.update_wlib_extension_to_download")
                     ) from exc
                 raise DownloadError(
-                    "Open a browser with an up-to-date wLib extension to download in-app"
+                    msg("downloads.message.open_browser_with_up_to_date")
                 ) from exc
             except extension_bridge.BridgeFailed as exc:
                 if signals.cancel.is_set():
@@ -420,13 +423,13 @@ class DownloadManager:
             raise DownloadError("cancelled")
         if result.get("needs_permission"):
             raise DownloadError(
-                "Enable Buzzheavier downloads in the wLib extension settings"
+                msg("downloads.message.enable_buzzheavier_downloads_in_wlib_extension")
             )
         if result.get("ok") is not True:
             raise DownloadError(_resolve_failure(str(result.get("error") or "")))
         url = result.get("url")
         if not isinstance(url, str) or not url:
-            raise DownloadError("file invalid")
+            raise DownloadError(msg("downloads.message.file_invalid"))
         share = result.get("share_url")
         user_agent = _valid_user_agent(result.get("user_agent"))
         raw_parts = result.get("parts")
@@ -468,7 +471,7 @@ class DownloadManager:
             return info
         if buzzheavier.matches(url):
             return buzzheavier.probe(url, job.share_url, user_agent=user_agent)
-        raise DownloadError("unsupported host; open in browser")
+        raise DownloadError(msg("downloads.message.unsupported_host_open_in_browser"))
 
     def _run(self, job: _Job, resolve: Resolve | None, signals: _Signals) -> None:
         try:
@@ -478,7 +481,7 @@ class DownloadManager:
             if not job.url:
                 if resolve is None:
                     raise DownloadError(
-                        "Download link is unavailable; reload the picker"
+                        msg("downloads.message.download_link_unavailable")
                     )
                 self._resolve(job, resolve, signals)
                 if signals.pause.is_set():
@@ -581,7 +584,7 @@ class DownloadManager:
 
         urls = list(job.parts) or ([job.url] if job.url else [])
         if not urls:
-            raise DownloadError("Download link is unavailable; reload the picker")
+            raise DownloadError(msg("downloads.message.download_link_unavailable"))
         infos: list[FileInfo] = []
         for index, url in enumerate(urls):
             if signals.pause.is_set():
@@ -599,9 +602,7 @@ class DownloadManager:
         if len(infos) > 1 and any(
             file_type_problem(info.name, allow_single_file=False) for info in infos
         ):
-            raise DownloadError(
-                f"{MSG_FILE_TYPE}: wLib cannot install this work from separate files"
-            )
+            raise DownloadError(msg("downloads.file_type.separate_files"))
         sizes = [info.size for info in infos]
         total = sum(size for size in sizes if size is not None)
         known_total = total if all(size is not None for size in sizes) else None
@@ -628,7 +629,9 @@ class DownloadManager:
                         remaining -= offset
             needed += remaining
         if needed and shutil.disk_usage(target_dir).free < needed:
-            raise DownloadError(f"Not enough disk space: {needed} bytes needed")
+            raise DownloadError(
+                msg("downloads.message.not_enough_disk_space_bytes", needed=needed)
+            )
         with self._lock:
             job.samples.clear()
         done: int = sum(path.stat().st_size for path in finished.values())

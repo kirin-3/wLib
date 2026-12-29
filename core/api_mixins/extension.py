@@ -16,6 +16,7 @@ from core.api_mixins.types import (
     ExtensionSyncStatus,
     OpenPathResult,
 )
+from core.messages import msg
 
 
 class ExtensionMixin(ApiBase):
@@ -194,7 +195,11 @@ class ExtensionMixin(ApiBase):
                     )
 
                 if chrome_manifest is None:
-                    raise ValueError("Bundled extension manifest must be a JSON object")
+                    raise ValueError(
+                        msg(
+                            "internal.extension.bundled_extension_manifest_must_json_object"
+                        )
+                    )
 
                 background = chrome_manifest.get("background")
 
@@ -263,7 +268,10 @@ class ExtensionMixin(ApiBase):
         if not isinstance(request_id, str) or not store().resolve(
             request_id, allow is True
         ):
-            return {"success": False, "error": "The pairing request was not found"}
+            return {
+                "success": False,
+                "error": msg("extension.message.pairing_request_not_found"),
+            }
         return {"success": True}
 
     def revoke_extension_pairing(self, pairing_id: object) -> dict[str, object]:
@@ -271,6 +279,9 @@ class ExtensionMixin(ApiBase):
         from core.extension_pairing import store
 
         if not isinstance(pairing_id, str) or not store().revoke(pairing_id):
-            return {"success": False, "error": "The browser extension was not found"}
+            return {
+                "success": False,
+                "error": msg("extension.message.browser_extension_not_found"),
+            }
         extension_bridge.close_paired_connections(pairing_id)
         return {"success": True}

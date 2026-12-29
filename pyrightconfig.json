@@ -41,6 +41,7 @@
     "core/i18n.py",
     "core/launcher.py",
     "core/manual_details.py",
+    "core/messages.py",
     "core/metadata_locks.py",
     "core/page_marks.py",
     "core/page_server.py",

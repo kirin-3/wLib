@@ -61,6 +61,7 @@ from core.catalog_format import (
     VNDB_CONTENT_UNCLASSIFIED,
     gallery_url_allowed,
 )
+from core.messages import msg
 
 if TYPE_CHECKING:
     from core.field_evidence import FieldOrigin
@@ -543,6 +544,12 @@ def check_artwork_allowed(
         raise ArtworkBlocked(code or "network_blocked")
 
 
+def _other_host(address: str) -> URLError:
+    return URLError(
+        msg("internal.artwork.redirect_to_image_host_of_another", address=address)
+    )
+
+
 class _CheckedRedirects(HTTPRedirectHandler):
     """Follow a redirect only to the provider's own image hosts."""
 
@@ -564,7 +571,7 @@ class _CheckedRedirects(HTTPRedirectHandler):
         newurl: str,
     ) -> Request | None:
         if not gallery_url_allowed(self.provider, newurl):
-            raise URLError(f"redirect to an image host of another site: {newurl}")
+            raise _other_host(newurl)
         check_artwork_allowed(ArtworkRef(newurl, self.provider, self.content))
         return super().redirect_request(req, fp, code, msg, headers, newurl)  # pyright: ignore[reportArgumentType]
 
@@ -618,7 +625,7 @@ def fetch_artwork(
         if callable(close):
             _ = close()
     if len(data) > MAX_ARTWORK_BYTES:
-        raise ValueError("The image is too large")
+        raise ValueError(msg("game.message.image_too_large"))
     extension = validate_image_bytes(data)
     # A rule that changed while the request ran suppresses the answer.
     check_artwork_allowed(ref)

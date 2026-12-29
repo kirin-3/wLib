@@ -24,6 +24,7 @@ from urllib.request import Request
 from core.downloads import credentials
 from core.downloads.network import open_host
 from core.downloads.transfer import DownloadError
+from core.messages import msg
 
 BASE_URL = "https://dl.rpdl.net"
 DOMAINS = ("dl.rpdl.net",)
@@ -33,7 +34,7 @@ JSON_MAX_BYTES = 4 * 1024 * 1024
 SEARCH_LIMIT = 50
 CACHE_TTL = 24 * 60 * 60
 
-SIGN_IN_MESSAGE = "Sign in to RPDL in Settings"
+SIGN_IN_MESSAGE = msg("downloads.message.sign_in_to_rpdl_in_settings")
 
 _lock = threading.Lock()
 _last_request = 0.0
@@ -62,10 +63,10 @@ KIND_BAD_LOGIN = "bad_login"
 
 _MESSAGES = {
     KIND_SIGN_IN: SIGN_IN_MESSAGE,
-    KIND_NOT_FOUND: "RPDL torrent not found",
-    KIND_RATE_LIMIT: "RPDL rate limit reached",
-    KIND_UNAVAILABLE: "RPDL is unavailable",
-    KIND_INVALID: "RPDL sent an invalid response",
+    KIND_NOT_FOUND: msg("downloads.message.rpdl_torrent_not_found"),
+    KIND_RATE_LIMIT: msg("downloads.message.rpdl_rate_limit_reached"),
+    KIND_UNAVAILABLE: msg("downloads.message.rpdl_unavailable"),
+    KIND_INVALID: msg("updates.message.rpdl_sent_invalid_response"),
 }
 
 
@@ -107,7 +108,7 @@ def _request(
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = f"Bearer {token}"  # i18n-ignore: a header
     request = Request(BASE_URL + path, data=data, headers=headers)
     with _lock:
         wait = MIN_INTERVAL - (time.monotonic() - _last_request)
@@ -154,7 +155,9 @@ def _data(body: dict[str, object]) -> dict[str, object]:
 
 def _login_failed(exc: HTTPError) -> RpdlError:
     if exc.code in (400, 401, 403, 422):
-        return RpdlError(KIND_BAD_LOGIN, "RPDL username or password is wrong")
+        return RpdlError(
+            KIND_BAD_LOGIN, msg("downloads.message.rpdl_username_or_password_wrong")
+        )
     return classify_status(exc.code)
 
 
@@ -162,7 +165,9 @@ def login(username: str, password: str) -> tuple[str, str]:
     """Sign in; returns (token, username). Rejected credentials raise kind 'bad_login'."""
     username = username.strip()
     if not username or not password:
-        raise RpdlError(KIND_BAD_LOGIN, "Enter your RPDL username and password")
+        raise RpdlError(
+            KIND_BAD_LOGIN, msg("downloads.message.enter_rpdl_username_and_password")
+        )
     payload, content_type = _request(
         "/api/user/login",
         body={"login": username, "password": password},
@@ -412,7 +417,7 @@ def details(torrent_id: int) -> dict[str, object]:
 def _bdecode(data: bytes, pos: int = 0, depth: int = 0) -> int:
     """Validate one bencoded value starting at `pos`; returns the position after it."""
     if depth > 64 or pos >= len(data):
-        raise ValueError("bad bencode")
+        raise ValueError(msg("internal.rpdl.bad_bencode"))
     ch = data[pos : pos + 1]
     if ch == b"i":
         end = data.index(b"e", pos)
@@ -428,9 +433,9 @@ def _bdecode(data: bytes, pos: int = 0, depth: int = 0) -> int:
         length = int(data[pos:colon])
         end = colon + 1 + length
         if end > len(data):
-            raise ValueError("bad bencode")
+            raise ValueError(msg("internal.rpdl.bad_bencode"))
         return end
-    raise ValueError("bad bencode")
+    raise ValueError(msg("internal.rpdl.bad_bencode"))
 
 
 def is_torrent_file(data: bytes) -> bool:
