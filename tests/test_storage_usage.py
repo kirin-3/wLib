@@ -1415,6 +1415,32 @@ def test_a_saved_report_is_english_and_keeps_the_names_of_its_reasons(
     assert reasons(shown(load_saved_report(str(data)))) == [reason]
 
 
+def test_a_saved_report_keeps_the_names_of_the_notes_of_versions(
+    tmp_path: Path, in_language
+):
+    from core.messages import msg
+    from core.storage_usage import (
+        load_saved_report,
+        save_report,
+        storage_report_path,
+    )
+
+    note = msg("game.message.folder_holds_another_version")
+    versions = [{"label": "Old", "nested": note}, {"label": "New", "nested": ""}]
+    game = {"title": "Game", "unsafe_reason": "", "versions": versions}
+    report = {"version": 1, "categories": [], "games": {"1": game}}
+    save_report(report, str(tmp_path))
+    saved = json.loads(Path(storage_report_path(str(tmp_path))).read_text("utf-8"))
+    assert saved["version"] == 1
+    assert saved["games"]["1"]["versions"][0]["nested"] == str(note)
+    # As after a restart.
+    loaded = in_language()(load_saved_report(str(tmp_path)))
+    assert loaded["games"]["1"]["versions"] == [
+        {"label": "Old", "nested": f"⟦{note}⟧"},
+        {"label": "New", "nested": ""},
+    ]
+
+
 def test_the_scan_names_what_it_measures_in_the_language(tmp_path: Path, in_language):
     from core.storage_usage import PlanInput, build_scan_plan
 

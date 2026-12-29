@@ -92,6 +92,8 @@ SHOWN_FIELDS = (
 )
 
 
+# An entry of a file picker: "Images (*.png)".
+FILE_TYPE = re.compile(r"[A-Z][A-Za-z ]* \(\*.*\)")
 # A path that has a space in it.
 PATH = re.compile(r"[\w.{}]+(/[^/,;:!?…]+){2,}")
 ONE_WORD = re.compile(r"\s*[A-Z][a-z']+(-[a-z]+)*[….!?:,]*\s*")
@@ -108,6 +110,7 @@ def _is_text(value: str, beside_a_value: bool = False) -> bool:
     return bool(
         ONE_WORD.fullmatch(value)
         or TWO_WORDS.search(value)
+        or FILE_TYPE.fullmatch(value)
         or (beside_a_value and WORD_AT_AN_EDGE.fullmatch(value))
     )
 
@@ -431,6 +434,7 @@ def test_english_has_no_text_that_no_code_uses():
         ('site = "F95Zone"', False),
         ('text = "Sign in to F95Zone"', True),
         ('text = "Another wLib"', True),
+        ('file_types = ("Documents (*.pdf;*.txt)",)', True),
         ('call(session, "PowerSetRequest")', False),
         ('text = msg("tray.open")', False),
         ('def run():\n    """Show the menu."""', False),

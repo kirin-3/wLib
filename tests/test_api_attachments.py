@@ -141,6 +141,29 @@ def test_browse_attachment_file_passes_file_types(monkeypatch):
     assert seen["file_types"] == ("Documents (*.pdf;*.txt;*.md)", "All files (*.*)")
 
 
+def test_file_picker_is_in_the_language(monkeypatch, in_language):
+    in_language()
+    api = Api()
+    seen = {}
+
+    def fake_linux_dialog(kind, directory="", file_types=()):
+        seen["file_types"] = tuple(file_types)
+        return ""
+
+    monkeypatch.setattr(api, "_browse_linux_dialog", fake_linux_dialog)
+    monkeypatch.setattr("sys.platform", "linux")
+    api.browse_attachment_file("")
+    assert seen["file_types"] == (
+        "⟦Documents⟧ (*.pdf;*.txt;*.md)",
+        "⟦All files⟧ (*.*)",
+    )
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(api, "_desktop_portal_available", lambda env: False)
+    for kind, title in (("file", "⟦Select File⟧"), ("directory", "⟦Select Folder⟧")):
+        zenity = api._build_linux_browse_backends(kind, "/")[0]["command"]
+        assert f"--title={title}" in zenity
+
+
 def test_browse_attachment_file_types_are_valid_pywebview_filters(monkeypatch):
     from webview.util import parse_file_type
 

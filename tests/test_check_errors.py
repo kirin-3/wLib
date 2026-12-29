@@ -34,3 +34,6 @@ def test_the_reason_of_a_failed_run_stays_a_message():
     reason = msg("common.message.no_such_game")
     failed = msg("updates.message.update_check_failed", reason=reason)
     assert error_fields(failed)["error_reason"] is reason
+    # Without a reason, the message is all there is to show.
+    plain = msg("library.update_check.update_check_failed")
+    assert error_fields(plain)["error_reason"] is plain

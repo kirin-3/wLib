@@ -81,6 +81,7 @@ from core.api_mixins.types import (
     URLResponseContext,
 )
 from core.check_errors import explained
+from core.i18n import t
 from core.messages import msg
 
 if TYPE_CHECKING:
@@ -1240,10 +1241,15 @@ class ApiBase:
 
         zenity_path = shutil.which("zenity")
         if zenity_path:
+            title = (
+                t("common.file_picker.select_folder")
+                if dialog_kind == "directory"
+                else t("common.file_picker.select_file")
+            )
             zenity_command = [
                 zenity_path,
                 "--file-selection",
-                f"--title={'Select Folder' if dialog_kind == 'directory' else 'Select File'}",  # i18n-ignore: arguments of a tool
+                f"--title={title}",
                 f"--filename={normalized_directory.rstrip(os.sep) + os.sep}",
             ]
             if dialog_kind == "directory":

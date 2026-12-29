@@ -727,7 +727,7 @@ class Scraper:
         ):
             return {
                 "code": "not_found",
-                "error": "Thread not found; it may have been deleted or moved",  # i18n-ignore: words of the pages
+                "error": msg("updates.message.thread_may_have_been_deleted"),
             }
         challenge_markers = (
             "just a moment",  # i18n-ignore: words of the pages
@@ -745,7 +745,7 @@ class Scraper:
         ):
             return {
                 "code": "blocked",
-                "error": "Blocked by anti-bot challenge while loading thread",  # i18n-ignore: words of the pages
+                "error": msg("updates.message.blocked_by_anti_bot_challenge"),
             }
         login_title_markers = (
             "log in",

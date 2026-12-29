@@ -136,10 +136,12 @@ def error_fields(error: str, code: str = "", site: str = "") -> dict[str, object
         if wait:
             fields["retry_after"] = int(wait[1])
     elif found == "run_failed":
-        reason = error.values.get("reason") if isinstance(error, Message) else None
-        fields["error_reason"] = (
-            reason if isinstance(reason, str) else _CHECK_FAILED.sub("", raw)
-        )
+        reason = _CHECK_FAILED.sub("", raw)
+        if isinstance(error, Message):
+            # Without a reason, the message itself.
+            found_reason = error.values.get("reason", error)
+            reason = found_reason if isinstance(found_reason, str) else reason
+        fields["error_reason"] = reason
     return fields
 
 

@@ -1646,24 +1646,46 @@ def load_saved_report(data_dir: str | None = None) -> StorageReport | None:
     ):
         return None
     for row in cast(dict[str, object], data["games"]).values():
-        if isinstance(row, dict):
-            entry = cast(dict[str, object], row)
-            entry["unsafe_reason"] = read_message(
-                str(entry.get("unsafe_reason") or ""),
-                entry.pop("unsafe_message", None),
-            )
+        if not isinstance(row, dict):
+            continue
+        entry = cast(dict[str, object], row)
+        _read_saved_message(entry, "unsafe_reason", "unsafe_message")
+        versions = entry.get("versions")
+        for version in (
+            cast(list[object], versions) if isinstance(versions, list) else []
+        ):
+            if isinstance(version, dict):
+                _read_saved_message(
+                    cast(dict[str, object], version), "nested", "nested_message"
+                )
     return cast(StorageReport, cast(object, data))
+
+
+def _read_saved_message(entry: dict[str, object], text: str, record: str) -> None:
+    entry[text] = read_message(str(entry.get(text) or ""), entry.pop(record, None))
+
+
+def _with_record(
+    entry: Mapping[str, object], text: str, record: str
+) -> dict[str, object]:
+    message = entry.get(text)
+    saved = {record: to_record(message)} if isinstance(message, Message) else {}
+    return {**entry, **saved}
 
 
 def save_report(report: StorageReport, data_dir: str | None = None) -> None:
     """Write the report, all in English. A game's `unsafe_message` holds the name
-    and the values of its `unsafe_reason`, for another language."""
-    games = {
-        key: {**row, "unsafe_message": to_record(row["unsafe_reason"])}
-        if isinstance(row.get("unsafe_reason"), Message)
-        else row
-        for key, row in report["games"].items()
-    }
+    and the values of its `unsafe_reason`, for another language, and the
+    `nested_message` of a version those of its `nested`."""
+    games: dict[str, dict[str, object]] = {}
+    for key, row in report["games"].items():
+        game = _with_record(row, "unsafe_reason", "unsafe_message")
+        if "versions" in row:
+            game["versions"] = [
+                _with_record(version, "nested", "nested_message")
+                for version in row["versions"]
+            ]
+        games[key] = game
     _write_json_atomic(storage_report_path(data_dir), {**report, "games": games})
 
 

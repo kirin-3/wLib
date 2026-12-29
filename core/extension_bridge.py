@@ -863,7 +863,7 @@ def fetch(
                 logger,
                 logging.WARNING,
                 "lc-unavailable",
-                msg("extension.message.no_browser_extension_can_fetch_lewdcorner"),
+                "No browser extension can fetch LewdCorner (%s)",  # i18n-ignore: for the log
                 _connections_summary(),
             )
             raise BridgeUnavailable(
@@ -1004,7 +1004,7 @@ def _note_lc_failure(error: str) -> None:
         logger,
         logging.WARNING,
         f"lc-fail:{error}",
-        msg("extension.message.browser_extension_lewdcorner_fetch_failed"),
+        "Browser extension LewdCorner fetch failed: %s",  # i18n-ignore: for the log
         error,
     )
 

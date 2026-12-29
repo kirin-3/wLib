@@ -63,7 +63,7 @@ class SavesMixin(ApiBase):
     def browse_attachment_file(self, start_path: str = "") -> str:
         """Opens a native file dialog to select a document for attachments."""
         file_types = (
-            "Documents (*.pdf;*.txt;*.md)",
+            file_type("common.file_type.documents", "*.pdf;*.txt;*.md"),
             file_type("common.file_type.all_files", "*.*"),
         )
 
