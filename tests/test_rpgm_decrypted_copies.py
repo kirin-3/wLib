@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import re
 from pathlib import Path
 
 import pytest
@@ -20,20 +21,25 @@ def blocked_copy(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     return destination
 
 
-def test_in_game_switch_refuses_unusable_copy(blocked_copy: Path):
+def test_in_game_switch_refuses_unusable_copy(blocked_copy: Path, in_language):
     root = str(blocked_copy.parent)
     system = Path(rpgm_tools.system_json_path(root))
     original = system.read_bytes()
 
     with pytest.raises(
         GameToolError, match=r"1 encrypted asset.*Title\.png.*readable regular file"
-    ):
+    ) as refused:
         rpgm_tools.set_use_decrypted(root, True)
 
     assert system.read_bytes() == original
     assert not rpgm_tools.has_backup(root)
     pending = rpgm_tools.missing_copies(rpgm_tools.scan_assets(root))
     assert [asset.destination for asset in pending] == [str(blocked_copy)]
+    # Both sentences keep their translation.
+    assert re.fullmatch(
+        "⟦[^⟦⟧]*encrypted asset[^⟦⟧]*⟧. ⟦[^⟦⟧]*Title.png[^⟦⟧]*⟧",
+        in_language()(str(refused.value)),
+    )
 
 
 def test_decrypt_reports_unusable_copy_and_accepts_readable_symlink(blocked_copy: Path):

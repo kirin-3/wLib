@@ -593,7 +593,7 @@ class RuntimesMixin(ApiBase):
             restore_error = self._restore_cheat_engine_backup(ce_dir, backup_dir)
             error = str(e)
             if restore_error:
-                error = f"{error}; {restore_error}"
+                error = msg_join((error, restore_error), "; ")
             return {"success": False, "error": error}
         finally:
             if not replacement_finished and stage_dir and os.path.exists(stage_dir):

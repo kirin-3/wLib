@@ -635,7 +635,13 @@ class RpgmRuntimeMixin(ApiBase):
                         formatted_error = self._format_rtp_download_error(
                             str(rtp["url"]), e
                         )
-                        failures.append(f"{rtp_name}: {formatted_error}")
+                        failures.append(
+                            msg(
+                                "common.named_reason",
+                                name=rtp_name,
+                                reason=formatted_error,
+                            )
+                        )
                         print(f"Failed to download {rtp_name} RTP: {formatted_error}")
                         continue
 

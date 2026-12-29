@@ -23,7 +23,7 @@ from core.game_tools import (
     ProgressFn,
     create_temp_file,
 )
-from core.messages import msg
+from core.messages import msg, msg_join
 
 ENCRYPTED_EXTENSIONS = {
     ".rpgmvp": ".png",
@@ -299,7 +299,9 @@ def set_use_decrypted(root: str, enabled: bool) -> None:
             )
             for asset in pending:
                 if os.path.lexists(asset.destination):
-                    message += f". {_invalid_copy_message(root, asset.destination)}"
+                    message = msg_join(
+                        (message, _invalid_copy_message(root, asset.destination)), ". "
+                    )
                     break
             raise GameToolError(message)
     data = _load_system(root)

@@ -10,7 +10,7 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Literal, TypedDict, cast, final
 
 from core.data_choice import chosen_folder
-from core.messages import msg
+from core.messages import msg, msg_join
 
 
 MOD_CHANGES_FILE = "mod-changes.json"
@@ -606,7 +606,7 @@ def open_on_host(target: str, missing_opener_error: str) -> tuple[bool, str]:
             return True, ""
         errors.append(error)
     if errors:
-        return False, "; ".join(errors)
+        return False, msg_join(errors, "; ")
     return False, missing_opener_error
 
 

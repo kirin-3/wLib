@@ -537,7 +537,12 @@ def run(game_id: int) -> int:
 
     def on_save_backup(error: str) -> None:
         if error:
-            report_warning(game_id, f"{title}: {error}", launch_id, save_backup=True)
+            report_warning(
+                game_id,
+                msg("common.named_reason", name=title, reason=error),
+                launch_id,
+                save_backup=True,
+            )
 
     game_started = False
     after_commands: list[tuple[str, str]] = []

@@ -226,7 +226,7 @@ def _move(base: str, record: df.MoveRecord) -> str:
     except ImportError as exc:
         print(f"[wLib] Could not show the progress: {exc}")
         problems.append(perform_move(base, make(lambda _step, _done, _total: None)))
-    return "".join(problems)
+    return next(filter(None, problems), "")
 
 
 def _folder_changed(record: df.MoveRecord) -> str:

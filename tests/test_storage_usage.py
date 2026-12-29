@@ -1430,3 +1430,25 @@ def test_the_scan_names_what_it_measures_in_the_language(tmp_path: Path, in_lang
         )
     )
     assert in_language()([unit.label for unit in plan.units]) == ["⟦Cover cache⟧"]
+
+
+def test_the_scan_names_the_player_and_the_sandbox_in_the_language(
+    tmp_path: Path, in_language
+):
+    from core.storage_usage import PlanInput, build_scan_plan
+
+    for folder in ("web-player", "sandbox"):
+        (tmp_path / folder / "1").mkdir(parents=True)
+    plan = build_scan_plan(
+        PlanInput(
+            games=[{"id": 1, "title": "Oyun", "exe_path": ""}],
+            library_folders=[],
+            pattern="",
+            wine_prefix_path="",
+            data_dir=str(tmp_path),
+            picked_roots={},
+        )
+    )
+    labels = [unit.label for unit in plan.units]
+    assert labels == ["Oyun (player)", "Oyun (sandbox)"]
+    assert in_language()(labels) == ["⟦Oyun (player)⟧", "⟦Oyun (sandbox)⟧"]

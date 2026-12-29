@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+from itertools import groupby
 from pathlib import Path
 
 import pytest
@@ -331,3 +332,18 @@ def test_the_messages_in_the_guide_are_those_of_the_check():
     table = guide.split("| Message |")[1].replace("\\<", "<").replace("\\>", ">")
     for text in said:
         assert text in table
+
+
+def test_each_area_is_one_block_and_internal_is_the_last():
+    names = [name for name in locales.read_source(ROOT / "locales").texts]
+    areas = [area for area, _names in groupby(name.split(".")[0] for name in names)]
+    assert len(areas) == len(set(areas))
+    assert areas[-1] == "internal"
+
+
+def test_the_guide_names_every_area():
+    guide = (ROOT / "locales" / "README.md").read_text(encoding="utf-8")
+    table = guide.partition("## Where a text is used")[2].partition("\n\nWhen")[0]
+    named = set(re.findall(r"`(\w+)`", re.sub(r"(?m)^(\|[^|]*\|).*", r"\1", table)))
+    used = {name.split(".")[0] for name in locales.read_source(ROOT / "locales").texts}
+    assert named == used - {"language"}

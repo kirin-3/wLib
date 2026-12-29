@@ -1347,13 +1347,21 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
 
         player_dir = os.path.join(data_dir, "web-player", str(gid))
         if os.path.isdir(player_dir) and not os.path.islink(player_dir):
-            _ = add_unit("web_player", player_dir, f"{title} (player)", (gid, "player"))
+            _ = add_unit(
+                "web_player",
+                player_dir,
+                msg("storage.item.player", title=title),
+                (gid, "player"),
+            )
             has_any_part = True
 
         sandbox_dir = os.path.join(data_dir, "sandbox", str(gid))
         if os.path.isdir(sandbox_dir) and not os.path.islink(sandbox_dir):
             _ = add_unit(
-                "sandboxes", sandbox_dir, f"{title} (sandbox)", (gid, "sandbox")
+                "sandboxes",
+                sandbox_dir,
+                msg("storage.item.sandbox", title=title),
+                (gid, "sandbox"),
             )
             has_any_part = True
 

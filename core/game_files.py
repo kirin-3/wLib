@@ -646,8 +646,8 @@ def _plan_entry(
                     "common.named_reason", name=part["label"], reason=problem
                 )
             if part["in_use_warning"]:
-                main["in_use_warning"] = (
-                    f"{main['in_use_warning']} {part['in_use_warning']}".strip()
+                main["in_use_warning"] = msg_join(
+                    filter(None, (main["in_use_warning"], part["in_use_warning"]))
                 )
     return main
 

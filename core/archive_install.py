@@ -4492,7 +4492,7 @@ def _place_folder(
             os.makedirs(staging, exist_ok=True)
         # A rename that failed means a copy after all, so it needs the room.
         ensure_free_space(staging, required_bytes)
-    progress("copying")
+    progress(msg("add.progress.copying"))
     _ = copy_tree_parallel(source, staging, workers, cancel)
     return ""
 

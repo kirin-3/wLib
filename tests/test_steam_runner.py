@@ -396,9 +396,10 @@ def test_steam_runner_records_an_older_default_part(monkeypatch, tmp_path):
 @pytest.mark.parametrize("command", ["", "after-command"])
 @pytest.mark.parametrize("fails", [False, True])
 def test_steam_runner_makes_the_automatic_save_backup(
-    monkeypatch, tmp_path, command, fails
+    monkeypatch, tmp_path, command, fails, in_language
 ):
     from core import database, desktop_notify, game_saves, launch_commands, launcher
+    from core.messages import msg
     from core.save_backup_folder import current_root, game_backup_dir
 
     exe = tmp_path / "game.sh"
@@ -429,7 +430,9 @@ def test_steam_runner_makes_the_automatic_save_backup(
     def slow_backup(*args, **kwargs):
         time.sleep(0.3)
         if fails:
-            raise game_saves.GameSavesError("Backup failed: disk full")
+            raise game_saves.GameSavesError(
+                msg("tools.message.backup_failed", reason="disk full")
+            )
         info = real(*args, **kwargs)
         order.append("backup")
         return info
@@ -461,6 +464,10 @@ def test_steam_runner_makes_the_automatic_save_backup(
         if fails
         else []
     )
+    if fails:
+        assert in_language()(notifications[0][1]) == (
+            "⟦Steam game: ⟦Backup failed: disk full⟧⟧"
+        )
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")

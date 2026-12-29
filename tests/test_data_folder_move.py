@@ -24,6 +24,7 @@ from core import data_folder as df
 from core import data_folder_move as mv
 from core import data_folder_start as start
 from core.instance_lock import DATA_USE_LOCK_FILE, acquire_instance_lock, lock_file
+from core.messages import msg
 from tests.data_folder_helpers import (
     GAMES,
     fill,
@@ -1144,3 +1145,17 @@ def test_no_file_is_open_to_others_during_the_copy(
     _ = move(base, request(base, target))
     assert modes == {0}
     assert in_use(base) == target
+
+
+def test_what_the_move_says_at_the_start_is_translated(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_language
+) -> None:
+    said = msg("window.data_folder.move_cancelled")
+    monkeypatch.setattr(start, "perform_move", lambda _base, _move: said)
+    monkeypatch.setattr(
+        "core.data_folder_ui.run_with_progress",
+        lambda _target, make, run: run(make(lambda *_step: None)),
+    )
+    record = request(base, tmp_path / "new")
+    problem = start._move(str(base), record)  # pyright: ignore[reportPrivateUsage]
+    assert in_language()(problem) == f"⟦{said}⟧"

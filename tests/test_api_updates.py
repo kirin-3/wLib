@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from core.api import Api, normalize_version
+from core.messages import msg
 from core.scraper import Scraper
 from core.database import (
     RPGMAKER_LINUX_RUNNER_SETTING,
@@ -665,6 +666,24 @@ def test_download_cheat_engine_preserves_existing_install_on_download_failure(
     assert "network down" in str(result["error"])
     assert existing_executable.read_bytes() == b"old engine"
     assert not list(ce_dir.parent.glob("CheatEngine-download-*"))
+
+
+def test_a_failed_restore_of_cheat_engine_is_translated(
+    monkeypatch, tmp_path, in_language
+):
+    _redirect_cheat_engine_dir(monkeypatch, tmp_path)
+    api = Api()
+    restore = msg(
+        "settings.message.failed_to_restore_previous_cheat_engine", reason="x"
+    )
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *_a, **_k: (_ for _ in ()).throw(OSError("network down")),
+    )
+    monkeypatch.setattr(api, "_restore_cheat_engine_backup", lambda *_a: restore)
+    error = api.download_cheat_engine()["error"]
+    assert error == f"network down; {restore}"
+    assert in_language()(error) == f"network down; ⟦{restore}⟧"
 
 
 def test_download_cheat_engine_preserves_existing_install_when_verification_fails(
@@ -3210,7 +3229,7 @@ def test_open_url_with_targeted_tls_fallback_retries_komodo_with_intermediate(
 
 
 def test_install_rpgmaker_rtp_reports_manual_guidance_when_tls_fallback_fails(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, in_language
 ):
     api = Api()
     prefix_path = tmp_path / "prefix"
@@ -3246,6 +3265,9 @@ def test_install_rpgmaker_rtp_reports_manual_guidance_when_tls_fallback_fails(
     assert result["success"] is True
     assert "official RPG Maker file host" in error_text
     assert "https://www.rpgmakerweb.com/run-time-package" in error_text
+    # The reason for each package is in the language of the page.
+    translated = str(in_language()(rtp_status["error"]))
+    assert translated.count(": ⟦") == error_text.count("official RPG Maker file host")
 
 
 def test_install_rpgmaker_rtp_recovers_from_interrupted_download(monkeypatch, tmp_path):

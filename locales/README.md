@@ -40,8 +40,7 @@ The first part of a name is the area of the app:
 | `game` | The window of one game |
 | `tools` | Mods, saves, recipes, and the tools for RPG Maker, Unity and videos |
 | `discover`, `updates`, `downloads`, `stats` | The pages with these names |
-| `add` | Adding games: the dialog, a folder of games, other apps, DLsite |
-| `install` | Installing a game from an archive |
+| `add` | Adding games: the dialog, a folder of games, other apps, DLsite, and installing a game from an archive |
 | `storage`, `sync`, `backup`, `extension`, `diagnostics` | The pages with these names; `backup` is Import / Export |
 | `news` | What's new, and updates of wLib itself |
 | `setup` | The steps of the first start |
