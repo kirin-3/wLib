@@ -20,10 +20,9 @@ from core.host_platform import (
     is_linux,
     is_windows,
 )
-from core.messages import msg
+from core.i18n import t
 
 KEEP_AWAKE_SETTING = "keep_awake_downloads"
-REASON = msg("common.message.downloading")
 # Battery power and the end of a download that the queue did not report.
 RECHECK_SECONDS = 30.0
 
@@ -254,9 +253,11 @@ class KeepAwake:
     def held(self) -> bool:
         return self._held is not None
 
-    def hold(self, reason: str = REASON) -> bool:
+    def hold(self) -> bool:
         if self._held is not None:
             return True
+        # Plain text: D-Bus refuses a message, which is not exactly a `str`.
+        reason = t("common.message.downloading")
         for service in self._services:
             try:
                 if service.hold(reason):

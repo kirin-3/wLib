@@ -49,6 +49,18 @@ def test_the_next_service_is_tried(error):
     assert "release" not in first.log + second.log
 
 
+def test_the_reason_is_plain_text_in_the_language(in_language):
+    # D-Bus refuses an argument that is not exactly a `str`.
+    reasons = []
+    service = FakeService("one")
+    service.hold = lambda reason: reasons.append(reason) or True
+    assert KeepAwake([service]).hold()
+    in_language("tr", {"common.message.downloading": "İndiriliyor"})
+    assert KeepAwake([service]).hold()
+    assert reasons == ["Downloading", "İndiriliyor"]
+    assert [type(reason) for reason in reasons] == [str, str]
+
+
 def test_no_service_is_logged_once(capsys):
     keep = KeepAwake([FakeService("one", works=False)])
     assert not keep.hold()

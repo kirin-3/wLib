@@ -64,6 +64,7 @@ Everything between passes the message on. `t()` in Python is only for text that 
 - For all other code a message is English: `==`, `startswith()`, a key, `json.dumps()`, SQLite and `print()`.
 - It keeps its name in an exception, `str(exc)`, a dict, a copy and `pickle`. It loses it in `strip()`, a slice, `+`, `", ".join()` and an f-string with other text. It then shows in English.
 - A constant may call `msg()` when its module loads. It must not call `t()`, `shown()` or `file_type()`, because the language can change later.
+- D-Bus takes only an exact `str`, and refuses a message. Give it plain text from `t()`.
 
 | Value | Write |
 | --- | --- |
