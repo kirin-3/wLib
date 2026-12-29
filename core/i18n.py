@@ -415,16 +415,24 @@ def shown[T](value: T) -> T:
     return cast(T, _shown(value, language))
 
 
+# What an answer is mostly made of, and what can hold no message. A library of
+# 3,000 games has 400,000 of them, so they do not get a call each.
+_PLAIN = frozenset({str, int, float, bool, type(None)})
+
+
 def _shown(value: object, language: messages.Language) -> object:
     if isinstance(value, str):
         return value.in_language(language) if isinstance(value, Message) else value
     if isinstance(value, dict):
         return {
-            key: _shown(item, language)
+            key: item if type(item) in _PLAIN else _shown(item, language)
             for key, item in cast(dict[object, object], value).items()
         }
     if isinstance(value, list):
-        return [_shown(item, language) for item in cast(list[object], value)]
+        return [
+            item if type(item) in _PLAIN else _shown(item, language)
+            for item in cast(list[object], value)
+        ]
     if isinstance(value, tuple):
         return tuple(_shown(item, language) for item in cast(tuple[object, ...], value))
     return value
