@@ -28,7 +28,7 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | notes | What the user writes about a game | 笔记 | notlar | Notizen |
 | journal | The tab with notes and play sessions | 日志 | günlük | Tagebuch |
 | developer | | 开发者 | geliştirici | Entwickler |
-| engine | Ren'Py, Unity, RPG Maker … | 引擎 | motor | Engine |
+| engine | Ren'Py, Unity, RPG Maker … | 引擎 | oyun motoru | Engine |
 | rating | A score in stars | 评分 | puan | Bewertung |
 | review | What a user of a site wrote about a game | 评价 | inceleme | Rezension |
 | alias | Another title of a game | 别名 | diğer ad | Alias |
