@@ -2,8 +2,6 @@
 
 Each file here is one language. You don't need to write code, and you can do everything on the GitHub website.
 
-wLib does not show other languages yet, because most texts have no translation. What you translate now will be used once a language can be chosen.
-
 - `en.json` is the English text. Please don't change it, only read it.
 - Every other file is a translation. `tr.json` is Turkish, for example.
 
@@ -89,7 +87,7 @@ You may leave out `{{count}}` when a form reads better without it, such as "one 
 
 ## See your translation in wLib
 
-You need a wLib that shows languages. Until they are complete, that is a [run from source](../CONTRIBUTING.md#running-the-app-locally) with the environment variable `WLIB_LANGUAGES=1`.
+You can try your file in the wLib that you have, before you send it.
 
 1. Download your file. On GitHub, open it and choose "Download raw file".
 2. In wLib, open **Settings → Appearance** and choose **Choose file** next to "Try a translation file".

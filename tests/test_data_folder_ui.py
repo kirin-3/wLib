@@ -217,7 +217,6 @@ def test_the_windows_in_the_test_language(tmp_path: Path) -> None:
 from PyQt6.QtWidgets import QLabel, QPushButton
 from core import i18n
 from core.messages import msg
-os.environ["WLIB_LANGUAGES"] = "1"
 i18n.start("", sys.argv[1])
 assert i18n.language() == "en-XA"
 def whole(window):

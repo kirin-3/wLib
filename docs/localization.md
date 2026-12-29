@@ -2,10 +2,10 @@
 
 How text gets into `locales/`, and how Python and the page read it. The guide for translators is [locales/README.md](../locales/README.md), and [translation-words.md](translation-words.md) has the fixed translation of each term.
 
-**Languages are hidden** until all text is translated: `LANGUAGES_SHOWN = False` in `core/i18n.py`. wLib then shows English everywhere, whatever the computer, the saved settings or a tried file say, and Settings has no row for it. To see them, start wLib with `WLIB_LANGUAGES=1`:
+wLib starts in the language of the computer when it has it, and **Settings → Appearance → Language** changes it. To start a development run in another one on Linux, without a change to the computer:
 
 ```bash
-WLIB_LANGUAGES=1 WLIB_DATA_DIR=~/wlib-dev DEV_MODE=1 uv run python main.py
+LANGUAGE=de WLIB_DATA_DIR=~/wlib-dev DEV_MODE=1 uv run python main.py
 ```
 
 All text of the page is in these files: `ui/src/i18n/movedFiles.test.ts` refuses text in the code of every file of the page, also of a new one. `tests/test_moved_text.py` does the same for Python.
@@ -117,14 +117,19 @@ A row has its search words in `data-keywords`: `searchWords("settings.<row>.keyw
 
 1. Write it into `en.json`, beside the texts of the same place.
 2. Read it with `t()`, `tCount()` or `TText` in the page, and with `msg()` or `msg_count()` in Python.
-3. Bring the other languages up to date and check them:
+3. Bring the other languages up to date:
 
 ```bash
 python3 scripts/locales.py fill
+```
+
+4. Translate it into every language of `locales/`, with the words of [translation-words.md](translation-words.md), and look at it there with `?language=` ([below](#look-at-the-layout)). Then check the files:
+
+```bash
 python3 scripts/locales.py check
 ```
 
-`fill` adds new texts as `""`, removes the ones that English lost, and keeps the order of `en.json`. A test fails when it was forgotten. When you change what an English text says, its translations stay. This lists them for a release:
+A text that is still `""` shows in English, in the middle of a page in another language. `fill` adds new texts as `""`, removes the ones that English lost, and keeps the order of `en.json`. A test fails when it was forgotten. When you change what an English text says, its translations stay. This lists them for a release:
 
 ```bash
 python3 scripts/locales.py outdated tr --since v2.2.0
@@ -198,6 +203,8 @@ Other processes and early windows have no settings to read:
 
 **A changed language** (`utils/languageChange.ts`): the backend uses it at once, so the next refresh of the tray menu has it. The page loads again when `unloadBlocker()` finds nothing that would be lost ([rules](frontend.md#a-page-that-was-unloaded)): `load_page_again(state)` marks it as not loaded, so events wait, and changes `lang` in its address. Otherwise the row says that the language comes with the next start, and the page puts the new `lang` into its own address, for the case that it is unloaded in the tray before that.
 
+**The notice about the language** (`utils/languageNotice.ts`): an update can change the language of somebody who never asked for it. So a page that took the language of the computer says so once, with **Use English**. It does not show for a language that was chosen, or for a tried file. Setting `language_notice_seen` is saved when it shows and with every choice of a language, and stays on the device. [Frontend](frontend.md#a-page-that-was-unloaded) says how it comes back on a page that loads again.
+
 ## Try a translation file
 
 **Settings → Appearance → Try a translation file** shows wLib with a file from the computer, in place of wLib's own one for that language. The file is read when it is chosen, on **Load again** and at each start.
@@ -205,6 +212,8 @@ Other processes and early windows have no settings to read:
 - Texts that the file does not have come from wLib's own file, then from English. A text with a mistake shows in English, and Settings lists the first 50 of them with their lines.
 - When the file cannot be read, wLib keeps what it has and says why. At a start it then uses its own language.
 - wLib never writes to the file and sends it to nobody. The largest size is 4 MB.
+
+## Look at the layout
 
 To test a part of the app, use the test language. Each text is in brackets, has accents and is about 40 % longer. Text without brackets is not from `en.json`, and a missing bracket shows text that is cut off:
 
@@ -214,4 +223,6 @@ python3 scripts/locales.py pseudo /tmp/wlib-test-language
 
 Then choose `/tmp/wlib-test-language/en-XA.json` in Settings.
 
-In the browser preview (`npm run dev`), the key `wlib-mock-languages` in `localStorage` holds the languages, for example `[{"code":"de","name":"Deutsch"}]`, and `wlib-mock-language-texts` the texts of the page. `tests/localization_ui_check.js` uses them: it opens the views in the test language and finds text that is not from `en.json`, is cut off or lies on other text.
+In the browser preview (`npm run dev`), `?lang=de` in the address shows the page in German. The key `wlib-mock-languages` in `localStorage` can hold another list of languages, for example `[{"code":"en-XA","name":"[Test language]"}]`, and `wlib-mock-language-texts` other texts of the page.
+
+`tests/localization_ui_check.js` opens the views in the test language and finds text that is not from `en.json`, is cut off or lies on other text. With `?check=library&language=de` it does the same with the real texts of a language, and finds two more mistakes: a Chinese label with one character on each line, and a line break inside a word.

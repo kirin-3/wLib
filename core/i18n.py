@@ -17,6 +17,7 @@ Log files, diagnostics and bug reports stay in English: never use `t()` there.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -50,18 +51,12 @@ from core.translation_files import (
 LANGUAGE_SETTING = "language"
 # Device-local too: the path of the file of "Try a translation file", or "".
 TRANSLATION_FILE_SETTING = "translation_file"
-
-# Languages stay hidden until the UI and the text of Python are translated
-# (change localization-base, design D5). `localization-languages` changes it.
-LANGUAGES_SHOWN = False
-SHOW_VARIABLE = "WLIB_LANGUAGES"
+# Device-local too: "true" once the page has said that it took the language of
+# the computer, or the user chose a language (ui/src/utils/languageNotice.ts).
+LANGUAGE_NOTICE_SETTING = "language_notice_seen"
 LANGUAGE_ARGUMENT = "--language"
 # The page lists this many mistakes of a tried file.
 MAX_LISTED_PROBLEMS = 50
-
-
-def languages_shown() -> bool:
-    return LANGUAGES_SHOWN or os.environ.get(SHOW_VARIABLE) == "1"
 
 
 @dataclass(frozen=True)
@@ -100,6 +95,9 @@ _setting = ""
 _tried: TriedFile | None = None
 _source: Source | None = None
 _files: dict[str, CheckedFile] = {}
+_names: dict[str, str] = {}
+_NAME_WITHIN = 4096
+_NAME_LINE = re.compile(rb'"language\.name":\s*("(?:[^"\\]|\\.)*")')
 
 
 def reset_for_tests() -> None:
@@ -107,6 +105,7 @@ def reset_for_tests() -> None:
     with _lock:
         _in_use, _setting, _tried, _source = _InUse(), "", None, None
         _files.clear()
+        _names.clear()
 
 
 # --- the files --------------------------------------------------------------
@@ -150,6 +149,23 @@ def _shipped(code: str) -> CheckedFile:
         return checked
 
 
+def _name_of(code: str) -> str:
+    """The name of a language, from the first lines of its file. A check of the
+    whole file takes 100 ms, and Settings asks for every name at each start."""
+    known = _names.get(code)
+    if known is None:
+        path = translation_files.file_path(messages.locales_dir(), code)
+        try:
+            with open(path, "rb") as file:
+                found = _NAME_LINE.search(file.read(_NAME_WITHIN))
+            name = cast(object, json.loads(found[1])) if found else ""
+            known = str(name).strip()
+        except (OSError, ValueError):
+            known = ""
+        _names[code] = known
+    return known
+
+
 def languages() -> list[Language]:
     """Every language that wLib has, English first."""
     english = english_texts().get(
@@ -157,9 +173,8 @@ def languages() -> list[Language]:
     )  # i18n-ignore: the name of the language
     found = [Language(SOURCE_CODE, english)]
     for code in translation_files.language_codes(messages.locales_dir()):
-        checked = _shipped(code)
-        if not checked.broken:
-            found.append(Language(code, checked.language))
+        if name := _name_of(code):
+            found.append(Language(code, name))
     return found
 
 
@@ -195,11 +210,16 @@ def match_language(preferred: Sequence[str], available: Sequence[str]) -> str:
     return SOURCE_CODE
 
 
+def computer_languages() -> Sequence[str]:
+    """Tests replace it, so that they do not depend on their computer."""
+    return host_platform.preferred_languages()
+
+
 def _own_language(setting: str) -> str:
     """The language without a tried file."""
     codes = language_codes()
     if setting not in codes:
-        setting = match_language(host_platform.preferred_languages(), codes)
+        setting = match_language(computer_languages(), codes)
     broken = setting != SOURCE_CODE and _shipped(setting).broken
     return SOURCE_CODE if broken else setting
 
@@ -207,21 +227,20 @@ def _own_language(setting: str) -> str:
 def _apply() -> None:
     """Work out the language in use. Runs with the lock."""
     global _in_use
-    code, from_file = SOURCE_CODE, False
+    from_file = False
     texts: Mapping[str, str] = {}
-    if languages_shown():
-        checked = _tried.checked if _tried is not None else None
-        code = checked.code if checked is not None else _own_language(_setting)
-        if code != SOURCE_CODE and os.path.isfile(
-            translation_files.file_path(messages.locales_dir(), code)
-        ):
-            texts = _shipped(code).texts
-        if checked is not None:
-            # What the file has not got comes from wLib's own file. What is
-            # wrong in it shows in English, so the translator sees it.
-            wrong = {problem.name for problem in checked.problems}
-            own = {name: text for name, text in texts.items() if name not in wrong}
-            texts, from_file = {**own, **checked.texts}, True
+    checked = _tried.checked if _tried is not None else None
+    code = checked.code if checked is not None else _own_language(_setting)
+    if code != SOURCE_CODE and os.path.isfile(
+        translation_files.file_path(messages.locales_dir(), code)
+    ):
+        texts = _shipped(code).texts
+    if checked is not None:
+        # What the file has not got comes from wLib's own file. What is wrong
+        # in it shows in English, so the translator sees it.
+        wrong = {problem.name for problem in checked.problems}
+        own = {name: text for name, text in texts.items() if name not in wrong}
+        texts, from_file = {**own, **checked.texts}, True
     _in_use = _InUse(
         messages.Language(code, language_rule(code) or ENGLISH.rule, texts),
         from_file,
@@ -236,13 +255,12 @@ def start(setting: object, tried_path: object) -> None:
         _setting = setting if isinstance(setting, str) else ""
         path = tried_path if isinstance(tried_path, str) else ""
         _tried = None
-        if path and languages_shown():
+        if path:
             _tried = _read_tried(path)
             if _tried.error:
                 print(f"[wLib] The tried translation file: {_tried.error}")
         _apply()
-        if languages_shown():
-            print(f"[wLib] Language: {_in_use.language.code}")
+        print(f"[wLib] Language: {_in_use.language.code}")
 
 
 def start_from_computer() -> None:

@@ -7,9 +7,6 @@ export type ToastType = "info" | "success" | "error";
 export interface ToastAction {
   label: string;
   run: () => void;
-  /** Set when the button only opens this page. Such a notice can come back after
-   *  the page was unloaded in the tray. */
-  route?: string | undefined;
 }
 
 export interface Toast {
@@ -28,11 +25,14 @@ export interface Toast {
   onExpire?: (() => void | Promise<void>) | undefined;
   timeoutMs?: number | undefined;
   held?: boolean | undefined;
+  /** Set when the page can make the notice again from its name and one value, with its
+   *  button and in the language of the page (`notices` in utils/pageAppState.ts). */
+  again?: { name: string; value?: string } | undefined;
 }
 
 /** Whether a notice can come back on a page that loads again (utils/pageAppState.ts). */
 export const toastComesBack = (toast: Toast): boolean =>
-  !toast.undo && !toast.onExpire && (!toast.action || !!toast.action.route);
+  !toast.undo && !toast.onExpire && (!toast.action || !!toast.again);
 
 export const toasts = reactive<Toast[]>([]);
 let nextToastId = 1;
@@ -77,7 +77,7 @@ export const followPageVisibility = (): void => {
 
 // "Stopped" and "resumed" for the same game: only the last one is true. The
 // older offer ends as if its time ran out, so its onExpire still runs.
-const closeToastsWithKey = (key: string | undefined): void => {
+export const closeToastsWithKey = (key: string | undefined): void => {
   if (!key) return;
   for (const id of toasts.filter((toast) => toast.key === key).map((toast) => toast.id)) dismissToast(id);
 };
@@ -167,6 +167,7 @@ export const notify = (
     key?: string;
     /** No timer: it stays until the user closes it, as an error does. */
     stays?: boolean;
+    again?: Toast["again"];
   } = {},
 ): number => {
   closeToastsWithKey(options.key);
@@ -178,7 +179,7 @@ export const notify = (
   }
   const id = nextToastId++;
   const timeoutMs = type === "error" || options.stays ? undefined : action ? ACTION_TOAST_MS : PLAIN_TOAST_MS;
-  toasts.push({ id, key: options.key, type, title, message, action, timeoutMs, held: false });
+  toasts.push({ id, key: options.key, type, title, message, action, timeoutMs, held: false, again: options.again });
   if (timeoutMs !== undefined) startToastTimer(id, timeoutMs);
   return id;
 };

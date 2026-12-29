@@ -56,12 +56,14 @@ async page => {
 
   let part = 'setup';
 
-  // The test language of `scripts/locales.py pseudo`, from the English texts of the page.
-  const english = await page.evaluate(async () => {
+  // The texts of wLib, from locales/.
+  const shipped = await page.evaluate(async () => {
     const code = await (await fetch('/src/i18n/index.ts')).text();
-    const file = /"([^"]*locales\/en\.json[^"]*)"/.exec(code)[1];
-    return { ...(await import(file)).default };
+    const file = /"([^"]*locales\/)en\.json[^"]*"/.exec(code)[1];
+    return Object.fromEntries(await Promise.all(['en', 'de', 'tr', 'zh-CN'].map(async code => [code, { ...(await import(`${file}${code}.json?import`)).default }])));
   });
+  const english = shipped.en;
+  // The test language of `scripts/locales.py pseudo`.
   const FROM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz', TO = 'ÅƁÇÐÉƑĜĤÎĴĶĻṀÑÖÞǪŔŜŢÛṼŴẊÝŽåƀçðéƒĝĥîĵķļɱñöþǫŕšţûṽŵẋýž';
   const pseudo = text => {
     const parts = text.split(/(\{\{[^{}]*\}\}|<\/?[a-z][a-z0-9_]*>)/);
@@ -688,18 +690,102 @@ async page => {
       return `ok, ${texts} texts of ${wanted.join(', ')}`;
     }
 
-    part = 'hidden languages';
-    await start('/settings');
-    await page.locator('[data-settings-row="appearance-static-1"], [data-settings-row^="appearance-"]').first().waitFor({ state: 'attached' });
-    await page.waitForTimeout(500);
-    check(await row('language').count() === 0 && await row('translation-file').count() === 0, 'The rows show while languages are hidden');
-    const search = page.locator('#settings-search-desktop');
-    await search.fill('sprache');
-    await page.waitForTimeout(300);
-    check(await row('language').count() === 0, 'The search finds the hidden row');
-    await search.fill('');
+    part = 'the notice about the language';
+    const notice = page.getByText(shipped.de['frame.language_notice.wlib_uses_the_language'], { exact: true });
+    const useEnglish = page.getByRole('button', { name: shipped.de['frame.language_notice.use_english'], exact: true });
+    const settingsNow = name => page.evaluate(([key, name]) => JSON.parse(localStorage.getItem(key))[name], [SETTINGS, name]);
+    const taken = { onboarding: 'done', language_notice_seen: false };
+    // `start` loads the page twice, and the first one would show the notice.
+    const startWith = async (settings, path, search) => {
+      await set(SETTINGS, { onboarding: 'done', whats_new_seen_version: '2.1.0' });
+      await start(path, search);
+      await set(SETTINGS, settings);
+      await page.reload();
+      await statsLink.waitFor();
+    };
+    await set('wlib-mock-onboarding', { status: 'done' });
+    await startWith(taken, '/');
+    await page.waitForTimeout(1500);
+    check(await settingsNow('language_notice_seen') === false && await page.getByText(english['frame.language_notice.wlib_uses_the_language']).count() === 0, 'An English page has the notice');
+    await startWith(taken, '/', '?lang=de');
+    await notice.waitFor();
+    check(await settingsNow('language_notice_seen') === true, 'The notice would show again');
+    // The notice does not hold the page, and the next page is English and does not show it.
+    await mark();
+    await useEnglish.click();
+    await until('The page loads again', marked, false);
+    await until('An English page', htmlLang, 'en');
+    check(await settingsNow('language') === 'en' && await address() === '#/', `The address is ${await address()}`);
+    await start('/', '?lang=de');
+    await page.waitForTimeout(1500);
+    check(await notice.count() === 0, 'The notice shows a second time');
+
+    part = 'the notice while the page must stay';
+    await startWith(taken, '/settings', '?lang=de');
+    await notice.waitFor();
+    const own = page.getByPlaceholder(shipped.de['settings.library.play_statuses.replay_later']).first();
+    await own.fill('Noch nicht');
+    await mark();
+    await set(SAVE_FAIL, 'language');
+    await useEnglish.click();
+    await page.getByRole('alert').filter({ hasText: 'database is locked' }).waitFor();
+    check(await htmlLang() === 'de' && await marked() && await select.inputValue() === '', 'The language changed although it was not saved');
+    await set(SAVE_FAIL, null);
+    await startWith(taken, '/settings', '?lang=de');
+    await notice.waitFor();
+    await own.fill('Noch nicht');
+    await mark();
+    await useEnglish.click();
+    await page.getByText(shipped.de['frame.language_notice.next_start'], { exact: true }).waitFor();
+    check(await marked() && await own.inputValue() === 'Noch nicht', 'The typed text is gone');
+    await until('The row shows the choice, and the notice is gone', async () => [await select.inputValue(), await id('language-note').count(), await notice.count()], ['en', 1, 0]);
+
+    part = 'the notice and a choice in Settings';
+    await startWith(taken, '/settings', '?lang=de');
+    await notice.waitFor();
+    await select.selectOption('tr');
+    await until('The page loads again', htmlLang, 'tr');
+    await page.waitForTimeout(800);
+    check(await page.getByText(shipped.tr['frame.language_notice.wlib_uses_the_language']).count() === 0, 'The notice came back after a choice');
+
+    part = 'the notice beside the others';
+    const updated = (code, version = '2.1.0') => page.getByText(shipped[code]['frame.notice.wlib_updated_to_v'].replace('{{version}}', version), { exact: true });
+    const newLook = code => page.getByText(shipped[code]['frame.style_notice.wlib_has_a_new_look'], { exact: true });
+    await set('wlib-mock-app-version', '2.1.0');
+    await startWith({ ...taken, whats_new_seen_version: '2.0.0' }, '/settings', '?lang=de');
+    await notice.waitFor();
+    check(await updated('de').count() === 1 && await newLook('de').count() === 1, 'The other notices are missing');
+    await mark();
+    await select.selectOption('tr');
+    await until('The open notices do not hold the page', marked, false);
+    await until('The others come back in the new language', async () => [await updated('tr').count(), await newLook('tr').count()], [1, 1]);
+    check(await page.getByText(shipped.tr['frame.language_notice.wlib_uses_the_language']).count() === 0, 'The answered notice came back');
+    await page.getByRole('button', { name: shipped.tr['frame.style_notice.switch_to_classic'], exact: true }).click();
+    await page.getByRole('button', { name: shipped.tr['common.button.undo'], exact: true }).waitFor();
+    await mark();
+    await select.selectOption('de');
+    await id('language-note').waitFor();
+    check(await marked(), 'An Undo offer is lost');
+    await page.getByRole('button', { name: shipped.tr['common.button.undo'], exact: true }).click();
+
+    part = 'the notice waits for the first setup';
+    await set('wlib-mock-app-version', null);
+    await set('wlib-mock-onboarding', {});
+    await startWith({ language_notice_seen: false }, '/', '?lang=de');
+    const skip = page.getByRole('button', { name: shipped.de['setup.welcome.skip_setup'], exact: true });
+    await skip.waitFor();
+    await page.waitForTimeout(1000);
+    check(await notice.count() === 0 && await settingsNow('language_notice_seen') === false, 'The notice lies on the setup');
+    await skip.click();
+    await notice.waitFor();
+    await set('wlib-mock-onboarding', { status: 'done' });
+    await set(SETTINGS, { onboarding: 'done' });
 
     part = 'the rows';
+    const search = page.locator('#settings-search-desktop');
+    await start('/settings');
+    await select.waitFor();
+    check((await select.locator('option').allTextContents()).join('|') === 'Same as computer|English|Deutsch|Türkçe|简体中文', 'The languages of wLib');
     await set(LANGUAGES, languages);
     await start('/settings');
     await select.waitFor();

@@ -395,13 +395,14 @@ class SettingsMixin(ApiBase):
                 LINK_PRIVATE_WINDOW_SETTING: (
                     get_setting_fn(LINK_PRIVATE_WINDOW_SETTING) == "true"
                 ),
-                # Device-local (core/i18n.py): never exported or synced. The
-                # list is empty while languages are hidden, and then the page
-                # has no language row.
+                # Device-local (core/i18n.py): never exported or synced.
                 i18n.LANGUAGE_SETTING: str(get_setting_fn(i18n.LANGUAGE_SETTING) or ""),
+                i18n.LANGUAGE_NOTICE_SETTING: (
+                    get_setting_fn(i18n.LANGUAGE_NOTICE_SETTING) == "true"
+                ),
                 "languages": [
                     {"code": language.code, "name": language.name}
-                    for language in (i18n.languages() if i18n.languages_shown() else ())
+                    for language in i18n.languages()
                 ],
             }
 
@@ -689,6 +690,7 @@ class SettingsMixin(ApiBase):
                     "error": msg("settings.message.wlib_does_not_have_language"),
                 }
             language_choice = cast(str, raw_language)
+        language_notice_seen = settings_map.get(i18n.LANGUAGE_NOTICE_SETTING) is True
         # Device-local link browser settings (design D8): length limit, no
         # control characters, boolean/"true"/"false" for the private switch.
         link_browser_updates: dict[str, str] = {}
@@ -1389,6 +1391,10 @@ class SettingsMixin(ApiBase):
                 pending[CLOSE_BEHAVIOR_SETTING] = close_choice
             if language_choice is not None:
                 pending[i18n.LANGUAGE_SETTING] = language_choice
+            if language_notice_seen or language_choice is not None:
+                # Who chose a language, also "Same as computer", needs no
+                # notice about it later.
+                pending[i18n.LANGUAGE_NOTICE_SETTING] = "true"
             if KEEP_AWAKE_SETTING in settings_map:
                 pending[KEEP_AWAKE_SETTING] = (
                     "true" if settings_map[KEEP_AWAKE_SETTING] is True else "false"

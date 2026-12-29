@@ -17,8 +17,6 @@ from core.i18n import file_type
 from core.messages import msg
 from core.page_unload import page_state
 
-_HIDDEN = msg("settings.message.languages_not_shown")
-
 
 class LanguageMixin(ApiBase):
     @python_only
@@ -63,8 +61,6 @@ class LanguageMixin(ApiBase):
 
     def choose_translation_file(self) -> dict[str, object]:
         """Ask for a file and use it. One that cannot be used changes nothing."""
-        if not i18n.languages_shown():
-            return {"success": False, "error": _HIDDEN}
         tried = i18n.tried_file()
         directory = os.path.dirname(tried.path) if tried is not None else ""
         file_types = (

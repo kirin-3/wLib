@@ -118,6 +118,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   lc_plus_detected_at: "",
   lc_plus_check: "ready",
   whats_new_seen_version: "",
+  language_notice_seen: true,
   link_browser: "",
   link_browser_name: "",
   link_private_window: false,
@@ -227,8 +228,11 @@ export const isActionableVersion = (value: unknown): boolean => {
   return !["", "unknown", "n/a", "na", "none", "null"].includes(normalized);
 };
 
-// `wlib-mock-languages` holds a list of { code, name }: without it languages are hidden, as in the app.
-const mockLanguages = (): SettingsResponse["languages"] => JSON.parse(localStorage.getItem("wlib-mock-languages") || "[]") as SettingsResponse["languages"];
+// As in the app. `wlib-mock-languages` can hold another list of { code, name }.
+const MOCK_LANGUAGES: SettingsResponse["languages"] = [
+  { code: "en", name: "English" }, { code: "de", name: "Deutsch" }, { code: "tr", name: "Türkçe" }, { code: "zh-CN", name: "简体中文" },
+];
+const mockLanguages = (): SettingsResponse["languages"] => JSON.parse(localStorage.getItem("wlib-mock-languages") || "null") as SettingsResponse["languages"] | null ?? MOCK_LANGUAGES;
 
 export const normalizeMockSettings = (value: unknown): SettingsResponse => {
   const source = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -387,6 +391,8 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     link_browser_name: typeof source.link_browser_name === "string" ? source.link_browser_name.trim() : "",
     link_private_window: source.link_private_window === true || source.link_private_window === "true",
     language: typeof source.language === "string" ? source.language : "",
+    // Seen unless a check says false, or each check in another language would get the notice.
+    language_notice_seen: source.language_notice_seen !== false,
     languages: mockLanguages(),
     graphics_rendering: normalizeGraphicsRendering(source.graphics_rendering),
     graphics_fallback: normalizeGraphicsFallback(source.graphics_fallback),

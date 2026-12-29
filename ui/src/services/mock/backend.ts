@@ -2275,6 +2275,7 @@ export class MockBackend {
         const mergedSettings: Record<string, unknown> = {
           ...readMockSettings(),
           ...payload,
+          ...("language" in payload ? { language_notice_seen: true } : {}),
         };
         if (
           Object.prototype.hasOwnProperty.call(payload, "rpgmaker_linux_runner_path") &&

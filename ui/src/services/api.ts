@@ -2943,6 +2943,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   link_private_window?: boolean;
   /** Device-local: the code of a language of wLib, "" for "Same as computer". */
   language?: string;
+  /** Device-local: the notice that wLib took the language of the computer has shown. A saved `language` sets it too. */
+  language_notice_seen?: true;
   /** Device-local. Applies at the next start; Automatic clears graphics_fallback. */
   graphics_rendering?: GraphicsRendering;
 }
@@ -3432,7 +3434,9 @@ export interface SettingsResponse extends GamescopeSettings {
   link_private_window: boolean;
   /** Device-local: the code of a language of wLib, "" for "Same as computer". */
   language: string;
-  /** Read-only: every language of wLib, each with its own name for itself. Empty while languages are hidden. */
+  /** Device-local: the notice about the language (utils/languageNotice.ts) has shown, or the user chose one. */
+  language_notice_seen: boolean;
+  /** Read-only: every language of wLib, each with its own name for itself. */
   languages: { code: string; name: string }[];
   /** Device-local: Automatic (GPU) or Software. Applies at the next start. */
   graphics_rendering: GraphicsRendering;

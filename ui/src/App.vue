@@ -48,7 +48,9 @@ import {
 } from "@tabler/icons-vue";
 import { api, onWebviewReady, type ApiErrorResult, type CloseWorkItem, type DataFolderInfo, type DownloadOffer, type GameRecord } from "./services/api";
 import { APP_RELEASE_EVENT, isNewerVersion } from "./utils/appVersion";
-import { showStyleNotice } from "./utils/styleNotice";
+import { showStyleNotice, STYLE_NOTICE } from "./utils/styleNotice";
+import { decideLanguageNotice, showLanguageNotice } from "./utils/languageNotice";
+import { LANGUAGE_NOTICE, textsFromFile } from "./utils/showLanguage";
 import { styleWasChosen } from "./utils/stylePreference";
 import { decideStyleNotice, decideWhatsNew } from "./utils/whatsNew";
 import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
@@ -93,7 +95,7 @@ import UpdateDownloadModal from "./components/modals/UpdateDownloadModal.vue";
 import { useOnboarding } from "./composables/useOnboarding";
 import { openModalCount, takeDropFor, useNativeDropListener } from "./composables/useNativeDrop";
 import {useUpdateDownloads} from "./composables/useUpdateDownloads";
-import { t, tCountPlain } from "./i18n";
+import { pageLanguage, t, tCountPlain } from "./i18n";
 const updateDownloads = useUpdateDownloads();
 const onboarding = useOnboarding();
 // Keep remote media out of the renderer until both startup reads finish.
@@ -551,6 +553,14 @@ const continueUnloadedPage = async (): Promise<boolean> => {
   });
   return resumed;
 };
+/** "wLib updated to v2.2.0", with a button for what is new. */
+const UPDATED_NOTICE = "updated";
+const showUpdatedNotice = (version: string) => {
+  notify(t("frame.notice.wlib_updated_to_v", { version }), "info", "", {
+    label: t("frame.notice.see_whats_new"),
+    run: () => void router.push("/whats-new"),
+  }, { again: { name: UPDATED_NOTICE, value: version } });
+};
 keepAppState({
   notifiedFinishedIds,
   notifiedAbandonedIds,
@@ -559,7 +569,7 @@ keepAppState({
     read: () => ({ lastUpdateProgress, firstUpdatePollDone, wasUpdateRunning, lastInfoRefreshToast, lastSyncProblem }),
     write: (kept) => ({ lastUpdateProgress, firstUpdatePollDone, wasUpdateRunning, lastInfoRefreshToast, lastSyncProblem } = kept),
   },
-  openPage: (path) => void router.push(path),
+  notices: { [UPDATED_NOTICE]: showUpdatedNotice, [STYLE_NOTICE]: showStyleNotice, [LANGUAGE_NOTICE]: showLanguageNotice },
   downloads: updateDownloads,
 });
 
@@ -869,9 +879,9 @@ const handleUpdateTrialPlaytimeTick = (event: Event) => {
   );
 };
 
-// One toast after an update to a version with release notes, and one after the
-// update that brought the New style. A fresh install only records the version,
-// and the toasts wait until onboarding closes.
+// One toast after an update to a version with release notes, one after the update
+// that brought the New style, and one when wLib took the language of the computer.
+// A fresh install only records the version, and the toasts wait until onboarding closes.
 const showWhatsNewNotice = async (
   onboardingState: Promise<OnboardingStateResponse | null>,
   onboardingStarted: Promise<boolean>,
@@ -892,7 +902,10 @@ const showWhatsNewNotice = async (
     };
     const decision = decideWhatsNew({ ...start, notedVersions: bundledNoteVersions() });
     const styleNotice = decideStyleNotice({ ...start, styleChosen: styleWasChosen() });
-    if (decision.show || styleNotice) {
+    const languageNotice = decideLanguageNotice({
+      shown: pageLanguage(), fromFile: textsFromFile, chosen: settings?.language || "", seen: settings?.language_notice_seen !== false,
+    });
+    if (decision.show || styleNotice || languageNotice) {
       await onboardingStarted;
       if (onboarding.open.value) {
         await new Promise<void>((resolve) => {
@@ -908,13 +921,13 @@ const showWhatsNewNotice = async (
       await api.saveSettings({ whats_new_seen_version: decision.record });
     }
     if (decision.show) {
-      notify(t("frame.notice.wlib_updated_to_v", { version: decision.version }), "info", "", {
-        label: t("frame.notice.see_whats_new"),
-        route: "/whats-new",
-        run: () => void router.push("/whats-new"),
-      });
+      showUpdatedNotice(decision.version);
     }
     if (styleNotice) showStyleNotice();
+    if (languageNotice) {
+      await api.saveSettings({ language_notice_seen: true });
+      showLanguageNotice();
+    }
   } catch (error) {
     console.error("Could not check the update notice", error);
   }

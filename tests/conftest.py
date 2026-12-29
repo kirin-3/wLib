@@ -97,11 +97,13 @@ def _fresh_main_window():
 
 @pytest.fixture(autouse=True)
 def _english(monkeypatch):
-    """Each test starts in English with languages hidden, and an unknown name of
-    a text is an error (core/messages.py)."""
+    """Each test starts in English, whatever the computer is set to, and so does
+    a process that a test starts. An unknown name of a text is an error
+    (core/messages.py)."""
     from core import i18n, messages
 
-    monkeypatch.delenv(i18n.SHOW_VARIABLE, raising=False)
+    monkeypatch.setattr(i18n, "computer_languages", lambda: [])
+    monkeypatch.setenv("LANGUAGE", "en")
     monkeypatch.setattr(messages, "strict", True)
     messages._named.clear()
     i18n.reset_for_tests()
@@ -111,9 +113,9 @@ def _english(monkeypatch):
 
 @pytest.fixture
 def test_languages(tmp_path_factory, monkeypatch):
-    """Languages are shown, and wLib has English and the ones of
-    tests/fixtures/locales/. The computer is English. Gives the folder."""
-    from core import host_platform, i18n, messages
+    """wLib has English and the languages of tests/fixtures/locales/. Gives the
+    folder."""
+    from core import messages
 
     folder = tmp_path_factory.mktemp("locales")
     root = Path(ROOT_DIR)
@@ -122,9 +124,7 @@ def test_languages(tmp_path_factory, monkeypatch):
         *(root / "tests/fixtures/locales").glob("*.json"),
     ):
         shutil.copy(source, folder)
-    monkeypatch.setenv(i18n.SHOW_VARIABLE, "1")
     monkeypatch.setattr(messages, "locales_dir", lambda: str(folder))
-    monkeypatch.setattr(host_platform, "preferred_languages", lambda: ["en-US"])
     return folder
 
 
