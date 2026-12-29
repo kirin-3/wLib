@@ -173,7 +173,7 @@ const installCancellable = ref(false);
 const cancelRequested = ref(false);
 // Whole percent of the archive extracted or the file copied, or null while the size is unknown.
 const installPercent = computed(() =>
-  installMeasured.value && installTotal.value > 0
+  installMeasured.value && sourceKind.value !== "folder" && installTotal.value > 0
     ? Math.min(99, Math.floor((installDone.value / installTotal.value) * 100))
     : null,
 );

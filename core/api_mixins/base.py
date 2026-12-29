@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import sqlite3
@@ -329,6 +330,12 @@ class UpdateCheckSink:
 # Auto detect starts these on Linux without Wine or Proton (the UI has the same
 # list in utils/launchMode.ts).
 _AUTO_NATIVE_EXTENSIONS = (".sh", ".jar", ".html", ".htm", ".swf")
+
+
+def _webview_file_type(entry: str) -> str:
+    """Pywebview refuses a picker entry with a mark in its label, such as "Game-List"."""
+    label, bracket, patterns = entry.partition("(")
+    return " ".join(re.sub(r"[^\w ]+", " ", label).split()) + f" {bracket}{patterns}"
 
 
 def _custom_command_beside_wine(game: Mapping[str, object]) -> bool:
@@ -1360,7 +1367,7 @@ class ApiBase:
                 dialog_type,
                 allow_multiple=multiple,
                 directory=start_directory,
-                file_types=file_types,
+                file_types=[_webview_file_type(entry) for entry in file_types],
             )
         else:
             result = self.window.create_file_dialog(

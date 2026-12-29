@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { useLanguage } from "../i18n/index.ts";
 import type { DownloadErrorHint, DownloadFailureCode, DownloadQueueJob, DownloadQueueState, UpdateDownloadJob } from "../services/api";
 import {
   FAILURE_ACTION_LABELS,
@@ -209,6 +210,17 @@ test("a failure says how far the download got", () => {
   const disk = failureInfo(job({ state: "attention", error_code: "disk", bytes_done: 0, bytes_total: 10 * MIB }), 2 * MIB);
   assert.match(disk.sentence, /needs 10\.0 MiB and 2\.0 MiB is free/);
   assert.match(failureInfo(job({ state: "attention", error_code: "unknown", error_text: "Odd" })).sentence, /^Odd\./);
+});
+
+test("an unknown failure shows its reason, with the full stop that English had", context => {
+  context.after(() => useLanguage("en", {}, []));
+  const sentence = (error_text: string, bytes_done = 0) => failureInfo(job({ state: "attention", error_code: "unknown", error_text, bytes_done, bytes_total: 100 })).sentence;
+  assert.equal(sentence("Odd"), "Odd.");
+  assert.equal(sentence("Odd."), "Odd.");
+  assert.equal(sentence("Odd.", 43), "Odd.. It stopped at 43%.");
+  useLanguage("tr", {}, []);
+  assert.equal(sentence("Garip"), "Garip");
+  assert.equal(sentence("Bekleniyor..."), "Bekleniyor...");
 });
 
 test("progress text with known and unknown sizes", () => {

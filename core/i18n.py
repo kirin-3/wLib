@@ -392,9 +392,9 @@ def format_number(value: float, decimals: int = 0) -> str:
 
 def file_type(name: str, patterns: str) -> str:
     """An entry of a file picker, "Images (*.png;*.jpg)", in the language in use.
-    Pywebview takes only letters, digits and spaces before the bracket."""
+    A bracket, `|` or `;` in the label would break the entry."""
     label = " ".join(
-        re.sub(r"[^\w ]+", " ", t(name)).split()
+        re.sub(r"[()|;\r\n]+", " ", t(name)).split()
     )  # i18n-ignore: the caller has it
     return f"{label} ({patterns})"
 

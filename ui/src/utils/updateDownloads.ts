@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { endSentence, t } from "../i18n/index.ts";
+import { addFullStop, t } from "../i18n/index.ts";
 import type { DownloadErrorHint, DownloadReview, DownloadSite, DownloadSiteOption, GameRecord, UpdateBuild, UpdateMirror } from "../services/api";
 import { isInstalled } from "./libraryGames.ts";
 
@@ -154,7 +154,7 @@ export function downloadFailureMessage(error: string, hint: DownloadErrorHint = 
     case "f95_sign_in":
     case "sign_in": return t("downloads.error.f95_sign_in", { error });
     case "challenge":
-    case "timed_out": return endSentence(error);
+    case "timed_out": return addFullStop(error);
     case "open_in_browser": return t("downloads.error.open_in_browser", { error });
     case "old_extension":
     case "extension": return t("downloads.error.extension", { error });

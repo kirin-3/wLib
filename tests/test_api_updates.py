@@ -6873,6 +6873,34 @@ def test_the_qt_picker_takes_several_files_only_when_asked(monkeypatch):
     assert api._browse_qt_dialog("file") == ""
 
 
+def test_a_picker_label_keeps_its_marks_except_in_the_qt_dialog(monkeypatch):
+    """pywebview refuses "Game-List", a picker of Linux shows it."""
+    parse_file_type = pytest.importorskip("webview.util").parse_file_type
+    api = Api()
+    qt: list[str] = []
+    linux: list[str] = []
+
+    class Window:
+        def create_file_dialog(self, _kind, **options):
+            qt.extend(options["file_types"])
+
+    api.window = Window()
+    monkeypatch.setattr("sys.platform", "win32")
+    assert api.browse_external_library_file("gamelist") == ""
+    assert qt == ["Game List Games (*.fic)", "All files (*.*)"]
+    for entry in qt:
+        parse_file_type(entry)
+
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(
+        api,
+        "_browse_linux_dialog",
+        lambda _kind, **options: linux.extend(options["file_types"]) or "",
+    )
+    api.browse_external_library_file("gamelist")
+    assert linux == ["Game-List Games (*.fic)", "All files (*.*)"]
+
+
 def test_a_custom_status_cannot_have_the_name_of_another_one(in_language):
     api = Api()
     assert api.save_settings({"custom_play_statuses": ["Oynanıyor"]})["success"]

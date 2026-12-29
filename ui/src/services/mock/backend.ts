@@ -3130,7 +3130,8 @@ export class MockBackend {
           version,
           creator,
           engine,
-          source_kind: singleFile ? "file" : "archive",
+          // Preview helper: "wlib-mock-source-kind" = "folder" for a finished torrent.
+          source_kind: singleFile ? "file" : localStorage.getItem("wlib-mock-source-kind") === "folder" ? "folder" : "archive",
           // Preview helper: "wlib-mock-source-hints" lists hint codes (installer, self_extractor, needs_files).
           source_hints: singleFile ? (localStorage.getItem("wlib-mock-source-hints") || "").split(" ").filter(Boolean) : [],
           downloaded_by_wlib: false,
@@ -3182,7 +3183,7 @@ export class MockBackend {
             launch_candidates: ["PC/Game/Game.exe", "Mac/Game/Game.sh"],
           };
         }
-        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" ? "copying" : "extracting", done: 0, total, measured: true, cancellable: true };
+        this._mockArchiveStatus = { running: true, stage: options.source_kind === "file" || options.source_kind === "folder" ? "copying" : "extracting", done: 0, total, measured: true, cancellable: true };
         const installMods = localStorage.getItem("wlib-mock-install-mods") ?? "";
         return new Promise((resolve) => {
           let step = 0;

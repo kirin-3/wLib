@@ -2,7 +2,7 @@
 // Pure helpers for the Downloads page, the sidebar entry and the download
 // status on a game. The backend reports states and failure codes; the words
 // and the actions live here.
-import { endSentence, formatFixed, t, tCountPlain } from "../i18n/index.ts";
+import { addFullStop, formatFixed, pageLanguage, t, tCountPlain } from "../i18n/index.ts";
 import { lcDownloadFailureMessage, needsExtensionSwitch } from "./updateDownloads.ts";
 import type {
   DownloadFailureCode,
@@ -323,8 +323,10 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
       return { sentence: t("downloads.queue.thread_no_longer_offers"), actions: [another, "remove"] };
     case "engine":
       return { sentence: t("downloads.queue.torrent_engine_stopped_retry"), actions: ["retry", another, "remove"] };
-    default:
-      return { sentence: sentences(job.error_text ? endSentence(job.error_text) : t("downloads.failure.failed"), at), actions: ["retry", another, "remove"] };
+    default: {
+      const sentence = sentences(job.error_text ? addFullStop(job.error_text) : t("downloads.failure.failed"), at);
+      return { sentence: pageLanguage() === "en" ? sentence.replace(/\.\.$/, ".") : sentence, actions: ["retry", another, "remove"] };
+    }
   }
 }
 

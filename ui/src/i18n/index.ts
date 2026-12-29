@@ -139,9 +139,12 @@ export const searchWords = (keywords: TextName | "", ...titles: TextName[]): str
 /** The English text of a name, for what is recognized in every language. */
 export const tEnglish = (name: TextName): string => read(english, name);
 
-/** An English reason of the backend with a full stop. A translated one has its own marks, so it stays. */
+/** An English reason of the backend with a full stop after it. A translated one has its own marks, so it stays. */
+export const addFullStop = (text: string): string => (code === ENGLISH ? `${text}.` : text);
+
+/** `addFullStop()`, but not after a mark that already ends the sentence. */
 export const endSentence = (text: string): string =>
-  pageLanguage() !== "en" || /[.!?…]$/.test(text) ? text : `${text}.`;
+  /[.!?…]$/.test(text) ? text : addFullStop(text);
 
 /** A label inside an English sentence is in lower case. Other languages have rules of their own (German nouns), so there it stays. */
 export const lowerInEnglish = (label: string): string => (code === ENGLISH ? label.toLowerCase() : label);

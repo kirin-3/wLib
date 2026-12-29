@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DOWNLOAD_SITE_NAMES,inAppMirror,isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,pickerTitle,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
+import {useLanguage} from '../i18n/index.ts';
 import type {DownloadErrorHint,DownloadSite,UpdateBuild} from '../services/api.ts';
 const build = (platform: string, kind = 'full'): UpdateBuild => ({label:platform,section:'',platform,kind,mirrors:[{link_id:platform,host:'mega',label:'MEGA',part:'',split:false,in_app:true}]});
 test('prefers native full builds and separates unsuitable platforms',()=>{
@@ -26,6 +27,12 @@ test('the error of a download gives the next step that fits its hint',()=>{
     const ownWords = hint !== 'lc_switch' && (hint.startsWith('lc_') || (hint === 'timed_out' && site === 'lc'));
     assert.equal(downloadFailureMessage('⟦Hata⟧', hint, site), ownWords ? message : message.replace(error, '⟦Hata⟧'), error);
   }
+});
+test('only an English error gets a full stop', context => {
+  context.after(() => useLanguage('en', {}, []));
+  assert.equal(downloadFailureMessage('It timed out', 'timed_out'), 'It timed out.');
+  useLanguage('tr', {}, []);
+  assert.equal(downloadFailureMessage('Süre doldu', 'timed_out'), 'Süre doldu');
 });
 test('the guide is offered for Buzzheavier and LewdCorner download switches', () => {
   assert.equal(needsExtensionSwitch('', 'permission'), true);
