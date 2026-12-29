@@ -22,6 +22,8 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | sort | | 排序 | sırala | sortieren |
 | hidden | Not shown because of a filter or a choice | 隐藏 | gizli | ausgeblendet |
 | cover | The picture of a game | 封面 | kapak | Cover |
+| cover image | The same, as a file or an address | 封面图片 | kapak resmi | Cover-Bild |
+| image | Any other picture | 图片 | görsel | Bild |
 | screenshot | | 截图 | ekran görüntüsü | Screenshot |
 | notes | What the user writes about a game | 笔记 | notlar | Notizen |
 | journal | The tab with notes and play sessions | 日志 | günlük | Tagebuch |
@@ -114,7 +116,7 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | extension | wLib's part in the browser | 扩展 | uzantı | Erweiterung |
 | pair | Allow an extension to talk to wLib | 配对 | eşleştirmek | koppeln |
 | sign in | | 登录 | giriş yapmak | anmelden |
-| tray | Where a program shows without a window | 系统托盘 | sistem tepsisi | Infobereich |
+| tray | Where a program shows without a window | 系统托盘 | bildirim alanı | Infobereich |
 | notification | A message of the desktop | 通知 | bildirim | Benachrichtigung |
 | controller | | 手柄 | oyun kolu | Controller |
 | TV mode | | 电视模式 | TV modu | TV-Modus |
