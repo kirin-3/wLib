@@ -17,6 +17,7 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | tag | | 标签 | etiket | Tag |
 | favorite | | 收藏 | favori | Favorit |
 | Wishlist | Games the user wants to have | 愿望单 | istek listesi | Wunschliste |
+| Ownership | The field with Owned, Wishlist and Unknown | 拥有状态 | Sende var mı? | Besitz |
 | Owned | The user has the game | 已拥有 | sahip olunan | Im Besitz |
 | filter | | 筛选 | filtre | Filter |
 | sort | | 排序 | sırala | sortieren |
@@ -87,7 +88,7 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | launch target | One of several programs of a game | 启动目标 | başlatma hedefi | Startziel |
 | launch options | | 启动选项 | başlatma seçenekleri | Startoptionen |
 | executable | The program file of a game | 可执行文件 | çalıştırılabilir dosya | Programmdatei |
-| runner | A program that runs games of another system | 运行器 | çalıştırıcı | Runner |
+| runner | A program that runs games of another system | 运行器 | runner | Runner |
 | prefix | The folder that Wine uses as a Windows drive | 前缀 | prefix | Präfix |
 | build (of Proton, BepInEx) | One version of a tool | 构建 | derleme | Build |
 | runtime | Files that a runner or game needs to run | 运行环境 | çalışma ortamı | Laufzeitumgebung |
