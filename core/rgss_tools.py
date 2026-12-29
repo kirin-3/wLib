@@ -31,7 +31,7 @@ from core.game_tools import (
     resolve_destination,
     validate_output_folder,
 )
-from core.messages import msg
+from core.messages import msg, msg_count
 
 ARCHIVE_EXTENSIONS = (".rgssad", ".rgss2a", ".rgss3a")
 BACKUP_SUFFIX = ".wlib-backup"
@@ -618,7 +618,7 @@ def set_use_extracted(folder: str, enabled: bool) -> bool:
         missing, _differs = _count_loose_files(folder, indexes)
         if missing:
             raise GameToolError(
-                msg("tools.message.file_s_still_need_extracting_first", names=missing)
+                msg_count("tools.message.file_s_still_need_extracting_first", missing)
             )
 
         _rename_with_rollback(pairs)

@@ -35,11 +35,11 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | **Play status and game status** | | | | |
 | play status | How far the user is | 游玩状态 | oynama durumu | Spielstatus |
 | Not started | Play status | 未开始 | Başlanmadı | Nicht begonnen |
-| Plan to play | Play status | 计划游玩 | Oynanacak | Geplant |
+| Plan to play | Play status | 计划游玩 | Planlandı | Geplant |
 | Playing | Play status | 游玩中 | Oynanıyor | Wird gespielt |
 | Waiting for update | Play status | 等待更新 | Güncelleme bekliyor | Wartet auf Update |
 | On hold | Play status: the user stopped for now | 已搁置 | Ara verildi | Unterbrochen |
-| Finished | Play status: the user is done | 已通关 | Bitirildi | Durchgespielt |
+| Finished | Play status: the user is done | 已通关 | Bitti | Durchgespielt |
 | Archived | Play status | 已归档 | Arşivlendi | Archiviert |
 | Ongoing | The developer still works on the game | 连载中 | Devam ediyor | In Arbeit |
 | Completed | The developer finished the game | 已完结 | Tamamlandı | Abgeschlossen |
@@ -57,12 +57,12 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | changelog | What a developer changed in a game | 更新日志 | değişiklik günlüğü | Changelog |
 | release notes | What is new in wLib | 更新日志 | sürüm notları | Versionshinweise |
 | version | | 版本 | sürüm | Version |
-| build | One of several downloads of a version | 版本 | derleme | Build |
+| build | One of several downloads of a game version | 版本 | paket | Build |
 | Local only | Nothing goes to the internet | 仅限本地 | yalnızca yerel | Nur lokal |
 | **Downloads and files** | | | | |
 | download | | 下载 | indirme | Download |
 | file host | A site that files are downloaded from | 网盘 | dosya sitesi | Filehoster |
-| mirror | The same file on another file host | 镜像 | alternatif bağlantı | Mirror |
+| mirror | The same file on another file host | 镜像 | yedek bağlantı | Mirror |
 | queue | | 队列 | sıra | Warteschlange |
 | seeding | Sharing a torrent after the download | 做种 | paylaşım | Seeden |
 | peer | Another computer that shares the torrent | 节点 | eş | Peer |
@@ -87,8 +87,9 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | executable | The program file of a game | 可执行文件 | çalıştırılabilir dosya | Programmdatei |
 | runner | A program that runs games of another system | 运行器 | çalıştırıcı | Runner |
 | prefix | The folder that Wine uses as a Windows drive | 前缀 | prefix | Präfix |
+| build (of Proton, BepInEx) | One version of a tool | 构建 | derleme | Build |
 | runtime | Files that a runner or game needs to run | 运行环境 | çalışma ortamı | Laufzeitumgebung |
-| sandbox | Keeps a game away from other files | 沙盒 | korumalı alan | Sandbox |
+| sandbox | Keeps a game away from other files | 沙盒 | sandbox | Sandbox |
 | No internet | The switch that takes the network from a game | 禁止联网 | İnternet yok | Kein Internet |
 | custom tool | A program that the user adds to wLib | 自定义工具 | özel araç | eigenes Tool |
 | session | One time of playing, from start to end | 游玩记录 | oturum | Sitzung |

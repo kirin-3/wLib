@@ -63,7 +63,7 @@ const loadError = ref("");
 const busyAction = ref<StorageCleanupBusy>("");
 // "checking" covers the preview and the open confirmation; "cleaning" the delete.
 const busyStage = ref<"checking" | "cleaning">("checking");
-const busyLabel = computed(() => (busyStage.value === "cleaning" ? "Cleaning..." : "Checking..."));
+const busyLabel = computed(() => (busyStage.value === "cleaning" ? t("storage.cleanup.cleaning") : t("storage.cleanup.checking")));
 const cleanupResult = ref("");
 const cleanupError = ref("");
 const uninstallOpen = ref(false);
@@ -106,7 +106,7 @@ const scanDisabledReason = computed(() => {
   return "";
 });
 
-// Why "Clean all safe items..." cannot run now, or "". The button keeps focus
+// Why "Clean all safe items…" cannot run now, or "". The button keeps focus
 // (aria-disabled) while a cleanup runs, so the keyboard user stays in place.
 const safeCleanReason = computed(() => {
   if (busyAction.value === "safe") return t("storage.page.safe_items_are_being_cleaned");
@@ -407,7 +407,7 @@ async function handleUninstallGame(row: StorageGameRow, targetId?: number) {
   const loaded = await gamesStore.refresh();
   const match = gamesStore.games.value.find((g) => g.id === row.game_id);
   // A saved report can name a game that has left the library since the scan.
-  // The uninstall check would only answer "Game was not found", so say what
+  // The uninstall check would only answer "Game not found", so say what
   // happened and how to update the list instead of opening a dead end.
   if (!match) {
     if (loaded) {
@@ -780,7 +780,7 @@ usePageResume("storage", () => (busyAction.value || uninstallOpen.value ? "a cle
   filter: none;
   cursor: not-allowed;
 }
-/* The running batch keeps its colour so "Checking..." or "Cleaning..." reads as work, not as blocked. */
+/* The running batch keeps its colour so "Checking…" or "Cleaning…" reads as work, not as blocked. */
 .storage-primary-btn[aria-busy="true"] {
   background: var(--brand);
   color: var(--on-brand);

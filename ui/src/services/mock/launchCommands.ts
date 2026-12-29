@@ -56,7 +56,7 @@ export const respondMockLaunchCommands = (method: string, args: unknown[]): Reco
   }
   const games = readMockGames();
   const game = games.find((entry) => entry.id === gameId);
-  if (!game) return { success: false, error: "Game was not found", error_code: "game_not_found" };
+  if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
   Object.assign(game, clear ? { pre_launch_command: "", post_exit_command: "" } : {}, { launch_commands_review: 0 });
   writeGames(games);
   return { success: true, mock: true };

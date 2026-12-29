@@ -397,7 +397,7 @@ export const mockRpgmSaves = (method: string, args: unknown[]): unknown => {
   const gameId = Number(args[0]);
   const game = readMockGames().find((item) => item.id === gameId);
   if (!Number.isInteger(gameId) || gameId < 1 || !game) {
-    return { success: false, mock: true, error: "Game was not found", error_code: "game_not_found" };
+    return { success: false, mock: true, error: "Game not found", error_code: "game_not_found" };
   }
   const isRgss = /rgss|xp|vx/i.test(game.engine ?? "") || /rgss|vx.?ace/i.test(game.exe_path);
   if (isRgss) {

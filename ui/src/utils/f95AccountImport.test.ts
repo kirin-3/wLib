@@ -259,7 +259,7 @@ test("empty lists show a message and no Import", async () => {
 
 test("unknown errors keep the backend text", () => {
   assert.equal(f95AccountErrorMessage("other", "Backend text"), "Backend text");
-  assert.equal(f95AccountProgressText({}), "Starting...");
+  assert.equal(f95AccountProgressText({}), "Starting…");
   assert.equal(f95AccountProgressText({ list_label: "Bookmarks", page: 1, found: 3, total: null }), "Bookmarks, page 1. Found 3 games.");
 });
 

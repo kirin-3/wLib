@@ -78,7 +78,7 @@ test("the limit text names both limits only when automatic backups matter", () =
   assert.equal(keepText("all", 5, false), "All backups are kept.");
   assert.equal(keepText(3, 5, false), "Keeping the newest 3 backups.");
   assert.equal(keepText("all", 5, true), "Keeping the newest 5 automatic backups and all other backups.");
-  assert.equal(keepText(1, 1, true), "Keeping the newest 1 automatic backup and the newest 1 other backup.");
+  assert.equal(keepText(1, 1, true), "Keeping the newest automatic backup and the newest other backup.");
   assert.equal(keepText(3, "all", true), "Keeping all automatic backups and the newest 3 other backups.");
 });
 

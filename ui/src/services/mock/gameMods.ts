@@ -340,7 +340,7 @@ export class MockGameMods {
       if (!target) return { success: false, error: "Version not found." };
       game = { ...game, exe_path: target.exe_path, version: target.version || "" };
     }
-    if (!game) return { success: false, error: "Game was not found" };
+    if (!game) return { success: false, error: "Game not found" };
     if (!String(game.exe_path ?? "").trim()) return { success: false, error: "Mods are only for installed games." };
     const entry = this.state(game);
     const running = ctx.isRunning(gameId) ? GAME_RUNNING : null;

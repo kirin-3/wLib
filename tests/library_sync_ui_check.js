@@ -137,7 +137,7 @@ async (page) => {
       await setState("error", { last_error: "Browser mock folder is unavailable." });
       await page.getByText("Browser mock folder is unavailable.", { exact: true }).waitFor();
       await setState("syncing");
-      check(await page.getByRole("button", { name: "Syncing...", exact: true }).isDisabled(), "Running sync must disable actions");
+      check(await page.getByRole("button", { name: "Syncing…", exact: true }).isDisabled(), "Running sync must disable actions");
       await setState("idle");
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });

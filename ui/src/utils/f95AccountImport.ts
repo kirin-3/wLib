@@ -46,7 +46,7 @@ export function f95AccountErrorMessage(code: string | undefined, fallback = ""):
 }
 
 export function f95AccountProgressText(progress: F95AccountReadProgress | undefined): string {
-  if (!progress?.list_label || !progress.page) return "Starting...";
+  if (!progress?.list_label || !progress.page) return t("add.f95.starting");
   const found = progress.found ?? 0;
   const place = { list: progress.list_label, page: progress.page };
   return typeof progress.total === "number"

@@ -4679,7 +4679,7 @@ onScopeDispose(keepValue({
         <DataFolderSetting />
 
         <SettingRow data-settings-row="library-downloads-static-0" data-settings-bound :data-keywords="searchWords('settings.advanced.keywords')" v-show="settingsRowVisible('library-downloads-static-0')"
-          :label="(coverCache.count ? t('settings.advanced.label', { number: formatFixed(coverCache.count), size: formatSize(coverCache.bytes) }) : t('settings.advanced.cover_cache_empty'))"
+          :label="(coverCache.count ? tCountPlain('settings.advanced.label', coverCache.count, { size: formatSize(coverCache.bytes) }) : t('settings.advanced.cover_cache_empty'))"
           :help="t('settings.advanced.help')">
           <button class="ui-card-btn ui-card-btn--danger" :disabled="coverCacheBusy || !coverCache.count" @click="deleteCachedCovers">{{ t("settings.advanced.delete_cached_covers") }}</button>
           <template v-if="coverCacheError" #after>

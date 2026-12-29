@@ -496,7 +496,7 @@ def test_discard_removes_only_an_unused_game_discover_created(
     assert get_game(queued) is not None
     assert api.discard_discover_game("junk") == {
         "success": False,
-        "error": "Invalid game id",
+        "error": "Invalid game ID",
     }
 
 

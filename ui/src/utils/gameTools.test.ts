@@ -40,7 +40,7 @@ const rgss = (overrides = {}) => ({
 });
 
 test("progress label and percent", () => {
-  assert.equal(formatToolProgress({ running: true, done: 0, total: 0, current: "" }), "Working...");
+  assert.equal(formatToolProgress({ running: true, done: 0, total: 0, current: "" }), "Working…");
   assert.equal(formatToolProgress({ running: true, done: 12, total: 100, current: "bg/room.png" }), "12 of 100 files - bg/room.png");
   assert.equal(formatToolProgress({ running: true, done: 1, total: 2, current: "" }), "1 of 2 files");
   assert.equal(

@@ -186,7 +186,7 @@ test("updateModLines says how many mods were turned off and where they went", ()
       kept_mods_restore_error: "Could not turn the mods back on in the kept version: busy",
     }),
     [
-      "1 mod was turned off. Turn them on again in the Mods tab.",
+      "1 mod was turned off. Turn it on again in the Mods tab.",
       "Could not turn the mods back on in the kept version: busy",
     ],
   );

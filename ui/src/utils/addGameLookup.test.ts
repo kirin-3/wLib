@@ -64,7 +64,7 @@ test("bookmarks, pastes and errors", () => {
   const bookmark = lookupOptions({ success: true, kind: "bookmark", bookmark: { url: "https://b.example/x", host: "b.example" } }, "b");
   assert.equal(bookmark[0]?.kind, "bookmark");
   const multi = lookupOptions({ success: true, kind: "multi", rows: [{ index: 0, text: "a", kind: "invalid" }] }, "a\nb");
-  assert.equal(multi[0]?.label, "Review 1 pasted links");
+  assert.equal(multi[0]?.label, "Review 1 pasted link");
   assert.deepEqual(lookupOptions({ success: true, kind: "unsupported", error: "No" }, "x"), []);
   assert.equal(lookupStatus({ success: true, kind: "unsupported", error: "Not a game page." }, false, "x"), "Not a game page.");
   assert.equal(lookupStatus(null, true, "x"), "Looking up…");

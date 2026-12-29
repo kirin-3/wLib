@@ -567,7 +567,7 @@ export class MockBackend {
           skipped_existing: 0,
           unsupported: [],
           cancelled: run.cancelled,
-          message: `Extracted ${run.done} file(s)${run.cancelled ? "; cancelled" : ""}`,
+          message: `Extracted ${run.done} files${run.cancelled ? "; cancelled" : ""}`,
         };
       }
       case "decrypt_rpgm_assets": {
@@ -583,7 +583,7 @@ export class MockBackend {
           skipped: 0,
           key_source: "system",
           cancelled: run.cancelled,
-          message: `Decrypted ${run.done} file(s)${run.cancelled ? "; cancelled" : ""}`,
+          message: `Decrypted ${run.done} files${run.cancelled ? "; cancelled" : ""}`,
         };
       }
       case "set_rpgm_use_decrypted": {
@@ -591,7 +591,7 @@ export class MockBackend {
         if (error) return fail(error);
         const enabled = args[1] === true;
         if (enabled && !this._mockRpgmDecrypted.has(gameId)) {
-          return fail("12 encrypted asset(s) still need decrypting first");
+          return fail("12 encrypted assets still need decrypting first");
         }
         if (enabled) this._mockRpgmUseDecrypted.add(gameId);
         else this._mockRpgmUseDecrypted.delete(gameId);
@@ -620,7 +620,7 @@ export class MockBackend {
           failed: 0,
           unsupported: [],
           cancelled: run.cancelled,
-          message: `Extracted ${run.done} file(s)${run.cancelled ? "; cancelled" : ""}`,
+          message: `Extracted ${run.done} files${run.cancelled ? "; cancelled" : ""}`,
         };
       }
       case "set_rgss_use_extracted": {
@@ -629,7 +629,7 @@ export class MockBackend {
         if (typeof args[1] !== "boolean") return fail("Enabled must be a boolean");
         const enabled = args[1];
         if (enabled && !this._mockRgssExtracted.has(gameId)) {
-          return fail("120 file(s) still need extracting first");
+          return fail("120 files still need extracting first");
         }
         if (enabled) this._mockRgssUseExtracted.add(gameId);
         else this._mockRgssUseExtracted.delete(gameId);
@@ -872,7 +872,7 @@ export class MockBackend {
         const gameId = Number(args[0]);
         const store = readMockCompanions();
         const game = readMockGames().find(game => game.id === gameId);
-        if (!game) return { success: false, error: "Game was not found" };
+        if (!game) return { success: false, error: "Game not found" };
         const overrides = store.overrides[String(gameId)] || {};
         const toolId = Number(args[1]);
         const tool = store.tools.find(tool => tool.id === toolId);
@@ -902,7 +902,7 @@ export class MockBackend {
       case "clear_game_cover": {
         const games = readMockGames();
         const game = games.find((entry) => entry.id === Number(args[0]));
-        if (!game) return { success: false, error: "Game was not found", error_code: "game_not_found" };
+        if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
         if (method === "choose_game_cover") {
           const mockChosen = localStorage.getItem("wlib-mock-choose-cover") || "";
           if (!mockChosen) return { success: true, mock: true, cancelled: true };
@@ -939,7 +939,7 @@ export class MockBackend {
         return { success: true, count: 0, bytes: 0, running: false };
       case "get_game_screenshots": {
         const game = readMockGames().find(item => item.id === args[0]);
-        if (!game) return { success: false, error: "Game was not found" };
+        if (!game) return { success: false, error: "Game not found" };
         const off = new Set(readMockSettings().effective_sources_off ?? []);
         const screenshotProviders: Record<string, string> = {
           "f95zone.to": "f95", "lewdcorner.com": "lc", "dlsite.com": "dlsite", "dlsite.jp": "dlsite",
@@ -1474,7 +1474,7 @@ export class MockBackend {
         const renpy = this._mockToolEngine(gameId) === "renpy";
         const sourceConfigured = /\.rpa$/i.test(readMockSettings().urm_rpa_path);
         if (method === "set_urm_installed") {
-          if (!renpy) return { success: false, error: "This game is not a Ren'Py game" };
+          if (!renpy) return { success: false, error: "This game is not made with Ren'Py" };
           if (args[1] && !sourceConfigured) return { success: false, error: "Configure a URM source in Settings" };
           if (args[1]) this._mockUrmInstalled.add(gameId);
           else this._mockUrmInstalled.delete(gameId);
@@ -1525,7 +1525,7 @@ export class MockBackend {
       case "get_unity_decensor_state": {
         const id = Number(args[0]);
         if (!readMockGames().some((game) => game.id === id)) return { success: false, mock: true, error: "Game not found" };
-        if (this._mockToolEngine(id) !== "unity") return { success: false, mock: true, error: "This game is not a Unity game" };
+        if (this._mockToolEngine(id) !== "unity") return { success: false, mock: true, error: "This game is not made with Unity" };
         return this._mockDecensor.state(id);
       }
       case "scan_unity_decensor":
@@ -1567,7 +1567,7 @@ export class MockBackend {
         const id = Number(args[0]);
         if (!readMockGames().some((game) => game.id === id)) return { success: false, mock: true, error: "Game not found" };
         if (this._mockToolEngine(id) !== "rpgm") {
-          return { success: false, mock: true, error: "This game is not a RPG Maker MV/MZ game" };
+          return { success: false, mock: true, error: "This game is not an RPG Maker MV/MZ game" };
         }
         return this._mockRpgmPlugins.get(id);
       }
@@ -1577,7 +1577,7 @@ export class MockBackend {
         const id = Number(args[0]);
         if (!readMockGames().some((game) => game.id === id)) return { success: false, mock: true, error: "Game not found" };
         if (this._mockToolEngine(id) !== "rpgm") {
-          return { success: false, mock: true, error: "This game is not a RPG Maker MV/MZ game" };
+          return { success: false, mock: true, error: "This game is not an RPG Maker MV/MZ game" };
         }
         return this._mockRpgmPlugins.inspect(id, args[1], args[2]);
       }
@@ -3756,7 +3756,7 @@ export class MockBackend {
         return { success: false, error: "Opening sandbox folders requires the desktop app." };
       case "get_web_player_exports": {
         const game = readMockGames().find((entry) => entry.id === args[0]);
-        if (!game) return { success: false, error: "Game was not found", error_code: "game_not_found" };
+        if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
         return { success: true, count: this._mockWebPlayerExports.get(game.id) ?? 0 };
       }
       case "open_web_player_exports_folder":
@@ -4263,7 +4263,7 @@ export class MockBackend {
         const targetId = Number(args[1]);
         const games = readMockGames();
         if (!games.some((item) => item.id === gameId)) {
-          return { success: false, mock: true, error: "Game was not found", error_code: "game_not_found" };
+          return { success: false, mock: true, error: "Game not found", error_code: "game_not_found" };
         }
         const targets = readMockLaunchTargets();
         const idx = targets.findIndex((item) => item.id === targetId && item.game_id === gameId);

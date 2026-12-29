@@ -217,7 +217,7 @@ test("an unknown failure shows its reason, with the full stop that English had",
   const sentence = (error_text: string, bytes_done = 0) => failureInfo(job({ state: "attention", error_code: "unknown", error_text, bytes_done, bytes_total: 100 })).sentence;
   assert.equal(sentence("Odd"), "Odd.");
   assert.equal(sentence("Odd."), "Odd.");
-  assert.equal(sentence("Odd.", 43), "Odd.. It stopped at 43%.");
+  assert.equal(sentence("Odd.", 43), "Odd. It stopped at 43%.");
   useLanguage("tr", {}, []);
   assert.equal(sentence("Garip"), "Garip");
   assert.equal(sentence("Bekleniyor..."), "Bekleniyor...");
