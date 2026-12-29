@@ -160,6 +160,8 @@ On Windows, run the installer or extract the portable archive to a folder you ca
 
 Open a section for the details, or read the [user guide](https://github.com/kirin-3/wLib/wiki).
 
+wLib is in **English**, **German**, **Simplified Chinese** and **Turkish**. It uses the language of your computer, and you can choose another one in **Settings → Appearance**. Found a wrong translation? [You can correct it](locales/README.md) on the GitHub website.
+
 <details>
 <summary><strong>Library: import, collections, filters and notes</strong></summary>
 
