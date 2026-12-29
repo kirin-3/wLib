@@ -1,6 +1,6 @@
 # Localization
 
-How text gets into `locales/`, and how Python and the page read it. The guide for translators is [locales/README.md](../locales/README.md).
+How text gets into `locales/`, and how Python and the page read it. The guide for translators is [locales/README.md](../locales/README.md), and [translation-words.md](translation-words.md) has the fixed translation of each term.
 
 **Languages are hidden** until all text is translated: `LANGUAGES_SHOWN = False` in `core/i18n.py`. wLib then shows English everywhere, whatever the computer, the saved settings or a tried file say, and Settings has no row for it. To see them, start wLib with `WLIB_LANGUAGES=1`:
 

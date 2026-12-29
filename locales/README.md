@@ -70,6 +70,10 @@ When the next part is `message` (`game.message.launch_failed`), wLib shows the t
 "stats.recap.lead": "Oynadığın süre: <time>{{time}}</time>",
 ```
 
+## Use the same words
+
+wLib has many terms, such as library, collection, prefix or save. [The word list](https://github.com/kirin-3/wLib/blob/master/docs/translation-words.md) has the translation of each one. Please use it, so that a thing has the same name everywhere. To change a word, change it in the list and in all texts of your language.
+
 ## Texts with a number
 
 A text with a number has one line for each form that your language needs. The end of the name says which one:
