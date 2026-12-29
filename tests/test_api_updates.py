@@ -6873,6 +6873,29 @@ def test_the_qt_picker_takes_several_files_only_when_asked(monkeypatch):
     assert api._browse_qt_dialog("file") == ""
 
 
+def test_pywebview_takes_the_file_types_of_every_picker(monkeypatch):
+    """pywebview raises for a pattern such as "*.wlib-recipe.json", and on
+    Windows that picker never opens."""
+    parse_file_type = pytest.importorskip("webview.util").parse_file_type
+    api = Api()
+    opened: list[str] = []
+
+    class Window:
+        def create_file_dialog(self, _kind, **options):
+            for entry in options.get("file_types", ()):
+                parse_file_type(entry)
+            opened.append(name)
+
+    api.window = Window()
+    monkeypatch.setattr("sys.platform", "win32")
+    pickers = [name for name in dir(Api) if name.startswith("browse_")]
+    assert "browse_recipe_file" in pickers
+    for name in pickers:
+        arguments = ("gamelist",) if name == "browse_external_library_file" else ()
+        getattr(api, name)(*arguments)
+    assert opened == pickers
+
+
 def test_a_picker_label_keeps_its_marks_except_in_the_qt_dialog(monkeypatch):
     """pywebview refuses "Game-List", a picker of Linux shows it."""
     parse_file_type = pytest.importorskip("webview.util").parse_file_type

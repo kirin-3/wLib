@@ -43,7 +43,8 @@ class RecipesMixin(ModsMixin):
         import sys
 
         file_types = (
-            file_type("common.file_type.wlib_recipes", "*.wlib-recipe.json;*.json"),
+            # pywebview refuses "*.wlib-recipe.json" because of the hyphen.
+            file_type("common.file_type.wlib_recipes", "*.json"),
             file_type("common.file_type.all_files", "*.*"),
         )
         start = start_path if isinstance(start_path, str) else ""
