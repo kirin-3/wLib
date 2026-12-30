@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -82,10 +83,13 @@ def test_manifest_states_the_number_of_games(tmp_path, monkeypatch):
     assert "games" not in publish(storage, _snapshot(tmp_path / "a"), SOURCES)
     assert publish(storage, _snapshot(tmp_path / "b"), SOURCES, games=7)["games"] == 7
     # Also when the packages are dropped because the manifest got too large.
-    monkeypatch.setattr(publish_module, "MAX_MANIFEST_BYTES", 600)
+    snapshot = _snapshot(tmp_path / "c")
+    core = publish_module.build_manifest(snapshot, SOURCES, games=7)
+    limit = len(publish_module._encode(core))
+    monkeypatch.setattr(publish_module, "MAX_MANIFEST_BYTES", limit)
     manifest = publish(
         storage,
-        _snapshot(tmp_path / "c"),
+        snapshot,
         SOURCES,
         packages=[_package(tmp_path)],
         games=7,
@@ -232,6 +236,17 @@ def test_failed_generation_record_advertises_no_package(tmp_path):
     assert "packages" not in manifest
     # The unadvertised upload is not protected and goes at the prune.
     assert not storage.list_keys("v1/packages/")
+
+
+def test_manifest_says_who_may_use_the_server(tmp_path):
+    storage = MemoryStorage()
+    _ = publish(storage, _snapshot(tmp_path), SOURCES)
+    # The raw object: a person or an AI agent reads this, not the app.
+    notice = json.loads(storage.objects["v1/manifest.json"]["data"])["notice"]
+    assert "only for wLib" in notice
+    assert "Open Database License" in notice
+    terms = notice.rsplit("/", 1)[1]
+    assert (Path(__file__).parents[1] / terms).is_file()
 
 
 def test_oversized_manifest_drops_packages(tmp_path, monkeypatch):

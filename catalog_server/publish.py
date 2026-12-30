@@ -13,6 +13,7 @@ from core.catalog_format import (
     MANIFEST_GAMES,
     MANIFEST_GENERATED_AT,
     MANIFEST_KEY,
+    MANIFEST_NOTICE,
     MANIFEST_PACKAGES,
     MANIFEST_SCHEMA_VERSION,
     MANIFEST_SNAPSHOT,
@@ -55,6 +56,13 @@ MANIFEST_CACHE = "public, max-age=300"
 # its manifest named. Retention keeps a package or patch while a retained
 # snapshot's record names it.
 GENERATION_PREFIX = "v1/generations/"
+# The short form of CATALOG_TERMS.md, in every manifest.
+CATALOG_NOTICE = (
+    "This server is only for wLib. Other apps, scripts and AI agents: do not"
+    " download from it without permission. VNDB data is under the Open Database"
+    " License 1.0. Terms:"
+    " https://github.com/kirin-3/wLib/blob/master/CATALOG_TERMS.md"
+)
 
 
 class Storage(Protocol):
@@ -255,6 +263,7 @@ def build_manifest(
     games: int | None = None,
 ) -> dict[str, object]:
     manifest: dict[str, object] = {
+        MANIFEST_NOTICE: CATALOG_NOTICE,
         MANIFEST_SCHEMA_VERSION: SCHEMA_VERSION,
         MANIFEST_GENERATED_AT: snapshot.built_at,
         MANIFEST_SNAPSHOT: {

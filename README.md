@@ -329,4 +329,6 @@ Release packages are covered in [Build & Packaging](docs/build.md).
 
 wLib is licensed under the [GNU General Public License v3.0 or later](LICENSE). The [privacy policy](PRIVACY.md) explains what wLib stores and sends.
 
+The game catalog server is only for wLib. Do not use it in other apps or scripts without asking first: see the [catalog terms](CATALOG_TERMS.md).
+
 The Flatpak bundle includes [7-Zip](https://www.7-zip.org/) for `.7z` and `.rar` extraction, under the [GNU LGPL, BSD 3-clause license and unRAR restriction](https://www.7-zip.org/license.txt). Its license ships at `/app/share/licenses/7zip/License.txt`.

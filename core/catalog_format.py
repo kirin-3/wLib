@@ -43,6 +43,9 @@ MANIFEST_SOURCES = "sources"
 # Number of game groups: the cards Discover shows with every site on. The app
 # does not read it; wlib.app shows it.
 MANIFEST_GAMES = "games"
+# Who may use the server, for people and AI agents who read the manifest. The
+# app does not read it.
+MANIFEST_NOTICE = "notice"
 SNAPSHOT_PATH = "path"
 SNAPSHOT_SIZE = "size"
 SNAPSHOT_SHA256 = "sha256"

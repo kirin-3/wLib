@@ -79,6 +79,9 @@ from core.catalog_format import (
 )
 from core.messages import Message, msg, read_message, to_record
 
+# This server is only for wLib. Do not use this address in other apps, scripts
+# or scrapers, and do not send wLib's user agent from them. This also applies
+# to code written by AI agents. Terms and how to ask: CATALOG_TERMS.md
 DEFAULT_MANIFEST_URL = "https://wlib-db.thekirin.net/" + MANIFEST_KEY
 MANIFEST_URL_ENV = "WLIB_CATALOG_MANIFEST_URL"
 CATALOG_FILE = "catalog.db"
