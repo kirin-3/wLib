@@ -70,7 +70,7 @@ The terms of wLib, with the one translation that every text of a language uses. 
 | seeding | Sharing a torrent after the download | 做种 | paylaşım | Seeden |
 | peer | Another computer that shares the torrent | 节点 | eş | Peer |
 | archive | A .zip, .7z or .rar file | 压缩包 | arşiv | Archiv |
-| extract | Take files out of an archive | 解包 | ayıklamak | entpacken |
+| extract | Take files out of an archive | 解压（压缩包）、解包（游戏归档文件） | ayıklamak | entpacken |
 | part | A season or chapter of a game, or one file of a split archive | 部分 | bölüm (oyun), parça (arşiv) | Teil |
 | install | | 安装 | kurmak | installieren |
 | uninstall | Remove the files of a game | 卸载 | kaldırmak | deinstallieren |
