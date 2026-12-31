@@ -561,6 +561,12 @@ const showUpdatedNotice = (version: string) => {
     run: () => void router.push("/whats-new"),
   }, { again: { name: UPDATED_NOTICE, value: version } });
 };
+/** The browser extension was updated with wLib. `version` can be "". */
+const EXTENSION_NOTICE = "extension-updated";
+const showExtensionNotice = (version: string) => {
+  const text = version ? t("frame.notice.browser_extension_updated_to_v", { version }) : t("frame.notice.browser_extension_updated_chromium");
+  notify(text, "info", t("frame.notice.extension_updated"), undefined, { again: { name: EXTENSION_NOTICE, value: version } });
+};
 keepAppState({
   notifiedFinishedIds,
   notifiedAbandonedIds,
@@ -569,7 +575,7 @@ keepAppState({
     read: () => ({ lastUpdateProgress, firstUpdatePollDone, wasUpdateRunning, lastInfoRefreshToast, lastSyncProblem }),
     write: (kept) => ({ lastUpdateProgress, firstUpdatePollDone, wasUpdateRunning, lastInfoRefreshToast, lastSyncProblem } = kept),
   },
-  notices: { [UPDATED_NOTICE]: showUpdatedNotice, [STYLE_NOTICE]: showStyleNotice, [LANGUAGE_NOTICE]: showLanguageNotice },
+  notices: { [UPDATED_NOTICE]: showUpdatedNotice, [EXTENSION_NOTICE]: showExtensionNotice, [STYLE_NOTICE]: showStyleNotice, [LANGUAGE_NOTICE]: showLanguageNotice },
   downloads: updateDownloads,
 });
 
@@ -992,14 +998,7 @@ onMounted(() => {
     try {
       const extensionSync = resumed ? null : await api.getStartupExtensionSyncStatus();
       if (extensionSync?.success && extensionSync?.updated) {
-        const version = extensionSync.installed_version || extensionSync.bundled_version;
-        notify(
-          version
-            ? t("frame.notice.browser_extension_updated_to_v", { version })
-            : t("frame.notice.browser_extension_updated_chromium"),
-          "info",
-          t("frame.notice.extension_updated"),
-        );
+        showExtensionNotice(extensionSync.installed_version || extensionSync.bundled_version || "");
       }
 
       const versionInfo = await api.get_app_version();

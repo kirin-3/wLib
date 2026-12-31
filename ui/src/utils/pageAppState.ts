@@ -22,7 +22,6 @@ export interface AppMemory {
   notifiedAbandonedIds: Set<number>;
   shownOfferKeys: Set<string>;
   poll: { read: () => PollMemory; write: (kept: PollMemory) => unknown };
-  /** Opens a page for the button of a notice that comes back. */
   /** The notices that are made again from their name (`Toast.again`). */
   notices: Record<string, (value: string) => void>;
   downloads: { offeredIds: () => string[] | null; restoreOffered: (ids: string[]) => void };
