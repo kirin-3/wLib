@@ -69,7 +69,7 @@ test("a preview with missing thread tags gives the count and ways to fill them",
   await pollUntilDone(state);
   assert.match(f95AccountPreviewNote(state.preview), /6 new games have no F95 tags yet/);
   assert.match(f95AccountPreviewNote(state.preview), /catalog or an update check/);
-  assert.match(f95AccountPreviewNote(state.preview), /Maintenance > "Refresh F95 info"/);
+  assert.match(f95AccountPreviewNote(state.preview), /Maintenance → Refresh F95 info/);
   assert.equal(await state.importLists(), true);
   assert.equal(state.result?.without_tags, 6);
 });
@@ -85,7 +85,7 @@ test("a preview names the disabled catalog", async () => {
 test("the result appends the missing-tag count only when positive", () => {
   assert.equal(
     f95AccountResultText({ added: 7, tagged: 5, without_tags: 4 }),
-    '7 added, 5 tagged. 4 games have no F95 tags yet. Use Maintenance > "Refresh F95 info" in the library to add them now.',
+    '7 added, 5 tagged. 4 games have no F95 tags yet. To add them now, select the games in the library, then choose Maintenance → Refresh F95 info.',
   );
   assert.match(f95AccountResultText({ added: 1, without_tags: 1 }), /1 game has no F95 tags yet/);
   assert.equal(f95AccountResultText({ added: 7, tagged: 5, without_tags: 0 }), "7 added, 5 tagged");
