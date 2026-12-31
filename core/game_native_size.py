@@ -109,7 +109,7 @@ def _mv_size(root: str, prefix: str) -> NativeSize:
         )
         if size:
             result = NativeSize(*size, f"{prefix}js/rpg_managers.js")
-    for entry in _plugin_list(os.path.join(root, "js", "plugins.js")):
+    for entry in plugin_list(os.path.join(root, "js", "plugins.js")):
         if not isinstance(entry, dict):
             continue
         plugin = cast(Mapping[str, object], entry)
@@ -131,7 +131,7 @@ def _mv_size(root: str, prefix: str) -> NativeSize:
     return result
 
 
-def _plugin_list(path: str) -> list[object]:
+def plugin_list(path: str) -> list[object]:
     """The `$plugins` array of plugins.js, parsed as JSON; [] when not readable."""
     text = _read_text(path, MAX_PLUGINS_BYTES)
     if text is None:
@@ -141,7 +141,7 @@ def _plugin_list(path: str) -> list[object]:
         return []
     try:
         value = cast(object, json.loads(text[start : end + 1]))
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     return cast(list[object], value) if isinstance(value, list) else []
 
