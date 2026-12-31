@@ -242,6 +242,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | List of the files that came with an install: path, size and date (`core/added_files.py`; device-local, never exported or synced) | `<install folder>/.wlib-files.json` | `<install folder>\.wlib-files.json` |
 | EasyRPG Player copy that wLib installed, one folder per pinned version (device-local download cache) | `~/.local/share/wLib/easyrpg/<version>/easyrpg-player` | `%LOCALAPPDATA%\wLib\easyrpg\<version>\Player.exe` |
 | Loader for the scripts of the RPG Maker Linux runner: `loader.js` and `package.json`, written again when they change (device-local). NW.js versions are in the runner's own folder: `<runner>/nwjs/nwjs/nwjs/` | `~/.local/share/wLib/runner-scripts/` | Unavailable (Linux only) |
+| NW.js profile of each version that is older than the newest installed one (device-local, never exported or synced; a sandboxed game has it in its own home) | `~/.config/wLib/nwjs-profiles/<version>/` | Unavailable (Linux only) |
 | Install recipes, one `<recipe id>.json` each (device-local, never exported or synced) | `~/.local/share/wLib/recipes/` | `%LOCALAPPDATA%\wLib\recipes\` |
 | RPG Maker plugin shelf (`shelf.json` and `files/<sha256>.js`) and per-game added plugin records (device-local, never exported or synced) | `~/.local/share/wLib/rpgm-plugins/` | `%LOCALAPPDATA%\wLib\rpgm-plugins\` |
 | Mod changes in progress, for recovery at start (device-local, never exported or synced) | `~/.local/share/wLib/mod-changes.json` | `%LOCALAPPDATA%\wLib\mod-changes.json` |
