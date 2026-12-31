@@ -85,6 +85,8 @@ def test_msi_metadata_is_per_user_x64_and_data_safe():
     assert "windows-x64.msi" in build_script
     assert "SHA256SUMS.txt" in build_script
     assert "Compress-ArchiveWithRetry" in build_script
+    # Without the pipe the build goes on before the smoke test has a result.
+    assert "& $Executable --smoke-test | Out-Host" in build_script
 
 
 def test_windows_build_rejects_four_part_msi_versions():
