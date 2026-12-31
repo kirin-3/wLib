@@ -4,6 +4,7 @@ import http.client
 from collections.abc import Callable
 from io import BytesIO
 import os
+import subprocess
 import sys
 import json
 import threading
@@ -1527,6 +1528,24 @@ def test_fatal_startup_error_uses_a_message_box_on_windows(monkeypatch):
     )
     main.show_fatal_startup_error("The data folder is read-only.")
     assert shown == [("The data folder is read-only.", "wLib cannot start")]
+
+
+@pytest.mark.parametrize(("status", "locales"), [(0, [""]), (255, ["", "C.UTF-8"])])
+def test_fatal_startup_error_shows_without_the_locale_of_the_computer(
+    monkeypatch, status, locales
+):
+    used = []
+
+    def run(command, env=None, **_kwargs):
+        assert command[0] == "zenity"
+        used.append((env or {}).get("LC_ALL", ""))
+        return subprocess.CompletedProcess(command, status if len(used) == 1 else 0)
+
+    monkeypatch.setattr(main, "is_windows", lambda: False)
+    monkeypatch.setattr(main.shutil, "which", lambda name: name)
+    monkeypatch.setattr(main.subprocess, "run", run)
+    main.show_fatal_startup_error("Schließe es.")
+    assert used == locales
 
 
 def test_webview_profile_goes_to_the_data_folder(tmp_path, monkeypatch):

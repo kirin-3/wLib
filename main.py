@@ -1894,7 +1894,12 @@ def show_fatal_startup_error(message: str) -> None:
         if shutil.which(command[0]) is None:
             continue
         try:
-            _ = subprocess.run(command, check=False, timeout=600)
+            done = subprocess.run(command, check=False, timeout=600)
+            if done.returncode == 255:
+                # zenity shows nothing when the locale of the computer is not
+                # installed and a text is not ASCII, as most translations are.
+                env = {**os.environ, "LC_ALL": "C.UTF-8"}
+                _ = subprocess.run(command, check=False, timeout=600, env=env)
         except (OSError, subprocess.SubprocessError):
             continue
         return
