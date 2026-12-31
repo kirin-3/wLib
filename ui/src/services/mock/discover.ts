@@ -1054,7 +1054,7 @@ export class MockDiscover {
       }
       case "discard_discover_game": {
         const id = Number(args[0]);
-        if (!Number.isInteger(id) || id < 0) return { success: false, error: "Invalid game id" };
+        if (!Number.isInteger(id) || id < 0) return { success: false, error: "Invalid game ID" };
         const game = games.find((item) => item.id === id);
         if (!this.created.has(id) || !game || game.exe_path.trim()) {
           this.created.delete(id);

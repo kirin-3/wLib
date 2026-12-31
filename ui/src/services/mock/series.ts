@@ -124,7 +124,7 @@ export const respondMockSeries = (method: string, args: unknown[]): unknown => {
     if (!Array.isArray(rawIds) || typeof rawName !== "string") return fail("Choose games and a series name");
     const ids = rawIds.map(Number);
     if (ids.some((id) => !Number.isInteger(id) || id < 0)) {
-      return { success: false, error: "Game was not found", error_code: "game_not_found" };
+      return { success: false, error: "Game not found", error_code: "game_not_found" };
     }
     const name = normalizeMockSeriesName(rawName);
     if (name === null) return fail(`The series name is too long (${SERIES_NAME_MAX} characters at most)`);

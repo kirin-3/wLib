@@ -82,7 +82,7 @@ test("summary toast text", () => {
 test("progress text", () => {
   const s = status({ current: { game_id: 3, title: "G", bytes_done: 1024 ** 3, bytes_total: 4 * 1024 ** 3, speed_bps: 85 * 1024 ** 2 } });
   assert.equal(moveProgressText(s), "1.0 GB of 4.0 GB · 85.0 MB/s");
-  assert.equal(moveProgressText(status({ current: { game_id: 3, title: "G", bytes_done: 0, bytes_total: 0, speed_bps: 0 } })), "Moving on the same drive...");
+  assert.equal(moveProgressText(status({ current: { game_id: 3, title: "G", bytes_done: 0, bytes_total: 0, speed_bps: 0 } })), "Moving on the same drive…");
 });
 
 test("a copy of a folder import has its own words", () => {

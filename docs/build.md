@@ -142,6 +142,19 @@ wLib updates itself from the newest stable release (`core/app_update.py`). The b
 
 The release asset names are part of the contract: the app picks the asset by its suffix (`-x86_64.AppImage`, `-windows-x64-portable.zip`, `-windows-x64.msi`, `-linux-x86_64.deb`, `-linux-x86_64.rpm`), so a release must have exactly one of each. For a local end-to-end check, `WLIB_UPDATE_TEST_SERVER=http://127.0.0.1:<port>` makes the app read `/repos/kirin-3/wLib/releases` and the assets from a local server; any other host is ignored.
 
+### Translations
+
+Do this before you push the tag. The first command shows how much of each language is translated, and every mistake. The others list the texts whose English changed after the last release, so that their translation may be wrong now:
+
+```bash
+python3 scripts/locales.py check
+python3 scripts/locales.py outdated de --since v2.2.0
+python3 scripts/locales.py outdated tr --since v2.2.0
+python3 scripts/locales.py outdated zh-CN --since v2.2.0
+```
+
+Use the tag of the last release after `--since`; a language that this release did not have yet needs no look. A text without a translation shows in English, in the middle of a page in another language. [Localization](localization.md#add-or-change-a-text) says how to add it.
+
 ### Release notes
 
 Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.md`. The `version` job fails the release without it. Patch tags (`v1.2.1`) may have no notes; a notes file that exists must still be valid. The format (front matter `date`, sections `## New`, `## Performance`, `## Fixes`, `## Updating`) is described in `scripts/release_notes.py`.

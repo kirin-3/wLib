@@ -113,7 +113,11 @@ def test_the_language_stays_on_this_device(api, mine, monkeypatch):
     from core.library_backup import apply_library_backup, build_library_backup
     from core.library_backup import build_sync_backup
 
-    keys = {i18n.LANGUAGE_SETTING, i18n.TRANSLATION_FILE_SETTING}
+    keys = {
+        i18n.LANGUAGE_SETTING,
+        i18n.LANGUAGE_NOTICE_SETTING,
+        i18n.TRANSLATION_FILE_SETTING,
+    }
     assert not keys & {
         *database.GENERAL_SETTINGS_KEYS,
         *library_backup.PATH_SETTINGS_KEYS,
@@ -126,6 +130,7 @@ def test_the_language_stays_on_this_device(api, mine, monkeypatch):
     for payload in (exported, build_sync_backup("2026-12-28T00:00:00Z", "dev-a")):
         text = json.dumps(payload)
         assert '"language":' not in text and "translation_file" not in text
+        assert i18n.LANGUAGE_NOTICE_SETTING not in text
         assert path.name not in text
     # A file of another tool that names them changes nothing.
     exported["settings"]["general"]["language"] = "de"
@@ -133,22 +138,22 @@ def test_the_language_stays_on_this_device(api, mine, monkeypatch):
     assert get_setting("language") == "pl"
 
 
-def test_hidden_languages(make_api, test_languages, mine, monkeypatch):
-    path, _write = mine
-    monkeypatch.delenv(i18n.SHOW_VARIABLE)
-    init_db()
-    update_setting("language", "de")
-    update_setting("translation_file", str(path))
-    api = make_api()
-    assert i18n.language() == "en" and i18n.t("tray.open") == "Open wLib"
-    assert api.get_settings()["languages"] == []
-    assert api.get_translation_file()["file"] is None
-    assert api.get_translation_texts()["texts"] == {}
-    asked = []
-    assert choose(api, monkeypatch, str(path), asked)["success"] is False
-    assert asked == []
-    # For the version that shows them.
-    assert get_setting("translation_file") == str(path)
+def test_the_notice_about_the_language_of_the_computer(api, make_api):
+    key = i18n.LANGUAGE_NOTICE_SETTING
+    assert api.get_settings()[key] is False
+    for wrong in (False, "true", 1, None):
+        _ = api.save_settings({key: wrong})
+        assert api.get_settings()[key] is False, wrong
+    assert api.save_settings({key: True})["success"]
+    assert make_api().get_settings()[key] is True
+    # Who chose, also "Same as computer" again, never gets it.
+    for choice in ("de", ""):
+        update_setting(key, "")
+        assert api.save_settings({"language": choice})["success"]
+        assert api.get_settings()[key] is True, choice
+    update_setting(key, "")
+    assert api.save_settings({"language": "fr"})["success"] is False
+    assert api.get_settings()[key] is False
 
 
 # --- trying a file ------------------------------------------------------------------

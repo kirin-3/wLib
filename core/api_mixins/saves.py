@@ -23,7 +23,7 @@ from core.game_saves import (
 )
 from core.api_mixins.base import ApiBase
 from core.i18n import file_type
-from core.messages import msg, msg_join, size_text
+from core.messages import msg, msg_count, msg_join, size_text
 
 # A save-editor backup can come from the game's own RPG Maker `save` folder
 # while the effective saves folder is elsewhere (an override). A hidden note
@@ -388,14 +388,14 @@ class SavesMixin(ApiBase):
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
         parts = [
-            msg(
+            msg_count(
                 "tools.message.backed_up_files",
-                number=info.files,
+                info.files,
                 size=self._format_bytes(info.bytes),
             )
         ]
         if info.skipped_links:
-            parts.append(msg("tools.message.skipped_links", number=info.skipped_links))
+            parts.append(msg_count("tools.message.skipped_links", info.skipped_links))
         return {
             "success": True,
             "message": msg_join(parts, "; "),
@@ -461,22 +461,22 @@ class SavesMixin(ApiBase):
                 )
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
-        number, size = info.files, self._format_bytes(info.bytes)
+        count, size = info.files, self._format_bytes(info.bytes)
         if kind == "restore":
             done = (
-                msg("tools.message.restored_files_own_folder", number=number, size=size)
+                msg_count("tools.message.restored_files_own_folder", count, size=size)
                 if elsewhere
-                else msg("tools.message.restored_files", number=number, size=size)
+                else msg_count("tools.message.restored_files", count, size=size)
             )
         else:
             done = (
-                msg("tools.message.imported_files_own_folder", number=number, size=size)
+                msg_count("tools.message.imported_files_own_folder", count, size=size)
                 if elsewhere
-                else msg("tools.message.imported_files", number=number, size=size)
+                else msg_count("tools.message.imported_files", count, size=size)
             )
         parts = [done]
         if info.skipped_links:
-            parts.append(msg("tools.message.skipped_links", number=info.skipped_links))
+            parts.append(msg_count("tools.message.skipped_links", info.skipped_links))
         message = msg_join(parts, "; ")
         if info.backup is not None:
             backed_up = msg(

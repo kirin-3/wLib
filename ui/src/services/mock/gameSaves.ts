@@ -39,7 +39,7 @@ const mockBackupName = (existing: string[]): string => {
 export const mockGameSaves = (method: string, args: unknown[]): unknown => {
   const gameId = Number(args[0]);
   if (!Number.isInteger(gameId) || gameId < 1 || !readMockGames().some((game) => game.id === gameId)) {
-    return { success: false, mock: true, error: "Game was not found", error_code: "game_not_found" };
+    return { success: false, mock: true, error: "Game not found", error_code: "game_not_found" };
   }
   const all = readMockGameSaves();
   const state: MockGameSavesState = { override: "", backups: [], ...all[String(gameId)] };
@@ -99,7 +99,7 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
     case "backup_game_saves": {
       if (!effective) return { success: false, mock: true, error: "Choose a saves folder first", error_code: "no_saves_folder" };
       const name = takeBackup(args[1] === "save_edit" || args[1] === "session" ? args[1] : "manual");
-      return { success: true, mock: true, message: "Backed up 2 file(s) (1.0 KB)", backup: name, backups: backups() };
+      return { success: true, mock: true, message: "Backed up 2 files (1.0 KB)", backup: name, backups: backups() };
     }
     case "import_game_saves":
     case "restore_game_saves_backup": {
@@ -111,7 +111,7 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
       return {
         success: true,
         mock: true,
-        message: `Imported 2 file(s) (1.0 KB). Previous saves backed up as ${name}`,
+        message: `Imported 2 files (1.0 KB). Previous saves backed up as ${name}`,
         backup: name,
         backups: backups(),
       };

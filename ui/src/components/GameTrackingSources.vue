@@ -10,7 +10,7 @@ import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type GameTrackingResponse, type GameTrackingRole, type TrackingRole } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
-import { lowerInEnglish, t } from "../i18n";
+import { t } from "../i18n";
 import {
   TRACKING_ROLES,
   TRACKING_ROLE_LABELS,
@@ -86,7 +86,7 @@ const choose = async (role: TrackingRole, value: string) => {
     if (result.changed && previous) {
       const follows = TRACKING_ROLE_LABELS[role];
       const message = option.policy
-        ? t("game.tracking.follows", { follows, choice: lowerInEnglish(trackingPolicySummary(option.policy, role)) })
+        ? t("game.tracking.follows", { follows, choice: trackingPolicySummary(option.policy, role) })
         : t("game.tracking.follows_library", { follows });
       notifyUndo(message, async () => {
         const undone = await api.setGameTrackingPolicy(gameId, role, previous.tracking_policy?.[role] ?? null);

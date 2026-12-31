@@ -16,7 +16,7 @@ export const AUTO_KEEP_DEFAULT = 5;
 /** What the backup list says about the limits: "All backups are kept." and so on. */
 export const keepText = (keep: SaveBackupKeep, autoKeep: SaveBackupKeep, automatic: boolean): string => {
   if (!automatic) {
-    return keep === "all" ? t("tools.saves.all_kept") : t("tools.saves.newest_kept", { number: keep });
+    return keep === "all" ? t("tools.saves.all_kept") : tCountPlain("tools.saves.newest_kept", keep);
   }
   return t("tools.saves.both_kept", {
     automatic: autoKeep === "all" ? t("tools.saves.all_automatic")

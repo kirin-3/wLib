@@ -93,7 +93,7 @@ export function respondMockNativeDrop(
       const target = String(args[1] || "") as NativeDropTarget;
       const gameId = typeof args[2] === "number" ? args[2] : null;
       if (target === "cover" && (gameId === null || !readMockGames().some((game) => game.id === gameId))) {
-        return failure("game_not_found", "Game was not found");
+        return failure("game_not_found", "Game not found");
       }
       const plan = planDropItems(items.map((item) => ({ name: baseName(item.path), kind: item.kind })), target);
       if ("reject" in plan) {
@@ -139,7 +139,7 @@ export function respondMockNativeDrop(
       const gameId = Number(args[1]);
       const games = readMockGames();
       const game = games.find((entry) => entry.id === gameId);
-      if (!game) return failure("game_not_found", "Game was not found");
+      if (!game) return failure("game_not_found", "Game not found");
       if (cover.gameId !== gameId) {
         return failure("drop_wrong_target", "The editor changed after the drop. Nothing was changed. Drop the image again.");
       }
@@ -180,7 +180,7 @@ export function saveMockDraftCover(stageId: unknown, id: number, attached: boole
   if (!cover || cover.gameId !== null) return "This cover is no longer valid.";
   const games = readMockGames();
   const game = games.find(entry => entry.id === id);
-  if (!game) return "Game was not found";
+  if (!game) return "Game not found";
   game.cover_local = "mock-dropped-cover.png";
   game.cover_local_url = cover.preview;
   localStorage.setItem("wlib-mock-games", JSON.stringify(games));

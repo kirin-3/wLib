@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, cast
 from core.game_tools import CancelFn, ProgressFn
 from core.api_mixins.base import ApiBase
 from core.i18n import file_type
-from core.messages import Message, msg, msg_join, msg_list
+from core.messages import Message, msg, msg_count, msg_join, msg_list
 
 if TYPE_CHECKING:
     from core import unity_decensor
@@ -35,7 +35,9 @@ def _extracted_parts(result: Mapping[str, object]) -> list[str]:
     from core.game_tools import format_bytes
 
     size = format_bytes(int(str(result["bytes"])))
-    parts = [msg("tools.message.extracted_files", number=result["files"], size=size)]
+    parts = [
+        msg_count("tools.message.extracted_files", int(str(result["files"])), size=size)
+    ]
     if result["skipped"]:
         parts.append(msg("tools.message.skipped_files", number=result["skipped"]))
     if result["failed"]:
@@ -1099,7 +1101,11 @@ class GameToolsMixin(ApiBase):
             if root is None:
                 raise GameToolError(msg("tools.message.system_json_not_found"))
             result = rpgm_tools.decrypt_assets(root, progress, cancelled)
-            parts = [msg("tools.message.decrypted_files", number=result["decrypted"])]
+            parts = [
+                msg_count(
+                    "tools.message.decrypted_files", int(str(result["decrypted"]))
+                )
+            ]
             if result["already"]:
                 parts.append(
                     msg(

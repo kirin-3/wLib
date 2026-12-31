@@ -69,8 +69,8 @@ export const toolProgressPercent = ({ done, total }: ToolProgressInput): number 
   return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
 };
 
-// "12 of 100 files - bg/room.png", "0.4 MB of 0.7 MB - Downloading BepInEx ...", or a
-// plain "Working..." before the total is known.
+// "12 of 100 files - bg/room.png", "0.4 MB of 0.7 MB - Downloading BepInEx…", or a
+// plain "Working…" before the total is known.
 export const formatToolProgress = ({ done, total, current, downloading }: ToolProgressInput): string => {
   if (total <= 0) return t("tools.progress.working");
   if (downloading) return t("tools.progress.bytes", { done: formatToolBytes(done), total: formatToolBytes(total), step: current });

@@ -1,20 +1,19 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Settings → Appearance: the language of wLib, and "Try a translation file". The
-     backend gives no languages while they are hidden (core/i18n.py); then neither row
-     is in the page, so the search does not find them. -->
+<!-- Settings → Appearance: the language of wLib, and "Try a translation file". The rows
+     are in the page once the backend has given the languages. -->
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
+import { useEventListener } from "../../composables/useEventListener";
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
 import { useKeptValue, usePageHold } from "../../composables/usePageResume";
-import { formatNumber, pageLanguage, searchWords, t, tCount } from "../../i18n";
-import { readAddress } from "../../i18n/start";
+import { formatNumber, searchWords, t, tCount } from "../../i18n";
 import { api, type PageLanguage, type TranslationFile, type TranslationFileResponse } from "../../services/api";
-import { changePageLanguage } from "../../utils/languageChange";
-import { currentPageState, pageBlocker, resumeKnown } from "../../utils/pageResume";
+import { resumeKnown } from "../../utils/pageResume";
 import { focusIfLost } from "../../utils/removalFocus";
 import { repeatChange } from "../../utils/saveError";
 import { useSettingsRowVisibility } from "../../utils/settingsVisibility";
+import { LANGUAGE_SAVED_EVENT, showLanguage, type SavedLanguage } from "../../utils/showLanguage";
 import { errorReason } from "../../utils/toast";
 import PathText from "../PathText.vue";
 import SettingRow from "./SettingRow.vue";
@@ -27,8 +26,6 @@ const file = ref<TranslationFile | null>(null);
 
 // --- a changed language -----------------------------------------------------
 
-// This page never changes its own language, so what it showed at its start still holds.
-const shown: PageLanguage = { language: pageLanguage(), from_file: readAddress(location.search).fromFile };
 /** The control that had the focus when the page loaded again: the next page gives it back. */
 const focused = ref("");
 useKeptValue("settings.language.focus", focused);
@@ -36,21 +33,9 @@ const select = useTemplateRef<HTMLSelectElement>("select");
 const chooseButton = useTemplateRef<HTMLButtonElement>("chooseButton");
 
 const showNow = async (next: PageLanguage, newTexts: boolean, from: "language" | "file"): Promise<boolean> => {
-  // The row must show that it is saved, or the page counts it as unsaved input.
-  await nextTick();
-  const change = await changePageLanguage(next, newTexts, {
-    shown,
-    blocker: pageBlocker,
-    load: async () => {
-      focused.value = from;
-      const result = await api.loadPageAgain(currentPageState()).catch(() => null);
-      return result?.success === true;
-    },
-    search: () => location.search,
-    replaceSearch: (search) => history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`),
-  });
-  if (change === "later") focused.value = "";
-  return change === "later";
+  const waits = await showLanguage(next, newTexts, () => { focused.value = from; });
+  if (waits) focused.value = "";
+  return waits;
 };
 
 // --- the language row -------------------------------------------------------
@@ -70,6 +55,13 @@ const saveLanguage = async (event: Event) => {
   if (!saved) chosen.value = previous;
   else if (next) languageWaits.value = await showNow(next, false, "language");
 };
+
+// "Use English" in the notice about the language (utils/languageNotice.ts).
+useEventListener(window, LANGUAGE_SAVED_EVENT, (event: Event) => {
+  const { language, waits } = (event as CustomEvent<SavedLanguage>).detail;
+  chosen.value = language;
+  languageWaits.value = waits;
+});
 
 // --- the translation file ---------------------------------------------------
 

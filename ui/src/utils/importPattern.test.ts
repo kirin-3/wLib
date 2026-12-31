@@ -16,7 +16,7 @@ test("the count says how many games fit, only with a pattern", () => {
   assert.equal(patternCountText([fits]), "it fits the pattern");
   assert.equal(patternCountText([fits, fits]), "all fit the pattern");
   assert.equal(patternCountText([fits, guessed, guessed]), "1 of 3 fit the pattern");
-  assert.equal(patternCountText([guessed]), "0 of 1 fit the pattern");
+  assert.equal(patternCountText([guessed]), "0 of 1 fits the pattern");
 });
 
 test("a row says that it was guessed or is an older version", () => {

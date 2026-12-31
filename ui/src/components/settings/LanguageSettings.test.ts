@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The rows for the language exist only when the backend shows languages.
+// The rows for the language: what they show, and how the search finds them.
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import vue from "@vitejs/plugin-vue";
@@ -73,12 +73,12 @@ const rowsWith = async (languages: unknown, file: unknown = null) => {
 };
 const LANGUAGES = [{ code: "en", name: "English" }, { code: "de", name: "Deutsch" }];
 
-test("no row while languages are hidden, so the search finds none", async () => {
+test("no row without languages", async () => {
   assert.deepEqual(await rowsWith([]), []);
   assert.deepEqual(await rowsWith(undefined), [], "an older backend");
 });
 
-test("both rows once languages are shown", async () => {
+test("both rows, which the search finds in many languages", async () => {
   const [language, file, ...more] = await rowsWith(LANGUAGES);
   assert.ok(language && file && !more.length);
   assert.deepEqual([language.id, file.id], ["appearance-language", "appearance-translation-file"]);

@@ -37,6 +37,7 @@ NOT_ON_THE_PAGE = {
     "update_notifications",
     "torrent_export_warning_accepted",  # the download picker
     "whats_new_seen_version",
+    "language_notice_seen",
 }
 
 

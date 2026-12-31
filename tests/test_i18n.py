@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from core import host_platform, i18n, messages
+from core import i18n, messages
 from core import translation_files as files
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +51,7 @@ def test_the_first_language_of_the_computer_that_wlib_has(
 
 
 def test_the_choice_and_same_as_computer(test_languages, monkeypatch):
-    monkeypatch.setattr(host_platform, "preferred_languages", lambda: ["pl-PL"])
+    monkeypatch.setattr(i18n, "computer_languages", lambda: ["pl-PL"])
     for setting, expected in (
         ("", "pl"),
         ("de", "de"),
@@ -73,22 +73,16 @@ def test_the_choice_and_same_as_computer(test_languages, monkeypatch):
     assert i18n.page_query() == {"lang": "", "langFile": ""}
 
 
-def test_hidden_languages_change_nothing(test_languages, monkeypatch):
-    monkeypatch.delenv(i18n.SHOW_VARIABLE)
-    monkeypatch.setattr(host_platform, "preferred_languages", lambda: ["tr-TR"])
-    i18n.start("de", str(test_languages / "de.json"))
-    assert i18n.language() == "en"
-    assert i18n.t("tray.open") == "Open wLib"
-    assert i18n.format_number(12.5, 1) == "12.5"
-    assert i18n.page_query() == {"lang": "", "langFile": ""}
-    assert i18n.tried_file() is None
-    i18n.set_language("pl")
-    assert i18n.language() == "en"
-
-
-def test_wlib_is_released_with_hidden_languages():
-    assert i18n.LANGUAGES_SHOWN is False
-    assert i18n.languages_shown() is False
+def test_the_languages_of_wlib():
+    assert [(language.code, language.name) for language in i18n.languages()] == [
+        ("en", "English"),
+        ("de", "Deutsch"),
+        ("tr", "Türkçe"),
+        ("zh-CN", "简体中文"),
+    ]
+    for code in ("de", "tr", "zh-CN"):
+        use(code)
+        assert i18n.t("tray.open") != "Open wLib"
 
 
 def test_a_file_that_wlib_cannot_read(test_languages, capsys):

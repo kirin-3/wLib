@@ -14,9 +14,7 @@ Planning a big change? Open an issue first, so we can agree on it before you spe
 
 ## Translate wLib
 
-The text of wLib is moving into [`locales/`](locales/), one file for each language. You can edit a file on the GitHub website, without any code or setup. The [translator guide](locales/README.md) shows how, what the marks in a text mean, and how to see your translation in wLib.
-
-Other languages are still hidden in wLib until all of its text has moved.
+wLib is in English, German, Simplified Chinese and Turkish. Its text is in [`locales/`](locales/), one file for each language. You can edit a file on the GitHub website, without any code or setup. The [translator guide](locales/README.md) shows how, what the marks in a text mean, and how to see your translation in wLib.
 
 ## Set up
 
