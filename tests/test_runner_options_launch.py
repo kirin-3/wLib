@@ -388,6 +388,53 @@ def test_versions_that_the_argument_cannot_reach(tmp_path, runner, settings):
     assert version_of(*start(exe, nwjs_version="0.100.1")) == ([], str(short))
 
 
+def test_an_older_version_has_its_own_profile(tmp_path, runner, settings, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("CHROME_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("CHROME_USER_DATA_DIR", raising=False)
+    exe = make_game(tmp_path, "mz")
+    add_version(runner, "0.99.1")
+    add_version(runner, "0.123.0")
+    for newest in ("", "0.123.0"):
+        assert "CHROME_CONFIG_HOME" not in start(exe, nwjs_version=newest)[1]
+    _command, env = start(exe, nwjs_version="0.99.1")
+    own = tmp_path / "config" / "wLib" / "nwjs-profiles" / "0.99.1"
+    assert env["CHROME_CONFIG_HOME"] == str(own)
+
+
+@pytest.mark.parametrize("variable", ["CHROME_CONFIG_HOME", "CHROME_USER_DATA_DIR"])
+def test_the_users_own_profile_wins(tmp_path, runner, settings, monkeypatch, variable):
+    monkeypatch.delenv("CHROME_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("CHROME_USER_DATA_DIR", raising=False)
+    exe = make_game(tmp_path, "mz")
+    add_version(runner, "0.99.1")
+    add_version(runner, "0.123.0")
+    _command, env = start(
+        exe, command_line_args=f"{variable}=/mine %command%", nwjs_version="0.99.1"
+    )
+    names = ("CHROME_CONFIG_HOME", "CHROME_USER_DATA_DIR")
+    assert {name: env[name] for name in names if name in env} == {variable: "/mine"}
+
+
+def test_the_profile_of_a_sandboxed_game_is_in_its_own_home(
+    tmp_path, runner, settings, monkeypatch
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(
+        game_sandbox,
+        "get_sandbox_status",
+        lambda: {"status": "ready", "path": "/usr/bin/bwrap"},
+    )
+    monkeypatch.setattr(game_sandbox, "runner_overlay_supported", lambda _b, _r: True)
+    exe = make_game(tmp_path, "mz")
+    add_version(runner, "0.99.1")
+    add_version(runner, "0.123.0")
+    _command, env = start(exe, nwjs_version="0.99.1", game_id=7, sandbox_enabled=True)
+    config = tmp_path / "home" / ".config"
+    own = config / "wLib" / "nwjs-profiles" / "0.99.1"
+    assert env["CHROME_CONFIG_HOME"] == str(own)
+
+
 def test_a_missing_version_stops_the_start(tmp_path, runner, settings):
     add_version(runner, "0.112.0")
     exe = make_game(tmp_path, "mz")

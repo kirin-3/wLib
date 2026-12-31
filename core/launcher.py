@@ -50,6 +50,7 @@ from .host_platform import (
     get_cheat_engine_dir,
     get_default_wine_prefix,
     host_command,
+    host_config_home,
     host_system_layout,
     host_which,
     host_x11_sockets,
@@ -2879,12 +2880,16 @@ class Launcher:
                 files_dir = rpgmaker_runner.runner_files_dir()
                 # The game window shows both choices only for MV and MZ games.
                 has_options = engine in runner_scripts_mod.SCRIPT_ENGINES
+                game_config_home = (
+                    os.path.expanduser("~/.config") if sandboxed else host_config_home()
+                )
                 try:
                     version_args, version_env = nwjs_versions.launch_options(
                         files_dir,
                         nwjs_version if has_options else "",
                         args,
                         runner_env,
+                        game_config_home,
                     )
                 except nwjs_versions.MissingVersionError as exc:
                     return {

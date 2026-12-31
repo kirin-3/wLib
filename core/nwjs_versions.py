@@ -15,6 +15,8 @@ VERSION_ARG = "--nwjsversion"
 # them together with NWJSPATH.
 VERSION_ARGS = frozenset({VERSION_ARG, "--chooselatestnwjs", "--nwjspath"})
 PATH_ENV = "NWJSPATH"
+PROFILE_ENV = "CHROME_CONFIG_HOME"
+_PROFILE_ENVS = (PROFILE_ENV, "CHROME_USER_DATA_DIR")
 MISSING_CODE = "nwjs_version_missing"
 
 _VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}", re.ASCII)
@@ -143,11 +145,27 @@ def _argument_reaches(files_dir: str, choice: InstalledVersion) -> bool:
     return matches == [os.path.basename(choice.path)]
 
 
+def _profile_options(
+    choice: InstalledVersion,
+    newest: InstalledVersion,
+    environment: Mapping[str, str],
+    config_home: str,
+) -> dict[str, str]:
+    """NW.js upgrades the profile that all games share, and an older version
+    crashes on an upgraded one, so only the newest version uses it."""
+    if choice == newest or any(environment.get(name) for name in _PROFILE_ENVS):
+        return {}
+    return {
+        PROFILE_ENV: os.path.join(config_home, "wLib", "nwjs-profiles", choice.version)
+    }
+
+
 def launch_options(
     files_dir: str,
     version: str,
     args: Iterable[str],
     environment: Mapping[str, str],
+    config_home: str,
 ) -> tuple[list[str], dict[str, str]]:
     """(runner arguments, variables) that make a game use its version.
 
@@ -167,7 +185,8 @@ def launch_options(
         choice = versions[0]
     else:
         return [], {}
+    profile = _profile_options(choice, versions[0], environment, config_home)
     if _argument_reaches(files_dir, choice):
-        return [VERSION_ARG, choice.version], {}
+        return [VERSION_ARG, choice.version], profile
     # The runner then reads the display mode from the version that ran last.
-    return [], {PATH_ENV: choice.path}
+    return [], {PATH_ENV: choice.path, **profile}
