@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -433,6 +434,31 @@ def test_the_profile_of_a_sandboxed_game_is_in_its_own_home(
     config = tmp_path / "home" / ".config"
     own = config / "wLib" / "nwjs-profiles" / "0.99.1"
     assert env["CHROME_CONFIG_HOME"] == str(own)
+    _command, env = start(exe, game_id=7, sandbox_enabled=True)
+    assert "CHROME_CONFIG_HOME" not in env
+    # The game can write its home, so wLib's note is not there.
+    note = Path(game_sandbox.sandbox_folder(7), "wLib/nwjs-profiles/shared-version")
+    assert note.read_text() == "0.123.0"
+    assert not (tmp_path / "config" / "wLib").exists()
+
+
+def test_an_older_version_keeps_off_the_profile_of_a_removed_one(
+    tmp_path, runner, settings, monkeypatch
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("CHROME_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("CHROME_USER_DATA_DIR", raising=False)
+    exe = make_game(tmp_path, "mz")
+    add_version(runner, "0.99.1")
+    assert "CHROME_CONFIG_HOME" not in start(exe)[1]
+    newest = add_version(runner, "0.123.0")
+    assert "CHROME_CONFIG_HOME" not in start(exe)[1]
+    shutil.rmtree(newest)
+    own = tmp_path / "config" / "wLib" / "nwjs-profiles" / "0.99.1"
+    for version in ("", "0.99.1"):
+        assert start(exe, nwjs_version=version)[1]["CHROME_CONFIG_HOME"] == str(own)
+    add_version(runner, "0.123.0")
+    assert "CHROME_CONFIG_HOME" not in start(exe)[1]
 
 
 def test_a_missing_version_stops_the_start(tmp_path, runner, settings):

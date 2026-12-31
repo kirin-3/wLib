@@ -2890,6 +2890,9 @@ class Launcher:
                         args,
                         runner_env,
                         game_config_home,
+                        game_sandbox.sandbox_folder(game_id)
+                        if sandboxed and game_id is not None
+                        else "",
                     )
                 except nwjs_versions.MissingVersionError as exc:
                     return {
