@@ -3421,6 +3421,37 @@ def test_companion_export_sections_and_no_ids():
     )
 
 
+def test_companion_overrides_of_every_game_equal_the_single_game_reads():
+    from core import database as db
+
+    games = [add_game(f"Overrides {n}", f"/{n}.exe") for n in range(4)]
+    tools = [
+        db.save_companion_tool(
+            dict(name=name, kind="command", arguments="x", sort_order=order)
+        )
+        for name, order in (("Late", 2), ("First", 0), ("Middle", 1))
+    ]
+    db.set_game_companion_tool_override(games[0], tools[0]["id"], False)
+    db.set_game_companion_tool_override(games[0], tools[1]["id"], True)
+    db.set_game_companion_tool_override(games[2], tools[2]["id"], False)
+    exported = build_library_backup({"sections": ["metadata", "launch_config"]})
+    by_title = {
+        game["metadata"]["title"]: list(
+            game["launch_config"]["companion_tools"].items()
+        )
+        for game in exported["games"]
+    }
+    assert by_title == {
+        f"Overrides {n}": [
+            (tool["name"], tool["visible"])
+            for tool in db.get_game_companion_tools(game)
+            if tool["overridden"]
+        ]
+        for n, game in enumerate(games)
+    }
+    assert by_title["Overrides 0"] == [("First", True), ("Late", False)]
+
+
 @pytest.mark.parametrize("mode", ["overwrite", "fill_missing"])
 def test_companion_import_merge_and_resolve_names(mode, tmp_path, monkeypatch):
     from core import database as db

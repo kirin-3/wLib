@@ -8785,6 +8785,25 @@ def get_game_companion_tools(game_id: int) -> list[GameCompanionTool]:
     ]
 
 
+def get_companion_tool_overrides() -> dict[int, dict[str, bool]]:
+    """Every game's own companion tool choices: game id to tool name to shown.
+
+    Games without a choice are left out. For a pass over the whole library, in
+    place of one get_game_companion_tools() call per game.
+    """
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[int, str, object]],
+            conn.execute(
+                "SELECT o.game_id, t.name, o.visible FROM game_companion_tools o JOIN companion_tools t ON t.id=o.tool_id ORDER BY t.sort_order, t.id"
+            ).fetchall(),
+        )
+    overrides: dict[int, dict[str, bool]] = {}
+    for game_id, name, visible in rows:
+        overrides.setdefault(game_id, {})[str(name)] = bool(visible)
+    return overrides
+
+
 def set_game_companion_tool_override(
     game_id: int, tool_id: int, visible: object
 ) -> None:
