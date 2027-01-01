@@ -153,6 +153,20 @@ def gaming_mode() -> bool:
     )
 
 
+def launched_app_id() -> int:
+    """The app ID of the Steam entry that started wLib, or 0.
+
+    `SteamAppId` is 0 for a shortcut. Its `SteamGameId` has the ID in the high
+    32 bits; that of a Steam game is the ID itself. The Flatpak script passes the
+    value under its own name too (core/steam_script.py).
+    """
+    value = os.environ.get("SteamGameId") or os.environ.get("WLIB_HOST_SteamGameId")
+    if not value or not (value.isascii() and value.isdigit()):
+        return 0
+    game_id = int(value)
+    return (game_id >> 32 or game_id) & 0xFFFFFFFF
+
+
 def effective_mode(value: str | None, deck: bool | None = None) -> str:
     if value in ("off", "all-installed", "marked"):
         return value

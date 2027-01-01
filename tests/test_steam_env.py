@@ -1,3 +1,5 @@
+import pytest
+
 from core import steam_env
 
 
@@ -112,3 +114,23 @@ def test_account_names_survive_bad_files(tmp_path):
     long_name = b'"users" { "' + user + b'" { "PersonaName" "' + b"x" * 500 + b'" } }'
     root = _steam_root_with_users(tmp_path / "long", long_name, 1)
     assert steam_env.account_names(root) == {"1": "x" * 64}
+
+
+@pytest.mark.parametrize(
+    ("value", "app_id"),
+    [
+        (str(3000000001 << 32 | 0x02000000), 3000000001),  # A shortcut.
+        ("620", 620),  # A Steam game.
+        ("0", 0),
+        ("", 0),
+        ("wlib", 0),
+    ],
+)
+def test_launched_app_id(monkeypatch, value, app_id):
+    monkeypatch.delenv("WLIB_HOST_SteamGameId", raising=False)
+    monkeypatch.setenv("SteamGameId", value)
+    assert steam_env.launched_app_id() == app_id
+    # The Flatpak script passes it under its own name.
+    monkeypatch.delenv("SteamGameId")
+    monkeypatch.setenv("WLIB_HOST_SteamGameId", value)
+    assert steam_env.launched_app_id() == app_id
