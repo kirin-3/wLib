@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scripts of the RPG Maker Linux runner that load when an MV or MZ game starts.
+"""Scripts that load when an MV or MZ game starts in the RPG Maker Linux runner.
 
 A stored choice is `""` (follow the default, or never set for the default
 itself), `"none"` (no scripts) or the ids with commas, in the order of
@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
 from typing import cast
 
+from core.game_native_size import plugin_list
 from core.host_platform import get_data_subdir
 from core.messages import msg
 
@@ -34,14 +35,19 @@ SCRIPT_FILES: dict[str, str] = {
 MV_ONLY = frozenset({"save_slots"})
 SCRIPT_ENGINES = ("mv", "mz")
 
+# MV plugins that compare the NW.js version as text and break the game on 0.100
+# and later.
+_TEXT_VERSION_PLUGINS = frozenset({"SRD_GameUpgrade"})
+
 SCRIPTS_ENV = "WLIB_RUNNER_SCRIPTS"
+VERSION_FIX_ENV = "WLIB_NWJS_VERSION_FIX"
 PACKAGE_ARG = "--custompackagejsonpath"
 # The user's own package file wins: the runner refuses the two together.
 _PACKAGE_ARGS = frozenset({PACKAGE_ARG, "--useoriginalgamepackagejson"})
 _PACKAGE_ENV = "PACKAGEJSONPATH"
-_LOADER = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "runner_scripts_loader.js"
-)
+_CORE = os.path.dirname(os.path.abspath(__file__))
+_LOADER = os.path.join(_CORE, "runner_scripts_loader.js")
+_VERSION_FIX = os.path.join(_CORE, "runner_nwjs_version.js")
 
 
 def normalize_scripts(value: object) -> str:
@@ -99,6 +105,23 @@ def own_package_file(args: Iterable[str], environment: Mapping[str, str]) -> boo
     )
 
 
+def needs_version_fix(game_dir: str, engine: str) -> bool:
+    """Whether a game has an enabled plugin that needs `runner_nwjs_version.js`."""
+    if engine not in SCRIPT_ENGINES:
+        return False
+    root = os.path.join(game_dir, "www") if engine == "mv" else game_dir
+    plugins = [
+        cast(dict[str, object], plugin)
+        for plugin in plugin_list(os.path.join(root, "js", "plugins.js"))
+        if isinstance(plugin, dict)
+    ]
+    return any(
+        plugin.get("status") is True
+        and str(plugin.get("name")) in _TEXT_VERSION_PLUGINS
+        for plugin in plugins
+    )
+
+
 def loader_folder() -> str:
     return get_data_subdir("runner-scripts")
 
@@ -123,12 +146,28 @@ def _write_if_changed(path: str, text: str) -> None:
         raise
 
 
-def write_loader(files_dir: str) -> str:
-    """Write the loader and its package file; returns the package file.
+def _start_text(files_dir: str, runner_start: object) -> str:
+    """The version fix, then the runner's own start script in the same scope."""
+    with open(_VERSION_FIX, encoding="utf-8") as stream:
+        text = stream.read()
+    if not isinstance(runner_start, str) or not runner_start:
+        return text
+    with open(os.path.join(files_dir, runner_start), encoding="utf-8") as stream:
+        return f"{text}\n{stream.read()}"
 
-    Both are the same for every game, so two starts cannot mix them up. The
-    package file is a copy of the runner's own with another `inject_js_end`.
-    Raises OSError or ValueError.
+
+def _package_path(path: str) -> str:
+    """A path for the package file. The runner replaces the word "packagefiles"
+    in the file with its own path, so the plain word must not be in it."""
+    return json.dumps(path).replace("packagefiles", "\\u0070ackagefiles")
+
+
+def write_loader(files_dir: str) -> str:
+    """Write the scripts and their package file; returns the package file.
+
+    All are the same for every game, so two starts cannot mix them up. The
+    package file is a copy of the runner's own with another `inject_js_start`
+    and `inject_js_end`. Raises OSError or ValueError.
     """
     source = os.path.join(files_dir, "packagefiles", "package.json")
     with open(source, encoding="utf-8") as stream:
@@ -141,15 +180,17 @@ def write_loader(files_dir: str) -> str:
     with open(_LOADER, encoding="utf-8") as stream:
         _write_if_changed(loader, stream.read())
     package = cast(dict[str, object], raw)
+    start = os.path.join(folder, "start.js")
+    _write_if_changed(start, _start_text(files_dir, package.get("inject_js_start")))
+    package["inject_js_start"] = "@start@"
     _ = package.pop("inject_js_end", None)
     # Last on purpose: the runner puts a comma after "main".
     package["inject_js_end"] = "@loader@"
     text = json.dumps(package, indent=2)
-    # The runner replaces the word "packagefiles" in the file with its own
-    # path, so a folder with that name must not hold the plain word.
-    path = json.dumps(loader).replace("packagefiles", "\\u0070ackagefiles")
+    text = text.replace('"@start@"', _package_path(start))
+    text = text.replace('"@loader@"', _package_path(loader))
     target = os.path.join(folder, "package.json")
-    _write_if_changed(target, text.replace('"@loader@"', path) + "\n")
+    _write_if_changed(target, text + "\n")
     return target
 
 
@@ -158,19 +199,29 @@ def launch_options(
     scripts: Sequence[str],
     args: Iterable[str],
     environment: Mapping[str, str],
+    *,
+    version_fix: bool = False,
 ) -> tuple[list[str], dict[str, str], str]:
-    """(runner arguments, variables, note for the log) that load `scripts`.
+    """(runner arguments, variables, note for the log) that load `scripts` and,
+    with `version_fix`, the fix for a plugin that compares versions as text.
 
     A problem with the scripts never stops the game: it starts without them.
     """
-    if not scripts:
+    if not scripts and not version_fix:
         return [], {}, ""
+    skipped = (
+        "Runner scripts and NW.js version fix skipped"  # i18n-ignore: for the log
+        if scripts and version_fix
+        else "NW.js version fix skipped"  # i18n-ignore: for the log
+        if version_fix
+        else "Runner scripts skipped"  # i18n-ignore: for the log
+    )
     if own_package_file(args, environment):
         return (
             [],
             {},
-            "Runner scripts skipped: the game uses its own package file",
-        )  # i18n-ignore: for the log
+            f"{skipped}: the game uses its own package file",  # i18n-ignore: for the log
+        )
     have = installed_scripts(files_dir)
     usable = [script for script in scripts if script in have]
     missing = [script for script in scripts if script not in have]
@@ -179,10 +230,13 @@ def launch_options(
         if missing
         else ""  # i18n-ignore: for the log
     )
-    if not usable:
+    if not usable and not version_fix:
         return [], {}, note
     try:
         package = write_loader(files_dir)
     except (OSError, ValueError) as exc:
-        return [], {}, f"Runner scripts skipped: {exc}"  # i18n-ignore: for the log
-    return [PACKAGE_ARG, package], {SCRIPTS_ENV: ",".join(usable)}, note
+        return [], {}, f"{skipped}: {exc}"  # i18n-ignore: for the log
+    variables = {SCRIPTS_ENV: ",".join(usable)} if usable else {}
+    if version_fix:
+        variables[VERSION_FIX_ENV] = "1"
+    return [PACKAGE_ARG, package], variables, note

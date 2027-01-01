@@ -2909,6 +2909,9 @@ class Launcher:
                     ),
                     args,
                     runner_env,
+                    version_fix=runner_scripts_mod.needs_version_fix(
+                        runner_game_dir, engine
+                    ),
                 )
                 if note:
                     performance_notes.append(note)

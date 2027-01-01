@@ -1346,10 +1346,15 @@ Linux only, for MV and MZ games that start through the RPG Maker Linux runner. B
 **Scripts at start**
 
 - `SCRIPT_FILES` maps the ids `cheat_menu`, `cheat_buttons`, `message_skip`, `text_hooker` and `save_slots` to files in the runner's `packagefiles/jspatches/js-scripts/`. wLib ships none of them. `scripts_for()` takes the game's choice, else the setting, and keeps the scripts of the engine: `save_slots` is `MV_ONLY`, because it makes the save list of an MZ game `null` after the first save.
-- `launch_options()` leaves out scripts that the runner does not have (a note goes to the log) and returns nothing when no script is left, so the command stays as it was. Otherwise `write_loader()` writes `loader.js` (a copy of `core/runner_scripts_loader.js`) and `package.json` (a copy of the runner's own with `inject_js_end` set to the loader) to `<data>/runner-scripts/`, and the runner gets `--custompackagejsonpath <package.json>` and `WLIB_RUNNER_SCRIPTS=<ids>`. Both files are the same for every game. The runner edits the file as text (it replaces `packagefiles` and adds a comma after `main`), so the copy is pretty-printed, `inject_js_end` comes last, and `packagefiles` in the loader's path is escaped.
+- `launch_options()` leaves out scripts that the runner does not have (a note goes to the log) and returns nothing when no script is left and the game needs no version fix, so the command stays as it was. Otherwise `write_loader()` writes `loader.js` (a copy of `core/runner_scripts_loader.js`), `start.js` (`core/runner_nwjs_version.js`, then the runner's own `bg.js`) and `package.json` (a copy of the runner's own with `inject_js_start` and `inject_js_end` set to these files) to `<data>/runner-scripts/`, and the runner gets `--custompackagejsonpath <package.json>` and `WLIB_RUNNER_SCRIPTS=<ids>`. The files are the same for every game. The runner edits the file as text (it replaces `packagefiles` and adds a comma after `main`), so the copy is pretty-printed, `inject_js_end` comes last, and `packagefiles` in the paths of wLib's files is escaped.
 - A package file in the launch options (`--custompackagejsonpath`, `--useoriginalgamepackagejson` or `PACKAGEJSONPATH`) wins: no script loads (`own_package_file()`).
 - The loader runs the runner's `injectjsend.js` first (the F10 menu), stops in frames and in windows that the game opened, waits for the first scene, and runs the scripts in order as page scripts. It answers `PluginManager.parameters()` for the script that loads, skips a script that the game already has and `save_slots` outside MV, and catches errors. Each result is a `wLib:` line in the game log. The main window of old NW.js versions has a `window.opener` too (a hidden page), so the loader looks for the game's `SceneManager` there.
 - No script problem stops a start.
+
+**Games that compare NW.js versions as text**
+
+- The MV plugin `SRD_GameUpgrade` checks `process.versions['node-webkit'] >= "0.13.0"` as text. NW.js 0.100 to 0.129 fail that check, the plugin opens a window with options that these versions do not have, and the game stays black.
+- `needs_version_fix()` is true for a game with that plugin enabled, also in the MZ layout: an MV game without a `www` folder looks like one. A list that cannot be read counts as empty. The runner then gets the package file above and `WLIB_NWJS_VERSION_FIX=1`, also without a script. `core/runner_nwjs_version.js` runs before the page's own scripts and makes `process.versions['node-webkit']` `0.99.0` in these NW.js versions; `process.versions.nw` stays the real one. Without the variable it does nothing. A package file in the launch options wins here too.
 
 **NW.js version**
 
@@ -1544,7 +1549,7 @@ runner picks on the host (newest by modification time, like its `ls -t`), unless
 the command has `--nwjsversion`, `--chooselatestnwjs` or `--nwjspath` or the
 environment already sets `NWJSPATH` (the runner refuses those together). wLib
 names the version itself when more than one is installed, so this covers a
-single version. When runner scripts load, `<data>/runner-scripts/` is a
+single version. When wLib passes its own package file, `<data>/runner-scripts/` is a
 read-only bind too (`runtime_paths`); nothing else of the data folder is. When
 `runner_root` is set, `build_bwrap_argv` also checks `runner_install_dir()` and
 `<install dir>/mkxp-z` with `check_readonly_mounts`, binds the host's

@@ -45,6 +45,7 @@ def runner(tmp_path, monkeypatch):
     for name in runner_scripts.SCRIPT_FILES.values():
         (scripts / name).write_text("//")
     (files / "packagefiles" / "package.json").write_text(json.dumps(PACKAGE))
+    (scripts.parent / "bg.js").write_text("// start\n")
     start = files / "packagefiles" / "nwjsstart-cicpoffs.sh"
     start.write_text("#!/bin/sh\n")
     start.chmod(0o755)
@@ -202,7 +203,12 @@ def test_the_loader_files(runner):
     target = runner_scripts.write_loader(str(runner))
     package = json.loads(Path(target).read_text())
     loader = os.path.join(os.path.dirname(target), "loader.js")
-    assert package == {**PACKAGE, "inject_js_end": loader}
+    start_file = os.path.join(os.path.dirname(target), "start.js")
+    assert package == {
+        **PACKAGE,
+        "inject_js_start": start_file,
+        "inject_js_end": loader,
+    }
     # The runner replaces the end of the "main" line, with a comma.
     assert list(package)[-1] == "inject_js_end"
     assert '  "main": "www/index.html",\n' in Path(target).read_text()
@@ -216,7 +222,79 @@ def test_the_loader_files(runner):
     )
     assert runner_scripts.write_loader(str(runner)) == target
     assert json.loads(Path(target).read_text())["js-flags"] == "--expose-gc"
-    assert sorted(os.listdir(os.path.dirname(target))) == ["loader.js", "package.json"]
+    assert sorted(os.listdir(os.path.dirname(target))) == [
+        "loader.js",
+        "package.json",
+        "start.js",
+    ]
+
+
+def write_plugins(exe: Path, *plugins: tuple[str, bool]) -> None:
+    entries = [
+        {"name": name, "status": status, "description": "", "parameters": {}}
+        for name, status in plugins
+    ]
+    root = exe.parent / "www" if (exe.parent / "www").is_dir() else exe.parent
+    (root / "js" / "plugins.js").write_text(f"var $plugins =\n{json.dumps(entries)};")
+
+
+# An MV game without a `www` folder has the layout of an MZ game.
+@pytest.mark.parametrize("layout", ["mv", "mz"])
+@pytest.mark.parametrize("scripts", ["", "cheat_menu"])
+def test_a_game_with_a_text_version_check_gets_the_fix(
+    tmp_path, settings, layout, scripts
+):
+    exe = make_game(tmp_path, layout)
+    write_plugins(exe, ("Other", True), ("SRD_GameUpgrade", True))
+    command, env = start(exe, runner_scripts=scripts)
+    assert command == [
+        *base(settings, exe),
+        "--custompackagejsonpath",
+        package_file(),
+    ]
+    assert env[runner_scripts.VERSION_FIX_ENV] == "1"
+    assert env.get(runner_scripts.SCRIPTS_ENV, "") == scripts
+
+
+def test_other_games_do_not_get_the_version_fix(tmp_path, settings):
+    exe = make_game(tmp_path, "mv")
+    plugins = exe.parent / "www" / "js" / "plugins.js"
+    for write in (
+        lambda: write_plugins(exe, ("SRD_GameUpgrade", False), ("Other", True)),
+        lambda: plugins.write_text("not a plugin list: SRD_GameUpgrade"),
+        lambda: plugins.write_text("[" * 200_000 + "]"),
+    ):
+        write()
+        command, env = start(exe)
+        assert command == base(settings, exe)
+        assert runner_scripts.VERSION_FIX_ENV not in env
+        _command, env = start(exe, runner_scripts="cheat_menu")
+        assert env[runner_scripts.SCRIPTS_ENV] == "cheat_menu"
+        assert runner_scripts.VERSION_FIX_ENV not in env
+
+
+def test_the_users_own_package_file_wins_over_the_version_fix(
+    tmp_path, settings, capsys
+):
+    exe = make_game(tmp_path, "mv")
+    write_plugins(exe, ("SRD_GameUpgrade", True))
+    command, env = start(
+        exe, command_line_args="--custompackagejsonpath /my/package.json"
+    )
+    assert package_file() not in command
+    assert runner_scripts.VERSION_FIX_ENV not in env
+    assert "NW.js version fix skipped" in capsys.readouterr().out
+
+
+def test_the_start_file_runs_the_fix_before_the_runners_own_start_script(runner):
+    own = runner / "packagefiles" / "jspatches" / "bg.js"
+    own.write_text("const runnerStart = 1;\n")
+    target = runner_scripts.write_loader(str(runner))
+    package = json.loads(Path(target).read_text())
+    start_file = Path(target).with_name("start.js")
+    assert package["inject_js_start"] == str(start_file)
+    fix = Path(runner_scripts._VERSION_FIX).read_text()
+    assert start_file.read_text() == f"{fix}\n{own.read_text()}"
 
 
 def test_the_runner_reads_the_loader_path_unchanged(tmp_path, runner, monkeypatch):
@@ -237,7 +315,7 @@ def test_the_runner_reads_the_loader_path_unchanged(tmp_path, runner, monkeypatc
     ).stdout
     package = json.loads(out)
     assert package["inject_js_end"] == str(data / "runner-scripts" / "loader.js")
-    assert package["inject_js_start"] == f"{runner}/packagefiles/jspatches/bg.js"
+    assert package["inject_js_start"] == str(data / "runner-scripts" / "start.js")
 
 
 def test_a_runner_in_a_custom_folder(tmp_path, runner, settings):
