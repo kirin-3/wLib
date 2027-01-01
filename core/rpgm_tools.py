@@ -23,7 +23,7 @@ from core.game_tools import (
     ProgressFn,
     create_temp_file,
 )
-from core.messages import msg, msg_join
+from core.messages import msg, msg_count, msg_join
 
 ENCRYPTED_EXTENSIONS = {
     ".rpgmvp": ".png",
@@ -293,9 +293,8 @@ def set_use_decrypted(root: str, enabled: bool) -> None:
     if enabled:
         pending = missing_copies(scan_assets(root))
         if pending:
-            message = msg(
-                "tools.message.encrypted_asset_s_still_need_decrypting",
-                number=len(pending),
+            message = msg_count(
+                "tools.message.encrypted_asset_s_still_need_decrypting", len(pending)
             )
             for asset in pending:
                 if os.path.lexists(asset.destination):

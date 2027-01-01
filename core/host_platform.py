@@ -9,6 +9,7 @@ import sys
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Literal, TypedDict, cast, final
 
+from core import steam_env
 from core.data_choice import chosen_folder
 from core.messages import msg, msg_join
 
@@ -785,6 +786,45 @@ def host_x11_sockets() -> tuple[str, ...]:
     return tuple(sorted(name for name in names if _is_x11_socket_name(name)))
 
 
+# A host command gets its environment from Flatpak's session helper. SteamOS
+# starts that helper in Gaming Mode without DISPLAY and the rest of the
+# gamescope session, so wLib passes them on.
+_GAMING_MODE_ENV = frozenset(
+    (
+        "DISPLAY",
+        "ENABLE_GAMESCOPE_WSI",
+        "SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS",
+        "VKD3D_SWAPCHAIN_LATENCY_FRAMES",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE",
+        "vk_xwayland_wait_ready",
+    )
+)
+_GAMING_MODE_ENV_PREFIXES = ("GAMESCOPE_", "STEAM_GAMESCOPE_")
+
+
+def _is_gaming_mode_env_var(name: str) -> bool:
+    return name in _GAMING_MODE_ENV or name.startswith(_GAMING_MODE_ENV_PREFIXES)
+
+
+def _steam_reaper_command() -> list[str]:
+    """Steam's own wrapper that ties a program to the app Steam started.
+
+    In Gaming Mode gamescope only shows windows of the app that Steam runs, and
+    finds the app by the `reaper SteamLaunch AppId=` process above the window's
+    process. A host command of the Flatpak is not below the one Steam started,
+    so it gets its own. Empty when Steam did not start wLib.
+    """
+    app_id = steam_env.launched_app_id()
+    root = steam_env.steam_root() if app_id else None
+    if root is None:
+        return []
+    reaper = root / "ubuntu12_32/reaper"
+    if not os.access(reaper, os.X_OK):
+        return []
+    return [str(reaper), "SteamLaunch", f"AppId={app_id}", "--"]
+
+
 def host_command(
     cmd: Sequence[str],
     env: Mapping[str, str] | None = None,
@@ -808,10 +848,16 @@ def host_command(
     with 0; with `keep_exit_code=True` it exits with the command's exit code.
     A caller that reads the exit code needs that, or each failure looks like a
     success.
+
+    In Steam's Gaming Mode the variables of the gamescope session are passed too,
+    and a supervised command runs under Steam's reaper, so its window shows.
     """
     base = [str(part) for part in cmd]
     if not is_flatpak():
         return base
+    gaming_mode = steam_env.gaming_mode()
+    if gaming_mode and supervise:
+        base = [*_steam_reaper_command(), *base]
     inner: list[str] = base
     if supervise:
         script = _HOST_SUPERVISOR_SCRIPT
@@ -827,10 +873,10 @@ def host_command(
         for key, value in env.items():
             if _is_sandbox_only_env_var(key):
                 continue
-            if os.environ.get(key) == value and key not in (
-                "LD_PRELOAD",
-                "SteamAppId",
-                "SteamGameId",
+            if (
+                os.environ.get(key) == value
+                and key not in ("LD_PRELOAD", "SteamAppId", "SteamGameId")
+                and not (gaming_mode and _is_gaming_mode_env_var(key))
             ):
                 continue
             argv.append(f"--env={key}={value}")

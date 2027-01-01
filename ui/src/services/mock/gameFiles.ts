@@ -45,7 +45,7 @@ export class MockGameFiles {
     return ids.map((id, index) => {
       const game = games.find((g) => g.id === id);
       const entry: GameFilePlanEntry = { game_id: id, title: game?.title ?? "", root: "", root_source: "", removable: false, reason: "", saves_folder: "", saves_inside_root: false, blocked_reason: "", in_use_warning: "" };
-      if (!game) return { ...entry, blocked_reason: "Game was not found" };
+      if (!game) return { ...entry, blocked_reason: "Game not found" };
       if (!game.exe_path.trim()) return { ...entry, blocked_reason: "This game is not installed." };
       const override = overrides[String(id)];
       const versions = readMockLaunchTargets().filter(t => t.game_id === id && t.version_kind);

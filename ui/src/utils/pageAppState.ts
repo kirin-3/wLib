@@ -22,8 +22,8 @@ export interface AppMemory {
   notifiedAbandonedIds: Set<number>;
   shownOfferKeys: Set<string>;
   poll: { read: () => PollMemory; write: (kept: PollMemory) => unknown };
-  /** Opens a page for the button of a notice that comes back. */
-  openPage: (path: string) => void;
+  /** The notices that are made again from their name (`Toast.again`). */
+  notices: Record<string, (value: string) => void>;
   downloads: { offeredIds: () => string[] | null; restoreOffered: (ids: string[]) => void };
 }
 
@@ -81,15 +81,19 @@ export const keepAppState = (memory: AppMemory): void => {
     key: `${APP_VALUE}notices`,
     read: () => toasts
       .filter(toastComesBack)
-      .map(({ message, type, title, key, action }) =>
-        ({ message, type, title, key: key ?? "", label: action?.label ?? "", route: action?.route ?? "" })),
+      .map(({ message, type, title, key, again }) => (again
+        ? { again: again.name, value: again.value ?? "" }
+        : { message, type, title, key: key ?? "" })),
     write: (value) => {
       for (const item of Array.isArray(value) ? value : []) {
         const kept = record(item);
+        const name = text(kept.again);
+        if (name) {
+          if (Object.hasOwn(memory.notices, name)) memory.notices[name]?.(text(kept.value));
+          continue;
+        }
         const type = TYPES.find((name) => name === kept.type);
-        const route = text(kept.route);
-        const action = route && text(kept.label) ? { label: text(kept.label), route, run: () => memory.openPage(route) } : undefined;
-        if (type && text(kept.message)) notify(text(kept.message), type, text(kept.title), action, text(kept.key) ? { key: text(kept.key) } : {});
+        if (type && text(kept.message)) notify(text(kept.message), type, text(kept.title), undefined, text(kept.key) ? { key: text(kept.key) } : {});
       }
     },
   });

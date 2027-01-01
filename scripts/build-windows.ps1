@@ -222,7 +222,9 @@ Reset-WorkspaceDirectory $SmokeData
 $PreviousDataDir = $env:WLIB_DATA_DIR
 try {
     $env:WLIB_DATA_DIR = $SmokeData
-    Invoke-Checked "Run frozen smoke test" { & $Executable --smoke-test }
+    # wLib.exe has no console, and PowerShell waits for such a program, and reads
+    # its exit code, only when its output goes into a pipe.
+    Invoke-Checked "Run frozen smoke test" { & $Executable --smoke-test | Out-Host }
 } finally {
     $env:WLIB_DATA_DIR = $PreviousDataDir
 }

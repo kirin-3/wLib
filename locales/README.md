@@ -2,10 +2,16 @@
 
 Each file here is one language. You don't need to write code, and you can do everything on the GitHub website.
 
-wLib does not show other languages yet, because most texts have no translation. What you translate now will be used once a language can be chosen.
-
 - `en.json` is the English text. Please don't change it, only read it.
 - Every other file is a translation. `tr.json` is Turkish, for example.
+
+| File | Language | Who translated it |
+| --- | --- | --- |
+| `de.json` | German | AI |
+| `tr.json` | Turkish | [kirin-3](https://github.com/kirin-3), who makes wLib |
+| `zh-CN.json` | Simplified Chinese | More than half of it comes from [Zolrok](https://github.com/Zolrok)'s version of wLib, and the rest from AI |
+
+**The German and Chinese texts of the AI can be wrong or sound odd.** Nobody who speaks these languages has read all of them. If you do, please correct what you find.
 
 ## Change a translation
 
@@ -13,7 +19,11 @@ wLib does not show other languages yet, because most texts have no translation. 
 2. Write your text between the last two quotation marks of a line. A text that is still `""` is not translated yet, so search the file for `""` to find what is left.
 3. Choose **Commit changes**, then **Propose changes**, then **Create pull request**.
 
-You can translate as much or as little as you like. wLib shows English where a translation is missing.
+You can translate or correct as much or as little as you like. wLib shows English where a translation is missing.
+
+You don't want to edit a file? Open an [issue](https://github.com/kirin-3/wLib/issues/new/choose) and write what wLib shows, where, and what it should say.
+
+GitHub does not show the changes of a very large file at once. Choose **Load diff** in the pull request to see yours, and tell us in the description which texts you changed.
 
 ```json
 "tray.open": "wLib'i aç",
@@ -70,6 +80,22 @@ When the next part is `message` (`game.message.launch_failed`), wLib shows the t
 "stats.recap.lead": "Oynadığın süre: <time>{{time}}</time>",
 ```
 
+## Use the same words
+
+wLib has many terms, such as library, collection, prefix or save. [The word list](https://github.com/kirin-3/wLib/blob/master/docs/translation-words.md) has the translation of each one. Please use it, so that a thing has the same name everywhere. To change a word, change it in the list and in all texts of your language.
+
+## The tone
+
+wLib talks to the user like a friend, not like an office. Write short, everyday sentences.
+
+| Language | How |
+| --- | --- |
+| German | "du", not "Sie", and never the imperative of "Sie" ("Wählen Sie") |
+| Turkish | "sen", not "siz": "Oyunu seç", not "Oyunu seçiniz" |
+| Chinese | "你", not "您", and full-width marks: ，。：“” |
+
+Don't join an ending to a value in Turkish: write "Silindi: {{title}}", not "{{title}}'i sildin". The ending depends on the name that wLib puts there. In the same way, a German sentence must not need the gender of a value.
+
 ## Texts with a number
 
 A text with a number has one line for each form that your language needs. The end of the name says which one:
@@ -85,7 +111,7 @@ You may leave out `{{count}}` when a form reads better without it, such as "one 
 
 ## See your translation in wLib
 
-You need a wLib that shows languages. Until they are complete, that is a [run from source](../CONTRIBUTING.md#running-the-app-locally) with the environment variable `WLIB_LANGUAGES=1`.
+You can try your file in the wLib that you have, before you send it.
 
 1. Download your file. On GitHub, open it and choose "Download raw file".
 2. In wLib, open **Settings → Appearance** and choose **Choose file** next to "Try a translation file".
@@ -110,7 +136,7 @@ An empty text is never a mistake.
 
 ## Ask for a new language
 
-Open an [issue](https://github.com/kirin-3/wLib/issues/new/choose) with the name of the language. You get a file with every line ready to fill in. If you have Python, you can make it yourself:
+Open an [issue](https://github.com/kirin-3/wLib/issues/new/choose) with the name of the language. You get a file with every line ready to fill in. wLib shows it to everybody whose computer is in that language, so it is added once `common`, `frame`, `library`, `game`, `downloads`, `updates`, `discover`, `setup` and `settings` are translated. Until then your pull request stays open, and you can already [try your file](#see-your-translation-in-wlib). If you have Python, you can make it yourself:
 
 ```bash
 python3 scripts/locales.py new tr Türkçe

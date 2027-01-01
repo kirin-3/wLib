@@ -140,7 +140,7 @@ export const addMockGamePart = (rawId: unknown, rawFields: unknown): Record<stri
   const text = (key: string): string => (typeof fields[key] === "string" ? (fields[key] as string).trim() : "");
   const refuse = (error: string, code: string, extra: Record<string, unknown> = {}) => ({ success: false, mock: true, error, error_code: code, ...extra });
   const game = readMockGames().find((entry) => entry.id === Number(rawId));
-  if (!game) return refuse("Game was not found", "game_not_found");
+  if (!game) return refuse("Game not found", "game_not_found");
   const exePath = text("exe_path");
   const name = text("name");
   if (!exePath || exePath.includes("missing")) return refuse("The file was not found.", "missing_file");

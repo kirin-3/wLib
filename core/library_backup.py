@@ -673,6 +673,12 @@ def build_library_backup(
     play_totals, sessions_by_game = (
         get_play_history() if SECTION_USER_STATE in sections else ({}, {})
     )
+    # One read for the whole library: a connection per game costs about 1 ms each.
+    tool_overrides = (
+        database.get_companion_tool_overrides()
+        if SECTION_LAUNCH_CONFIG in sections
+        else {}
+    )
     for game in get_all_games():
         exported_game: dict[str, object] = {
             "metadata": _portable_metadata(game),
@@ -691,11 +697,9 @@ def build_library_backup(
             exported_game[SECTION_USER_STATE] = user_state
         if SECTION_LAUNCH_CONFIG in sections:
             launch_config = _pick_fields(game, LAUNCH_CONFIG_FIELDS)
-            launch_config["companion_tools"] = {
-                tool["name"]: tool["visible"]
-                for tool in database.get_game_companion_tools(int(str(game["id"])))
-                if tool["overridden"]
-            }
+            launch_config["companion_tools"] = tool_overrides.get(
+                int(str(game["id"])), {}
+            )
             exported_game[SECTION_LAUNCH_CONFIG] = launch_config
         if SECTION_EXECUTABLE_PATHS in sections:
             exported_game[SECTION_EXECUTABLE_PATHS] = _pick_fields(

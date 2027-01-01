@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 
 from core.messages import msg
@@ -15,6 +16,8 @@ VERSION_ARG = "--nwjsversion"
 # them together with NWJSPATH.
 VERSION_ARGS = frozenset({VERSION_ARG, "--chooselatestnwjs", "--nwjspath"})
 PATH_ENV = "NWJSPATH"
+PROFILE_ENV = "CHROME_CONFIG_HOME"
+_PROFILE_ENVS = (PROFILE_ENV, "CHROME_USER_DATA_DIR")
 MISSING_CODE = "nwjs_version_missing"
 
 _VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}", re.ASCII)
@@ -143,11 +146,54 @@ def _argument_reaches(files_dir: str, choice: InstalledVersion) -> bool:
     return matches == [os.path.basename(choice.path)]
 
 
+def _shared_profile_version(marker: str) -> tuple[int, ...]:
+    """The newest version that wLib started with the shared profile."""
+    try:
+        with open(marker, encoding="utf-8") as stream:
+            version = normalize_version(stream.read())
+    except (OSError, UnicodeDecodeError):
+        return ()
+    return version_key(version) if version else ()
+
+
+def _profile_options(
+    choice: InstalledVersion,
+    newest: InstalledVersion,
+    environment: Mapping[str, str],
+    config_home: str,
+    marker_home: str,
+) -> dict[str, str]:
+    """NW.js upgrades the profile that all games share, and an older version
+    crashes on an upgraded one. So a version uses the shared profile only when
+    no newer one is installed or has used it, also one that is removed now.
+
+    `marker_home` holds wLib's note of that version. For a sandboxed game it is
+    a folder that the game cannot write, so it cannot plant a link there."""
+    if any(environment.get(name) for name in _PROFILE_ENVS):
+        return {}
+    marker = os.path.join(marker_home, "wLib", "nwjs-profiles", "shared-version")
+    used = _shared_profile_version(marker)
+    if choice != newest or version_key(choice.version) < used:
+        return {
+            PROFILE_ENV: os.path.join(
+                config_home, "wLib", "nwjs-profiles", choice.version
+            )
+        }
+    if version_key(choice.version) > used:
+        with suppress(OSError):
+            os.makedirs(os.path.dirname(marker), exist_ok=True)
+            with open(marker, "w", encoding="utf-8") as stream:
+                _ = stream.write(choice.version)
+    return {}
+
+
 def launch_options(
     files_dir: str,
     version: str,
     args: Iterable[str],
     environment: Mapping[str, str],
+    config_home: str,
+    marker_home: str = "",
 ) -> tuple[list[str], dict[str, str]]:
     """(runner arguments, variables) that make a game use its version.
 
@@ -165,9 +211,21 @@ def launch_options(
             raise MissingVersionError(version)
     elif len(versions) > 1:
         choice = versions[0]
+    elif versions:
+        # The only version: the runner finds it alone.
+        return [], _profile_options(
+            versions[0],
+            versions[0],
+            environment,
+            config_home,
+            marker_home or config_home,
+        )
     else:
         return [], {}
+    profile = _profile_options(
+        choice, versions[0], environment, config_home, marker_home or config_home
+    )
     if _argument_reaches(files_dir, choice):
-        return [VERSION_ARG, choice.version], {}
+        return [VERSION_ARG, choice.version], profile
     # The runner then reads the display mode from the version that ran last.
-    return [], {PATH_ENV: choice.path}
+    return [], {PATH_ENV: choice.path, **profile}

@@ -1570,7 +1570,7 @@ def test_launch_saved_game_says_what_is_wrong(tmp_path):
     api = Api()
     assert api.launch_saved_game(404) == {
         "success": False,
-        "error": "Game was not found",
+        "error": "Game not found",
     }
     assert database.add_game("Alpha", str(tmp_path / "gone.exe")) is not None
     game_id = int(str(database.get_all_games()[0]["id"]))

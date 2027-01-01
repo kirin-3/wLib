@@ -315,6 +315,67 @@ def test_host_command_supervisor_wrapping(monkeypatch):
     assert inner[4:] == ["wine", "/games/game.exe"]
 
 
+def _simulate_gaming_mode(monkeypatch, tmp_path, *, reaper=True):
+    """A Flatpak that Steam started in Gaming Mode as shortcut 12345."""
+    from core import steam_env
+
+    _simulate_flatpak(monkeypatch, enabled=True)
+    steam_reaper = tmp_path / "ubuntu12_32" / "reaper"
+    if reaper:
+        steam_reaper.parent.mkdir()
+        steam_reaper.write_text("")
+        steam_reaper.chmod(0o755)
+    monkeypatch.setattr(steam_env, "steam_root", lambda: tmp_path)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "gamescope")
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")
+    monkeypatch.setenv("SteamGameId", str(12345 << 32 | 0x02000000))
+    return str(steam_reaper)
+
+
+def test_host_command_gaming_mode_passes_the_display_and_steam_app(
+    monkeypatch, tmp_path
+):
+    """SteamOS starts Flatpak's session helper without DISPLAY, and gamescope
+    hides windows that it cannot tie to the app Steam started."""
+    from core.host_platform import host_command
+
+    reaper = _simulate_gaming_mode(monkeypatch, tmp_path)
+    monkeypatch.setenv("KEEP", "same")
+    argv = host_command(["game"], env=dict(os.environ), supervise=True)
+    assert "--env=DISPLAY=:1" in argv
+    assert "--env=GAMESCOPE_WAYLAND_DISPLAY=gamescope-0" in argv
+    assert "--env=XDG_CURRENT_DESKTOP=gamescope" in argv
+    assert "--env=KEEP=same" not in argv
+    # Inside the supervisor, so Stop ends the reaper with the game.
+    assert argv[-5:] == [reaper, "SteamLaunch", "AppId=12345", "--", "game"]
+    # Short helper commands open no window.
+    assert reaper not in host_command(["game"], env=dict(os.environ))
+
+
+def test_host_command_gaming_mode_without_steam_app(monkeypatch, tmp_path):
+    from core.host_platform import host_command
+
+    _ = _simulate_gaming_mode(monkeypatch, tmp_path, reaper=False)
+    argv = host_command(["game"], env=dict(os.environ), supervise=True)
+    assert "--env=DISPLAY=:1" in argv
+    assert argv[-2:] == ["sh", "game"]
+
+
+def test_host_command_desktop_leaves_the_display_to_the_host(monkeypatch, tmp_path):
+    from core.host_platform import host_command
+
+    reaper = _simulate_gaming_mode(monkeypatch, tmp_path)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    monkeypatch.delenv("GAMESCOPE_WAYLAND_DISPLAY")
+    for name in list(os.environ):
+        if name.startswith("STEAM_GAMESCOPE_"):
+            monkeypatch.delenv(name)
+    argv = host_command(["game"], env=dict(os.environ), supervise=True)
+    assert "--env=DISPLAY=:1" not in argv
+    assert reaper not in argv
+
+
 @pytest.mark.skipif(
     not sys.platform.startswith("linux") or shutil.which("setsid") is None,
     reason="needs a POSIX sh and util-linux setsid",

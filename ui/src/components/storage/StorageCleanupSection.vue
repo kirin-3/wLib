@@ -27,7 +27,7 @@ import {
 const props = defineProps<{
   actions: StorageCleanupAction[];
   busyAction: StorageCleanupBusy;
-  /** What the busy cleanup does now, such as "Checking..." or "Cleaning...". */
+  /** What the busy cleanup does now, such as "Checking…" or "Cleaning…". */
   busyLabel: string;
   /** Report categories, to say how much of a category an action frees. */
   categories: StorageCategoryReport[];
@@ -270,7 +270,7 @@ function onClean(action: StorageCleanupAction) {
   outline-offset: -1px;
   cursor: not-allowed;
 }
-/* The running action keeps its normal look so its "Checking..." or "Cleaning..." reads clearly. */
+/* The running action keeps its normal look so its "Checking…" or "Cleaning…" reads clearly. */
 .cleanup-btn[aria-busy="true"] {
   background: var(--bg-surface);
   color: var(--text-primary);

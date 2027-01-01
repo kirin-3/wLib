@@ -867,7 +867,7 @@ def test_real_windows_window_gets_a_close_request():
 @pytest.mark.skipif(
     sys.platform == "win32", reason="simulates a Linux host; POSIX paths only"
 )
-def test_the_player_gets_the_language_of_wlib(game_dir, in_language, monkeypatch):
+def test_the_player_gets_the_language_of_wlib(game_dir, in_language):
     _, popen, _, _ = _launch(game_dir)
     assert "--language" not in popen.call_args.args[0]
     _ = in_language("tr", {"window.player.save_as": "Farklı kaydet"})
@@ -881,9 +881,6 @@ def test_the_player_gets_the_language_of_wlib(game_dir, in_language, monkeypatch
     i18n.reset_for_tests()
     i18n.start_helper(args.language)
     assert i18n.t("window.player.save_as") == "Farklı kaydet"
-    # A language that only a tried file has, and hidden languages: English.
+    # A language that only a tried file has: English.
     i18n.start_helper("de")
-    assert i18n.t("window.player.save_as") == "Save as"
-    monkeypatch.delenv(i18n.SHOW_VARIABLE)
-    i18n.start_helper("tr")
     assert i18n.t("window.player.save_as") == "Save as"

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { useLanguage } from '../i18n/index.ts';
 import { NO_TAGS_FILTER } from './libraryGames.ts';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
@@ -48,6 +49,16 @@ test('builds named chips for every filter and removes a single value', () => {
   assert.deepEqual(chips.map(c => c.label), ['Status: Playing', 'Ownership: Owned', 'Install state: Not installed', 'Source: F95Zone', "Engine: Ren'Py", 'Tag: sandbox', 'Tag: romance', 'Quick filter: Favorites']);
   assert.deepEqual(removeFilterValue(['sandbox', 'romance'], 'sandbox'), ['romance']);
   assert.deepEqual(activeFilterChips({ statuses: [], ownership: '', install: '', sources: [], engines: [], tags: [], collection: 'All', statusLabels: {}, sourceLabels: {} }), []);
+});
+
+test('a chip whose title is a question in another language has no colon after it', () => {
+  useLanguage('tr', { 'library.filter.ownership': 'Sende var mı?' });
+  try {
+    const [chip] = activeFilterChips({ statuses: [], ownership: 'owned', install: '', sources: [], engines: [], tags: [], collection: 'All', statusLabels: {}, sourceLabels: {} });
+    assert.equal(chip?.label, 'Sende var mı? Owned');
+  } finally {
+    useLanguage('en', {});
+  }
 });
 
 test('excluded values get "Excluded" chips after their included group', () => {

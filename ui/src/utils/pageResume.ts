@@ -21,7 +21,7 @@ export interface PageFacts {
   questions: number;
   /** A dialog, menu or list popup in the page. */
   layer: boolean;
-  /** Notices whose button acts on something, such as Undo. The others come back. */
+  /** Notices that the next page could not make again, such as an Undo offer (toastComesBack in utils/toast.ts). */
   toasts: number;
   /** Games whose removal or uninstall still waits for its Undo time. */
   pendingUndo: number;

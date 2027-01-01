@@ -35,7 +35,7 @@ const options = (): { count: number; bytes: number; ms: number; error: string } 
 const folderError = (folder: string): string => {
   if (!folder) return "";
   if (!/^(\/|[A-Za-z]:\\)/.test(folder)) return "The save backup folder must be an absolute path";
-  if (folder.includes("missing")) return "This folder does not exist";
+  if (folder.includes("missing")) return "This folder does not exist.";
   const library = readMockSettings().library_folders.find((path) => folder === path || folder.startsWith(`${path}/`));
   return library ? `This folder is inside your library folder (${library})` : "";
 };

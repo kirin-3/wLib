@@ -580,7 +580,7 @@ def test_rgss_api_state_extract_and_switch(tmp_path):
     )
     assert folder_res["success"] is True
     assert folder_res["files"] == 2
-    assert "Extracted 2 file(s)" in str(folder_res["message"])
+    assert "Extracted 2 files" in str(folder_res["message"])
     assert (out / "Game" / "Data" / "Scripts.rvdata2").read_bytes() == b"scripts"
     assert not (folder / "Data" / "Scripts.rvdata2").exists()
 
@@ -693,8 +693,8 @@ def test_rpgm_plugins_api_rejects_bad_input(tmp_path):
     assert api.get_rpgm_plugins(999)["error"] == "Game not found"
     assert api.set_rpgm_plugin_enabled(999, 0, False, revision)["success"] is False
     renpy_folder, renpy_id = renpy_game(tmp_path)
-    assert "not a RPG Maker" in str(api.get_rpgm_plugins(renpy_id)["error"])
-    assert "not a RPG Maker" in str(
+    assert "not an RPG Maker" in str(api.get_rpgm_plugins(renpy_id)["error"])
+    assert "not made with RPG Maker" in str(
         api.set_rpgm_plugin_enabled(renpy_id, 0, False, "")["error"]
     )
     for args in (

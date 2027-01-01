@@ -2339,7 +2339,7 @@ const bulkAction = async (action: string, value = "") => {
       const result = await api.checkAllUpdates(ids, { refreshInfo: true });
       if (!result.success) throw new Error(result.error || t("library.bulk.could_not_start_the_f95"));
       bulkChecking.value = true;
-      notify(t("library.bulk.refreshing_f95_info_for_games", { number: formatFixed(ids.length), number_2: formatFixed(games.length - ids.length) }), "info", t("library.bulk.f95_info_refresh"), { label: t("library.bulk.open_updates"), run: () => { void router.push("/updates"); } });
+      notify(tCountPlain("library.bulk.refreshing_f95_info_for_games", ids.length, { number_2: formatFixed(games.length - ids.length) }), "info", t("library.bulk.f95_info_refresh"), { label: t("library.bulk.open_updates"), run: () => { void router.push("/updates"); } });
     } catch (error) { notifyError(String(error)); } finally { bulkBusy.value = false; }
     return;
   }
@@ -2351,7 +2351,7 @@ const bulkAction = async (action: string, value = "") => {
       const result = await api.checkAllUpdates(ids);
       if (!result.success) throw new Error(result.error || t("library.bulk.could_not_start_update_check"));
       bulkChecking.value = true;
-      notify(t("library.bulk.checking_games_skipped", { number: formatFixed(ids.length), number_2: formatFixed(games.length - ids.length) }), "info", t("library.bulk.update_check"), { label: t("library.bulk.open_updates"), run: () => { void router.push("/updates"); } });
+      notify(tCountPlain("library.bulk.checking_games_skipped", ids.length, { number_2: formatFixed(games.length - ids.length) }), "info", t("library.bulk.update_check"), { label: t("library.bulk.open_updates"), run: () => { void router.push("/updates"); } });
     } catch (error) { notifyError(String(error)); } finally { bulkBusy.value = false; }
     return;
   }

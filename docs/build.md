@@ -142,6 +142,19 @@ wLib updates itself from the newest stable release (`core/app_update.py`). The b
 
 The release asset names are part of the contract: the app picks the asset by its suffix (`-x86_64.AppImage`, `-windows-x64-portable.zip`, `-windows-x64.msi`, `-linux-x86_64.deb`, `-linux-x86_64.rpm`), so a release must have exactly one of each. For a local end-to-end check, `WLIB_UPDATE_TEST_SERVER=http://127.0.0.1:<port>` makes the app read `/repos/kirin-3/wLib/releases` and the assets from a local server; any other host is ignored.
 
+### Translations
+
+Do this before you push the tag. The first command shows how much of each language is translated, and every mistake. The others list the texts whose English changed after the last release, so that their translation may be wrong now:
+
+```bash
+python3 scripts/locales.py check
+python3 scripts/locales.py outdated de --since v2.2.0
+python3 scripts/locales.py outdated tr --since v2.2.0
+python3 scripts/locales.py outdated zh-CN --since v2.2.0
+```
+
+Use the tag of the last release after `--since`; a language that this release did not have yet needs no look. A text without a translation shows in English, in the middle of a page in another language. [Localization](localization.md#add-or-change-a-text) says how to add it.
+
 ### Release notes
 
 Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.md`. The `version` job fails the release without it. Patch tags (`v1.2.1`) may have no notes; a notes file that exists must still be valid. The format (front matter `date`, sections `## New`, `## Performance`, `## Fixes`, `## Updating`) is described in `scripts/release_notes.py`.
@@ -553,6 +566,10 @@ On a Linux desktop with Steam, gamescope and a controller installed, a Steam Dec
 gamescope -e -- steam -gamepadui -steamdeck
 ```
 
-Set `WLIB_STEAM_DECK=1` when starting wLib to test the Deck default mode; `WLIB_STEAM_DECK=0` forces desktop detection. Add wLib in Settings, choose the games mode, and close Steam so queued shortcut changes and artwork can be applied. Start Steam again to inspect them. For an isolated headless-launch check, run `.venv/bin/python main.py --launch <game-id>` against a library with a native game; verify its play session after exit. Test a Proton game separately, including Steam's Exit game and Stop in an open wLib window. Flatpak host launches are experimental for focus and overlay behavior.
+Set `WLIB_STEAM_DECK=1` when starting wLib to test the Deck default mode; `WLIB_STEAM_DECK=0` forces desktop detection. Add wLib in Settings, choose the games mode, and close Steam so queued shortcut changes and artwork can be applied. Start Steam again to inspect them. For an isolated headless-launch check, run `.venv/bin/python main.py --launch <game-id>` against a library with a native game; verify its play session after exit. Test a Proton game separately, including Steam's Exit game and Stop in an open wLib window. The Steam overlay in Flatpak host launches is experimental.
+
+A desktop session hides Flatpak problems, because Flatpak's session helper already has `DISPLAY` there. To test what gamescope focuses without Steam or a screen, run `env -u DISPLAY -u WAYLAND_DISPLAY dbus-run-session -- gamescope --backend headless -e --xwayland-count 2 -- <script>`. In the script, set `GAMESCOPECTRL_BASELAYER_APPID` on the first display's root window to `<id>, 769`, start wLib on the second display with `SteamGameId=<id * 2^32 + 33554432>` under a program named `reaper` with the arguments `SteamLaunch AppId=<id> --`, and read `GAMESCOPE_FOCUSED_APP` and `GAMESCOPE_FOCUSABLE_WINDOWS` with `xprop -root`.
+
+The same works in the real Game Mode of a SteamOS VM without a Steam account (checked with SteamOS 3.9.10): `steamosctl switch-to-game-mode`, take the environment of the `steam` process and `/run/user/1000/gamescope-environment`, set `DISPLAY=:1` and `SteamGameId`, set the atom on display `:0`, and start wLib under `~/.local/share/Steam/ubuntu12_32/reaper`.
 
 For controller navigation, configure the wLib Steam shortcut with Steam Input's **Gamepad** layout. To test the Gaming Mode and TV mode Auto path on a desktop, launch `gamescope -e -- steam -gamepadui`, open the wLib shortcut, and check navigation, Steam's on-screen keyboard, and that controller input stops reaching wLib while a game has focus. Also test on the normal desktop, where Auto should leave TV mode off.

@@ -5,8 +5,10 @@
 // The address says what to check, because all views together take many minutes:
 //   (nothing)          the rows in Settings, a change of language, trying a file, and Stats
 //   ?check=library     the views and dialogs of these areas (AREAS below), with commas
+//   &language=de       the same with the real texts of a language, in place of the test language
 // Each view is checked in the dark theme, and in the light one at 150 % and in a window of 900 px: no text that
-// was not moved, no text that is cut off or lies on other text, no control outside.
+// was not moved, no text that is cut off or lies on other text, no control outside. In a real language nothing shows
+// where a text came from; there no Chinese label is a column of characters, and no word is broken without a hyphen.
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
   const url = page.url();
@@ -56,12 +58,16 @@ async page => {
 
   let part = 'setup';
 
-  // The test language of `scripts/locales.py pseudo`, from the English texts of the page.
-  const english = await page.evaluate(async () => {
+  // The texts of wLib, from locales/.
+  const shipped = await page.evaluate(async () => {
     const code = await (await fetch('/src/i18n/index.ts')).text();
-    const file = /"([^"]*locales\/en\.json[^"]*)"/.exec(code)[1];
-    return { ...(await import(file)).default };
+    const file = /"([^"]*locales\/)en\.json[^"]*"/.exec(code)[1];
+    return Object.fromEntries(await Promise.all(['en', 'de', 'tr', 'zh-CN'].map(async code => [code, { ...(await import(`${file}${code}.json?import`)).default }])));
   });
+  const english = shipped.en;
+  const language = new URL(url).searchParams.get('language');
+  check(!language || wanted && language !== 'en' && Object.hasOwn(shipped, language), `There is no check with language=${language}`);
+  // The test language of `scripts/locales.py pseudo`.
   const FROM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz', TO = 'ÅƁÇÐÉƑĜĤÎĴĶĻṀÑÖÞǪŔŜŢÛṼŴẊÝŽåƀçðéƒĝĥîĵķļɱñöþǫŕšţûṽŵẋýž';
   const pseudo = text => {
     const parts = text.split(/(\{\{[^{}]*\}\}|<\/?[a-z][a-z0-9_]*>)/);
@@ -71,7 +77,7 @@ async page => {
   const testTexts = Object.fromEntries(Object.entries(english).map(([name, text]) => [name, pseudo(text)]));
   let testing = false;
   /** The text of this name as the page shows it now, for a locator. */
-  const say = (name, values = {}) => (testing ? testTexts : english)[name].replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
+  const say = (name, values = {}) => (testing && (language ? shipped[language] : testTexts)[name] || english[name]).replace(/\{\{(\w+)\}\}/g, (_, key) => values[key]);
   const press = (name, values, role = 'button') => page.getByRole(role, { name: say(name, values), exact: true }).first().click();
   const languages = [{ code: 'en', name: 'English' }, { code: 'de', name: 'Deutsch' }, { code: 'en-XA', name: '[Test language]' }];
   const german = { 'settings.language.label': 'Sprache', 'stats.title': 'Statistik', 'stats.recap.lead': 'Gespielt: <time>{{time}}</time>', 'settings.language.next_start': '' };
@@ -95,7 +101,7 @@ async page => {
     return [...code.slice(code.indexOf('const NAMES'), code.indexOf('];')).matchAll(/"([^"]+)"/g)].map(([, name]) => name.replaceAll('\\', ''));
   });
   /** What is wrong with the text and the controls that show now, each with its place in the page. */
-  const problems = (own, inside) => page.evaluate(([names, own, inside]) => {
+  const problems = (own, inside) => page.evaluate(([names, own, inside, real]) => {
     const found = [];
     const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].filter(el => el.checkVisibility() && !el.closest('[inert], [aria-hidden="true"]'));
     const root = dialogs.at(-1) ?? document.querySelector(inside);
@@ -106,6 +112,7 @@ async page => {
       .concat(Array.from({ length: 7 }, (_, i) => ['long', 'short', 'narrow'].map(weekday => new Date(2027, 0, i + 1).toLocaleDateString(undefined, { weekday }))).flat(), 'AM', 'PM').join('|')})\\b`, 'g');
     /** The English words that did not come from locales/ or the backend. */
     const notMoved = text => {
+      if (real) return '';
       let rest = text;
       for (let before = ''; before !== rest;) { before = rest; rest = rest.replace(/\[[^[\]]*\]/g, ' '); }
       if (!/[A-Za-z]{2}/.test(rest) || words.includes(rest.trim())) return '';
@@ -118,6 +125,28 @@ async page => {
     const scrolls = el => { for (let at = el; at && at !== document.body; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowX) && at.scrollWidth > at.clientWidth + 1) return true; return false; };
     // The whole text is there on hover.
     const hinted = (el, text) => !!el.closest('[title]')?.title.includes(text);
+    /** The rectangle of each character. */
+    const lettersOf = (node, from, to) => Array.from({ length: to - from }, (_, i) => {
+      const range = document.createRange();
+      range.setStart(node, from + i); range.setEnd(node, from + i + 1);
+      return range.getBoundingClientRect();
+    }).filter(box => box.width);
+    const linesOf = boxes => boxes.reduce((count, box, i) => count + (!i || box.top > boxes[i - 1].bottom - 2 ? 1 : 0), 0);
+    /** Lines that no reader wants: a label with one Chinese character on each, and a word that goes on in the next one without a hyphen. */
+    const uglyLines = (node, boxes) => {
+      const text = node.textContent, letters = text.trim();
+      if (/^\p{Script=Han}{2,12}$/u.test(letters)) {
+        const from = text.indexOf(letters);
+        return linesOf(lettersOf(node, from, from + letters.length)) === letters.length ? 'column of characters' : '';
+      }
+      for (const { index, 0: word } of text.matchAll(/[\p{Script=Latin}\u00ad]{2,}/gu)) {
+        const places = lettersOf(node, index, index + word.length);
+        const next = places.findIndex((box, i) => i && box.top > places[i - 1].bottom - 2);
+        // The box of a line has the hyphen that the browser adds, the box of its last letter does not.
+        if (next > 0 && !boxes.some(box => Math.abs(box.bottom - places[next - 1].bottom) < 2 && box.right > places[next - 1].right + 2)) return 'broken word';
+      }
+      return '';
+    };
     let count = 0;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), shown = [];
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -129,7 +158,9 @@ async page => {
       const range = document.createRange();
       range.selectNodeContents(node);
       const boxes = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1);
-      if (!boxes.length || !text.includes('[')) continue;
+      if (!boxes.length || !real && !text.includes('[')) continue;
+      const ugly = real && boxes.length > 1 ? uglyLines(node, boxes) : '';
+      if (ugly) add(ugly, parent, text);
       if (boxes.every(box => onTop(parent, box))) shown.push({ parent, text, boxes });
       let clipped = false;
       for (let box = parent; box && box !== root; box = box.parentElement) {
@@ -171,10 +202,12 @@ async page => {
     for (let i = 0; i < top.length; i += 1) for (let j = i + 1; j < top.length; j += 1) {
       const [x, y] = meet(top[i].box, top[j].box);
       if (x > 3 && y > 3 && bar(top[i].el) !== bar(top[j].el)) continue;
-      if (x > 3 && y > 3 && !top[i].el.contains(top[j].el) && !top[j].el.contains(top[i].el)) add('controls overlap', top[i].el, `${nameOf(top[i].el)} / ${nameOf(top[j].el)}`);
+      if (!(x > 3 && y > 3) || top[i].el.contains(top[j].el) || top[j].el.contains(top[i].el)) continue;
+      // A link inside a sentence can have a part on each of two lines.
+      if ([...top[i].el.getClientRects()].some(one => [...top[j].el.getClientRects()].some(two => { const [x, y] = meet(one, two); return x > 3 && y > 3; }))) add('controls overlap', top[i].el, `${nameOf(top[i].el)} / ${nameOf(top[j].el)}`);
     }
     return { found, count };
-  }, [names, own, inside]);
+  }, [names, own, inside, !!language]);
 
   const libraryGames = Array.from({ length: 9 }, (_, i) => ({
     id: i + 1, title: `Qame ${i + 1}`, exe_path: i === 3 ? '' : `/g/${i}/game.sh`, engine: ["Ren'Py", 'Unity', 'Others'][i % 3], tags: 'sandbox, romance', developer: 'Qev',
@@ -602,16 +635,17 @@ async page => {
   const all = [];
   const checkArea = async (area, layouts = [['dark', '100', 1280], ['light', '100', 900], ['light', '150', 1280]]) => {
     for (const { path, store = {}, own = [], inside = 'main', steps } of AREAS[area]) for (const [theme, scale, width] of layouts) {
-      const open = async language => {
-        testing = !!language;
+      const open = async code => {
+        testing = !!code;
         for (const key of new Set([...keys, ...Object.keys(store)])) await set(key, null);
-        for (const [key, value] of Object.entries({ [SETTINGS]: { onboarding: 'done' }, [LANGUAGES]: languages, [TEXTS]: testTexts, 'wlib-ui-motion': 'off', 'wlib-theme': theme, 'wlib-interface-scale': scale, ...store })) await set(key, value);
+        for (const [key, value] of Object.entries({ [SETTINGS]: { onboarding: 'done' }, [LANGUAGES]: language ? null : languages, [TEXTS]: language ? null : testTexts, 'wlib-ui-motion': 'off', 'wlib-theme': theme, 'wlib-interface-scale': scale, ...store })) await set(key, value);
         await page.setViewportSize({ width, height: 900 });
-        await start(path, language ? `?lang=${language}` : '');
+        await start(path, code ? `?lang=${code}` : '');
       };
       const where = `${area} ${path}, ${theme}, ${scale} %, ${width} px`;
       part = where;
-      await open('en-XA');
+      await open(language ?? 'en-XA');
+      check(await htmlLang() === (language ?? 'en-XA'), 'The language');
       check(await page.evaluate(theme => document.documentElement.classList.contains('light') === (theme === 'light'), theme), 'The theme');
       check(await page.evaluate(() => Math.round(document.documentElement.currentCSSZoom * 100)) === Number(scale), 'The scale');
       const wrong = [];
@@ -681,25 +715,109 @@ async page => {
       for (const area of wanted) {
         check(Object.hasOwn(AREAS, area), `There is no area "${area}"`);
         await checkArea(area);
-        if (area === 'settings') await checkSettingsSearch();
+        if (area === 'settings' && !language) await checkSettingsSearch();
       }
       check(!all.length, `\n${all.slice(0, 80).join('\n')}`);
       check(!errors.length, `Errors in the page: ${errors.join('\n')}`);
-      return `ok, ${texts} texts of ${wanted.join(', ')}`;
+      return `ok, ${texts} texts of ${wanted.join(', ')}${language ? ` in ${language}` : ''}`;
     }
 
-    part = 'hidden languages';
-    await start('/settings');
-    await page.locator('[data-settings-row="appearance-static-1"], [data-settings-row^="appearance-"]').first().waitFor({ state: 'attached' });
-    await page.waitForTimeout(500);
-    check(await row('language').count() === 0 && await row('translation-file').count() === 0, 'The rows show while languages are hidden');
-    const search = page.locator('#settings-search-desktop');
-    await search.fill('sprache');
-    await page.waitForTimeout(300);
-    check(await row('language').count() === 0, 'The search finds the hidden row');
-    await search.fill('');
+    part = 'the notice about the language';
+    const notice = page.getByText(shipped.de['frame.language_notice.wlib_uses_the_language'], { exact: true });
+    const useEnglish = page.getByRole('button', { name: shipped.de['frame.language_notice.use_english'], exact: true });
+    const settingsNow = name => page.evaluate(([key, name]) => JSON.parse(localStorage.getItem(key))[name], [SETTINGS, name]);
+    const taken = { onboarding: 'done', language_notice_seen: false };
+    // `start` loads the page twice, and the first one would show the notice.
+    const startWith = async (settings, path, search) => {
+      await set(SETTINGS, { onboarding: 'done', whats_new_seen_version: '2.1.0' });
+      await start(path, search);
+      await set(SETTINGS, settings);
+      await page.reload();
+      await statsLink.waitFor();
+    };
+    await set('wlib-mock-onboarding', { status: 'done' });
+    await startWith(taken, '/');
+    await page.waitForTimeout(1500);
+    check(await settingsNow('language_notice_seen') === false && await page.getByText(english['frame.language_notice.wlib_uses_the_language']).count() === 0, 'An English page has the notice');
+    await startWith(taken, '/', '?lang=de');
+    await notice.waitFor();
+    check(await settingsNow('language_notice_seen') === true, 'The notice would show again');
+    // The notice does not hold the page, and the next page is English and does not show it.
+    await mark();
+    await useEnglish.click();
+    await until('The page loads again', marked, false);
+    await until('An English page', htmlLang, 'en');
+    check(await settingsNow('language') === 'en' && await address() === '#/', `The address is ${await address()}`);
+    await start('/', '?lang=de');
+    await page.waitForTimeout(1500);
+    check(await notice.count() === 0, 'The notice shows a second time');
+
+    part = 'the notice while the page must stay';
+    await startWith(taken, '/settings', '?lang=de');
+    await notice.waitFor();
+    const own = page.getByPlaceholder(shipped.de['settings.library.play_statuses.replay_later']).first();
+    await own.fill('Noch nicht');
+    await mark();
+    await set(SAVE_FAIL, 'language');
+    await useEnglish.click();
+    await page.getByRole('alert').filter({ hasText: 'database is locked' }).waitFor();
+    check(await htmlLang() === 'de' && await marked() && await select.inputValue() === '', 'The language changed although it was not saved');
+    await set(SAVE_FAIL, null);
+    await startWith(taken, '/settings', '?lang=de');
+    await notice.waitFor();
+    await own.fill('Noch nicht');
+    await mark();
+    await useEnglish.click();
+    await page.getByText(shipped.de['frame.language_notice.next_start'], { exact: true }).waitFor();
+    check(await marked() && await own.inputValue() === 'Noch nicht', 'The typed text is gone');
+    await until('The row shows the choice, and the notice is gone', async () => [await select.inputValue(), await id('language-note').count(), await notice.count()], ['en', 1, 0]);
+
+    part = 'the notice and a choice in Settings';
+    await startWith(taken, '/settings', '?lang=de');
+    await notice.waitFor();
+    await select.selectOption('tr');
+    await until('The page loads again', htmlLang, 'tr');
+    await page.waitForTimeout(800);
+    check(await page.getByText(shipped.tr['frame.language_notice.wlib_uses_the_language']).count() === 0, 'The notice came back after a choice');
+
+    part = 'the notice beside the others';
+    const updated = (code, version = '2.1.0') => page.getByText(shipped[code]['frame.notice.wlib_updated_to_v'].replace('{{version}}', version), { exact: true });
+    const newLook = code => page.getByText(shipped[code]['frame.style_notice.wlib_has_a_new_look'], { exact: true });
+    await set('wlib-mock-app-version', '2.1.0');
+    await startWith({ ...taken, whats_new_seen_version: '2.0.0' }, '/settings', '?lang=de');
+    await notice.waitFor();
+    check(await updated('de').count() === 1 && await newLook('de').count() === 1, 'The other notices are missing');
+    await mark();
+    await select.selectOption('tr');
+    await until('The open notices do not hold the page', marked, false);
+    await until('The others come back in the new language', async () => [await updated('tr').count(), await newLook('tr').count()], [1, 1]);
+    check(await page.getByText(shipped.tr['frame.language_notice.wlib_uses_the_language']).count() === 0, 'The answered notice came back');
+    await page.getByRole('button', { name: shipped.tr['frame.style_notice.switch_to_classic'], exact: true }).click();
+    await page.getByRole('button', { name: shipped.tr['common.button.undo'], exact: true }).waitFor();
+    await mark();
+    await select.selectOption('de');
+    await id('language-note').waitFor();
+    check(await marked(), 'An Undo offer is lost');
+    await page.getByRole('button', { name: shipped.tr['common.button.undo'], exact: true }).click();
+
+    part = 'the notice waits for the first setup';
+    await set('wlib-mock-app-version', null);
+    await set('wlib-mock-onboarding', {});
+    await startWith({ language_notice_seen: false }, '/', '?lang=de');
+    const skip = page.getByRole('button', { name: shipped.de['setup.welcome.skip_setup'], exact: true });
+    await skip.waitFor();
+    await page.waitForTimeout(1000);
+    check(await notice.count() === 0 && await settingsNow('language_notice_seen') === false, 'The notice lies on the setup');
+    await skip.click();
+    await notice.waitFor();
+    await set('wlib-mock-onboarding', { status: 'done' });
+    await set(SETTINGS, { onboarding: 'done' });
 
     part = 'the rows';
+    const search = page.locator('#settings-search-desktop');
+    await start('/settings');
+    await select.waitFor();
+    check((await select.locator('option').allTextContents()).join('|') === 'Same as computer|English|Deutsch|Türkçe|简体中文', 'The languages of wLib');
     await set(LANGUAGES, languages);
     await start('/settings');
     await select.waitFor();

@@ -103,7 +103,7 @@ async page => {
     step = 'a notice with a button';
 if (await page.getByRole('button', { name: "See what's new" }).count()) {
       const state = await mayGo('The notice of an update');
-      check(state.values['app.notices'].some(notice => notice.route === '/whats-new'), 'The notice of an update would be lost');
+      check(state.values['app.notices'].some(notice => notice.again === 'updated'), 'The notice of an update would be lost');
       await show();
     }
     for (const close of await page.getByRole('button', { name: 'Dismiss notification' }).all()) await close.click().catch(() => {});

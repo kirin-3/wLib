@@ -62,7 +62,7 @@ async (page) => {
     const importPath = page.getByPlaceholder("/path/to/wlib-export.json", { exact: true });
     await importPath.fill("/tmp/a.json");
     await page.getByRole("button", { name: "Inspect Backup", exact: true }).click();
-    await waitFor(() => [...document.querySelectorAll("button")].some(button => button.textContent.includes("Inspecting...")), "Inspect Backup does not show progress");
+    await waitFor(() => [...document.querySelectorAll("button")].some(button => button.textContent.includes("Inspecting…")), "Inspect Backup does not show progress");
     await importPath.fill("/tmp/b.json");
     await page.waitForTimeout(1100);
     check(
@@ -109,7 +109,7 @@ async (page) => {
     await page.getByRole("button", { name: "From another app", exact: true }).click();
     await page.getByText("Found library:", { exact: false }).waitFor();
     await page.getByRole("button", { name: "Inspect Library", exact: true }).click();
-    await waitFor(() => [...document.querySelectorAll("button")].some(button => button.textContent.includes("Inspecting...")), "Inspect Library does not show progress");
+    await waitFor(() => [...document.querySelectorAll("button")].some(button => button.textContent.includes("Inspecting…")), "Inspect Library does not show progress");
     await page.getByRole("button", { name: "f69", exact: true }).click();
     await page.waitForTimeout(1100);
     check(

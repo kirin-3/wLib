@@ -127,7 +127,7 @@ export function respondMockOwnScreenshots(
   if (!METHODS.has(method)) return undefined;
   const gameId = Number(args[0]);
   const game = readMockGames().find((entry) => entry.id === gameId);
-  if (!game) return { success: false, mock: true, error: "Game was not found", error_code: "game_not_found" };
+  if (!game) return { success: false, mock: true, error: "Game not found", error_code: "game_not_found" };
   const answer = (extra: Record<string, unknown>) =>
     ({ ...gallery(gameId), mock: true, added: [], refused: [], changed_game_ids: [gameId], ...extra });
   const fails = localStorage.getItem("wlib-mock-screenshot-fail");

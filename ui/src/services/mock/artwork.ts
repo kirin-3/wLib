@@ -231,7 +231,7 @@ function parseChoice(value: unknown): GameGalleryChoice | string {
 
 export function mockSetGameGalleryChoice(gameId: number, value: unknown, gallery: Gallery): GameGalleryChoiceResponse {
   if (!readMockGames().some((game) => game.id === gameId)) {
-    return { success: false, error: "Game was not found", error_code: "game_not_found", screenshots: [], source: "library", in_catalog: false };
+    return { success: false, error: "Game not found", error_code: "game_not_found", screenshots: [], source: "library", in_catalog: false };
   }
   const parsed = parseChoice(value);
   if (typeof parsed === "string") {
@@ -263,7 +263,7 @@ export function mockUndoGameGalleryChoice(token: unknown, gallery: Gallery): Gam
 
 export function mockGetGameCoverCandidates(gameId: number): GameCoverCandidatesResponse {
   const game = readMockGames().find((item) => item.id === gameId);
-  if (!game) return { success: false, error: "Game was not found", error_code: "game_not_found" };
+  if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
   const off = new Set(readMockSettings().effective_sources_off ?? []);
   const raw = readJson(COVERS_KEY)[String(gameId)];
   const current = String(game.cover_image_path || "");

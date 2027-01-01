@@ -192,7 +192,8 @@ export interface FilterChipInput {
 export function activeFilterChips(input: FilterChipInput): FilterChip[] {
   const chips: FilterChip[] = [];
   const add = (kind: FilterKind, title: string, value: string, display = value) =>
-    chips.push({ kind, value, label: `${title}: ${display}`, key: `${kind}:${value}`, excluded: false });
+    // A title can be a question in another language ("Sende var mı?"); that has its own mark.
+    chips.push({ kind, value, label: title.endsWith('?') ? `${title} ${display}` : `${title}: ${display}`, key: `${kind}:${value}`, excluded: false });
   const addNot = (kind: 'source' | 'engine' | 'tag' | 'series', value: string, display = value) =>
     chips.push({ kind, value, label: t(`library.filter.excluded.${kind}`, { value: display }), key: `${kind}:not:${value}`, excluded: true });
   const sourceTitle = input.sourceMatch === 'any' ? t('library.filter.any_source') : t('library.filter.source');
