@@ -11,9 +11,11 @@ EOF on stdin means the parent is gone: resume data is saved and the helper exits
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import queue
+import random
 import re
 import socket
 import sys
@@ -48,6 +50,9 @@ MSG_FLUSH_TIMEOUT = msg("downloads.message.downloaded_files_could_not_written")
 
 # How many ports to try before the helper runs without incoming connections.
 LISTEN_TRIES = 5
+# Ports to choose from, and how many to look at for one try.
+PORT_RANGE = (20000, 60999)
+PORT_PROBES = 50
 
 if TYPE_CHECKING:
     import libtorrent as lt_types
@@ -141,12 +146,38 @@ def unsafe_paths(info: Mapping[bytes, object]) -> bool:
     return False
 
 
+def _port_is_free(port: int) -> bool:
+    """True when TCP and uTP (UDP) can both use the port, on IPv4 and IPv6."""
+    for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+            try:
+                probe = socket.socket(family, kind)
+            except OSError:
+                continue  # This system has no IPv6.
+            with probe:
+                try:
+                    if family == socket.AF_INET6:
+                        probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                    probe.bind((address, port))
+                except OSError as exc:
+                    if exc.errno == errno.EADDRNOTAVAIL:
+                        continue  # IPv6 is turned off.
+                    return False
+    return True
+
+
 def _free_port() -> int:
-    """A TCP port that is free now, for libtorrent to listen on."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("", 0))
-        address = cast(tuple[str, int], probe.getsockname())
-        return address[1]
+    """A port that is free now, for libtorrent to listen on.
+
+    A random one: Windows gives out its free ports in a row and looks only at
+    TCP, so each new try could end in the same block of reserved UDP ports.
+    """
+    port = 0
+    for _ in range(PORT_PROBES):
+        port = random.randint(*PORT_RANGE)
+        if _port_is_free(port):
+            break
+    return port
 
 
 def _listen_interfaces(port: int) -> str:
