@@ -12,24 +12,24 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^5.2.8",
+    "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/overpass": "^5.3.1",
-    "@tabler/icons-vue": "^3.53.0",
-    "dompurify": "^3.5.0",
-    "marked": "^18.3.0",
-    "vue": "^3.5.46"
+    "@tabler/icons-vue": "^3.62.0",
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.4",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
     "@ruffle-rs/ruffle": "0.8.0-nightly.2026.11.2",
     "@tailwindcss/vite": "^4.3.5",
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/tsconfig": "^0.9.1",
-    "autoprefixer": "^10.7.0",
-    "postcss": "^8.5.33",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.2.1",
     "typescript": "^6.0.3",
     "vite": "^7.3.8",
-    "vue-router": "^5.5.1",
-    "vue-tsc": "^3.3.14"
+    "vue-router": "^5.7.7",
+    "vue-tsc": "^3.4.4"
   }
 }
