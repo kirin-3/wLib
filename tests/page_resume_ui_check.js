@@ -75,8 +75,9 @@ async page => {
   });
   let step = 'setup';
   try {
+    // No wLib page may run here: one that still starts shows the notice and saves its version as seen.
+    await page.goto(at('/icon.svg'));
     await page.evaluate(() => {
-      delete window.pywebview;
       localStorage.removeItem('library.viewState');
       localStorage.removeItem('discover.view');
       localStorage.removeItem('wlib-mock-discover-searches');
@@ -90,7 +91,7 @@ async page => {
       }))));
       localStorage.removeItem('wlib-mock-page-resume');
     });
-    await open('/#/');
+    await page.goto(at('/#/'));
     await page.locator('[data-game-id]').first().waitFor();
     // The notice of the start, which a page that comes back must not repeat.
     await page.getByText(/wLib updated to v/).waitFor({ timeout: 8000 });
