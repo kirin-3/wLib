@@ -5881,7 +5881,7 @@
   "add.f95.new_without_tags_other": "{{count}} new games have no F95 tags yet.",
   "add.f95.without_tags_one": "{{count}} game has no F95 tags yet.",
   "add.f95.without_tags_other": "{{count}} games have no F95 tags yet.",
-  "add.f95.add_tags_now": "To add them right away, select the games in the library after the import, then choose Maintenance → Refresh F95 info.",
+  "add.f95.add_tags_now": "Once they are in the library, select them and choose Maintenance → Refresh F95 info to add the tags right away.",
   "add.f95.result": "{{added}} added, {{tagged}} tagged",
   "add.f95.result_sentence": "{{added}} added, {{tagged}} tagged.",
   "add.f95.not_started": "Could not start reading your F95 lists: {{reason}}",

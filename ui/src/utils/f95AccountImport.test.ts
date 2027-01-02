@@ -85,7 +85,7 @@ test("a preview names the disabled catalog", async () => {
 test("the result appends the missing-tag count only when positive", () => {
   assert.equal(
     f95AccountResultText({ added: 7, tagged: 5, without_tags: 4 }),
-    '7 added, 5 tagged. 4 games have no F95 tags yet. To add them right away, select the games in the library after the import, then choose Maintenance → Refresh F95 info.',
+    '7 added, 5 tagged. 4 games have no F95 tags yet. Once they are in the library, select them and choose Maintenance → Refresh F95 info to add the tags right away.',
   );
   assert.match(f95AccountResultText({ added: 1, without_tags: 1 }), /1 game has no F95 tags yet/);
   assert.equal(f95AccountResultText({ added: 7, tagged: 5, without_tags: 0 }), "7 added, 5 tagged");
