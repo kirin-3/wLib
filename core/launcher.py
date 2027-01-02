@@ -66,6 +66,7 @@ from .wine_process_names import WINE_BACKGROUND_NAMES
 
 from core.i18n import language_arguments
 from core.messages import msg, msg_join, msg_list
+from core.smooth_scrolling import OWN_FLAG_VARIABLE, remove_own_flag
 
 # Consecutive failed sandbox process-list reads (one per second) before the
 # playtime tracker treats the game as ended.
@@ -951,6 +952,7 @@ def without_packaged_runtime_env(env_vars: dict[str, str]) -> dict[str, str]:
         "WLIB_QPA_PLATFORM",
         "WLIB_OWNED_ENV",
         "WLIB_GPU_REASON",
+        OWN_FLAG_VARIABLE,
         "PYWEBVIEW_GUI",
     ):
         _ = clean_env.pop(var, None)
@@ -3039,6 +3041,8 @@ class Launcher:
             if web_player_devtools_enabled():
                 player.append("--devtools")
             player_env = self_env(without_wine_proton_env({**env, **user_env}))
+            # The scrolling flag is for wLib's own window, not for games.
+            remove_own_flag(player_env)
             player_env.update(user_env)
             if sandboxed:
                 # The sandbox is the security boundary; Chromium's own cannot nest.

@@ -76,6 +76,17 @@ def _no_real_rpgmaker_runner(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def real_system_reduces_motion(monkeypatch):
+    """No test depends on the animation setting of the computer it runs on.
+    The value is the real function, for the tests of that function."""
+    from core import smooth_scrolling
+
+    real = smooth_scrolling.system_reduces_motion
+    monkeypatch.setattr(smooth_scrolling, "system_reduces_motion", lambda: False)
+    return real
+
+
+@pytest.fixture(autouse=True)
 def _fresh_ui_events():
     """Each test starts with an empty UI event queue (core/ui_events.py)."""
     from core import ui_events

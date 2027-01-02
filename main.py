@@ -178,6 +178,7 @@ from core.host_platform import (  # noqa: E402
 )
 from core.i18n import shown, t  # noqa: E402
 from core.messages import msg, msg_join, msg_list  # noqa: E402
+from core.smooth_scrolling import add_smooth_scrolling_flag  # noqa: E402
 
 APP_DATA_DIR = get_data_dir()
 PYWEBVIEW_STORAGE_DIR_NAME = "webview"
@@ -1329,6 +1330,7 @@ def start_webview(
     # Qt WebEngine reads its flags later, in webview.start().
     _ = add_no_zygote_flag(os.environ)
     _ = add_renderer_heap_flag(os.environ)
+    _ = add_smooth_scrolling_flag(os.environ)
     # pywebview's own handler raises on PyQt6, so clipboard writes hang.
     if not install_qt_feature_permission_handler():
         print("[wLib] Could not replace the WebView permission handler.")

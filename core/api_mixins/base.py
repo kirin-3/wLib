@@ -440,7 +440,11 @@ class ApiBase:
         from core.cover_cards import CoverCardService
 
         self.cover_cards: CoverCardService = hide_from_js(
-            CoverCardService(on_copies_ready=self._notify_card_copies_ready)
+            CoverCardService(
+                on_copies_ready=self._notify_card_copies_ready,
+                on_page_jobs=lambda: self._post_ui_event("wlib-cover-copies"),
+                game_runs=lambda: bool(self.get_running_games()),
+            )
         )
         # Set when the UI reports that its first game list load ended;
         # start_loaded_services() waits on it before starting the cover services.

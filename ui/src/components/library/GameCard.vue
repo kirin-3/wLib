@@ -65,6 +65,8 @@ const props = defineProps<{
   /** Shows the adjusted rating beside the raw score when a rating filter or weighted sort is active. */
   showAdjustedRating?: boolean | undefined;
   primary: boolean;
+  /** The cards are wider than the small copies of covers. */
+  originalCover?: boolean;
   /** Position in the games grid for assistive technology (the first card is 1). */
   rowIndex: number;
 }>();
@@ -180,6 +182,7 @@ const onUpdateClick = (event: MouseEvent) => {
         v-if="gameCoverSrc(game)"
         :game="game"
         :alt="game.title"
+        :original="originalCover"
         :img-class="[
           'absolute inset-0 w-full h-full object-cover rounded-xl',
           layoutMode === 'banner' ? 'object-center' : 'object-top',

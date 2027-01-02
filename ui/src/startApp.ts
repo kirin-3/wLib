@@ -9,6 +9,7 @@ import { loadTvMode } from "./utils/tvMode";
 import { loadAccentPreference } from "./utils/accentPreference";
 import { loadMotionPreference } from "./utils/motionPreference";
 import { startCoverAnimation } from "./utils/coverAnimation";
+import { startScrollGlideTracking } from "./utils/scrollGlide";
 import { startRunningGamesTracking, refreshRunningGames } from "./composables/useRunningGames";
 import { loadInterfaceScale } from "./utils/interfaceScalePreference";
 import { loadTextSizePreference } from "./utils/textSizePreference";
@@ -20,6 +21,7 @@ import type { createUiErrorReporter } from "./utils/uiErrorReporter";
 export const startApp = (reporter: ReturnType<typeof createUiErrorReporter>): void => {
   loadMotionPreference();
   startRunningGamesTracking();
+  startScrollGlideTracking();
   startCoverAnimation();
   // Before the bridge is ready the call would fall back to mock data.
   onWebviewReady(() => void refreshRunningGames(() => api.getRunningGames()));

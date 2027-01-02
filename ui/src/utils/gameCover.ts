@@ -51,21 +51,36 @@ export interface CoverCardSources {
 }
 
 // Dense views show the small copies when they exist and have not failed.
-// The animated layer needs a still copy, which also marks the cover as
-// animated: without a usable animated copy (too long to copy, or it failed to
-// load) the original plays there instead, so animation is never lost. An
-// animated cover without a usable still copy (not made yet, or Qt cannot make
-// one) gets a still frame drawn from the original, so it never plays when the
-// animation setting says it must not.
-export function coverCardSources(game: CoverGame | null | undefined): CoverCardSources {
+// Only an animated cover gets an animated layer: a large static cover has a
+// still copy too, and its original must not load on hover. Without a usable
+// animated copy (too long to copy, or it failed to load) the original plays in
+// that layer instead, so animation is never lost. An animated cover without a
+// usable still copy (not made yet, or Qt cannot make one) gets a still frame
+// drawn from the original, so it never plays when the animation setting says it
+// must not. `preferOriginal` is for cards that are wider than the copy; it
+// counts only for static covers, and a broken original still shows the copy.
+export function coverCardSources(game: CoverGame | null | undefined, preferOriginal = false): CoverCardSources {
   const usable = (url: string | undefined): string =>
     url && !failedSources.has(url) && isRemoteMediaAllowed(url) ? url : "";
   const still = usable(game?.cover_card_still_url);
   const original = gameCoverSrc(game);
-  if (still) return { still, anim: usable(game?.cover_card_anim_url) || original, original, frame: false };
-  const frame = !!game?.cover_animated && !!original;
+  const animated = !!game?.cover_animated;
+  if (still && !(preferOriginal && !animated && original)) {
+    return { still, anim: animated ? usable(game?.cover_card_anim_url) || original : "", original, frame: false };
+  }
+  const frame = animated && !!original;
   return { still: "", anim: frame ? original : "", original, frame };
 }
+
+// The copies are 640 px wide (core/cover_cards.py). Cards up to 10 % wider still
+// look sharp. The way back needs a narrower card, so that a width near the limit
+// does not switch the covers back and forth.
+const ORIGINAL_ABOVE_PX = 704;
+const COPY_BELOW_PX = 672;
+
+/** Whether cards of this width, in screen pixels, show originals; `now` is the last answer. */
+export const cardsNeedOriginals = (screenWidth: number, now: boolean): boolean =>
+  screenWidth > (now ? COPY_BELOW_PX : ORIGINAL_ABOVE_PX);
 
 export function coverAnimError(event: Event): void {
   const src = (event.currentTarget as HTMLImageElement | null)?.getAttribute("src");

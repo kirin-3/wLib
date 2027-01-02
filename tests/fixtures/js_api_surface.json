@@ -415,6 +415,9 @@
   "get_collections": [],
   "get_controller_presence": [],
   "get_cover_cache_status": [],
+  "get_cover_copy_job": [
+    "game_ids"
+  ],
   "get_data_folder": [],
   "get_diagnostics": [],
   "get_diagnostics_report": [],
@@ -1032,6 +1035,10 @@
   ],
   "save_companion_tool": [
     "tool"
+  ],
+  "save_cover_copy": [
+    "token",
+    "data"
   ],
   "save_discover_search": [
     "name",

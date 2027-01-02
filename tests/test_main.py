@@ -35,6 +35,8 @@ def _no_process_wide_startup_effects(monkeypatch):
     monkeypatch.setenv(
         "QTWEBENGINE_CHROMIUM_FLAGS", os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
     )
+    monkeypatch.setenv("WLIB_SMOOTH_SCROLLING", "")
+    monkeypatch.delenv("WLIB_SMOOTH_SCROLLING")
 
 
 def _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path):
@@ -2236,6 +2238,7 @@ def test_start_webview_adds_no_zygote_before_qt_starts(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "is_linux", lambda: True)
     # The Qt backend import added --no-sandbox, as pywebview does on Arch.
     monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+    monkeypatch.setattr("core.smooth_scrolling.smooth_scrolling_wanted", lambda: True)
     flags_at_start: list[str] = []
     webview_module = MagicMock()
     webview_module.start.side_effect = lambda **_kwargs: flags_at_start.append(
@@ -2245,7 +2248,7 @@ def test_start_webview_adds_no_zygote_before_qt_starts(monkeypatch, tmp_path):
     main.start_webview(webview_module, dev_mode=True, icon_path=None)
 
     assert flags_at_start == [
-        f"--no-sandbox --no-zygote --js-flags={main.RENDERER_JS_FLAGS}"
+        f"--no-sandbox --no-zygote --js-flags={main.RENDERER_JS_FLAGS} --enable-smooth-scrolling"
     ]
 
 

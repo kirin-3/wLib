@@ -4458,7 +4458,7 @@ onScopeDispose(keepValue({
         </SettingRow>
 
         <SettingRow data-settings-row="appearance-static-5" data-settings-bound v-show="settingsRowVisible('appearance-static-5')"
-          :label="t('settings.appearance.animations.label')" :data-keywords="searchWords('', 'settings.appearance.animations.label')" control-id="settings-animations" :help="t('settings.appearance.animations.help')">
+          :label="t('settings.appearance.animations.label')" :data-keywords="searchWords('', 'settings.appearance.animations.label')" control-id="settings-animations" :help="t('settings.appearance.animations.help_scrolling')">
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input id="settings-animations" data-saves-itself type="checkbox" role="switch" class="sr-only peer" :aria-label="t('settings.appearance.animations.animations')" :checked="motionEnabled"
               @change="saveMotionPreference(($event.target as HTMLInputElement).checked)" />

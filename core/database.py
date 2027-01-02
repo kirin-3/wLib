@@ -5846,6 +5846,21 @@ def referenced_cover_local_names() -> set[str]:
         return {row[0] for row in rows}
 
 
+def shown_cover_names(game_ids: Sequence[int]) -> list[str]:
+    """The cover file of each of these games, in their order: local over cached."""
+    marks = ",".join("?" * len(game_ids))
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[int, str]],
+            conn.execute(
+                f"SELECT id, COALESCE(NULLIF(cover_local, ''), cover_cache, '') FROM games WHERE id IN ({marks})",
+                tuple(game_ids),
+            ).fetchall(),
+        )
+    names = dict(rows)
+    return [names[game_id] for game_id in game_ids if names.get(game_id)]
+
+
 def set_sandbox_for_all_games(enabled: bool) -> list[int]:
     """Set the next-launch sandbox preference; return the IDs of the changed games.
 

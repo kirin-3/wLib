@@ -9,6 +9,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
+
 from core import storage_usage
 from core.storage_cleanup import (
     ACTION_ORDER,
@@ -524,6 +526,34 @@ def test_cover_cache_targets_skip_local_cover_cards(tmp_path: Path):
     ctx = CleanupContext(data_dir=lambda: str(data_dir))
     names = sorted(Path(t.path).name for t in list_action_targets("cover_cache", ctx))
     assert names == ["orphan1.anim.webp", "remote1.jpg", "remote1.still.webp"]
+
+
+def test_cover_cache_cleanup_counts_and_removes_copies_of_static_covers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Copies of static covers go with their cached cover; own covers keep theirs."""
+    from core import cover_cards, database
+    from core.storage_cleanup import list_action_targets
+    from tests.cover_images import picture
+
+    monkeypatch.setattr(database, "DATA_DIR", str(tmp_path))
+    covers = tmp_path / "covers"
+    (covers / "cache").mkdir(parents=True)
+    cached = covers / "cache" / ("a" * 32 + ".jpg")
+    own = covers / ("b" * 32 + ".png")
+    _ = cached.write_bytes(picture(1280, 720, "jpg"))
+    _ = own.write_bytes(picture(1280, 720))
+    for source in (cached, own):
+        assert cover_cards.make_card_copies(source) == (True, False)
+    copy, own_copy = (covers / "cards" / f"{c * 32}.still.webp" for c in "ab")
+
+    ctx = CleanupContext(data_dir=lambda: str(tmp_path))
+    targets = {Path(t.path).name for t in list_action_targets("cover_cache", ctx)}
+    assert targets == {cached.name, copy.name}
+
+    cached.unlink()
+    assert cover_cards.sweep_orphans() == 1
+    assert own_copy.exists() and not copy.exists()
 
 
 def test_every_action_has_a_risk_tier_in_statuses_and_preview(tmp_path: Path):

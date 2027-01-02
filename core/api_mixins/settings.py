@@ -32,6 +32,7 @@ from core.api_mixins.base import ApiBase
 from core.app_close import CHOICES, CLOSE_BEHAVIOR_SETTING, normalize_choice
 from core.download_notifications import DOWNLOAD_NOTIFICATIONS_SETTING
 from core.keep_awake import KEEP_AWAKE_SETTING
+from core.smooth_scrolling import SMOOTH_SCROLLING_SETTING
 from core import (
     i18n,
     display_server,
@@ -293,6 +294,10 @@ class SettingsMixin(ApiBase):
                 "tray_available": self._background.tray_available(),
                 # Device-local (core/keep_awake.py).
                 KEEP_AWAKE_SETTING: get_setting_fn(KEEP_AWAKE_SETTING) == "true",
+                # Device-local (core/smooth_scrolling.py).
+                SMOOTH_SCROLLING_SETTING: (
+                    get_setting_fn(SMOOTH_SCROLLING_SETTING) != "false"
+                ),
                 DOWNLOAD_NOTIFICATIONS_SETTING: (
                     get_setting_fn(DOWNLOAD_NOTIFICATIONS_SETTING) != "off"
                 ),
@@ -811,6 +816,10 @@ class SettingsMixin(ApiBase):
             close_choice = str(raw_choice)
         for switch_key, wrong_switch in (
             (KEEP_AWAKE_SETTING, msg("internal.settings.keep_awake_must_be_boolean")),
+            (
+                SMOOTH_SCROLLING_SETTING,
+                msg("internal.settings.smooth_scrolling_must_be_boolean"),
+            ),
             (
                 DOWNLOAD_NOTIFICATIONS_SETTING,
                 msg("internal.settings.download_notifications_must_be_boolean"),
@@ -1398,6 +1407,12 @@ class SettingsMixin(ApiBase):
             if KEEP_AWAKE_SETTING in settings_map:
                 pending[KEEP_AWAKE_SETTING] = (
                     "true" if settings_map[KEEP_AWAKE_SETTING] is True else "false"
+                )
+            if SMOOTH_SCROLLING_SETTING in settings_map:
+                pending[SMOOTH_SCROLLING_SETTING] = (
+                    "true"
+                    if settings_map[SMOOTH_SCROLLING_SETTING] is True
+                    else "false"
                 )
             if DOWNLOAD_NOTIFICATIONS_SETTING in settings_map:
                 pending[DOWNLOAD_NOTIFICATIONS_SETTING] = (

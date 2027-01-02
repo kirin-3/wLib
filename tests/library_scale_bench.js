@@ -5,13 +5,20 @@
 //   playwright-cli -s=bench open "http://localhost:4173/?benchGames=1000#/"
 //   playwright-cli -s=bench run-code --filename tests/library_scale_bench.js
 //   playwright-cli -s=bench console info    (the results table)
-// Query options: benchGames (default 1000), benchSeed (default 1), benchSmartTabs (default 20), benchCommit.
+// Query options: benchGames (default 1000), benchSeed (default 1), benchSmartTabs (default 20), benchCommit,
+// benchOnly=covers (only the quick scroll for missing covers).
 async (page) => {
   const STORAGE_KEYS = ["wlib-mock-games", "wlib-mock-settings", "wlib-library-view-state"];
   const COVER_ORIGIN = "http://wlib-bench.invalid";
   const COVER_SIZES = [[600, 338], [1280, 720], [1920, 1080]];
   const VARIANTS_PER_SIZE = 6;
   const VIEWPORT = { width: 1600, height: 1000 };
+  // Quick scroll for missing covers: large magenta covers, so that screenshots can count them.
+  const QUICK_SCROLL_GAMES = 183;
+  const QUICK_SCROLL_STEP = 150; // px per frame
+  const QUICK_SCROLL_TRIPS = 2; // down and up
+  // A page cannot write AVIF, so this is a 1920x1080 file (ImageMagick, scaled gray noise, 75 % magenta).
+  const LARGE_AVIF = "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";
   const REPEATS = 3;
 
   const startUrl = new URL(page.url());
@@ -27,6 +34,7 @@ async (page) => {
   const parsedSmartTabs = rawSmartTabs === null ? NaN : Number(rawSmartTabs);
   const smartTabCount = Number.isInteger(parsedSmartTabs) && parsedSmartTabs >= 0 ? parsedSmartTabs : 20;
   const commit = startUrl.searchParams.get("benchCommit") || "";
+  const coversOnly = startUrl.searchParams.get("benchOnly") === "covers";
   const libraryUrl = new URL(startUrl);
   libraryUrl.hash = "/";
 
@@ -105,11 +113,141 @@ async (page) => {
     }));
   };
 
+  // --- Quick scroll: how often covers are missing, with and without small copies ---
+  const measureQuickScroll = async () => {
+    const files = await page.evaluate(async ({ avif }) => {
+      const encode = async (canvas, type, quality) => new Uint8Array(await (await canvas.convertToBlob({ type, quality })).arrayBuffer());
+      const toBase64 = (bytes) => {
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(binary);
+      };
+      // Fine noise under 75 % magenta: a large file that the screenshots can still recognize.
+      const draw = (width, height) => {
+        const small = new OffscreenCanvas(width / 4, height / 4);
+        const pixels = new ImageData(width / 4, height / 4);
+        for (let i = 0; i < pixels.data.length; i += 4) { pixels.data.fill((Math.imul(i, 2654435761) >>> 24), i, i + 3); pixels.data[i + 3] = 255; }
+        small.getContext("2d").putImageData(pixels, 0, 0);
+        const big = new OffscreenCanvas(width, height);
+        const context = big.getContext("2d");
+        context.drawImage(small, 0, 0, width, height);
+        context.fillStyle = "rgba(255, 0, 255, 0.75)";
+        context.fillRect(0, 0, width, height);
+        return big;
+      };
+      const out = {};
+      const add = async (name, type, bytes) => {
+        const full = await createImageBitmap(new Blob([bytes], { type }));
+        const copy = new OffscreenCanvas(640, Math.round(full.height * 640 / full.width));
+        copy.getContext("2d").drawImage(full, 0, 0, copy.width, copy.height);
+        out[name] = { type, size: `${full.width}x${full.height}`, original: toBase64(bytes), copy: toBase64(await encode(copy, "image/webp", 0.8)) };
+      };
+      await add("jpeg", "image/jpeg", await encode(draw(1920, 1080), "image/jpeg", 0.85));
+      await add("png", "image/png", await encode(draw(2000, 3000), "image/png"));
+      await add("avif", "image/avif", Uint8Array.from(atob(avif), char => char.charCodeAt(0)));
+      return out;
+    }, { avif: LARGE_AVIF });
+    // Each game gets its own address of the same file, as a blob that the page
+    // makes before the app starts. A Playwright route would send each file
+    // through the debug connection, which slows the scroll itself.
+    const seedLibrary = ({ type, data, copyData, count }) => {
+      const blob = (text, kind) => new Blob([Uint8Array.from(atob(text), char => char.charCodeAt(0))], { type: kind });
+      const original = blob(data, type);
+      const copy = copyData ? blob(copyData, "image/webp") : null;
+      localStorage.setItem("wlib-mock-settings", JSON.stringify({ collections: [], library_filter_presets: [] }));
+      localStorage.setItem("wlib-mock-games", JSON.stringify(Array.from({ length: count }, (_, index) => ({
+        id: index + 1, title: `Game ${String(index).padStart(4, "0")}`, exe_path: `/games/bench/${index}/Game.exe`, f95_url: "", version: "1.0", latest_version: "1.0",
+        engine: "Unity", developer: "Studio", play_status: "Playing", tags: "", rating: "4.0",
+        cover_image_path: URL.createObjectURL(original),
+        ...(copy ? { cover_card_still_url: URL.createObjectURL(copy) } : {}),
+      }))));
+      localStorage.setItem("wlib-library-view-state", JSON.stringify({ layoutMode: "grid", sortBy: "title", sortDir: "asc", cardSize: 2, filterCollection: "All", isFiltersCollapsed: true }));
+    };
+    const scrollQuickly = () => page.evaluate(async ({ step, trips }) => {
+      let scroller = document.querySelector(".library-cards").parentElement;
+      while (!/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+      const gaps = [];
+      let last = await new Promise(requestAnimationFrame);
+      for (let trip = 0; trip < trips; trip++) {
+        for (const direction of [1, -1]) {
+          for (;;) {
+            scroller.scrollTop += direction * step;
+            const now = await new Promise(requestAnimationFrame);
+            gaps.push(now - last);
+            last = now;
+            if (direction > 0 ? scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 2 : scroller.scrollTop <= 0) break;
+          }
+        }
+      }
+      return gaps;
+    }, { step: QUICK_SCROLL_STEP, trips: QUICK_SCROLL_TRIPS });
+    const openLibrary = async () => {
+      await page.reload();
+      await page.waitForFunction((count) => {
+        const images = [...document.querySelectorAll(".library-cards .game-card img:not(.cover-anim)")];
+        return images.length > count && images.every(img => img.getBoundingClientRect().top > innerHeight || (img.complete && img.naturalWidth > 0));
+      }, 20, { timeout: 30000 });
+      await page.waitForTimeout(700); // decode what is on screen
+    };
+    const session = await page.context().newCDPSession(page);
+    await session.send("Page.enable");
+    await page.evaluate(() => { delete window.pywebview; });
+    const rows = {};
+    try {
+      for (const [name, file] of Object.entries(files)) {
+        for (const copies of [false, true]) {
+          const library = { type: file.type, data: file.original, copyData: copies ? file.copy : "", count: QUICK_SCROLL_GAMES };
+          const { identifier } = await session.send("Page.addScriptToEvaluateOnNewDocument", { source: `(${seedLibrary})(${JSON.stringify(library)})` });
+          // Slow frames first, without a recording: recording slows frames itself.
+          await openLibrary();
+          const gaps = (await scrollQuickly()).slice(2).sort((a, b) => a - b);
+          // Then the recording, on a fresh page: the first picture shows all covers.
+          await openLibrary();
+          const pictures = [];
+          const onFrame = ({ data, sessionId }) => { pictures.push(data); session.send("Page.screencastFrameAck", { sessionId }).catch(() => {}); };
+          session.on("Page.screencastFrame", onFrame);
+          await session.send("Page.startScreencast", { format: "jpeg", quality: 50, maxWidth: 400, maxHeight: 250, everyNthFrame: 1 });
+          await page.waitForTimeout(200);
+          await scrollQuickly();
+          await session.send("Page.stopScreencast");
+          session.off("Page.screencastFrame", onFrame);
+          const shares = [];
+          for (let i = 0; i < pictures.length; i += 40) {
+            shares.push(...await page.evaluate(async (list) => {
+              const out = [];
+              for (const data of list) {
+                const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))], { type: "image/jpeg" }));
+                const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+                context.drawImage(bitmap, 0, 0);
+                const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+                let magenta = 0;
+                for (let at = 0; at < pixels.length; at += 4) if (pixels[at] > 150 && pixels[at + 2] > 150 && pixels[at + 1] < 120) magenta++;
+                out.push(magenta / (pixels.length / 4));
+              }
+              return out;
+            }, pictures.slice(i, i + 40)));
+          }
+          const full = shares[0] ?? 0;
+          const key = `${name}_${copies ? "copies" : "originals"}`;
+          // Without covers on the first picture, every share would look fine.
+          if (full < 0.1 || shares.length < 10) failures.push(`quick_scroll ${key}: no usable recording`);
+          rows[key] = {
+            cover: file.size, file_bytes: Math.round((copies ? file.copy : file.original).length * 0.75), pictures: shares.length, full_share: Number(full.toFixed(2)),
+            missing_percent: Math.round(100 * shares.filter(share => share < full * 0.75).length / Math.max(1, shares.length)),
+            frames: gaps.length, slow_frames: gaps.filter(gap => gap > 25).length, worst_frame_ms: Math.round(gaps.at(-1) ?? 0),
+          };
+          await session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+        }
+      }
+    } finally {
+      await session.detach().catch(() => {});
+    }
+    return rows;
+  };
+
   const results = {};
   const failures = [];
-  try {
-    await page.setViewportSize(VIEWPORT);
-
+  const measureActions = async () => {
     // --- Cover images: drawn in the page once, served by the route per game ---
     const encoded = await page.evaluate(async ({ sizes, variants, seedValue }) => {
       let state = (seedValue * 7919) >>> 0;
@@ -458,6 +596,13 @@ async (page) => {
       };
     }
     results.covers = { requests: coverRequests.size, mean_bytes_by_size: coverMeans };
+  };
+
+  try {
+    // A window that Playwright only attached to (Qt WebEngine) keeps its own size.
+    if (previousViewport) await page.setViewportSize(VIEWPORT);
+    if (!coversOnly) await measureActions();
+    results.quick_scroll = await measureQuickScroll();
   } finally {
     await page.unroute(`${COVER_ORIGIN}/cover/**`).catch(() => {});
     await page.evaluate(entries => {
@@ -476,7 +621,7 @@ async (page) => {
     date: new Date().toISOString(),
     commit,
     browser: await page.evaluate(() => navigator.userAgent),
-    viewport: VIEWPORT,
+    viewport: previousViewport ? VIEWPORT : await page.evaluate(() => ({ width: innerWidth, height: innerHeight })),
     failures,
     results,
   };
@@ -488,6 +633,10 @@ async (page) => {
       lines.push(`${name.padEnd(22)} first card ${value.first_card_ms} ms, covers on screen ${value.covers_on_screen_loaded_ms} ms, ${value.rendered_cards} cards, ${value.dom_nodes} nodes, heap ${value.js_heap_mb} MB`);
     } else if (name === "covers") {
       lines.push(`${name.padEnd(22)} ${value.requests} requests, mean bytes ${JSON.stringify(value.mean_bytes_by_size)}`);
+    } else if (name === "quick_scroll") {
+      for (const [key, row] of Object.entries(value)) {
+        lines.push(`quick ${key.padEnd(16)} ${row.cover}, covers missing ${String(row.missing_percent).padStart(3)} % of ${row.pictures} pictures, slow frames ${row.slow_frames} of ${row.frames} (worst ${row.worst_frame_ms} ms)`);
+      }
     } else if (value.failed) {
       lines.push(`${name.padEnd(22)} FAILED: ${value.failed}`);
     } else {

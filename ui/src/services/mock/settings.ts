@@ -129,6 +129,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   close_behavior: "ask",
   tray_available: true,
   keep_awake_downloads: false,
+  smooth_scrolling: true,
   download_notifications: true,
 };
 
@@ -296,6 +297,7 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     // `wlib-mock-settings` with tray_available: false stands for a desktop without a tray.
     tray_available: source.tray_available !== false,
     keep_awake_downloads: source.keep_awake_downloads === true,
+    smooth_scrolling: source.smooth_scrolling !== false,
     download_notifications: source.download_notifications !== false,
     rpgmaker_linux_runner_path: rpgmakerRunnerPath,
     rpgmaker_linux_runner_status: rpgmakerRunnerStatus,

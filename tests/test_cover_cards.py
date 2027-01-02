@@ -8,10 +8,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice
-from PyQt6.QtGui import QImageReader
+from PyQt6.QtGui import QImage, QImageReader
 
 from core import cover_cards, database
 from core.api import Api
+from tests import cover_images as images
 
 
 @pytest.fixture(autouse=True)
@@ -132,6 +133,125 @@ def test_static_images_make_nothing(tmp_path):
         assert not cover_cards.card_paths(source.name)[0].exists()
 
 
+def still_image(source: Path) -> QImage:
+    image = QImage(str(cover_cards.card_paths(source.name)[0]))
+    assert not image.isNull()
+    return image
+
+
+def is_red(image: QImage, x: int, y: int) -> bool:
+    color = image.pixelColor(x, y)
+    return color.red() > 200 and color.blue() < 60 and color.alpha() > 200
+
+
+@pytest.mark.parametrize("ext", ["jpg", "png", "webp", "gif"])
+def test_wide_static_cover_gets_only_a_still_copy(tmp_path, ext):
+    data = (
+        make_gif(1280, 720, frames=1)
+        if ext == "gif"
+        else images.picture(1280, 720, ext)
+    )
+    source = put_cover(tmp_path, data, ext)
+    assert cover_cards.make_card_copies(source) == (True, False)
+    still, anim = cover_cards.card_paths(source.name)
+    assert [(w, h) for w, h, _ in read_webp(still)[1]] == [(640, 360)]
+    assert not anim.exists()
+    assert source.read_bytes() == data
+
+
+@pytest.mark.parametrize("ext", ["jpg", "png", "webp", "gif"])
+def test_static_cover_of_card_width_gets_no_copy(tmp_path, ext):
+    data = (
+        make_gif(640, 900, frames=1) if ext == "gif" else images.picture(640, 900, ext)
+    )
+    source = put_cover(tmp_path, data, ext)
+    assert cover_cards.make_card_copies(source) == (False, False)
+    assert not cover_cards.card_paths(source.name)[0].exists()
+
+
+def test_transparent_png_keeps_its_transparency(tmp_path):
+    source = put_cover(tmp_path, images.picture(1280, 720, alpha=True), "png")
+    assert cover_cards.make_card_copies(source) == (True, False)
+    image = still_image(source)
+    assert is_red(image, 20, 20)
+    assert image.pixelColor(600, 300).alpha() == 0
+
+
+def test_cmyk_jpeg_keeps_its_colors(tmp_path):
+    rgb = QImage.fromData(images.picture(1280, 720))
+    data = images.encode(rgb.convertToFormat(QImage.Format.Format_CMYK8888), "jpg")
+    source = put_cover(tmp_path, data, "jpg")
+    assert QImage(str(source)).format() == QImage.Format.Format_CMYK8888
+    assert cover_cards.make_card_copies(source) == (True, False)
+    image = still_image(source)
+    assert is_red(image, 20, 20)
+    assert image.pixelColor(600, 300).blue() > 200
+
+
+# The corner that is top left in the file, in the picture as it is shown.
+@pytest.mark.parametrize("kind", ["jpg", "png"])
+@pytest.mark.parametrize(
+    ("orientation", "corner"),
+    [
+        (1, (0, 0)),
+        (2, (1, 0)),
+        (3, (1, 1)),
+        (4, (0, 1)),
+        (5, (0, 0)),
+        (6, (1, 0)),
+        (7, (1, 1)),
+        (8, (0, 1)),
+    ],
+)
+def test_rotated_cover_stands_upright(tmp_path, kind, orientation, corner):
+    turn = images.turned_jpeg if kind == "jpg" else images.turned_png
+    data = turn(images.picture(1600, 800, kind), orientation)
+    source = put_cover(tmp_path, data, kind)
+    assert cover_cards.make_card_copies(source) == (True, False)
+    image = still_image(source)
+    size = (640, 1280) if orientation >= 5 else (640, 320)
+    assert (image.width(), image.height()) == size
+    for right in (0, 1):
+        for bottom in (0, 1):
+            x = image.width() - 21 if right else 20
+            y = image.height() - 21 if bottom else 20
+            assert is_red(image, x, y) == ((right, bottom) == corner)
+
+
+def test_width_limit_counts_the_cover_as_shown(tmp_path):
+    """A turned 1200x400 photo is 400 wide on the card."""
+    for kind, turn in (("jpg", images.turned_jpeg), ("png", images.turned_png)):
+        small = put_cover(tmp_path, turn(images.picture(1200, 400, kind), 6), kind)
+        assert cover_cards.make_card_copies(small) == (False, False)
+        assert not cover_cards._is_wide(small)
+        wide = put_cover(tmp_path, turn(images.picture(400, 1200, kind), 6), kind)
+        assert cover_cards._is_wide(wide)
+        assert cover_cards.make_card_copies(wide) == (True, False)
+
+
+def test_unreadable_wide_covers_make_nothing(tmp_path):
+    for ext in ("jpg", "png", "webp"):
+        source = put_cover(tmp_path, images.picture(1280, 720, ext)[:300], ext)
+        assert cover_cards.make_card_copies(source) == (False, False)
+        assert not cover_cards.card_paths(source.name)[0].exists()
+    avif = put_cover(tmp_path, images.avif(), "avif")
+    assert cover_cards.make_card_copies(avif) == (False, False)
+    assert not list(cover_cards.cards_dir().glob("*"))
+
+
+def test_cover_replaced_while_its_copy_is_made(tmp_path, monkeypatch):
+    source = put_cover(tmp_path, images.picture(1280, 720), "png")
+    write = cover_cards.write_atomic
+
+    def replaced(path, data):
+        write(path, data)
+        source.unlink()
+
+    monkeypatch.setattr(cover_cards, "write_atomic", replaced)
+    assert cover_cards.make_card_copies(source) == (False, False)
+    assert not list(cover_cards.cards_dir().glob("*"))
+
+
 def test_over_limit_gif_keeps_only_still(tmp_path, monkeypatch):
     monkeypatch.setattr(cover_cards, "MAX_FRAMES", 2)
     source = put_cover(tmp_path, make_gif(frames=3))
@@ -176,9 +296,8 @@ def test_sweep_deletes_only_orphans(tmp_path):
     assert outside.exists() and (tmp_path / "wlib-keep.txt").exists()
 
 
-def test_sweep_keeps_cached_source_copies(tmp_path):
-    source = put_cover(tmp_path, make_gif(), cache=True)
-    cover_cards.make_card_copies(source)
+def test_sweep_keeps_cached_source_copies(tmp_path, put_copied_cover):
+    source = put_copied_cover(cache=True)
     cover_cards.sweep_orphans()
     assert cover_cards.card_paths(source.name)[0].exists()
     source.unlink()
@@ -204,6 +323,25 @@ def test_pending_sources_lists_referenced_without_copies(tmp_path):
     cover_cards.make_card_copies(local)
     assert {p.name for p in cover_cards.pending_sources()} == {cached.name}
     assert png.name not in {p.name for p in cover_cards.pending_sources()}
+
+
+def test_pending_static_covers_are_chosen_by_their_header(tmp_path, monkeypatch):
+    wanted = {
+        put_cover(tmp_path, images.picture(1280, 720, ext), ext).name
+        for ext in ("jpg", "png", "webp")
+    }
+    wanted.add(put_cover(tmp_path, make_gif(1280, 20, frames=1)).name)
+    small = {
+        put_cover(tmp_path, images.picture(600, 900, ext), ext).name
+        for ext in ("jpg", "png", "webp")
+    }
+    small.add(put_cover(tmp_path, images.avif(), "avif").name)
+    for name in wanted | small:
+        database.set_game_local_cover(database.add_game(name, f"/g/{name}"), name)
+    reads: list[int] = []
+    monkeypatch.setattr(QImageReader, "read", lambda *_args: reads.append(1))
+    assert {p.name for p in cover_cards.pending_sources()} == wanted
+    assert reads == []
 
 
 def test_service_processes_once_and_skips_failures(tmp_path):
@@ -318,10 +456,23 @@ def test_stale_cache_name_gets_no_card_urls(tmp_path):
     assert "cover_card_still_url" not in game
 
 
-def test_replacing_local_cover_removes_old_copies(tmp_path):
-    old = put_cover(tmp_path, make_gif())
+@pytest.fixture(params=["animated", "static"])
+def put_copied_cover(request, tmp_path):
+    """A cover that gets a copy, with the copy already made."""
+
+    def put(cache: bool = False) -> Path:
+        animated = request.param == "animated"
+        data = make_gif() if animated else images.picture(1280, 720, "jpg")
+        source = put_cover(tmp_path, data, "gif" if animated else "jpg", cache)
+        assert cover_cards.make_card_copies(source) == (True, animated)
+        return source
+
+    return put
+
+
+def test_replacing_local_cover_removes_old_copies(tmp_path, put_copied_cover):
+    old = put_copied_cover()
     game_id = _game(tmp_path, local=old)
-    cover_cards.make_card_copies(old)
     new = tmp_path / "new.png"
     new.write_bytes(b"\x89PNG\r\n\x1a\nx" + b"\x00\x00\x00\x00IEND\xaeB`\x82")
     api = _api()
@@ -330,39 +481,37 @@ def test_replacing_local_cover_removes_old_copies(tmp_path):
     assert not cover_cards.card_paths(old.name)[1].exists()
 
 
-def test_delete_game_and_clear_cover_remove_copies(tmp_path):
-    a = put_cover(tmp_path, make_gif())
+def test_delete_game_and_clear_cover_remove_copies(tmp_path, put_copied_cover):
+    a = put_copied_cover()
     game_a = _game(tmp_path, local=a)
-    cover_cards.make_card_copies(a)
     api = _api()
     assert api.clear_game_cover(game_a)["success"]
     assert not cover_cards.card_paths(a.name)[0].exists()
-    b = put_cover(tmp_path, make_gif())
+    b = put_copied_cover()
     game_b = database.add_game("B", "/g/b.sh")
     database.set_game_local_cover(game_b, b.name)
-    cover_cards.make_card_copies(b)
     assert api.delete_game(game_b)["success"]
     assert not cover_cards.card_paths(b.name)[0].exists()
 
 
-def test_purge_removes_cached_copies_and_keeps_local(tmp_path):
-    local = put_cover(tmp_path, make_gif())
-    cached = put_cover(tmp_path, make_gif(), cache=True)
+def test_purge_removes_cached_copies_and_keeps_local(tmp_path, put_copied_cover):
+    local = put_copied_cover()
+    cached = put_copied_cover(cache=True)
     _game(tmp_path, local=local, cached=cached)
-    cover_cards.make_card_copies(local)
-    cover_cards.make_card_copies(cached)
     api = _api()
     assert api.purge_cover_cache()["success"]
     assert cover_cards.card_paths(local.name)[0].exists()
     assert not cover_cards.card_paths(cached.name)[0].exists()
 
 
-def test_copies_stay_out_of_export_and_dirty_tracking(tmp_path):
+@pytest.mark.parametrize("ext", ["gif", "jpg"])
+def test_copies_stay_out_of_export_and_dirty_tracking(tmp_path, ext):
     import json
 
     from core.library_backup import build_library_backup, build_sync_backup
 
-    local = put_cover(tmp_path, make_gif())
+    data = make_gif() if ext == "gif" else images.picture(1280, 720, ext)
+    local = put_cover(tmp_path, data, ext)
     _game(tmp_path, local=local)
     before_sync = json.dumps(
         build_sync_backup("t", "d")["games"], sort_keys=True, default=str

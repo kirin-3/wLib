@@ -267,7 +267,7 @@ Two developer tools measure wLib with a large generated library (1000 games by d
 
 - the game list (`get_all_games` alone and `get_games` as the UI gets it): cold run, median and slowest of 10 runs, and the JSON size;
 - cover serving from `127.0.0.1:8183` with 6 parallel requests;
-- the card copies of animated covers, with the list timed again after they exist.
+- the card copies that Qt makes (animated covers, and static ones wider than 640 px), with the list timed again after they exist.
 
 ```bash
 .venv/bin/python scripts/bench_library_scale.py
@@ -288,7 +288,27 @@ playwright-cli -s=bench console info   # the results table
 playwright-cli -s=bench close
 ```
 
-The query options are `benchGames` (default 1000), `benchSeed` (default 1) and `benchCommit`. Use the production build: Vue dev mode (`npm run dev`) is several times slower. Each time includes the two frames after the change, so at 60 Hz no time is lower than about 17–33 ms. The search time also includes the 150 ms pause that the search box waits after typing. Headless Chromium is not the QtWebEngine that wLib uses, so use these numbers to compare runs. To check the real app, use the backend benchmark's `--keep` library.
+The query options are `benchGames` (default 1000), `benchSeed` (default 1), `benchCommit` and `benchOnly=covers`. Use the production build: Vue dev mode (`npm run dev`) is several times slower. Each time includes the two frames after the change, so at 60 Hz no time is lower than about 17–33 ms. The search time also includes the 150 ms pause that the search box waits after typing. Headless Chromium is not the QtWebEngine that wLib uses, so use these numbers to compare runs. To check the real app, use the backend benchmark's `--keep` library.
+
+The last part is the **quick scroll**: 183 games with one kind of large cover (1920×1080 JPEG, 2000×3000 PNG, 1920×1080 AVIF), each once with originals only and once with small copies. The script scrolls down and up twice at 150 px per frame. `missing` is the share of recorded pictures in which at least 25 % of the cover area is blank; `slow frames` are frames over 25 ms, measured in a separate pass, because recording slows frames itself. With copies, `missing` should be at most 5 %. Add `benchOnly=covers` to the address to run only this part (about 15 seconds per case).
+
+Headless Chromium draws and decodes without the GPU, so its quick scroll differs from the real window. To run the same scroll in Qt WebEngine, open the page in a plain Qt window (`scripts/bench_qt_window.py`) and attach to it. Keep `npm run preview` running:
+
+```bash
+.venv/bin/python scripts/bench_qt_window.py "http://localhost:4173/?benchOnly=covers#/"   # in another terminal
+playwright-cli -s=qt attach --cdp=http://127.0.0.1:9444
+playwright-cli -s=qt run-code --filename tests/library_scale_bench.js | sed -n '/^### Result/{n;p}' > /tmp/bench-qt.json
+playwright-cli -s=qt console info   # the results table
+playwright-cli -s=qt detach
+```
+
+On Linux, this starts the window in an invisible session that still uses the GPU, in place of the first line:
+
+```bash
+XDG_RUNTIME_DIR=$(mktemp -d) QT_QPA_PLATFORM=wayland env -u DISPLAY -u WAYLAND_DISPLAY dbus-run-session -- \
+  kwin_wayland --virtual --width 1700 --height 1100 --socket wl-bench \
+  --exit-with-session "$PWD/.venv/bin/python $PWD/scripts/bench_qt_window.py http://localhost:4173/?benchOnly=covers#/"
+```
 
 ### Source-rich benchmarks
 

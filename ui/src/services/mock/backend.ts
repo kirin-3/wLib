@@ -3927,6 +3927,10 @@ export class MockBackend {
         return { success: true, covers: [] };
       case "save_steam_cover_png":
         return { success: true };
+      case "get_cover_copy_job":
+        return { success: true, job: null };
+      case "save_cover_copy":
+        return { success: true };
       case "get_startup_launch_error":
         return { error: "" };
       case "get_extension_pairing":

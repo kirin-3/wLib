@@ -22,7 +22,7 @@ import { collectPageState, commitTypedField, describePage, forgetViewState, regi
 import { useKeptScroll } from "./composables/usePageResume";
 import { keepAppState } from "./utils/pageAppState";
 import { isUiBusy, onUiBusyChange } from "./utils/uiBusy";
-import { refreshRunningGames } from "./composables/useRunningGames";
+import { refreshRunningGames, runningGameIds } from "./composables/useRunningGames";
 import { updateCheckRunning } from "./composables/useUpdateCheckState";
 import { dispatchController } from "./utils/controllerActions";
 import { useRoute, useRouter } from "vue-router";
@@ -107,6 +107,8 @@ watch([onboarding.setupHeld, policyLoaded], ([held, loaded]) => {
 
 import { extensionAddQuery, extensionOpenQuery, type ExtensionGameDetail } from "./utils/storeLinks";
 import { convertSteamCovers } from "./utils/steamCovers";
+import { COVER_COPIES_EVENT, createCoverCopier, shrinkCover, visibleGameIds, whenIdle } from "./utils/coverCopies";
+import { createSmoothScrollingKeeper } from "./utils/smoothScrolling";
 import { updateTrialToastText } from "./utils/updateTrial";
 
 const router = useRouter();
@@ -796,6 +798,25 @@ const handleExtensionOpen = (event: Event) => {
 
 const handleSteamCovers = () => { void convertSteamCovers(api); };
 
+// Small copies of the covers that only the page can read. Only after the first
+// library load: the event can come earlier, but must not slow the start.
+const copyCovers = createCoverCopier(api, {
+  paused: () => !startupGateOpen || unmounted || document.hidden || runningGameIds.value.size > 0,
+  idle: whenIdle,
+  visibleGameIds,
+  shrink: shrinkCover,
+});
+watch(() => runningGameIds.value.size, (running) => { if (!running) void copyCovers(); });
+
+// Scrolling glides unless Animations are off. Python also asks the system.
+const keepSmoothScrolling = createSmoothScrollingKeeper({
+  load: async () => (await api.getSettings()).smooth_scrolling !== false,
+  save: async (on) => (await api.saveSettings({ smooth_scrolling: on })).success === true,
+  wanted: () => motionEnabled.value,
+});
+const saveSmoothScrolling = () => { if (startupGateOpen && !unmounted) void keepSmoothScrolling(); };
+watch(motionEnabled, saveSmoothScrolling);
+
 // A browser extension that is not allowed yet asked to connect.
 const handleExtensionPairing = () => {
   answerPairingRequests(api, confirmAction).catch((error) => console.error("Extension pairing failed", error));
@@ -990,6 +1011,8 @@ onMounted(() => {
     if (unmounted) return;
     startupGateOpen = true;
     if (!resumed) void api.reportFirstLibraryLoad().catch(() => {});
+    void copyCovers();
+    saveSmoothScrolling();
     void syncSourceHealth();
     updateDownloads.startPolling();
     void scanDownloadOffers();
@@ -1027,6 +1050,8 @@ useEventListener(window, "wlib-save-backup-move", handleSaveBackupMove);
 useEventListener(window, "wlib-data-folder", handleDataFolder);
 useEventListener(window, "wlib-playtime-tick", handleUpdateTrialPlaytimeTick);
 useEventListener(window, "wlib-steam-covers", handleSteamCovers);
+useEventListener(window, COVER_COPIES_EVENT, copyCovers);
+useEventListener(document, "visibilitychange", copyCovers);
 useEventListener(window, "keydown", handleGlobalShortcut);
 useEventListener(window, "wlib-extension-add", handleExtensionAdd);
 useEventListener(window, "wlib-extension-open", handleExtensionOpen);

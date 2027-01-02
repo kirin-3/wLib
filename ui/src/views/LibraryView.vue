@@ -74,6 +74,8 @@ import {
 } from "../utils/series";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue";
 import GameCard from "../components/library/GameCard.vue";
+import { cardsNeedOriginals } from "../utils/gameCover";
+import { followGlide } from "../utils/scrollGlide";
 import GameRow from "../components/library/GameRow.vue";
 import LibraryViewMenu from "../components/library/LibraryViewMenu.vue";
 import { runningGameIds, refreshRunningGames } from "../composables/useRunningGames";
@@ -1753,6 +1755,7 @@ let windowMetrics: WindowMetrics | null = null;
 // Set when the layout changes; only then is the pitch taken again (see nextMetrics).
 let pitchStale = true;
 let measuredWidth = -1;
+const originalCovers = ref(false);
 const shownWindow = shallowRef<RenderWindow>(renderWindow(0, null, { top: 0, height: 0 }));
 let windowView: WindowView = { top: 0, height: 0 };
 // The focused card's game: its rows stay in the page while focus is near the screen.
@@ -1792,6 +1795,8 @@ const measureWindow = () => {
   const firstItem = items[0];
   if (firstItem) {
     const first = firstItem.getBoundingClientRect();
+    // List thumbnails are small. A card's rectangle already has the interface scale.
+    originalCovers.value = layoutMode.value !== "list" && cardsNeedOriginals(first.width * window.devicePixelRatio, originalCovers.value);
     const rows = Math.ceil(items.length / columns);
     const lastRowTop = items[(rows - 1) * columns]?.getBoundingClientRect().top ?? first.top;
     const pitch = measuredPitch(toCssPx(first.top), toCssPx(lastRowTop), rows, toCssPx(first.height), Number.parseFloat(style.rowGap) || 0);
@@ -4413,10 +4418,17 @@ const handleDocumentClick = () => {
   closeCollectionTabMenu(false);
   closeContextMenu(false);
 };
+// A menu can open while the library still glides after the last wheel notch.
+let restOfGlide = followGlide();
+watch([contextMenu, createCollectionMenu, collectionTabMenu], (menus, before) => {
+  if (menus.some((menu, index) => menu && !before[index])) restOfGlide = followGlide();
+}, { flush: "sync" });
 const handleLibraryScroll = (event: Event) => {
   if (versionTip.value && (event.target === libraryScroller.value || event.target === listScroller.value)) updateVersionTip();
   if (event.target === libraryScroller.value) updateStickyContext();
   if (event.target === windowScroller()) measureWindow();
+  if (!contextMenu.value && !createCollectionMenu.value && !collectionTabMenu.value) return;
+  if (restOfGlide()) return;
   if (!contextMenuElement.value?.contains(event.target as Node))
     closeContextMenu(false);
   if (!createCollectionMenuElement.value?.contains(event.target as Node))
@@ -6489,6 +6501,7 @@ useKeptScroll("library.list", () => (layoutMode.value === "list" ? listScroller.
           :show-adjusted-rating="showAdjustedRating"
           :row-index="shownWindow.start + index + 1"
           :primary="shownWindow.start + index === shownWindow.primary"
+          :original-cover="originalCovers"
           @activate="handleCardClick"
           @contextmenu="openContextMenu"
           @toggle-game="toggleGame"

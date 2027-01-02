@@ -101,7 +101,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | One process per data folder | `instance_lock.py`, `exit_watchdog.py` (ends a process that does not exit) |
 | Data folder | `data_folder.py`, `data_choice.py` (the saved choice), `data_folder_check.py`, `data_folder_start.py` and `data_folder_ui.py` (the step at start), `data_folder_move.py`, `data_folder_paths.py` (stored paths follow the folder) |
 | Main window | `main_window.py` (show the window, run code on the GUI thread), `window_state.py`, `display_info.py`, `render_mode.py` (GPU or software), `controllers.py`, `native_drop.py` (desktop drops) |
-| Qt WebEngine page | `ui_events.py` (events to the page), `page_server.py`, `page_unload.py` (may the hidden page go, and its state), `webview_threads.py`, `webview_permissions.py`, `renderer_network_guard.py` |
+| Qt WebEngine page | `ui_events.py` (events to the page), `page_server.py`, `page_unload.py` (may the hidden page go, and its state), `webview_threads.py`, `webview_permissions.py`, `renderer_network_guard.py`, `smooth_scrolling.py` (gliding, a flag at start) |
 | Closing and running without a window | `background.py` (connects the parts below for `Api`), `app_close.py` (what a close does), `running_work.py` (what runs right now), `tray.py`, `keep_awake.py`, `api_mixins/closing.py` (the question) |
 | Working all day | `background_schedule.py` (the thread with the automatic checks), `update_frequency.py`, `api_mixins/schedule.py` (the jobs of the thread), `login_entry.py` and `api_mixins/login.py` (start at login) |
 | Notifications | `desktop_notify.py`, `download_notifications.py` |
@@ -115,7 +115,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 |---|---|
 | First library list | `first_library.py` (built while the window loads) |
 | Game details | `ownership.py` (owned, wishlisted, installed), `manual_details.py`, `thread_details.py`, `personal_bookmarks.py`, `series.py`, `f95_rating.py`, `game_attachments.py`, `user_screenshots.py` (the user's own screenshot files and links) |
-| Covers and artwork | `game_covers.py`, `cover_cards.py` (small copies of animated covers), `webp_anim.py`, `image_validation.py` (shared file type and size checks), `artwork.py` (content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `gallery_choice.py` |
+| Covers and artwork | `game_covers.py`, `cover_cards.py` (small copies of animated and large covers), `webp_anim.py`, `image_validation.py` (shared file type and size checks), `artwork.py` (content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `gallery_choice.py` |
 | Tags | `source_tags.py` and `api_mixins/tag_policy.py` (tag policy and edits), `f95_tags.py` (merge with the user's changes), `tag_keys.py` (compare spellings) |
 | Adding and finding games | `add_game_lookup.py` (the Add game input), `game_scan.py` (folder scan), `folder_pattern.py` (folder pattern of an import), `game_match.py` (match folder names), `match_selection.py`, `match_review.py` (background review of unlinked games) |
 | Play data and Stats | `play_history.py` (history of removed games, combining two copies of play data), `play_stats.py` (the numbers and badges, pure) |
@@ -221,7 +221,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Local covers (device-local; shared only with "Sync your own covers") | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
 | Local covers of games that a sync removed | `~/.local/share/wLib/covers/held/` | `%LOCALAPPDATA%\wLib\covers\held\` |
 | Remote cover cache | `~/.local/share/wLib/covers/cache/` | `%LOCALAPPDATA%\wLib\covers\cache\` |
-| Generated animated-cover card copies | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |
+| Generated small copies of covers (device-local; animated covers, and static ones wider than 640 px) | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |
 | Sandbox storage | `~/.local/share/wLib/sandbox/<game id>/` | `%LOCALAPPDATA%\wLib\sandbox\<game id>\` |
 | Save backups, with hidden `.<name>.info.json` / `.<name>.source.json` notes | `~/.local/share/wLib/save-backups/<game id>/` | `%LOCALAPPDATA%\wLib\save-backups\<game id>\` |
 | Save backups in a chosen folder (setting "Save backup folder", device-local) | `<chosen folder>/wLib save backups/<computer name>-<8 hex digits>/<game id> - <title>/` | The same below the chosen folder |

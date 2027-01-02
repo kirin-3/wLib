@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// A cover for dense views: the small still copy, with the small animated copy
-// stacked on top. CSS (html[data-cover-animation]) decides when the animated
+// A cover for dense views: the small still copy, with the small animated copy of
+// an animated cover stacked on top. CSS (html[data-cover-animation]) decides when the animated
 // layer shows, so changing the mode or hovering never re-renders this. An
 // animated cover with no still copy gets its first frame drawn on a canvas.
 import { computed, onBeforeUnmount, useTemplateRef, watch } from "vue";
@@ -8,8 +8,14 @@ import { coverAnimError, coverCardSources, gameCoverError } from "../utils/gameC
 
 type CoverGame = Parameters<typeof coverCardSources>[0];
 
-const props = defineProps<{ game: NonNullable<CoverGame>; alt?: string; imgClass?: string | string[] }>();
-const sources = computed(() => coverCardSources(props.game));
+const props = defineProps<{
+  game: NonNullable<CoverGame>;
+  alt?: string;
+  imgClass?: string | string[];
+  /** The place is wider than the small copy: show a static cover itself. */
+  original?: boolean;
+}>();
+const sources = computed(() => coverCardSources(props.game, props.original));
 
 // Matches the card copies' size; a larger frame only costs memory.
 const FRAME_MAX_WIDTH = 640;

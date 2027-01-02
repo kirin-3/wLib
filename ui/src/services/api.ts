@@ -365,6 +365,12 @@ export interface SteamStatus extends ApiBasicResponse {
   shortcuts_unmarked: number;
   sync: ApiBasicResponse & { running: boolean; added?: number; updated?: number; removed?: number; pending?: number };
 }
+/** A cover that Qt cannot read, for the page to make its small copy. */
+export interface CoverCopyJob {
+  token: string;
+  type: string;
+  data: string;
+}
 export interface SteamCoverConversion {
   token: string;
   type: string;
@@ -2911,6 +2917,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   close_behavior?: CloseBehavior;
   /** Device-local: no sleep while a download runs. */
   keep_awake_downloads?: boolean;
+  /** Device-local: scrolling glides from the next start on (utils/smoothScrolling.ts). */
+  smooth_scrolling?: boolean;
   /** Desktop notifications about downloads. In backups and sync. */
   download_notifications?: boolean;
   torrent_seed_mode?: TorrentSeedMode;
@@ -3398,6 +3406,8 @@ export interface SettingsResponse extends GamescopeSettings {
   tray_available: boolean;
   /** Device-local: no sleep while a download runs. */
   keep_awake_downloads: boolean;
+  /** Device-local: whether scrolling glides from the next start on. */
+  smooth_scrolling: boolean;
   /** Desktop notifications about downloads. In backups and sync. */
   download_notifications: boolean;
   custom_play_statuses: string[];
@@ -5468,6 +5478,13 @@ class ApiService {
   }
   async saveSteamCoverPng(token: string, data: string): Promise<ApiBasicResponse> {
     return this.invoke("save_steam_cover_png", token, data);
+  }
+  async getCoverCopyJob(visibleGameIds: number[]): Promise<ApiBasicResponse & { job?: CoverCopyJob | null }> {
+    return this.invoke("get_cover_copy_job", visibleGameIds);
+  }
+  // No library change: the backend reloads the list itself when copies are ready.
+  async saveCoverCopy(token: string, data: string): Promise<ApiBasicResponse> {
+    return this.invoke("save_cover_copy", token, data);
   }
 
   async getExtensionPairing(): Promise<ExtensionPairingResponse> {

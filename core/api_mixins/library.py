@@ -94,6 +94,8 @@ from core.store_links import StoreLink, coerce_store_links
 
 
 _MAX_COPY_PLAN_FOLDERS = 100
+# The games on screen that a request for a cover copy can name.
+_MAX_COVER_COPY_GAMES = 200
 
 
 def _image_file_types() -> tuple[str, str]:
@@ -1214,6 +1216,65 @@ class LibraryMixin(ApiBase):
             return self.cover_cache.status()
         except Exception as exc:
             return {"success": False, "error": str(exc)}
+
+    def get_cover_copy_job(self, game_ids: object = None) -> dict[str, object]:
+        """One cover that Qt cannot read, for the page to make its small copy.
+
+        ``game_ids`` are the games on screen; their covers come first. An older
+        job that the page did not answer ends."""
+        import base64
+
+        listed = cast(list[object], game_ids) if isinstance(game_ids, list) else []
+        ids = [
+            game_id
+            for value in listed[:_MAX_COVER_COPY_GAMES]
+            if (game_id := self._coerce_db_id(value)) is not None
+        ]
+        try:
+            job = self.cover_cards.next_page_copy(database.shown_cover_names(ids))
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
+        if job is None:
+            return {"success": True, "job": None}
+        token, data = job
+        return {
+            "success": True,
+            "job": {
+                "token": token,
+                "type": "image/avif",
+                "data": base64.b64encode(data).decode("ascii"),
+            },
+        }
+
+    def save_cover_copy(
+        self, token: object = None, data: object = None
+    ) -> dict[str, object]:
+        """Store the small copy that the page made for an open job.
+
+        The answer is not trusted: the file name comes from the job, and only a
+        still WebP of the expected size is stored. Empty data says that the page
+        could not read the cover."""
+        import base64
+
+        from core.cover_cards import MAX_PAGE_COPY_BYTES
+
+        if not isinstance(token, str) or not isinstance(data, str):
+            return {"success": False, "error": msg("internal.cover_cards.invalid_copy")}
+        copy = b""
+        if len(data) <= MAX_PAGE_COPY_BYTES * 4 // 3 + 4:
+            try:
+                copy = base64.b64decode(data, validate=True)
+            except ValueError:  # also binascii.Error
+                pass
+        try:
+            if not self.cover_cards.finish_page_copy(token, copy):
+                return {
+                    "success": False,
+                    "error": msg("internal.cover_cards.copy_not_expected"),
+                }
+        except (OSError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
+        return {"success": True}
 
     def set_game_cover_file(
         self, game_id: object = None, path: object = ""

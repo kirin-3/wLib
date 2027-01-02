@@ -18,6 +18,7 @@ export interface ContextMenuItem {
 // controller reach the menu while it is open above a dialog.
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { t } from "../i18n";
+import { followGlide } from "../utils/scrollGlide";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { initialMenuIndex, menuKeyAction } from "../utils/menuKeyboard";
 
@@ -86,6 +87,8 @@ const onOutsidePointer = (event: Event) => {
 // the menu the user just opened.
 const MOVE_TOLERANCE = 2;
 let anchor: { left: number; top: number } | null = null;
+// The list can still glide after the wheel when the menu opens.
+const restOfGlide = followGlide();
 const shownTrigger = (): HTMLElement | null =>
   (props.trigger?.isConnected ? props.trigger : props.fallbackFocus?.()) ?? null;
 const onScroll = (event: Event) => {
@@ -93,7 +96,9 @@ const onScroll = (event: Event) => {
   const element = shownTrigger();
   if (anchor && element) {
     const rect = element.getBoundingClientRect();
-    if (Math.abs(rect.left - anchor.left) <= MOVE_TOLERANCE && Math.abs(rect.top - anchor.top) <= MOVE_TOLERANCE) return;
+    const gliding = restOfGlide();
+    if (gliding) anchor = { left: rect.left, top: rect.top };
+    if (gliding || (Math.abs(rect.left - anchor.left) <= MOVE_TOLERANCE && Math.abs(rect.top - anchor.top) <= MOVE_TOLERANCE)) return;
   }
   close(false);
 };
