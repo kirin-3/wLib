@@ -4,6 +4,7 @@ import { compareBySeries } from "./series.ts";
 import type { GameRecord, LaunchTarget, LaunchTargetVersionKind } from "../services/api.ts";
 import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
 import { comparePartNames } from "./gameParts.ts";
+import { personalRatingMean } from "./manualDetails.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { ratingSiteName } from "./gameSources.ts";
 import { automaticTags, DEVELOPER_TAG_PREFIX, LANGUAGE_TAG_PREFIX } from "./threadDetails.ts";
@@ -506,13 +507,7 @@ export const compareLibraryGames = (
   const value = (game: GameRecord): string | number => {
     switch (field) {
       case "own_rating":
-        return (
-          ((Number(game.rating_graphics) || 0) +
-            (Number(game.rating_story) || 0) +
-            (Number(game.rating_fappability) || 0) +
-            (Number(game.rating_gameplay) || 0)) /
-          4
-        );
+        return personalRatingMean(game) ?? 0;
       case "rating":
         return (
           parseFloat(String(game.rating || "").match(/[\d.]+/)?.[0] || "0") || 0

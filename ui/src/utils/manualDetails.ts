@@ -191,23 +191,33 @@ export interface PersonalRatingSummary {
   ratedCount: number;
 }
 
-/** Average of the user's personal category ratings (0 = unrated), separate from site ratings. */
-export function summarizePersonalRating(ratings: {
+export interface PersonalRatings {
   rating_graphics?: number | undefined;
   rating_story?: number | undefined;
   rating_fappability?: number | undefined;
   rating_gameplay?: number | undefined;
-}): PersonalRatingSummary | null {
-  const values = [
+}
+
+const ratedCategories = (ratings: PersonalRatings): number[] =>
+  [
     ratings.rating_graphics,
     ratings.rating_story,
     ratings.rating_fappability,
     ratings.rating_gameplay,
   ].filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
-  if (!values.length) return null;
-  const mean = values.reduce((sum, n) => sum + n, 0) / values.length;
+
+/** Mean of the categories the user rated (0 = unrated), or null when none is rated. */
+export function personalRatingMean(ratings: PersonalRatings): number | null {
+  const values = ratedCategories(ratings);
+  return values.length ? values.reduce((sum, n) => sum + n, 0) / values.length : null;
+}
+
+/** Average of the user's personal category ratings, separate from site ratings. */
+export function summarizePersonalRating(ratings: PersonalRatings): PersonalRatingSummary | null {
+  const mean = personalRatingMean(ratings);
+  if (mean === null) return null;
   return {
     average: `${formatFixed(Math.round(mean * 10) / 10, 1)}/5`,
-    ratedCount: values.length,
+    ratedCount: ratedCategories(ratings).length,
   };
 }

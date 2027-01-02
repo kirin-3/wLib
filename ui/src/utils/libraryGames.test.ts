@@ -261,6 +261,19 @@ test("versions normalize the same way the Python mirror does, including non-stri
   assert.equal(hasNewSinceFinished({ version: 1 as unknown as string, finished_version: "0.5" }), true);
 });
 
+test("My rating sorts by the average of the rated categories only", () => {
+  const games = [
+    { id: 1, title: "All threes", rating_graphics: 3, rating_story: 3, rating_fappability: 3, rating_gameplay: 3 },
+    { id: 2, title: "Story only", rating_graphics: 0, rating_story: 5, rating_fappability: 0, rating_gameplay: 0 },
+    { id: 3, title: "Unrated", rating_graphics: 0, rating_story: 0, rating_fappability: 0, rating_gameplay: 0 },
+    { id: 4, title: "All fours", rating_graphics: 4, rating_story: 4, rating_fappability: 4, rating_gameplay: 4 },
+  ];
+  const order = (direction: "asc" | "desc") =>
+    [...games].sort((a, b) => compareLibraryGames(a, b, "own_rating", direction)).map((game) => game.id);
+  assert.deepEqual(order("desc"), [2, 4, 1, 3]);
+  assert.deepEqual(order("asc"), [1, 4, 2, 3]);
+});
+
 test("table sorts versions naturally, statuses through normalization, and recent dates with missing values last", () => {
   const a: GameRecord = {
     id: 1,
