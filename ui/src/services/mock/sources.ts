@@ -572,7 +572,7 @@ export const mockSetGameSourceListing = (
   if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
   const normalized = site.trim().toLowerCase();
   if (FORUM_SITES.has(normalized)) {
-    return { success: false, error: "Use Migrate to replace this game's thread", error_code: "needs_replacement" };
+    return { success: false, error: "Use \"Replace thread…\" to change this game's thread", error_code: "needs_replacement" };
   }
   const id = externalId.trim();
   const off = readMockSettings().effective_sources_off;

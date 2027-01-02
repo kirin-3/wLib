@@ -797,7 +797,7 @@ export class MockDiscover {
         }
         const current = games[index]!;
         if ((current.f95_url || "").trim() !== snap.afterF95 || (current.lc_url || "").trim() !== snap.afterLc) {
-          return { success: false, error: "The game's threads changed after the migrate", error_code: "thread_changed" };
+          return { success: false, error: "The game's threads changed again after the replacement", error_code: "thread_changed" };
         }
         games[index] = structuredClone(snap.before);
         this.undoSnapshots.delete(rawToken);
