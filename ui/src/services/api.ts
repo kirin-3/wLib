@@ -490,6 +490,8 @@ export interface UpdateGameResponse extends ApiBasicResponse {
   finished_version?: string;
   skipped_version?: string;
   update_checks_off?: boolean;
+  /** Sent when the cover link was saved: it has a temporary key. */
+  cover_link_temporary?: boolean;
   bookmark_candidate?: BookmarkCandidate | undefined;
   /** The other library game that has the thread (`duplicate_url`). */
   existing_game_id?: number | undefined;
@@ -1950,6 +1952,43 @@ export interface LibrarySyncStatus extends ApiBasicResponse {
   connecting?: boolean;
   /** Why a library choice is needed; set while state is "needs_choice". */
   choice_reason?: "" | "first" | "conflict" | "removal";
+  covers?: OwnCoversStatus;
+}
+
+/** A game whose cover link is a path that wLib cannot use. */
+export interface CoverPathLeft {
+  game_id: number;
+  title: string;
+  path: string;
+  /** "" before the first try. */
+  reason: string;
+}
+
+/** "Sync your own covers" on this computer. The counts are there only while it is on. */
+export interface OwnCoversStatus {
+  /** False for a location that cannot hold covers, and without one. */
+  available: boolean;
+  on: boolean;
+  total?: number;
+  /** No cover moves now: sync is paused, or the library is not in sync yet. */
+  waiting?: boolean;
+  /** False until wLib has looked at the location once. */
+  checked?: boolean;
+  to_upload?: number;
+  to_download?: number;
+  /** Covers of other computers whose picture has not arrived. */
+  not_there?: number;
+  /** Why covers wait, in words. */
+  problem?: string;
+  problem_code?: string;
+  paths?: CoverPathLeft[];
+}
+
+export interface OwnCoversAmount extends ApiBasicResponse {
+  count?: number;
+  bytes?: number;
+  /** How many of the covers are still a path in the cover link. */
+  paths?: number;
 }
 
 export interface LibraryBackupInspectResponse extends ApiBasicResponse {
@@ -2505,6 +2544,8 @@ export interface GameRecord {
   /** NW.js version for the RPG Maker Linux runner; "" is the newest installed one. */
   nwjs_version?: string;
   cover_image_path?: string;
+  /** The cover link has a temporary key, so it does not sync. */
+  cover_link_temporary?: boolean;
   cover_local?: string | null;
   cover_local_url?: string;
   cover_cache_url?: string;
@@ -5048,6 +5089,11 @@ class ApiService {
     return this.invoke<NativeDropUseResponse>("choose_draft_cover");
   }
 
+  /** Stage the image whose path the user typed for a new game. */
+  async stageDraftCover(path: string): Promise<NativeDropUseResponse> {
+    return this.invoke<NativeDropUseResponse>("stage_draft_cover", path);
+  }
+
   async useNativeDrop(token: string, target: NativeDropTarget, gameId: number | null = null): Promise<NativeDropUseResponse> {
     const result = await this.invoke<NativeDropUseResponse>("use_native_drop", token, target, gameId);
     // Several images on an open game are added at once.
@@ -6488,6 +6534,8 @@ class ApiService {
   }
   async resolveSyncChoice(choice: LibrarySyncChoice): Promise<LibrarySyncStatus> { return this.invoke("resolve_sync_choice", choice); }
   async setSyncPassphrase(passphrase: string | null): Promise<LibrarySyncStatus> { return this.invoke("set_sync_passphrase", passphrase); }
+  async getOwnCoversAmount(): Promise<OwnCoversAmount> { return this.invoke("get_own_covers_amount"); }
+  async setSyncOwnCovers(enabled: boolean): Promise<LibrarySyncStatus> { return this.invoke("set_sync_own_covers", enabled); }
   async unlockSync(passphrase: string): Promise<LibrarySyncStatus> { return this.invoke("unlock_sync", passphrase); }
 
   async browseFile(startPath = ""): Promise<string> {

@@ -45,9 +45,16 @@ const TARGET_WANTS: Partial<Record<NativeDropTarget, string>> = {
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 const failure = (error_code: string, error: string) => ({ success: false, mock: true, error, error_code });
-const MOCK_COVER =
+export const MOCK_COVER =
   "data:image/svg+xml;utf8," +
   encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="300" height="400" fill="#6d28d9"/><text x="150" y="210" font-size="28" text-anchor="middle" fill="#fff">Dropped cover</text></svg>');
+
+/** Why a typed cover path cannot be used: a name with "missing" has no file. */
+export function mockCoverFileProblem(path: string): string {
+  if (/missing/i.test(path)) return "The file was not found.";
+  if (!/\.(?:jpe?g|png|webp|gif|avif)$/i.test(path)) return "The file is not a supported image (JPEG, PNG, WebP, GIF or AVIF).";
+  return "";
+}
 
 /** Start a mock drop; returns its token ("" when nothing was local). */
 export function mockNativeDrop(items: MockDropItem[], rejected = 0): string {
@@ -84,6 +91,14 @@ export function respondMockNativeDrop(
       const stageId = `mock-cover-${++sequence}`;
       staged.set(stageId, { name: "picked.png", gameId: null, preview: MOCK_COVER });
       return { success: true, mock: true, kind: "image", stage_id: stageId, preview_url: MOCK_COVER, name: "picked.png", game_id: null };
+    }
+    case "stage_draft_cover": {
+      const path = String(args[0] || "");
+      const problem = mockCoverFileProblem(path);
+      if (problem) return failure("drop_bad_image", problem);
+      const stageId = `mock-cover-${++sequence}`;
+      staged.set(stageId, { name: baseName(path), gameId: null, preview: MOCK_COVER });
+      return { success: true, mock: true, kind: "image", stage_id: stageId, preview_url: MOCK_COVER, name: baseName(path), game_id: null };
     }
     case "use_native_drop": {
       const token = typeof args[0] === "string" ? args[0] : "";

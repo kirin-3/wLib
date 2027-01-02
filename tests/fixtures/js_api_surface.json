@@ -543,6 +543,7 @@
   "get_nwjs_downloads": [],
   "get_nwjs_versions": [],
   "get_onboarding_state": [],
+  "get_own_covers_amount": [],
   "get_ownership_review": [],
   "get_performance_tool_hints": [],
   "get_performance_tools": [
@@ -1219,6 +1220,9 @@
   "set_sync_folder": [
     "path"
   ],
+  "set_sync_own_covers": [
+    "enabled"
+  ],
   "set_sync_passphrase": [
     "passphrase"
   ],
@@ -1241,6 +1245,9 @@
   "set_window_focused": [
     "focused",
     "ui_busy"
+  ],
+  "stage_draft_cover": [
+    "path"
   ],
   "start_app_update": [],
   "start_data_folder_change": [

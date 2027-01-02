@@ -20,7 +20,6 @@ from core import database
 from core.api import Api
 from core.library_backup import build_sync_backup, encrypt_library_backup
 from core.library_sync import (
-    _folder_error,
     DropboxLocation,
     FolderLocation,
     GoogleDriveLocation,
@@ -31,6 +30,7 @@ from core.library_sync import (
     timestamp,
     utc_now,
 )
+from core.sync_errors import folder_error
 
 
 @pytest.fixture(autouse=True)
@@ -3354,7 +3354,7 @@ def test_a_sync_from_another_device_keeps_added_screenshot_files(tmp_path, monke
 def test_the_last_error_is_kept_in_every_language(in_language):
     class Full(MemoryLocation):
         def revision(self):
-            raise _folder_error(OSError(errno.ENOSPC, "full"))
+            raise folder_error(OSError(errno.ENOSPC, "full"))
 
     database.update_setting("sync_location", "folder")
     english = "The disk with the sync folder is full."

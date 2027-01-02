@@ -92,7 +92,20 @@ class SyncMixin(ApiBase):
         return result
 
     def sync_now(self) -> dict[str, object]:
+        self.library_sync.covers.try_again()
         return self.library_sync.start_run()
+
+    def get_own_covers_amount(self) -> dict[str, object]:
+        """How many covers "Sync your own covers" would share, and their size."""
+        return self.library_sync.own_covers_amount()
+
+    def set_sync_own_covers(self, enabled: object) -> dict[str, object]:
+        if not isinstance(enabled, bool):
+            return {
+                "success": False,
+                "error": msg("internal.game_tools.enabled_must_boolean"),
+            }
+        return self.library_sync.set_own_covers(enabled)
 
     def pause_sync(self) -> dict[str, object]:
         return self.library_sync.pause()

@@ -138,6 +138,68 @@ async (page) => {
       await page.getByText("Browser mock folder is unavailable.", { exact: true }).waitFor();
       await setState("syncing");
       check(await page.getByRole("button", { name: "Syncing…", exact: true }).isDisabled(), "Running sync must disable actions");
+      // Own covers: the question, every state, the paths that cannot be used.
+      const ownCovers = page.getByRole("checkbox", { name: "Sync your own covers", exact: true });
+      const coverLines = () => page.getByTestId("sync-covers").locator("> p").allInnerTexts();
+      await setState("idle", { location: "gdrive" });
+      check(await ownCovers.count() === 0, "The cover switch must be hidden where covers cannot sync");
+      await setState("idle", { location: "dropbox" });
+      check(await ownCovers.count() === 1, "The cover switch must be there for Dropbox");
+      await setState("idle", { last_synced_at: "" });
+      check(await ownCovers.isDisabled(), "The cover switch must wait for the first sync");
+      await setState("idle");
+      check(!await ownCovers.isChecked(), "Own covers must be off at first");
+      await ownCovers.focus();
+      await page.keyboard.press("Space");
+      await page.getByRole("dialog", { name: "Sync your own covers?" }).waitFor();
+      const question = await page.getByRole("dialog").innerText();
+      for (const part of ["312 covers (180.0 MB) go to your sync location.", "2 of them are still paths", "the one you chose last on both", "at each computer"]) check(question.includes(part), "The question must say: " + part);
+      await verifyContrast();
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      check(!await ownCovers.isChecked() && await ownCovers.evaluate(el => el === document.activeElement), "Escape must leave the switch off and give the focus back");
+      await ownCovers.click();
+      await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+      check(!await ownCovers.isChecked() && !await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-sync")).covers?.on), "Cancel must leave the switch off");
+      await ownCovers.click();
+      await page.getByRole("dialog").getByRole("button", { name: "Turn on", exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+      await page.getByText("312 of 312 covers left to upload", { exact: true }).waitFor();
+      check(await ownCovers.isChecked(), "Turn on must turn the switch on");
+      await page.getByText("Ready to sync", { exact: true }).waitFor();
+      await ownCovers.click();
+      await page.getByTestId("sync-covers").waitFor({ state: "detached" });
+      check(!await ownCovers.isChecked() && await page.getByRole("dialog").count() === 0, "Turning off must ask nothing");
+      const covers = { available: true, on: true, total: 312, waiting: false, checked: true, to_upload: 0, to_download: 0, not_there: 0, problem: "", problem_code: "", paths: [] };
+      for (const [extra, lines] of [
+        [{}, ["All covers are synced"]],
+        [{ total: 0 }, ["No own covers yet"]],
+        [{ checked: false }, ["Checking your covers…"]],
+        [{ waiting: true, to_upload: 3 }, ["Covers wait until your library is in sync"]],
+        [{ to_upload: 12, to_download: 5, not_there: 3 }, ["12 of 312 covers left to upload", "5 of 312 covers left to download", "3 covers are not in the sync location yet"]],
+        [{ to_upload: 12, problem: "The disk with the sync folder is full." }, ["12 of 312 covers left to upload", "The disk with the sync folder is full."]],
+      ]) {
+        await setState("idle", { covers: { ...covers, ...extra } });
+        await page.getByTestId("sync-covers").waitFor();
+        check(JSON.stringify(await coverLines()) === JSON.stringify(lines), "Cover state: " + JSON.stringify(await coverLines()));
+        check(await page.locator(".sync-error").count() === 0, "A problem with covers is no error of the sync");
+      }
+      await page.evaluate(theme => document.documentElement.classList.toggle("light", theme === "light"), theme);
+      await verifyContrast();
+      const paths = Array.from({ length: 12 }, (_, i) => ({ game_id: i + 1, title: `Cover game ${i + 1}`, path: `Z:\\covers\\a very long folder name that has to wrap somewhere\\${i}.png`, reason: i ? "File not found" : "" }));
+      await setState("idle", { covers: { ...covers, paths } });
+      await page.getByText("12 games have a cover path that wLib cannot use.", { exact: false }).waitFor();
+      check(await page.locator(".sync-cover-paths li").count() === 12, "Every path must be listed");
+      await page.setViewportSize({ width: 320, height: 900 });
+      await page.getByRole("button", { name: "Expand navigation", exact: true }).waitFor();
+      const pathSizes = await page.locator(".sync-panel").evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth }));
+      check(pathSizes.scroll <= pathSizes.client + 1, "The list of paths overflows at 320px");
+      await verifyContrast();
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.getByRole("button", { name: "Collapse navigation", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Cover game 2", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await page.waitForURL(url => !url.toString().includes("#/sync"));
       await setState("idle");
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
@@ -180,7 +242,7 @@ async (page) => {
       await page.getByText(/^Imported backup/).waitFor();
     }
     check(errors.length === 0, errors.join("\n"));
-    return "PASS: light/dark; connect/disconnect; sync; all choices; passphrase mismatch/unlock; Escape/focus; 1280/390/320px; encrypted export/import; no page errors";
+    return "PASS: light/dark; connect/disconnect; sync; all choices; own covers; passphrase mismatch/unlock; Escape/focus; 1280/390/320px; encrypted export/import; no page errors";
   } finally {
     page.off("pageerror", onError);
     if (previousViewport) await page.setViewportSize(previousViewport);

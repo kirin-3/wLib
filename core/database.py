@@ -23,6 +23,7 @@ from collections.abc import (
 )
 from contextlib import closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypedDict, cast, final
@@ -38,6 +39,8 @@ from core.f95zone import (
     short_f95_version,
     thread_urls_match,
 )
+from core.cover_links import web_cover_link
+from core.own_covers import CoverPicture, OwnCover
 from core.data_folder import is_chosen, make_data_folder
 from core.data_folder_paths import follow_data_folder
 from core.host_platform import (
@@ -114,6 +117,7 @@ from core import (
     gamescope,
     lewdcorner,
     nwjs_versions,
+    own_covers,
     play_history,
     runner_scripts,
 )
@@ -425,6 +429,7 @@ SYNC_GAME_COLUMNS = (
     # Not `thread_states_at`: every live read writes it, so watching it would
     # mark each checked game as changed for sync. It travels with the states.
     "cover_image_path",
+    "own_cover",
     "ownership",
     "play_status",
     "finished_version",
@@ -463,6 +468,9 @@ SYNC_GAME_COLUMNS = (
     "series",
     "series_order",
 )
+# Only the sync of own covers reads these; the page does not need them.
+_COVER_SYNC_COLUMNS = ("own_cover", "cover_local_sha256")
+SYNC_OWN_COVERS_SETTING = "sync_own_covers"
 CANONICAL_LAUNCH_MODES = (
     DEFAULT_LAUNCH_MODE,
     "native",
@@ -2894,6 +2902,12 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("lc_dismissed", "TEXT DEFAULT ''"),
         ("steam_shortcut", "BOOLEAN DEFAULT 0"),
         ("cover_local", "TEXT"),
+        # The cover of the user that the synced computers agreed on
+        # (core/own_covers.py, JSON; '' is unknown). Synced, never exported.
+        ("own_cover", "TEXT NOT NULL DEFAULT ''"),
+        # SHA-256 of the file in `cover_local`; '' is not worked out yet.
+        # Device-local: never exported or synced.
+        ("cover_local_sha256", "TEXT NOT NULL DEFAULT ''"),
         ("cover_cache", "TEXT"),
         ("cover_cache_url", "TEXT"),
         ("tags", "TEXT DEFAULT ''"),
@@ -3188,6 +3202,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         WHEN NEW.synced_version IS NOT NULL AND OLD.version IS NOT NEW.version
         BEGIN UPDATE games SET synced_version = NULL WHERE id = NEW.id; END
     """)
+    _migrate_own_covers(cursor)
     # LC's engine "Other" is the engine F95 names "Others". Costs nothing once done.
     _ = cursor.execute("UPDATE games SET engine = 'Others' WHERE engine = 'Other'")
     # Recreate on every start so upgraded databases watch columns added
@@ -3220,6 +3235,51 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         _ = cursor.execute(
             f"CREATE TRIGGER sync_settings_{action.lower()} AFTER {action} ON settings WHEN {condition} BEGIN {bump_sync_time} END"
         )
+
+
+def _migrate_own_covers(cursor: sqlite3.Cursor) -> None:
+    """Device-local: pictures in the sync location that wLib may delete later.
+
+    A row without `name` is a picture that this computer saw go out of use. A row
+    with one is a file under an old passphrase, whose name cannot be worked out
+    again."""
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS retired_covers (
+            sha256 TEXT NOT NULL,
+            ext TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            since TEXT NOT NULL,
+            PRIMARY KEY (sha256, name)
+        )
+    """)
+
+    def picture(row: str, field: str) -> str:
+        return f"(CASE WHEN json_valid({row}.own_cover) THEN COALESCE(json_extract({row}.own_cover, '$.{field}'), '') ELSE '' END)"  # i18n-ignore: SQL
+
+    retire = f"""INSERT INTO retired_covers (sha256, ext, name, since)
+        VALUES ({picture("OLD", "sha256")}, {picture("OLD", "ext")}, '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        ON CONFLICT(sha256, name) DO UPDATE SET since = excluded.since;"""
+    # Triggers, so that a sync, an import, a removal and an older wLib all count.
+    for name, event, condition in (
+        (
+            "own_covers_replaced",
+            "UPDATE OF own_cover",
+            f" AND {picture('OLD', 'sha256')} != {picture('NEW', 'sha256')}",
+        ),
+        ("own_covers_deleted", "DELETE", ""),
+    ):
+        _ = cursor.execute(f"DROP TRIGGER IF EXISTS {name}")
+        _ = cursor.execute(
+            f"CREATE TRIGGER {name} AFTER {event} ON games "
+            + f"WHEN {picture('OLD', 'sha256')} != ''{condition} BEGIN {retire} END"
+        )
+    # Whoever replaces the file, an older wLib too: its checksum is unknown again.
+    _ = cursor.execute("DROP TRIGGER IF EXISTS games_clear_cover_checksum")
+    _ = cursor.execute("""
+        CREATE TRIGGER games_clear_cover_checksum AFTER UPDATE OF cover_local ON games
+        WHEN OLD.cover_local IS NOT NEW.cover_local AND NEW.cover_local_sha256 != ''
+        BEGIN UPDATE games SET cover_local_sha256 = '' WHERE id = NEW.id; END
+    """)
 
 
 def resolve_new_game_isolation_defaults(
@@ -3293,7 +3353,9 @@ def add_game(
 
     ``collections``: None puts the game in the collection chosen for new games,
     a list in exactly those collections. Names that no longer exist are left
-    out, so a long archive install still finishes."""
+    out, so a long archive install still finishes. ``cover_image`` that is no web
+    link is left out too, because the extension and installs call this as well."""
+    cover_image = web_cover_link(cover_image) or ""
     # tags might be a list, so convert to comma-separated string if needed
     if isinstance(tags, list):
         tags = ", ".join(str(tag) for tag in tags)
@@ -4508,6 +4570,8 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             game_targets,
         )
         game_dict["links"] = links_by_game.get(game_id, [])
+        for column in _COVER_SYNC_COLUMNS:
+            _ = game_dict.pop(column, None)
         result.append(game_dict)
     return result
 
@@ -4515,7 +4579,7 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
 def get_game(
     game_id: int, *, connection: sqlite3.Connection | None = None
 ) -> dict[str, object] | None:
-    """The raw games row for one id, or None."""
+    """The raw games row for one id, or None (`get_own_cover()` has the cover sync)."""
     with (
         nullcontext(connection)
         if connection is not None
@@ -4525,7 +4589,10 @@ def get_game(
         row = cast(tuple[object, ...] | None, cursor.fetchone())
         if row is None:
             return None
-        return dict(zip((column[0] for column in cursor.description), row, strict=True))
+        game = dict(zip((column[0] for column in cursor.description), row, strict=True))
+        for column in _COVER_SYNC_COLUMNS:
+            _ = game.pop(column, None)
+        return game
 
 
 @contextmanager
@@ -5298,18 +5365,30 @@ def clear_game_install(game_id: int) -> None:
 
 
 def set_game_local_cover(
-    game_id: int, name: str | None, *, connection: sqlite3.Connection | None = None
+    game_id: int,
+    name: str | None,
+    *,
+    picture: CoverPicture | None = None,
+    chosen: bool = False,
+    connection: sqlite3.Connection | None = None,
 ) -> str:
-    """Set device-only cover state, without touching any sync columns."""
+    """Set the local cover file of a game and return the name of the old one.
+
+    `picture` says what the file holds, when the caller knows it. `chosen`: the
+    user or an import picked or removed the cover. While own covers sync, this
+    also becomes the cover for the other computers. wLib never passes it for a
+    file that it puts in place itself: a downloaded or returned cover would
+    count as the newest choice."""
     if connection is None:
-        with closing(get_connection()) as conn:
-            old = set_game_local_cover(game_id, name, connection=conn)
-            conn.commit()
-            return old
+        with closing(get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            return set_game_local_cover(
+                game_id, name, picture=picture, chosen=chosen, connection=conn
+            )
     row = cast(
         sqlite3.Row | tuple[object, ...] | None,
         connection.execute(
-            "SELECT cover_local FROM games WHERE id = ?", (game_id,)
+            "SELECT cover_local, own_cover FROM games WHERE id = ?", (game_id,)
         ).fetchone(),
     )
     if row is None:
@@ -5318,11 +5397,323 @@ def set_game_local_cover(
     _ = connection.execute(
         "UPDATE games SET cover_local = ? WHERE id = ?", (name, game_id)
     )
+    if picture is not None:
+        _ = connection.execute(
+            "UPDATE games SET cover_local_sha256 = ? WHERE id = ?",
+            (picture.sha256, game_id),
+        )
+    if (
+        chosen
+        and (picture is not None or (name is None and old))
+        and own_covers_synced(connection)
+    ):
+        changed_at = own_covers.time_after(
+            own_covers.read_reference(cast(object, row[1]))
+        )
+        reference = (
+            OwnCover(picture.sha256, picture.ext, picture.size, changed_at)
+            if picture is not None
+            else OwnCover("", "", 0, changed_at)
+        )
+        set_own_cover(connection, game_id, reference)
     return old
 
 
-def clear_game_local_cover(game_id: int) -> str:
-    return set_game_local_cover(game_id, None)
+def clear_game_local_cover(game_id: int, *, chosen: bool = False) -> str:
+    return set_game_local_cover(game_id, None, chosen=chosen)
+
+
+def own_covers_synced(connection: sqlite3.Connection | None = None) -> bool:
+    """Whether "Sync your own covers" is on here; off without a sync location."""
+    with (
+        nullcontext(connection)
+        if connection is not None
+        else closing(get_connection()) as conn
+    ):
+        row = cast(
+            tuple[object] | None,
+            conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (SYNC_OWN_COVERS_SETTING,)
+            ).fetchone(),
+        )
+    return row is not None and row[0] == "true"
+
+
+def get_own_covers() -> dict[str, OwnCover]:
+    """The known own cover of each game, by sync uid."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[str, str]],
+            conn.execute(
+                "SELECT sync_uid, own_cover FROM games WHERE own_cover != ''"
+            ).fetchall(),
+        )
+    return {
+        uid: reference
+        for uid, raw in rows
+        if (reference := own_covers.read_reference(raw)) is not None
+    }
+
+
+def get_own_cover(connection: sqlite3.Connection, game_id: int) -> OwnCover | None:
+    row = cast(
+        tuple[object] | None,
+        connection.execute(
+            "SELECT own_cover FROM games WHERE id = ?", (game_id,)
+        ).fetchone(),
+    )
+    return None if row is None else own_covers.read_reference(row[0])
+
+
+def set_own_cover(
+    connection: sqlite3.Connection, game_id: int, reference: OwnCover
+) -> None:
+    _ = connection.execute(
+        "UPDATE games SET own_cover = ? WHERE id = ?", (reference.text(), game_id)
+    )
+
+
+def combine_own_cover(
+    connection: sqlite3.Connection, game_id: int, reference: OwnCover | None
+) -> bool:
+    """Take the cover of another computer when it is newer.
+
+    True when the one known here is newer than `reference` (None: the sync file
+    says nothing), so the file lacks it."""
+    known = get_own_cover(connection, game_id)
+    if reference is not None and own_covers.is_newer(reference, known):
+        set_own_cover(connection, game_id, reference)
+        return False
+    return own_covers.is_newer(known, reference)
+
+
+def forget_own_covers() -> None:
+    """The connection ended: what the computers agreed on means nothing now.
+
+    At a new place the sync file would name pictures that are not there. The
+    cover files of this computer stay."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        with no_sync_change(conn):
+            _ = conn.execute("UPDATE games SET own_cover = '' WHERE own_cover != ''")
+        _ = conn.execute("DELETE FROM retired_covers")
+
+
+@dataclass(frozen=True)
+class CoverState:
+    """A game's cover file on this computer, and the cover the computers agreed on."""
+
+    game_id: int
+    file: str
+    # The checksum of `file`; "" is not worked out yet, or the file is gone.
+    sha256: str
+    own: OwnCover | None
+
+    @property
+    def waits(self) -> bool:
+        """The game has a cover somewhere that this computer does not hold."""
+        return (
+            self.own is not None
+            and self.own.sha256 != ""
+            and self.own.sha256 != self.sha256
+        )
+
+
+@dataclass(frozen=True)
+class RetiredCover:
+    """See `_migrate_own_covers()`."""
+
+    sha256: str
+    ext: str
+    name: str
+    since: str
+
+
+@dataclass(frozen=True)
+class CoverPathLink:
+    """A game whose cover link is not a web link, so usually a path."""
+
+    game_id: int
+    title: str
+    path: str
+    has_cover: bool
+
+
+def get_cover_states() -> list[CoverState]:
+    """Every game with a local cover or a known own cover."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[int, str, str, str]],
+            conn.execute(
+                "SELECT id, COALESCE(cover_local, ''), cover_local_sha256, own_cover FROM games "
+                + "WHERE COALESCE(cover_local, '') != '' OR own_cover != '' ORDER BY id"
+            ).fetchall(),
+        )
+    return [
+        CoverState(game_id, file, sha256, own_covers.read_reference(own))
+        for game_id, file, sha256, own in rows
+    ]
+
+
+def own_cover_used(sha256: str) -> bool:
+    """Whether any game has this picture as its own cover."""
+    return any(cover.sha256 == sha256 for cover in get_own_covers().values())
+
+
+def set_cover_checksum(game_id: int, file: str, sha256: str) -> None:
+    """Remember what a cover file holds, when the game still has that file."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute(
+            "UPDATE games SET cover_local_sha256 = ? WHERE id = ? AND cover_local = ?",
+            (sha256, game_id, file),
+        )
+
+
+def share_present_cover(game_id: int, file: str, reference: OwnCover) -> None:
+    """A cover from before the switch becomes the own cover, when it is the newest."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[object] | None,
+            conn.execute(
+                "SELECT own_cover FROM games WHERE id = ? AND cover_local = ?",
+                (game_id, file),
+            ).fetchone(),
+        )
+        if row is not None and own_covers.is_newer(
+            reference, own_covers.read_reference(row[0])
+        ):
+            set_own_cover(conn, game_id, reference)
+
+
+def receive_own_cover(game_id: int, name: str | None, reference: OwnCover) -> str:
+    """Put the picture of `reference` (None: removed) in place.
+
+    The name of the file that is no longer needed: the old one, or `name` when
+    the game has another own cover by now."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        if get_own_cover(conn, game_id) != reference:
+            return name or ""
+        picture = (
+            CoverPicture(reference.sha256, reference.ext, reference.size)
+            if name is not None
+            else None
+        )
+        return set_game_local_cover(game_id, name, picture=picture, connection=conn)
+
+
+def get_retired_covers() -> list[RetiredCover]:
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[str, str, str, str]],
+            conn.execute(
+                "SELECT sha256, ext, name, since FROM retired_covers ORDER BY since"
+            ).fetchall(),
+        )
+    return [RetiredCover(*row) for row in rows]
+
+
+def retire_cover_files(files: Iterable[RetiredCover]) -> None:
+    """Remember files whose names cannot be worked out again after a new passphrase."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.executemany(
+            "INSERT OR IGNORE INTO retired_covers (sha256, ext, name, since) VALUES (?, ?, ?, ?)",
+            [(file.sha256, file.ext, file.name, file.since) for file in files],
+        )
+
+
+def drop_retired_cover(cover: RetiredCover) -> None:
+    """The file is gone or used again. A later `since` is a new row and stays."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute(
+            "DELETE FROM retired_covers WHERE sha256 = ? AND name = ? AND since = ?",
+            (cover.sha256, cover.name, cover.since),
+        )
+
+
+_COVER_PATH_SQL = (  # i18n-ignore: SQL
+    "TRIM(COALESCE(cover_image_path, '')) != '' "
+    "AND LOWER(TRIM(cover_image_path)) NOT LIKE 'http://%' "
+    "AND LOWER(TRIM(cover_image_path)) NOT LIKE 'https://%'"
+)
+
+
+def get_cover_paths() -> list[CoverPathLink]:
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[int, str, str, str]],
+            conn.execute(
+                "SELECT id, COALESCE(title, ''), cover_image_path, COALESCE(cover_local, '') "
+                + f"FROM games WHERE {_COVER_PATH_SQL} ORDER BY title COLLATE NOCASE, id"
+            ).fetchall(),
+        )
+    return [
+        CoverPathLink(game_id, title, path, bool(cover))
+        for game_id, title, path, cover in rows
+    ]
+
+
+def keeps_cover_path(connection: sqlite3.Connection, game_id: int) -> bool:
+    """A path that wLib could not make an own cover from yet; a sync leaves it."""
+    return own_covers_synced(connection) and (
+        connection.execute(
+            f"SELECT 1 FROM games WHERE id = ? AND {_COVER_PATH_SQL}", (game_id,)
+        ).fetchone()
+        is not None
+    )
+
+
+def take_cover_path(
+    game_id: int, path: str, name: str | None, picture: CoverPicture | None
+) -> tuple[bool, bool]:
+    """Empty the cover link that holds `path`, with the file `name` as the cover.
+
+    A game that has a local cover keeps it. No change for sync: the cover counts
+    once its time is compared with the own cover. (link emptied, file used)."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[object, object, object] | None,
+            conn.execute(
+                f"SELECT COALESCE(cover_local, ''), {PERSONAL_FIELDS_COLUMN}, {BASELINE_COLUMN} FROM games "
+                + "WHERE id = ? AND cover_image_path = ?",
+                (game_id, path),
+            ).fetchone(),
+        )
+        if row is None:
+            return False, False
+        uses_file = name is not None and not row[0]
+        if not row[0] and name is None:
+            # The local cover that made the path needless was removed meanwhile.
+            return False, False
+        with no_sync_change(conn):
+            _ = conn.execute(
+                "UPDATE games SET cover_image_path = '' WHERE id = ?", (game_id,)
+            )
+            # As with Reset, the field follows its sources again: it is no personal
+            # copy, and without a baseline the blank is not one that the user chose.
+            if personal_fields_written(row[1]):
+                kept = [
+                    field
+                    for field in normalize_personal_fields(row[1])
+                    if field != "cover_image_path"
+                ]
+                _ = conn.execute(
+                    f"UPDATE games SET {PERSONAL_FIELDS_COLUMN} = ? WHERE id = ?",
+                    (json.dumps(kept), game_id),
+                )
+            baseline = _decode_baseline_dict(row[2])
+            if baseline.pop("cover_image_path", None) is not None:
+                _ = conn.execute(
+                    f"UPDATE games SET {BASELINE_COLUMN} = ? WHERE id = ?",
+                    (json.dumps(baseline, ensure_ascii=False), game_id),
+                )
+            if uses_file:
+                _ = set_game_local_cover(
+                    game_id, name, picture=picture, connection=conn
+                )
+        return True, uses_file
 
 
 def get_own_screenshots(game_id: int) -> tuple[str, str] | None:

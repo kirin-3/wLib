@@ -44,6 +44,7 @@ import CoverImage from "../CoverImage.vue";
 import MatchIdentityPicker from "../MatchIdentityPicker.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { gameCoverSrc } from "../../utils/gameCover";
+import { readCoverText } from "../../utils/coverLink";
 
 import { normalizeLcThreadUrl } from "../../utils/lewdcorner";
 import { queryText, readQueryScreenshots, readStoreLinks, storeLabel } from "../../utils/storeLinks";
@@ -601,6 +602,7 @@ watch(lcUrl, (value) => {
   }
 });
 const coverImage = draftField("coverImage");
+const coverText = (value: string) => readCoverText(value, platformCapabilities.value.platform === "windows");
 // Screenshots sent by an LC page add, kept only for that LC thread.
 const screenshots = ref<string[]>([]);
 const screenshotsFor = ref("");
@@ -948,7 +950,8 @@ watch(
       // The store values stay until the links change: the same page can be sent twice.
       layers.value = replaceLayer({ ...emptyLayers(), site: layers.value.site }, "extension", {
         title: readQueryValue(query.title),
-        coverImage: readQueryValue(query.coverImage),
+        // A page can send an address that is no full link; the user did not type it.
+        coverImage: coverText(readQueryValue(query.coverImage)).kind === "link" ? readQueryValue(query.coverImage) : "",
         tags: parseImportedTags(readQueryValue(query.tags)),
         rating: readQueryValue(query.rating),
         developer: readQueryValue(query.developer),
@@ -1146,6 +1149,15 @@ const closeFromBackdrop = () => {
 const installFromArchive = async () => {
   if (pasteRows.value || props.saving || isSubmitting.value || lcError.value || f95Error.value || findingPartner.value) return;
   if (unfinishedInput()) return;
+  if (coverNeedsCheck()) {
+    const draft = draftRequestId;
+    const usable = await settleCover();
+    if (draft !== draftRequestId || !isOpen.value) return;
+    if (!usable) {
+      coverInput.value?.focus();
+      return;
+    }
+  }
   // Resolve unfamiliar addresses here while the user can still confirm or fix them.
   const pages = otherSitePages.value;
   for (const url of submittedSiteLinks.value) {
@@ -2006,6 +2018,15 @@ const removeSelected = async (item: SelectedItem) => {
 
 const save = () => {
   if (!canSave.value || unfinishedInput()) return;
+  if (coverNeedsCheck()) {
+    const draft = draftRequestId;
+    void settleCover().then((usable) => {
+      if (draft !== draftRequestId || !isOpen.value) return;
+      if (usable) save();
+      else coverInput.value?.focus();
+    });
+    return;
+  }
   const blanks = deliberateBlanks(layers.value);
   const submitted = submittedDraft(layers.value);
   const entered = enteredIdentityKeys();
@@ -2083,6 +2104,50 @@ const chooseDraftCover = async () => {
   } finally {
     choosingCover.value = false;
   }
+};
+// The cover field also takes the path of an image: it becomes the draft's local
+// cover, and the field shows the link from before again.
+const coverInput = useTemplateRef<HTMLInputElement>("coverInput");
+let coverBeforeEdit: string | undefined;
+let coverCheck: Promise<boolean> | null = null;
+const coverNeedsCheck = () => coverCheck !== null || ["path", "other"].includes(coverText(coverImage.value).kind);
+const onCoverFocus = () => {
+  if (!coverNeedsCheck()) coverBeforeEdit = layers.value.typed.coverImage;
+};
+const onCoverBlur = () => {
+  // Save tries a refused path again; leaving the field does not.
+  if (!coverPickError.value) void settleCover();
+};
+watch(coverImage, () => { coverPickError.value = ""; });
+/** False when the field keeps text that is no cover; it then shows why. */
+const settleCover = (): Promise<boolean> => {
+  coverCheck ??= checkCover().finally(() => { coverCheck = null; });
+  return coverCheck;
+};
+const checkCover = async (): Promise<boolean> => {
+  const typed = coverImage.value;
+  const cover = coverText(typed);
+  if (cover.kind === "empty" || cover.kind === "link") return true;
+  if (cover.kind === "other") {
+    coverPickError.value = t("game.message.cover_link_not_valid");
+    return false;
+  }
+  const draft = draftRequestId;
+  choosingCover.value = true;
+  const staged = await api.stageDraftCover(cover.path).catch(() => null);
+  choosingCover.value = false;
+  const stageId = staged?.stage_id;
+  if (!stageId || !staged.preview_url) {
+    if (draft === draftRequestId && coverImage.value === typed) coverPickError.value = staged?.error || t("add.form.could_not_load_the_cover");
+    return false;
+  }
+  if (draft !== draftRequestId || coverImage.value !== typed || !useDroppedCover({ stageId, previewUrl: staged.preview_url, name: staged.name || "" })) {
+    void api.discardDroppedCover(stageId).catch(() => undefined);
+    return false;
+  }
+  const { coverImage: _path, ...rest } = layers.value.typed;
+  layers.value = { ...layers.value, typed: coverBeforeEdit === undefined ? rest : { ...rest, coverImage: coverBeforeEdit } };
+  return true;
 };
 onBeforeUnmount(removeDroppedCover);
 defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDroppedFile, useDroppedCover });
@@ -2720,9 +2785,22 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
           </div>
           <div>
             <label for="add-game-cover" class="add-game-label settings-field-label">{{ t("add.form.cover_image_url") }}</label>
-            <input id="add-game-cover" v-model="coverImage" type="url" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
+            <input
+              id="add-game-cover"
+              ref="coverInput"
+              v-model="coverImage"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              class="settings-input w-full"
+              :aria-invalid="coverPickError ? 'true' : undefined"
+              :aria-describedby="coverPickError ? 'add-game-cover-error' : undefined"
+              @focus="onCoverFocus"
+              @blur="onCoverBlur"
+              @keydown.enter.prevent="attemptSave"
+            />
             <button type="button" class="ui-card-btn w-full mt-2" :disabled="!acceptsDrops()" @click="chooseDraftCover">{{ t("add.form.choose_image_file") }}</button>
-            <p v-if="coverPickError" role="alert" class="add-game-error">{{ coverPickError }}</p>
+            <p v-if="coverPickError" id="add-game-cover-error" role="alert" class="add-game-error">{{ coverPickError }}</p>
             <div v-if="droppedCover" class="add-game-dropped-cover" data-testid="add-game-dropped-cover">
               <span class="min-w-0 truncate">{{ t("add.form.local_cover_it_is_saved", { dropped_cover: droppedCover.name }) }}</span>
               <button type="button" class="ui-card-btn" data-testid="add-game-remove-dropped-cover" @click="removeDroppedCover">{{ t("common.button.remove") }}</button>

@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 import stat
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from collections import OrderedDict
 from typing import BinaryIO
@@ -32,6 +33,7 @@ from core.image_validation import (
     validate_image_bytes as validate_image_bytes,
 )
 from core.messages import msg
+from core.own_covers import CoverPicture, OwnCover
 
 COVER_NAME_RE = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp|gif|avif)\Z")
 # Covers of games that a sync or a restored library copy removed wait here as
@@ -146,6 +148,15 @@ def read_cover_preview(path: str) -> tuple[bytes, int]:
     return data, stamp
 
 
+def cover_file_problem(exc: OSError | ValueError) -> str:
+    """Why an image file cannot be used, in plain words."""
+    if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        return msg("game.message.file_not_found")
+    if isinstance(exc, OSError):
+        return msg("game.message.cover_file_cannot_read")
+    return str(exc)
+
+
 def validate_cover_file(path: str | Path) -> str:
     with _open_image_source(path) as stream:
         extension, _ = _inspect_image(stream)
@@ -182,6 +193,23 @@ def store_image(source: BinaryIO, folder: Path, stem: str = "") -> str:
             Path(temp_name).unlink(missing_ok=True)
 
 
+def read_picture(name: object) -> CoverPicture | None:
+    """The checksum, type and size of a local cover file, or None without one."""
+    found = cover_file(name)
+    if found is None:
+        return None
+    try:
+        with open_image_source(found[0]) as source:
+            data = source.read(MAX_COVER_SIZE + 1)
+    except (OSError, ValueError):
+        return None
+    if not data or len(data) > MAX_COVER_SIZE:
+        return None
+    return CoverPicture(
+        hashlib.sha256(data).hexdigest(), found[0].suffix.lstrip("."), len(data)
+    )
+
+
 def delete_cover_file(name: object) -> None:
     path = cover_path(name)
     if path is not None:
@@ -207,12 +235,12 @@ def held_cover_uids() -> list[str]:
     return list(_held_covers())
 
 
-def _drop_cover_file(name: object) -> None:
+def drop_cover_file(name: object) -> None:
     """Delete a cover; one that another program has open on Windows stays."""
     try:
         delete_cover_file(name)
     except OSError as exc:
-        print(f"[wLib] Failed to delete the cover of a removed game: {exc}")
+        print(f"[wLib] Failed to delete a cover that no game uses: {exc}")
 
 
 def hold_cover_file(name: object, sync_uid: str) -> None:
@@ -225,7 +253,7 @@ def hold_cover_file(name: object, sync_uid: str) -> None:
         return
     held = f"{sync_uid}{path.suffix}"
     if not COVER_NAME_RE.fullmatch(held):
-        _drop_cover_file(name)
+        drop_cover_file(name)
         return
     folder = held_covers_dir()
     try:
@@ -238,13 +266,15 @@ def hold_cover_file(name: object, sync_uid: str) -> None:
             # Windows moves no file that another program has open, but it can
             # usually be read.
             with open_image_source(path) as source:
+                changed = os.fstat(source.fileno()).st_mtime_ns
                 _ = store_image(source, folder, sync_uid)
-            _drop_cover_file(name)
+            os.utime(folder / held, ns=(changed, changed))
+            drop_cover_file(name)
     except FileNotFoundError:
         return
     except (OSError, ValueError) as exc:
         print(f"[wLib] Failed to keep the cover of a removed game: {exc}")
-        _drop_cover_file(name)
+        drop_cover_file(name)
 
 
 def take_held_covers(games: Iterable[Mapping[str, object]]) -> None:
@@ -264,7 +294,10 @@ def take_held_covers(games: Iterable[Mapping[str, object]]) -> None:
                 # Open in another program on Windows: the held file stays and
                 # goes with the library copies.
                 with open_image_source(path) as source:
+                    changed = os.fstat(source.fileno()).st_mtime_ns
                     name = store_image(source, covers_dir())
+                # The time of a cover file is the time it was chosen.
+                os.utime(covers_dir() / name, ns=(changed, changed))
         except (OSError, ValueError) as exc:
             print(f"[wLib] Failed to give a game its cover back: {exc}")
             continue
@@ -292,7 +325,9 @@ def set_cover(game_id: int, path: str | bytes) -> str:
     else:
         name = copy_cover_file(path)
     try:
-        old = database.set_game_local_cover(game_id, name)
+        old = database.set_game_local_cover(
+            game_id, name, picture=picture_to_share(name), chosen=True
+        )
     except Exception:
         delete_cover_file(name)
         raise
@@ -300,8 +335,40 @@ def set_cover(game_id: int, path: str | bytes) -> str:
     return name
 
 
+def receive_cover(game_id: int, data: bytes, cover: OwnCover) -> bool:
+    """Put a checked picture from another computer in place.
+
+    False when the game has another own cover by now."""
+    with io.BytesIO(data) as source:
+        name = store_image(source, covers_dir())
+    try:
+        # The time of a cover file is the time it was chosen. The half millisecond
+        # keeps a file system that rounds from giving an earlier one.
+        chosen = round(datetime.fromisoformat(cover.changed_at).timestamp() * 1000)
+        stamp = chosen * 1_000_000 + 500_000
+        os.utime(covers_dir() / name, ns=(stamp, stamp))
+        unused = database.receive_own_cover(game_id, name, cover)
+    except Exception:
+        drop_cover_file(name)
+        raise
+    drop_cover_file(unused)
+    return unused != name
+
+
+def drop_removed_cover(game_id: int, cover: OwnCover) -> None:
+    """Another computer removed the cover of this game."""
+    drop_cover_file(database.receive_own_cover(game_id, None, cover))
+
+
+def picture_to_share(
+    name: str, connection: sqlite3.Connection | None = None
+) -> CoverPicture | None:
+    """What a new cover file holds, worked out only while own covers sync."""
+    return read_picture(name) if database.own_covers_synced(connection) else None
+
+
 def clear_cover(game_id: int) -> None:
-    delete_cover_file(database.clear_game_local_cover(game_id))
+    delete_cover_file(database.clear_game_local_cover(game_id, chosen=True))
 
 
 def copy_cover_file(path: str | Path) -> str:

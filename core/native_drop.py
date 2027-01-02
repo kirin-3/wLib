@@ -424,7 +424,12 @@ def checked_cover_bytes(cover: StagedCover) -> bytes | None:
 
 
 def stage_cover(path: str, game_id: int | None) -> dict[str, object]:
-    from core.game_covers import COVER_TYPES, read_cover_preview, validate_image_bytes
+    from core.game_covers import (
+        COVER_TYPES,
+        cover_file_problem,
+        read_cover_preview,
+        validate_image_bytes,
+    )
 
     try:
         data, stamp = read_cover_preview(path)
@@ -435,7 +440,7 @@ def stage_cover(path: str, game_id: int | None) -> dict[str, object]:
         return {
             "success": False,
             "error_code": "drop_bad_image",
-            "error": str(exc) or msg("add.message.image_cannot_read"),
+            "error": cover_file_problem(exc) or msg("add.message.image_cannot_read"),
         }
     return {
         "success": True,

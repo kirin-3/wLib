@@ -570,17 +570,23 @@ async page => {
     sync: [
       { path: '/sync', steps: [['sync is off', () => page.locator('.sync-panel').waitFor()]] },
       ...[
-        { state: 'idle', location: 'folder', folder_path: '/home/me/Sync', last_synced_at: '2026-12-01T12:00:00Z', last_device: 'Qdevice' },
+        { state: 'idle', location: 'folder', folder_path: '/home/me/Sync', last_synced_at: '2026-12-01T12:00:00Z', last_device: 'Qdevice', covers: { available: true, on: true, total: 312, waiting: false, checked: true, to_upload: 12, to_download: 5, not_there: 3, problem: '', problem_code: '', paths: [{ game_id: 1, title: 'Qame', path: '/qovers/1.png', reason: '' }, { game_id: 2, title: 'Qame', path: '/qovers/2.png', reason: '' }] } },
         { state: 'needs_choice', location: 'dropbox', choice_reason: 'conflict' },
         { state: 'needs_passphrase', location: 'gdrive', encrypted: true },
         { state: 'offline', location: 'folder', folder_path: '/home/me/Sync', paused: true },
       ].map(status => ({
-        path: '/sync', store: { 'wlib-mock-sync': { success: true, mock: true, ...status } }, own: ['Qdevice', '/home/me/Sync', 'wlib-library.json'],
+        path: '/sync', store: { 'wlib-mock-sync': { success: true, mock: true, ...status } }, own: ['Qdevice', '/home/me/Sync', 'wlib-library.json', 'Qame', '/qovers/'],
         steps: [
           [status.state, () => page.locator('.sync-panel').waitFor()],
           ...(status.state === 'idle' ? [['encrypt', async () => {
-            await page.locator('.sync-encryption input').click();
+            await page.locator('.sync-encryption input').first().click();
             await page.getByRole('dialog').waitFor();
+          }], ['own covers', async () => {
+            await page.keyboard.press('Escape');
+            await page.locator('.sync-encryption input').last().click();
+            await id('sync-covers').waitFor({ state: 'detached' });
+            await page.locator('.sync-encryption input').last().click();
+            await page.getByRole('dialog', { name: say('sync.covers.ask_title') }).waitFor();
           }]] : []),
         ],
       })),

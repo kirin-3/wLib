@@ -78,6 +78,13 @@ class NativeDropMixin(LibraryMixin):
             return {"success": True, "cancelled": True}
         return drop.stage_cover(selected, None)
 
+    def stage_draft_cover(self, path: object = "") -> dict[str, object]:
+        """Stage the image whose path was typed as the cover of an Add game draft."""
+        source = os.path.expanduser(path.strip()) if isinstance(path, str) else ""
+        if not os.path.isabs(source):
+            return _failure("drop_bad_image", msg("game.message.cover_link_not_valid"))
+        return drop.stage_cover(source, None)
+
     def discard_native_drop(self, token: object = "") -> dict[str, object]:
         """Forget a drop that the page will not use."""
         drop.drops.discard(token)

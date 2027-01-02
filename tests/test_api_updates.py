@@ -4923,14 +4923,14 @@ def test_api_install_archive_passes_seed_metadata(tmp_path):
             "title": "Seeded",
             "version": "1.0",
             "engine": "RPGM",
-            "cover_image": "cover.jpg",
+            "cover_image": "https://img.example/cover.jpg",
             "tags": ["3d", "romance"],
             "rating": "4.5",
         }
     )
     assert result["success"] is True
     game = next(g for g in get_all_games() if g["id"] == result["game_id"])
-    assert game["cover_image_path"] == "cover.jpg"
+    assert game["cover_image_path"] == "https://img.example/cover.jpg"
     assert game["tags"] == "3d, romance"
     assert game["rating"] == "4.5"
 

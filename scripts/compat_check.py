@@ -865,7 +865,8 @@ def check_mixed_sync(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     for _tree, _home, _thread, title, _latest in edits:
         if title not in titles:
             problems.append(f"mixed sync: edit {title!r} did not reach both devices")
-    return problems + _mixed_play_problems(baseline, current, old, new, folder)
+    problems += _mixed_play_problems(baseline, current, old, new, folder)
+    return problems + _mixed_cover_problems(baseline, current, old, new, folder)
 
 
 def _mixed_play_problems(
@@ -929,6 +930,52 @@ def _mixed_play_problems(
             problems.append(f"mixed play: the histories changed to {history()}")
     except (CheckFailed, RuntimeError, KeyError) as exc:
         problems.append(f"mixed play: {exc}")
+    return problems
+
+
+def _mixed_cover_problems(
+    baseline: Tree, current: Tree, old: Home, new: Home, folder: Path
+) -> list[str]:
+    """The baseline reads a file with own covers and writes it without them. This
+    tree keeps its cover, puts the reference back and stops."""
+    path, thread = folder / "wlib-library.json", "100002"
+
+    def reference() -> object:
+        games = json.loads(path.read_bytes())["games"]
+        found = [
+            game.get("own_cover")
+            for game in games
+            if f".{thread}/" in str(game["metadata"].get("f95_url"))
+        ]
+        return found[0] if len(found) == 1 else None
+
+    problems: list[str] = []
+    try:
+        cover = ("own-cover", "--thread", thread)
+        set_here = probe_json(current, new, *cover, "--content", "compat")
+        want = cast(Mapping[str, object], set_here)["own_cover"]
+        _sync(current, new, folder)
+        if not want or reference() != want:
+            problems.append("mixed covers: the sync file does not name the cover")
+        _sync(baseline, old, folder)
+        _ = probe(baseline, old, "play", "--thread", thread, "--seconds", "90")
+        _sync(baseline, old, folder)
+        if reference() is not None:
+            print(f"mixed covers: {baseline.name} writes own covers itself")
+        _sync(current, new, folder)
+        if probe_json(current, new, *cover) != set_here:
+            problems.append("mixed covers: this tree lost its cover")
+        if reference() != want:
+            problems.append("mixed covers: the file did not get the cover again")
+        for tree, home in ((baseline, old), (current, new)):
+            _sync(tree, home, folder)
+        settled = path.read_bytes()
+        for tree, home in ((baseline, old), (current, new), (baseline, old)):
+            _sync(tree, home, folder)
+        if path.read_bytes() != settled:
+            problems.append("mixed covers: the exchange does not end")
+    except (CheckFailed, RuntimeError, KeyError) as exc:
+        problems.append(f"mixed covers: {exc}")
     return problems
 
 

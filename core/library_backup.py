@@ -37,6 +37,7 @@ from core import (
     gamescope,
     lewdcorner,
     nwjs_versions,
+    own_covers,
     play_history,
     runner_scripts,
     source_tags,
@@ -3045,6 +3046,8 @@ def import_library_backup(
 def build_sync_backup(modified_at: str, device: str) -> dict[str, object]:
     backup = build_library_backup({"sections": SYNC_SECTIONS})
     synced_versions = database.get_synced_versions()
+    # Kept also while this computer does not share its own covers.
+    shared_covers = database.get_own_covers()
     # Cover files belong to this machine; only remote cover links can be shared.
     for raw_game in _coerce_sequence(backup.get("games")):
         metadata = _game_section(_coerce_mapping(raw_game), SECTION_METADATA)
@@ -3055,6 +3058,10 @@ def build_sync_backup(modified_at: str, device: str) -> dict[str, object]:
         if cover and not cover.startswith(("https://", "http://")):
             metadata["cover_image_path"] = ""
         cast(dict[str, object], raw_game)[SECTION_METADATA] = metadata
+        if uid in shared_covers:
+            cast(dict[str, object], raw_game)[own_covers.FILE_KEY] = shared_covers[
+                uid
+            ].payload()
     backup["selected_sections"] = list(SYNC_SECTIONS)
     backup["sync"] = {"modified_at": modified_at, "device": device}
     return backup
@@ -3419,7 +3426,8 @@ def _time_after(value: str) -> str:
 
 
 def combine_from_backup(backup: Mapping[str, object]) -> bool:
-    """Take only the play history of a sync file that is about to be replaced.
+    """Take the play history and the newer own covers of a sync file that is
+    about to be replaced.
 
     No other field of a library game changes. A played game that is only in the
     file becomes a kept history. Returns True when something changed here.
@@ -3435,8 +3443,12 @@ def combine_from_backup(backup: Mapping[str, object]) -> bool:
             state = _game_section(game, SECTION_USER_STATE)
             copy = play_history.play_from_state(state)
             if item.get("status") == "matched":
-                play_history.combine_into_game(
-                    cursor, int(str(item.get("local_id", 0))), copy
+                local_id = int(str(item.get("local_id", 0)))
+                play_history.combine_into_game(cursor, local_id, copy)
+                _ = database.combine_own_cover(
+                    conn,
+                    local_id,
+                    own_covers.read_reference(game.get(own_covers.FILE_KEY)),
                 )
                 continue
             metadata = _game_section(game, SECTION_METADATA)
@@ -3523,6 +3535,8 @@ def apply_library_backup(
     file_history = play_history.parse_file(backup)
     # Library games with their play data in the file, for a combining sync.
     file_play: list[tuple[int, play_history.PlayData]] = []
+    # Games whose own cover is newer here than in the file, or not in it.
+    covers_lacking = False
     combine_play = play_mode == "combine" and SECTION_USER_STATE in sections
 
     with closing(get_connection()) as conn:
@@ -3639,6 +3653,9 @@ def apply_library_backup(
                         )
                     ):
                         _ = fields.pop("cover_image_path", None)
+                    if combine_play and database.keeps_cover_path(conn, local_id):
+                        # wLib still has to make an own cover from this path.
+                        _ = fields.pop("cover_image_path", None)
                     if fields.get("display_server") == "default":
                         # An inherited setting cannot erase an explicit local choice.
                         _ = fields.pop("display_server")
@@ -3741,9 +3758,15 @@ def apply_library_backup(
                     created += 1
                     created_ids.append(game_id)
                 _adopt_sync_uid(cursor, game_id, imported_game.get("uid"))
+                if sync and database.combine_own_cover(
+                    conn,
+                    game_id,
+                    own_covers.read_reference(imported_game.get(own_covers.FILE_KEY)),
+                ):
+                    covers_lacking = True
 
                 if id(item) in cover_files:
-                    from core.game_covers import copy_cover_file
+                    from core.game_covers import copy_cover_file, picture_to_share
 
                     row = cast(
                         sqlite3.Row | None,
@@ -3760,7 +3783,11 @@ def apply_library_backup(
                         copied_covers.append(name)
                         replaced_covers.append(
                             database.set_game_local_cover(
-                                game_id, name, connection=conn
+                                game_id,
+                                name,
+                                picture=picture_to_share(name, conn),
+                                chosen=True,
+                                connection=conn,
                             )
                         )
 
@@ -3922,7 +3949,10 @@ def apply_library_backup(
             if (
                 combine_play
                 and "sync_local_modified_at" in written_settings
-                and play_history.file_lacks(cursor, file_history, file_play)
+                and (
+                    covers_lacking
+                    or play_history.file_lacks(cursor, file_history, file_play)
+                )
             ):
                 # The sync then uploads what the file does not have.
                 written_settings["sync_local_modified_at"] = _time_after(

@@ -2,6 +2,7 @@
 import { classifyMockManualLink, parseMockSiteLinks } from "./siteLinks";
 import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/personalBookmarks";
 import { f95ThreadId } from "../../utils/addGameForm.ts";
+import { readCoverText } from "../../utils/coverLink.ts";
 import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, LoginEntryState, PageLanguage, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, TranslationFile, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
@@ -116,7 +117,7 @@ import {
 import { mockGameGallery, mockGetGameCoverCandidates, mockSetGameGalleryChoice, mockUndoGameGalleryChoice } from "./artwork";
 import { MockStorage } from "./storage";
 import { mockOwnEntries, respondMockOwnScreenshots } from "./ownScreenshots";
-import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
+import { MOCK_COVER, installMockNativeDrop, mockCoverFileProblem, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
 import { MockUnityDecensor } from "./unityDecensor";
 import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
 import {
@@ -390,6 +391,12 @@ const MOCK_EXPLICIT_NETWORK_METHODS = new Set([
 
 // UI checks start mock desktop drops with window.__wlibMockNativeDrop().
 installMockNativeDrop();
+
+/** A new game keeps only a web link, as add_game() does. */
+const mockNewCoverLink = (value: unknown): string => {
+  const cover = readCoverText(String(value || ""), false);
+  return cover.kind === "link" ? cover.link : "";
+};
 
 export class MockBackend {
   // Successful adds by request ID, as `add_game` keeps them (a repeated submit adds nothing).
@@ -915,9 +922,14 @@ export class MockBackend {
           return { success: true, mock: true, game };
         }
         if (method === "set_game_cover_file") {
-          if (!String(args[1] || "").trim()) return { success: false, error: "Choose an image file." };
+          const source = String(args[1] || "").trim();
+          if (!source) return { success: false, error: "Choose an image file." };
+          // UI checks pass a data: or web address to see the picture itself.
+          const shown = /^(?:data|https?):/.test(source);
+          const problem = shown ? "" : mockCoverFileProblem(source);
+          if (problem) return { success: false, error: problem, error_code: "invalid_cover_file" };
           game.cover_local = "mock-local-cover.png";
-          game.cover_local_url = String(args[1]);
+          game.cover_local_url = shown ? source : MOCK_COVER;
           delete game.cover_card_still_url;
           delete game.cover_card_anim_url;
           delete game.cover_animated;
@@ -1120,7 +1132,7 @@ export class MockBackend {
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,
-          cover_image_path: String(args[4] || ""), tags: String(args[5] || ""),
+          cover_image_path: mockNewCoverLink(args[4]), tags: String(args[5] || ""),
           rating: String(args[6] || ""), rating_count: null, developer: String(args[7] || ""),
           engine: String(args[8] || ""),
           run_japanese_locale: !!args[9], run_wayland: !!args[10], auto_inject_ce: !!args[11],
@@ -1172,6 +1184,16 @@ export class MockBackend {
         }
         if (current && "tags" in fields && fields.tags_user_edited === true) {
           recordMockTagEdit(current.id, String(current.tags ?? ""), String(fields.tags ?? ""));
+        }
+        if (current && typeof fields.cover_image_path === "string" && !("thread_details_baseline" in fields)) {
+          const cover = readCoverText(fields.cover_image_path, false);
+          if (cover.kind === "link") fields.cover_image_path = cover.link;
+          else if (cover.kind === "empty") fields.cover_image_path = "";
+          else if (fields.cover_image_path !== current.cover_image_path) {
+            return { success: false, error_code: "invalid_cover_link", error: "Enter a web link that starts with https:// or http://, or the full path of an image on this computer." };
+          }
+          // The real list of keys is in core/artwork.py; the mock knows one.
+          fields.cover_link_temporary = /[?&]token=/i.test(String(fields.cover_image_path));
         }
         if ("default_launch_mode" in fields) {
           const refusal = mockTargetLaunchModeRefusal(fields.default_launch_mode);
@@ -1364,7 +1386,7 @@ export class MockBackend {
         localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
         return filledFinishedVersion !== undefined
           ? { success: true, mock: true, finished_version: filledFinishedVersion }
-          : { success: true, mock: true };
+          : { success: true, mock: true, ...("cover_link_temporary" in fields ? { cover_link_temporary: fields.cover_link_temporary } : {}) };
       }
       case "delete_game": {
         const gameId = Number(args[0]);
@@ -2385,6 +2407,9 @@ export class MockBackend {
         };
       case "restore_sync_snapshot":
         return { success: true, mock: true, created: 0, updated: 2, deleted: 0 };
+      case "get_own_covers_amount":
+        // Preview helper: set localStorage "wlib-mock-own-covers" to other numbers.
+        return { success: true, mock: true, count: 312, bytes: 188743680, paths: 2, ...JSON.parse(localStorage.getItem("wlib-mock-own-covers") || "{}") as object };
       case "get_sync_status":
       case "set_sync_folder":
       case "connect_dropbox":
@@ -2395,6 +2420,7 @@ export class MockBackend {
       case "resume_sync":
       case "resolve_sync_choice":
       case "set_sync_passphrase":
+      case "set_sync_own_covers":
       case "unlock_sync": {
         let stored: LibrarySyncStatus = {};
         try { stored = JSON.parse(localStorage.getItem("wlib-mock-sync") || "{}"); } catch { /* Start with sync off when mock data is invalid. */ }
@@ -2414,6 +2440,12 @@ export class MockBackend {
         if (method === "disconnect_sync") Object.assign(status, { state: "off", paused: false, location: "", encrypted: false, account: "", folder_path: "", last_synced_at: "", last_device: "", last_error: "" });
         if (method === "resolve_sync_choice") Object.assign(status, { state: "idle", last_error: "" });
         if (method === "set_sync_passphrase") status.encrypted = args[0] !== null;
+        if (method === "set_sync_own_covers") status.covers = args[0] === true
+          ? { available: true, on: true, total: 312, waiting: false, checked: true, to_upload: 312, to_download: 0, not_there: 0, problem: "", problem_code: "", paths: [] }
+          : { available: true, on: false };
+        // A new location starts with the switch off.
+        if (["set_sync_folder", "connect_dropbox", "connect_gdrive", "disconnect_sync"].includes(method)) delete status.covers;
+        status.covers ??= { available: status.location !== "gdrive", on: false };
         if (method === "unlock_sync") {
           if (args[0] !== "mock-passphrase") return { ...status, success: false, error: "The file could not be decrypted.", error_code: "decrypt_failed" };
           Object.assign(status, { state: "idle", encrypted: true, last_error: "" });
@@ -2422,7 +2454,7 @@ export class MockBackend {
         // SyncManager.start_run() only reports a run when a location is set;
         // otherwise status() keeps answering "off".
         // A paused device starts no run (SyncManager.start_run returns status()).
-        if (status.location && !status.paused && ["set_sync_folder", "sync_now", "resume_sync", "resolve_sync_choice", "set_sync_passphrase", "unlock_sync"].includes(method)) {
+        if (status.location && !status.paused && (["set_sync_folder", "sync_now", "resume_sync", "resolve_sync_choice", "set_sync_passphrase", "unlock_sync"].includes(method) || (method === "set_sync_own_covers" && args[0] === true))) {
           // The run is asynchronous: report "syncing" now and let the stored
           // status settle once the simulated run finishes.
           const running: LibrarySyncStatus = { ...status, state: "syncing", last_error: "" };

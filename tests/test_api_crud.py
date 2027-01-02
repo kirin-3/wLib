@@ -1083,14 +1083,14 @@ def test_cover_change_reports_locked_database(tmp_path, monkeypatch):
     api = Api()
     game_id = add_game(title="Game", exe_path="game.exe")
 
-    def locked(*_args):
+    def locked(*_args, **_kwargs):
         raise sqlite3.OperationalError("database is locked")
 
     monkeypatch.setattr("core.game_covers.copy_cover_file", lambda _path: "x.png")
     monkeypatch.setattr("core.database.set_game_local_cover", locked)
     monkeypatch.setattr("core.database.clear_game_local_cover", locked)
     image = tmp_path / "cover.png"
-    image.write_bytes(b"x")
+    image.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
     assert api.set_game_cover_file(game_id, str(image)) == {
         "success": False,
         "error": "database is locked",

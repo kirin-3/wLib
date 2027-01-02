@@ -2319,7 +2319,7 @@ def test_install_metadata_only_applied_to_new_games(tmp_path, monkeypatch):
         str(archive),
         **options,
         version="1",
-        cover_image="cover.jpg",
+        cover_image="https://img.example/cover.jpg",
         tags=["3d"],
         rating="4.5",
     )
@@ -2328,12 +2328,12 @@ def test_install_metadata_only_applied_to_new_games(tmp_path, monkeypatch):
         **options,
         game_id=first["game_id"],
         version="2",
-        cover_image="other.jpg",
+        cover_image="https://img.example/other.jpg",
         tags="other",
         rating="1",
     )
     game = db.get_all_games()[0]
-    assert game["cover_image_path"] == "cover.jpg"
+    assert game["cover_image_path"] == "https://img.example/cover.jpg"
     assert game["tags"] == "3d"
     assert game["rating"] == "4.5"
 

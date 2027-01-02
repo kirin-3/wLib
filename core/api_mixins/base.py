@@ -433,7 +433,7 @@ class ApiBase:
             SourceResolveService(on_change=self._on_sources_resolved)
         )
         self.library_sync: SyncManager = hide_from_js(
-            SyncManager(on_pull=self._on_sync_pull)
+            SyncManager(on_pull=self._on_sync_pull, on_covers=self._on_own_covers)
         )
         from core.game_covers import CoverCacheService, LcImageFailures, LcImageKeys
 
@@ -1583,6 +1583,13 @@ class ApiBase:
         self._post_ui_event("wlib-refresh-library")
 
     def _on_sources_resolved(self, _changed_ids: list[int]) -> None:
+        self._refresh_synced_library()
+
+    def _on_own_covers(self) -> None:
+        """Covers arrived or went with a sync: what setting one by hand does, once
+        for many. The games keep their sources, so nothing is resolved again."""
+        self.cover_cards.sweep()
+        self.cover_cards.wake()
         self._refresh_synced_library()
 
     def _on_sync_pull(self) -> None:

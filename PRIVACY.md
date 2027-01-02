@@ -75,11 +75,13 @@ Sync is off until you turn it on. wLib then writes one file, `wlib-library.json`
 
 **Not in the file:** file paths, launch commands, sign-ins, passwords, save backups, cover files and PDFs.
 
-**Encryption.** You can protect the file with a passphrase. wLib then encrypts it before it leaves your computer. wLib cannot recover a forgotten passphrase.
+**Your own covers.** With a folder or Dropbox, you can turn on **Sync your own covers**. wLib then also puts the covers you picked from your own files there. Without a passphrase, anyone who can open that place can see them. wLib deletes a replaced cover there after 30 days.
+
+**Encryption.** You can protect the file and your covers with a passphrase. wLib then encrypts them before they leave your computer. wLib cannot recover a forgotten passphrase.
 
 **Credentials.** The Dropbox or Google token and the encryption key are stored only in wLib's local database on your computer. A token is sent only to Dropbox or Google. Signing in to Google also shows wLib your Google account email address, which it displays in the sync settings and does not send anywhere.
 
-**Disconnecting.** Use **Disconnect** in wLib's sync settings, or remove wLib in your Dropbox or Google account. Disconnecting in wLib deletes the token from your computer and asks Dropbox or Google to revoke it. The sync file stays where it is until you delete it.
+**Disconnecting.** Use **Disconnect** in wLib's sync settings, or remove wLib in your Dropbox or Google account. Disconnecting in wLib deletes the token from your computer and asks Dropbox or Google to revoke it. The sync file and your covers (the `wlib-covers` folder) stay until you delete them.
 
 ## Delete your data
 

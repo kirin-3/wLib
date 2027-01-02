@@ -3,13 +3,16 @@
 import { usePageHold } from "../composables/usePageResume";
 import { formatDateTime, t, tCountPlain } from "../i18n";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
-import { IconAlertTriangle, IconArrowsExchange, IconCloud, IconEye, IconEyeOff, IconHistory, IconLock, IconLockOpen, IconRefresh } from "@tabler/icons-vue";
-import { api, type LibrarySyncChoice, type LibrarySyncStatus, type SyncSnapshot } from "../services/api";
+import { useRouter } from "vue-router";
+import { IconAlertTriangle, IconArrowsExchange, IconCloud, IconEye, IconEyeOff, IconHistory, IconLock, IconLockOpen, IconPhoto, IconRefresh } from "@tabler/icons-vue";
+import { api, type LibrarySyncChoice, type LibrarySyncStatus, type OwnCoversAmount, type SyncSnapshot } from "../services/api";
 import { takeSuggestedSyncFolder } from "../utils/dataFolder";
 import { useModalKeyboard } from "../utils/modalKeyboard";
+import { ownCoversLines, ownCoversQuestion } from "../utils/ownCoversSync";
 import { startPoller, type Poller } from "../utils/polling";
 import TText from "./TText.vue";
 
+const router = useRouter();
 const status = ref<LibrarySyncStatus>({ state: "off" });
 const loading = ref(true);
 const busy = ref(false);
@@ -17,7 +20,8 @@ const error = ref("");
 const location = ref<"" | "folder" | "dropbox" | "gdrive">("");
 // A network folder that Settings refused as the data folder. It is only offered.
 const suggestedFolder = ref(takeSuggestedSyncFolder());
-const dialog = ref<"choice" | "unlock" | "encrypt" | "restore" | null>(null);
+const dialog = ref<"choice" | "unlock" | "encrypt" | "restore" | "covers" | null>(null);
+const ownCoversAmount = ref<OwnCoversAmount>({});
 const snapshots = ref<SyncSnapshot[]>([]);
 const snapshotsLoaded = ref(false);
 const restoreTarget = ref<SyncSnapshot | null>(null);
@@ -45,6 +49,8 @@ const choiceMessage = computed(() => ({
   removal: t("sync.panel.sync_file_would_remove_most"),
 })[status.value.choice_reason as "conflict" | "removal"] ?? t("sync.panel.both_this_machine"));
 const stateLabel = computed(() => ({ off: t("sync.panel.sync_is_off"), idle: t("sync.panel.ready_to_sync"), syncing: t("sync.panel.syncing_your_library"), needs_choice: t("sync.panel.choose_which_library_to_use"), needs_passphrase: t("sync.panel.passphrase_required"), error: t("sync.panel.sync_needs_attention"), offline: t("sync.panel.sync_location_is_offline"), paused: t("sync.panel.sync_is_paused") })[status.value.state || "off"]);
+// The switches of the Status card work once the library is in sync.
+const settingUp = computed(() => disabled.value || !status.value.last_synced_at || status.value.state === "needs_choice" || status.value.state === "needs_passphrase");
 const paused = computed(() => Boolean(status.value.paused));
 const lastSynced = computed(() => status.value.last_synced_at ? formatDateTime(new Date(status.value.last_synced_at)) : t("sync.panel.not_synced_yet"));
 
@@ -189,6 +195,26 @@ function toggleEncryption(event: Event) {
   if (status.value.encrypted) void act(() => api.setSyncPassphrase(null));
   else { closeDialog(); dialog.value = "encrypt"; }
 }
+async function toggleOwnCovers(event: Event) {
+  const on = Boolean(status.value.covers?.on);
+  (event.target as HTMLInputElement).checked = on;
+  if (on) { await act(() => api.setSyncOwnCovers(false)); return; }
+  if (busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const amount = await api.getOwnCoversAmount();
+    if (amount.success === false) { error.value = amount.error || t("sync.covers.could_not_count"); return; }
+    closeDialog();
+    ownCoversAmount.value = amount;
+    dialog.value = "covers";
+  } catch {
+    error.value = t("sync.covers.could_not_count");
+  } finally {
+    busy.value = false;
+  }
+}
+const openGame = (gameId: number) => void router.push({ path: "/", query: { action: "open", gameId: String(gameId) } });
 async function submitPassphrase() {
   if (!passphrase.value) { dialogError.value = t("sync.panel.enter_a_passphrase"); return; }
   if (dialog.value === "encrypt" && passphrase.value !== confirmation.value) { dialogError.value = t("sync.panel.passphrases_do_not_match"); return; }
@@ -247,7 +273,7 @@ usePageHold(() => {
           <button type="button" class="sync-btn" :disabled="busy" @click="dropSuggestedFolder">{{ t("sync.panel.not_now") }}</button>
         </div>
       </div>
-      <p v-if="location === 'folder'" class="sync-description">{{ t("sync.panel.choose_a_folder_kept") }}</p>
+      <p v-if="location === 'folder'" class="sync-description">{{ t("sync.panel.choose_a_folder_files") }}</p>
       <p v-if="location === 'dropbox' && !status.dropbox_available" class="sync-description">{{ status.dropbox_unavailable_reason }}</p>
       <p v-if="location === 'gdrive' && !status.gdrive_available" class="sync-description">{{ status.gdrive_unavailable_reason }}</p>
       <p v-if="status.connecting" role="status">{{ location === 'gdrive' ? t("sync.panel.finish_google_sign") : t("sync.panel.finish_dropbox_sign") }}</p>
@@ -275,7 +301,23 @@ usePageHold(() => {
         <button type="button" class="sync-btn" :disabled="disabled" @click="openRestore">{{ t("sync.panel.restore_an_earlier_library") }}</button>
       </div>
       <p v-if="restoreMessage" class="sync-description" role="status">{{ restoreMessage }}</p>
-      <label v-if="connected" class="sync-encryption"><span>{{ t("sync.panel.encrypt_the_sync_file") }}</span><input type="checkbox" :checked="status.encrypted" :disabled="disabled || !status.last_synced_at || status.state === 'needs_choice' || status.state === 'needs_passphrase'" @change="toggleEncryption" /></label>
+      <label v-if="connected" class="sync-encryption"><span>{{ t("sync.panel.encrypt_the_sync_file") }}</span><input type="checkbox" :checked="status.encrypted" :disabled="settingUp" @change="toggleEncryption" /></label>
+      <template v-if="connected && status.covers?.available">
+        <label class="sync-encryption"><span>{{ t("sync.covers.switch") }}<small id="sync-covers-hint">{{ t("sync.covers.switch_hint") }}</small></span><input type="checkbox" :aria-label="t('sync.covers.switch')" aria-describedby="sync-covers-hint" :checked="status.covers.on" :disabled="settingUp" @change="toggleOwnCovers" /></label>
+        <div v-if="status.covers.on" class="sync-covers" data-testid="sync-covers">
+          <p v-for="line in ownCoversLines(status.covers)" :key="line" class="sync-description">{{ line }}</p>
+          <template v-if="status.covers.paths?.length">
+            <p class="sync-description">{{ tCountPlain("sync.covers.paths_left", status.covers.paths.length) }}</p>
+            <ul class="sync-cover-paths">
+              <li v-for="left in status.covers.paths" :key="left.game_id">
+                <button type="button" class="sync-link" :title="t('sync.covers.open_game', { title: left.title })" @click="openGame(left.game_id)">{{ left.title }}</button>
+                <span class="sync-path">{{ left.path }}</span>
+                <span v-if="left.reason">{{ left.reason }}</span>
+              </li>
+            </ul>
+          </template>
+        </div>
+      </template>
     </div>
     <footer class="sync-footer"><button type="button" class="sync-link" @click="openPrivacy">{{ t("sync.panel.privacy_policy") }}</button></footer>
     <Teleport to="body">
@@ -288,6 +330,7 @@ usePageHold(() => {
                 <IconArrowsExchange v-if="dialog === 'choice'" class="w-5 h-5" />
                 <IconHistory v-else-if="dialog === 'restore'" class="w-5 h-5" />
                 <IconLockOpen v-else-if="dialog === 'unlock'" class="w-5 h-5" />
+                <IconPhoto v-else-if="dialog === 'covers'" class="w-5 h-5" />
                 <IconLock v-else class="w-5 h-5" />
               </span>
               <div class="min-w-0">
@@ -303,6 +346,10 @@ usePageHold(() => {
                 <template v-else-if="dialog === 'restore'">
                   <h3 id="sync-dialog-title">{{ t("sync.panel.restore_this_library") }}</h3>
                   <p>{{ t("sync.panel.this_machines_library_goes_back", { snapshot: snapshotLabel(restoreTarget!) }) }}</p>
+                </template>
+                <template v-else-if="dialog === 'covers'">
+                  <h3 id="sync-dialog-title">{{ t("sync.covers.ask_title") }}</h3>
+                  <p v-for="line in ownCoversQuestion(ownCoversAmount)" :key="line">{{ line }}</p>
                 </template>
                 <template v-else>
                   <h3 id="sync-dialog-title">{{ dialog === 'unlock' ? t("sync.panel.unlock_the_sync_file") : t("sync.panel.encrypt_title") }}</h3>
@@ -345,6 +392,7 @@ usePageHold(() => {
             </template>
             <template v-else>
               <button type="button" class="sync-cancel" :disabled="busy" @click="closeDialog">{{ t("common.button.cancel") }}</button>
+              <button v-if="dialog === 'covers'" type="button" class="sync-primary ui-btn-solid" :disabled="busy" @click="act(() => api.setSyncOwnCovers(true), true)">{{ busy ? t("sync.panel.working") : t("sync.covers.turn_on") }}</button>
               <button v-if="dialog === 'unlock' || dialog === 'encrypt'" type="submit" form="sync-passphrase-form" class="sync-primary ui-btn-solid" :disabled="busy || !canSubmitPassphrase">{{ busy ? t("sync.panel.working") : dialog === 'unlock' ? t("sync.panel.unlock_and_sync") : t("sync.panel.enable_encryption") }}</button>
             </template>
           </div>
@@ -383,6 +431,11 @@ dl > div { min-width: 0; max-width: 100%; }
 dd { margin: .25rem 0 0; font-size: .875rem; }
 .sync-error { color: var(--danger-text); font-size: .875rem; }
 .sync-encryption { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 44px; padding: .75rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); }
+.sync-encryption small { display: block; margin-top: .25rem; color: var(--text-secondary); font-size: .8125rem; }
+.sync-covers { display: grid; gap: .5rem; padding-inline: 1rem; }
+.sync-cover-paths { display: grid; gap: .5rem; max-height: 20rem; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.sync-cover-paths li { display: grid; justify-items: start; gap: .125rem; color: var(--text-secondary); font-size: .8125rem; }
+.sync-cover-paths button { text-align: left; }
 .sync-dialog { max-height: calc(var(--app-vh) * 0.9); background: var(--bg-surface); color: var(--text-primary); border: var(--popup-border-width, 1px) solid var(--popup-border, var(--border)); box-shadow: var(--shadow-modal); }
 .sync-dialog-body { display: grid; gap: 1rem; padding: 1.5rem 1.5rem 1rem; overflow-y: auto; min-height: 0; }
 .sync-dialog-head { display: flex; gap: 1rem; }

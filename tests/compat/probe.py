@@ -1097,6 +1097,25 @@ def remove(f95_thread: str) -> None:
     database.delete_game(_game_by_thread(database, f95_thread))
 
 
+def share_own_cover(f95_thread: str, content: str) -> dict[str, object]:
+    """Turn "Sync your own covers" on and pick an image for one game. The folder
+    must be connected already. Returns what the library knows about the cover."""
+    database = _init()
+    from core import game_covers
+
+    database.update_setting("sync_own_covers", "true")
+    game = _game_by_thread(database, f95_thread)
+    if content:
+        _ = game_covers.set_cover(game, b"\x89PNG\r\n\x1a\n" + content.encode("utf-8"))
+    with closing(database.get_connection()) as conn:
+        own, name = conn.execute(
+            "SELECT own_cover, cover_local FROM games WHERE id = ?", (game,)
+        ).fetchone()
+    found = game_covers.cover_file(name)
+    shown = found[0].read_bytes().decode("latin-1") if found else ""
+    return {"own_cover": json.loads(own or "null"), "shown": shown}
+
+
 def _game_by_thread(database: Any, f95_thread: str) -> int:
     with closing(database.get_connection()) as conn:
         rows = conn.execute("SELECT id, f95_url FROM games").fetchall()
@@ -2036,6 +2055,10 @@ def main(argv: list[str]) -> int:
     play_cmd = commands.add_parser("play")
     play_cmd.add_argument("--thread", required=True)
     play_cmd.add_argument("--seconds", type=int, required=True)
+    own_cover_cmd = commands.add_parser("own-cover")
+    own_cover_cmd.add_argument("--thread", required=True)
+    own_cover_cmd.add_argument("--content", default="")
+    own_cover_cmd.add_argument("out")
     remove_cmd = commands.add_parser("remove")
     remove_cmd.add_argument("--thread", required=True)
     check_cmd = commands.add_parser("check")
@@ -2112,6 +2135,8 @@ def main(argv: list[str]) -> int:
         result = import_file(args.file, args.mode)
         if args.out:
             _write(args.out, result)
+    elif args.command == "own-cover":
+        _write(args.out, share_own_cover(args.thread, args.content))
     elif args.command == "dump":
         _write(args.out, dump())
     elif args.command == "schema":

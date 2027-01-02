@@ -174,6 +174,7 @@ Files are in `core/` unless a path is shown. The bridge method of a feature is i
 | Area | Modules |
 |---|---|
 | Backup and sync | `library_backup.py`, `backup_format.py`, `library_sync.py` (folder, Dropbox, Google Drive) |
+| Own covers in the sync location | `own_covers.py` (rules, names, encryption), `cover_sync.py` (the worker), `cover_store.py` (the files in the location), `cover_paths.py` (paths in cover links), `cover_links.py` |
 | Import from other apps | `external_import.py`, `litedb.py`, `gamelist_hyperfile.py` |
 
 ### How sources work together
@@ -217,7 +218,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | App log | `~/.local/share/wLib/logs/wlib.log` | `%LOCALAPPDATA%\wLib\logs\wlib.log` |
 | Game catalog cache | `~/.local/share/wLib/catalog.db` + `catalog.json` | `%LOCALAPPDATA%\wLib\catalog.db` + `catalog.json` |
 | Optional catalog data (device-local, off by default; `<kind>-<sha256>.db` and `packages.json`, temporary `.package-*` downloads) | `~/.local/share/wLib/catalog-packages/` | `%LOCALAPPDATA%\wLib\catalog-packages\` |
-| Local covers | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
+| Local covers (device-local; shared only with "Sync your own covers") | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
 | Local covers of games that a sync removed | `~/.local/share/wLib/covers/held/` | `%LOCALAPPDATA%\wLib\covers\held\` |
 | Remote cover cache | `~/.local/share/wLib/covers/cache/` | `%LOCALAPPDATA%\wLib\covers\cache\` |
 | Generated animated-cover card copies | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |
@@ -229,6 +230,7 @@ There are two folders. The **base folder** (`get_base_data_dir()`) is the platfo
 | Downloaded umu-launcher | `~/.local/share/wLib/umu/umu-run` | Unavailable (Linux only) |
 | BepInEx builds, Unity base libraries and Unity decensor pack archives (device-local download cache) | `~/.local/share/wLib/bepinex-cache/` | `%LOCALAPPDATA%\wLib\bepinex-cache\` |
 | Database copies made before a schema update (last three) | `~/.local/share/wLib/db-backups/` | `%LOCALAPPDATA%\wLib\db-backups\` |
+| Pictures of own covers in a sync folder (only with "Sync your own covers" on) | `<sync folder>/wlib-covers/` | `<sync folder>\wlib-covers\` |
 | Sync snapshots (last five) | `~/.local/share/wLib/sync/snapshots/` | `%LOCALAPPDATA%\wLib\sync\snapshots\` |
 | Sandboxes of removed games (30 days) | `~/.local/share/wLib/sandbox/removed/` | `%LOCALAPPDATA%\wLib\sandbox\removed\` |
 | Built-in player profiles, including removed games for 30 days | `~/.local/share/wLib/web-player/` | `%LOCALAPPDATA%\wLib\web-player\` |

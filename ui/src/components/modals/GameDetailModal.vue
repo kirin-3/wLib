@@ -9,6 +9,7 @@ import { refreshControllerHints, useControllerActions, type ControllerHandlers }
 import { focusCandidates } from "../../utils/spatialFocus";
 import { startPoller, type Poller } from "../../utils/polling";
 import { detailCoverFit, gameCoverSrc, gameCoverError } from "../../utils/gameCover";
+import { readCoverText } from "../../utils/coverLink";
 import { detailFacts, type DetailFact } from "../../utils/detailFacts";
 import { dayText, dayTimeText } from "../../utils/dateText";
 import { removedTagsMessage, restoreTag, type RemovedTag } from "../../utils/removedTags";
@@ -614,6 +615,23 @@ const coverGame = computed(() => ({
   cover_image_path: coverImage.value,
 }));
 const displayedCover = computed(() => gameCoverSrc(coverGame.value));
+// The saved cover link, when it has a temporary key (Python knows the list of keys).
+const temporaryCoverLink = ref("");
+const showsTemporaryCover = computed(() => !!temporaryCoverLink.value && coverImage.value.trim() === temporaryCoverLink.value);
+const coverText = (value: string) => readCoverText(value, platformCapabilities.value.platform === "windows");
+/** The saved link shows again in the field after a path became the local cover. */
+const saveCoverFile = async (gameId: number, path: string): Promise<void> => {
+  const result = await api.setGameCoverFile(gameId, path);
+  if (!result?.success) throw new FieldSaveError(result?.error || t("game.cover_tools.could_not_update_local_cover"));
+  if (!isCurrentGame(gameId)) return;
+  if (result.game) {
+    localCoverUrl.value = result.game.cover_local_url || "";
+    localCoverName.value = result.game.cover_local || "";
+    coverImageFailed.value = false;
+  }
+  coverError.value = "";
+  notify(t("game.info.local_cover_set"), "success");
+};
 const changeLocalCover = async (remove = false) => {
   if (!props.game || coverBusy.value) return;
   const gameId = props.game.id;
@@ -2582,6 +2600,9 @@ const persistField = async (gameId: number, key: PendingField, value: unknown): 
   if (key === "user_screenshots" && isCurrentGame(gameId)) {
     void loadScreenshots();
   }
+  if (key === "cover_image" && isCurrentGame(gameId)) {
+    temporaryCoverLink.value = result.cover_link_temporary ? String(value) : "";
+  }
   return result;
 };
 
@@ -2626,7 +2647,15 @@ const TEXT_RULES: Record<TextField, TextRule> = {
     normalize: (v) => (v.trim() ? normalizeLcThreadUrl(v) : ""),
     validate: (v) => (v.trim() && !normalizeLcThreadUrl(v) ? t("game.info.enter_a_lewdcorner_thread_url") : ""),
   },
-  cover_image: { value: coverImage },
+  cover_image: {
+    value: coverImage,
+    normalize: (v) => {
+      const cover = coverText(v);
+      return cover.kind === "link" ? cover.link : cover.kind === "empty" ? "" : v;
+    },
+    // A path that an older wLib stored stays until the user changes it.
+    validate: (v) => (coverText(v).kind === "other" && v !== savedFields.cover_image ? t("game.message.cover_link_not_valid") : ""),
+  },
   progress: { value: notes },
 };
 
@@ -2639,8 +2668,14 @@ const makeTextSaver = (key: TextField) => {
     save: async (raw) => {
       const gameId = props.game?.id;
       if (typeof gameId !== "number") throw new FieldSaveError(t("game.info.game_was_not_found"));
-      const next = rule.normalize ? rule.normalize(raw) : raw;
-      await persistField(gameId, key, next);
+      let next = rule.normalize ? rule.normalize(raw) : raw;
+      const cover = key === "cover_image" ? coverText(raw) : null;
+      if (cover?.kind === "path") {
+        await saveCoverFile(gameId, cover.path);
+        next = String(savedFields.cover_image ?? "");
+      } else {
+        await persistField(gameId, key, next);
+      }
       if (isCurrentGame(gameId)) {
         if (rule.value.value === raw && next !== raw) rule.value.value = next;
         setBaseline(key, next);
@@ -2772,6 +2807,7 @@ watch(
       localCoverUrl.value = g.cover_local_url || "";
       localCoverName.value = g.cover_local || "";
       cachedCover.value = { url: g.cover_cache_url || "", source: g.cover_image_path || "" };
+      temporaryCoverLink.value = g.cover_link_temporary ? g.cover_image_path || "" : "";
       if (g.id !== lastSyncedId.value) {
         lastSyncedId.value = g.id;
         coverError.value = "";
@@ -7013,7 +7049,7 @@ const removeAttachment = async (name: string) => {
                 </div>
                 <p id="detail-lock-desc-cover_image_path" class="sr-only">{{ resetGuardReason('cover_image_path') || fieldLockDescription('cover_image_path', lockStateOf('cover_image_path')) }}</p>
                 <input
-                  v-model="coverImage" id="detail-cover" :aria-describedby="lockNoteId('cover_image_path')"
+                  v-model="coverImage" id="detail-cover" :aria-describedby="[lockNoteId('cover_image_path'), showsTemporaryCover ? 'detail-cover-temporary' : ''].filter(Boolean).join(' ') || undefined"
                   type="text"
                   :placeholder="t('game.info.https')"
                   class="settings-input w-full"
@@ -7023,6 +7059,7 @@ const removeAttachment = async (name: string) => {
                   @keydown.enter.prevent="commitText('cover_image')"
                 />
                 <FieldSaveFeedback v-if="hasError('cover_image')" v-bind="feedbackOf('cover_image')" class="mt-1" />
+                <p v-if="showsTemporaryCover" id="detail-cover-temporary" class="text-sm mt-1" style="color: var(--text-muted)" data-testid="detail-cover-temporary">{{ t("game.info.cover_link_temporary") }}</p>
                 <div class="flex flex-wrap gap-2 mt-2">
                   <button type="button" class="ui-card-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">{{ t("game.info.choose_image_file") }}</button>
                   <button v-if="localCoverName" type="button" class="ui-card-btn" :disabled="coverBusy" @click="changeLocalCover(true)">{{ t("game.info.remove_local_cover") }}</button>

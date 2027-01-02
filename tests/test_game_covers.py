@@ -189,6 +189,7 @@ def test_exports_backup_sync_and_metadata_keep_cover(image):
 
 def test_old_schema_migration():
     with database.get_connection() as conn:
+        conn.execute("DROP TRIGGER games_clear_cover_checksum")
         conn.execute("ALTER TABLE games DROP COLUMN cover_local")
     database.init_db()
     with database.get_connection() as conn:
@@ -350,7 +351,7 @@ def test_size_limit_and_growth_cleanup(image, monkeypatch):
 
 
 def test_cover_database_failure_cleans_copy(image, monkeypatch):
-    def fail(*a):
+    def fail(*_args, **_kwargs):
         raise RuntimeError("database write failed")
 
     monkeypatch.setattr(database, "set_game_local_cover", fail)

@@ -133,6 +133,8 @@ Stores the library records and their associated configuration flags.
 | `cover_cache` | `TEXT` | Device-only random filename in `<data dir>/covers/cache/`; nullable. |
 | `cover_cache_url` | `TEXT` | Remote URL used to create the cached file; nullable. |
 | `cover_local` | `TEXT` | Device-only random filename under `<data dir>/covers/`; NULL when unset. |
+| `cover_local_sha256` | `TEXT NOT NULL DEFAULT ''` | Device-only SHA-256 of the file in `cover_local`; `''` means not worked out yet. |
+| `own_cover` | `TEXT NOT NULL DEFAULT ''` | The own cover that the synced computers agreed on (`core/own_covers.py`): JSON with `sha256`, `ext`, `size` and `changed_at`; a removed cover has an empty `sha256`. `''` is unknown. Synced, never exported. |
 | `note_links` | `TEXT DEFAULT '[]'` | Ordered JSON array of `{url, label}` objects, decoded on read and carried by backups and sync. URLs must be absolute HTTP(S), at most 2048 characters and unique by exact value; labels are trimmed and capped at 200 characters. |
 | `progress` | `TEXT` | Notes markdown shown in the game detail Notes tab (empty by default, saved when the notes field loses focus, carried by backups and sync). |
 | `rating` | `TEXT` | F95 community rating as text, `X.X/5 (count)` or `X.X/5`. Written by the extension add flow, by each thread-page read that finds a rating (update checks, Refresh F95 info), and by the catalog fill after a new catalog snapshot installs. The UI sorts by its first number. |
@@ -582,7 +584,33 @@ wLib's import/export flow uses a semantic JSON file rather than copying `wlib.db
 `update_game` allowlist, `SYNC_GAME_COLUMNS`, and backup/import field lists omit
 it. Changes to this column do not advance `sync_local_modified_at`. The
 `covers/` folder is created on first use. Files and references are excluded
-from exports and sync; applying backups or sync preserves existing covers.
+from exports; applying backups preserves existing covers. Sync shares them only
+with the switch below.
+
+### Own covers that sync
+
+With `sync_own_covers` (`"true"` or blank) the covers that the user picked go to
+the user's other computers; the rules are in [Backend Systems](backend.md),
+"Library sync". The setting is device-local and is cleared with the connection.
+
+- **Two values per game**: `own_cover` is the wanted picture, `cover_local_sha256`
+  the present one. A game where they differ, or whose file is gone, waits for a
+  download. `own_cover` is in `SYNC_GAME_COLUMNS`, so a change counts for sync.
+  Neither column is in the records of `get_all_games()` and `get_game()`.
+- **Who writes them**: `set_game_local_cover(..., chosen=True)` marks a choice of the
+  user or of an import. With the switch on it also writes `own_cover`, in the same
+  transaction, with a time that is later than the one it replaces. For a file that
+  wLib puts in place itself (a download, a game that came back) nothing passes
+  `chosen`, so it never counts as the newest choice. The trigger
+  `games_clear_cover_checksum` blanks the checksum when anything else replaces the
+  file, also an older wLib.
+- **`retired_covers`** (device-local): pictures in the sync location that wLib may
+  delete later. Columns: `sha256`, `ext`, `name` and `since`, with the primary key
+  `(sha256, name)`. A row with a blank `name` is a picture that this computer saw go
+  out of use; the triggers `own_covers_replaced` and `own_covers_deleted` write it. A
+  row with a `name` is a file under an old passphrase.
+- **The end of a connection** (`forget_own_covers()`) clears `own_cover` and
+  `retired_covers` without counting as a change. The cover files stay.
 
 
 ### Device-local remote cover cache

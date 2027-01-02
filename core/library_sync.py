@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import errno
 import hashlib
 import json
 import os
@@ -15,14 +14,14 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Generator, Mapping
-from contextlib import closing, contextmanager
+from collections.abc import Callable, Mapping
+from contextlib import closing
 from datetime import datetime, timedelta, UTC
 from http.client import HTTPResponse
 from pathlib import Path
 from typing import Protocol, cast, final
 
-from core import database
+from core import database, own_covers
 from core.library_backup import (
     ENCRYPTED_FORMAT,
     SYNC_SECTIONS,
@@ -42,7 +41,20 @@ from core.library_backup import (
     sync_snapshot_path,
     validate_library_backup,
 )
+from core.cover_store import (
+    CoverStore,
+    DriveCoverStore,
+    DropboxCoverStore,
+    FolderCoverStore,
+)
+from core.cover_sync import Connection, CoverSync
 from core.messages import msg, read_message, record_text
+from core.sync_errors import (
+    FOLDER_UNAVAILABLE,
+    STALE_TEMPORARY_SECONDS,
+    SyncError,
+    folder_errors,
+)
 
 SYNC_FILENAME = "wlib-library.json"
 RESTORE_SECTIONS = (
@@ -51,7 +63,6 @@ RESTORE_SECTIONS = (
     SECTION_LAUNCH_CONFIG,
     SECTION_LAUNCH_TARGETS,
 )
-STALE_TEMPORARY_SECONDS = 60 * 60
 DROPBOX_APP_KEY = "l5ybaj3u18tq492"
 DROPBOX_REDIRECT_URI = "http://127.0.0.1:8183/dropbox/callback"
 # App-folder tokens already root paths at /Apps/wLib.
@@ -85,6 +96,11 @@ RESTORE_WAIT_ERRORS = frozenset(
     {"location_unavailable", "rate_limited", "gdrive_auth_failed"}
 )
 STALE_CHOICE_ERROR = msg("sync.message.sync_file_changed_before_choice_applied")
+# The locations that can hold the pictures of own covers.
+COVER_LOCATIONS = frozenset({"folder", "dropbox"})
+# How long the question about own covers waits for the sizes of files that are
+# only a path, which can be on a network drive that is gone.
+COVER_SIZE_WAIT_SECONDS = 3.0
 # How often the watcher checks the sync file for changes from other devices.
 FULL_SYNC_INTERVAL = 300.0
 FULL_SYNC_RETRY_MAX = 1800.0
@@ -101,19 +117,6 @@ NO_RETRY_ERRORS = frozenset(
         "gdrive_full",
     }
 )
-
-
-class SyncError(Exception):
-    def __init__(
-        self,
-        message: str,
-        error_code: str = "location_unavailable",
-        retry_after: float = 0.0,
-    ) -> None:
-        super().__init__(message)
-        self.error_code: str = error_code
-        # Seconds the provider asked us to wait before the next request.
-        self.retry_after: float = retry_after
 
 
 def _retry_after(exc: urllib.error.HTTPError) -> float:
@@ -208,36 +211,6 @@ def _folder_write_lock(folder: Path) -> threading.Lock:
         return existing
 
 
-FOLDER_UNAVAILABLE = msg("sync.message.sync_folder_unavailable")
-# EDQUOT is missing on Windows.
-_FOLDER_FULL_ERRNOS = frozenset({errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)})
-_FOLDER_NOT_WRITABLE_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
-
-
-def _folder_error(exc: OSError) -> SyncError:
-    """Turn a raw folder OSError into a SyncError the user can read.
-
-    A disconnected network or FUSE mount raises ENOTCONN, EIO, ESTALE or
-    EHOSTDOWN; those and every other errno mean the folder cannot be reached.
-    """
-    if exc.errno in _FOLDER_FULL_ERRNOS:
-        return SyncError(msg("sync.message.disk_with_sync_folder_full"), "folder_full")
-    if exc.errno in _FOLDER_NOT_WRITABLE_ERRNOS:
-        return SyncError(
-            msg("sync.message.wlib_cannot_write_to_sync_folder"),
-            "folder_not_writable",
-        )
-    return SyncError(FOLDER_UNAVAILABLE, "location_unavailable")
-
-
-@contextmanager
-def _folder_errors() -> Generator[None]:
-    try:
-        yield
-    except OSError as exc:
-        raise _folder_error(exc) from exc
-
-
 class FolderLocation:
     def __init__(self, folder: str) -> None:
         self.folder: Path = Path(os.path.expanduser(folder))
@@ -250,12 +223,12 @@ class FolderLocation:
             return False
 
     def _check_folder(self) -> None:
-        with _folder_errors():
+        with folder_errors():
             if not self.folder.is_dir():
                 raise SyncError(FOLDER_UNAVAILABLE, "location_unavailable")
 
     def revision(self) -> str | None:
-        with _folder_errors():
+        with folder_errors():
             self._check_folder()
             try:
                 stat = self.path.stat()
@@ -264,7 +237,7 @@ class FolderLocation:
             return _folder_revision(stat)
 
     def read(self) -> tuple[bytes, str]:
-        with _folder_errors():
+        with folder_errors():
             self._check_folder()
             try:
                 with self.path.open("rb") as source:
@@ -280,7 +253,7 @@ class FolderLocation:
             return data, revision
 
     def write(self, data: bytes, expected_revision: str | None) -> str:
-        with _folder_errors():
+        with folder_errors():
             self._check_folder()
             self._remove_stale_temporaries()
             # Serialize writers for one folder: the revision check below is
@@ -500,13 +473,18 @@ class DropboxLocation(_OAuthLocation):
             )
         )
 
-    def _request(
+    def request(
         self,
         endpoint: str,
         *,
         arguments: Mapping[str, object] | None = None,
         data: bytes | None = None,
+        limit: int | None = None,
+        timeout: float = FILE_TRANSFER_TIMEOUT,
     ) -> tuple[bytes, str]:
+        """The answer and its metadata; `b"null"` for a path that is not there,
+        where that is no error. Reads at most `limit` + 1 bytes of a file, and
+        `timeout` counts for file uploads and downloads."""
         for attempt in range(2):
             if not self._access_token or time.monotonic() >= self._expires_at:
                 self._refresh()
@@ -538,10 +516,13 @@ class DropboxLocation(_OAuthLocation):
                     urllib.request.urlopen(
                         request,
                         context=ssl.create_default_context(),
-                        timeout=FILE_TRANSFER_TIMEOUT if content else REQUEST_TIMEOUT,
+                        timeout=timeout if content else REQUEST_TIMEOUT,
                     ),
                 ) as response:
-                    return response.read(), str(
+                    content_read = (
+                        response.read() if limit is None else response.read(limit + 1)
+                    )
+                    return content_read, str(
                         response.headers.get("Dropbox-API-Result", "")
                     )
             except urllib.error.HTTPError as exc:
@@ -577,6 +558,14 @@ class DropboxLocation(_OAuthLocation):
                             msg("sync.message.dropbox_refused_upload"),
                             "dropbox_request_failed",
                         ) from exc
+                    if (
+                        endpoint == "files/delete_v2"
+                        and summary.startswith("path_lookup/not_found")
+                    ) or (
+                        endpoint == "files/list_folder"
+                        and summary.startswith("path/not_found")
+                    ):
+                        return b"null", ""
                     if summary.startswith("path/not_found"):
                         if endpoint == "files/get_metadata":
                             return b"null", ""
@@ -595,7 +584,7 @@ class DropboxLocation(_OAuthLocation):
         )
 
     def revision(self) -> str | None:
-        data, _ = self._request("files/get_metadata", arguments={"path": DROPBOX_PATH})
+        data, _ = self.request("files/get_metadata", arguments={"path": DROPBOX_PATH})
         if data == b"null":
             return None
         revision = str(_json_object(data).get("rev") or "")
@@ -607,7 +596,7 @@ class DropboxLocation(_OAuthLocation):
         return revision
 
     def read(self) -> tuple[bytes, str]:
-        data, metadata = self._request(
+        data, metadata = self.request(
             "files/download", arguments={"path": DROPBOX_PATH}
         )
         revision = str(_json_object(metadata.encode("utf-8")).get("rev") or "")
@@ -624,7 +613,7 @@ class DropboxLocation(_OAuthLocation):
             if expected_revision
             else "add"
         )
-        result, _ = self._request(
+        result, _ = self.request(
             "files/upload",
             arguments={
                 "path": DROPBOX_PATH,
@@ -644,7 +633,7 @@ class DropboxLocation(_OAuthLocation):
         return revision
 
     def account_name(self) -> str:
-        data, _ = self._request("users/get_current_account")
+        data, _ = self.request("users/get_current_account")
         account = _json_object(data)
         name = account.get("name")
         display = (
@@ -658,7 +647,7 @@ class DropboxLocation(_OAuthLocation):
         return f"{display} ({email})" if email else display
 
     def revoke(self) -> None:
-        _ = self._request("auth/token/revoke")
+        _ = self.request("auth/token/revoke")
 
 
 @final
@@ -694,6 +683,28 @@ class GoogleDriveLocation(_OAuthLocation):
         content_type: str = "application/json",
         file_request: bool = False,
     ) -> bytes:
+        return self.request(
+            method,
+            url,
+            data=data,
+            content_type=content_type,
+            file_request=file_request,
+        )[0]
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        data: bytes | None = None,
+        content_type: str = "application/json",
+        file_request: bool = False,
+        limit: int | None = None,
+        timeout: float = FILE_TRANSFER_TIMEOUT,
+    ) -> tuple[bytes, str]:
+        """The answer and its `Location` header (the address of a resumable upload).
+
+        Reads at most `limit` + 1 bytes, and `timeout` counts for file requests."""
         for attempt in range(2):
             if not self._access_token or time.monotonic() >= self._expires_at:
                 self._refresh()
@@ -712,13 +723,16 @@ class GoogleDriveLocation(_OAuthLocation):
                         request,
                         context=ssl.create_default_context(),
                         timeout=(
-                            FILE_TRANSFER_TIMEOUT
+                            timeout
                             if file_request or url.startswith(GDRIVE_UPLOAD)
                             else REQUEST_TIMEOUT
                         ),
                     ),
                 ) as response:
-                    return response.read()
+                    content_read = (
+                        response.read() if limit is None else response.read(limit + 1)
+                    )
+                    return content_read, str(response.headers.get("Location", ""))
             except urllib.error.HTTPError as exc:
                 if exc.code == 401:
                     if attempt == 0:
@@ -1069,6 +1083,7 @@ class SyncManager:
         self,
         location: SyncLocation | None = None,
         on_pull: Callable[[], None] | None = None,
+        on_covers: Callable[[], None] | None = None,
     ) -> None:
         self._lock: threading.Lock = threading.Lock()
         self._worker_lock: threading.Lock = threading.Lock()
@@ -1105,6 +1120,9 @@ class SyncManager:
         # changes from other devices arrive and a failed run is retried.
         self._next_full_run: float = 0.0
         self._failures: int = 0
+        self.covers: CoverSync = CoverSync(
+            self._cover_connection, self._cover_store, on_covers, self._stop
+        )
 
     def _setting(self, key: str) -> str:
         return database.get_setting("sync_" + key) or ""
@@ -1166,6 +1184,17 @@ class SyncManager:
                 if enabled and self._state == "needs_choice"
                 else ""
             ),
+            "covers": self._covers_status(location),
+        }
+
+    def _covers_status(self, location: str) -> dict[str, object]:
+        """ "Sync your own covers" on the Sync page. A problem with covers never
+        changes the state of the library sync."""
+        on = bool(location) and database.own_covers_synced()
+        return {
+            "available": location in COVER_LOCATIONS,
+            "on": on,
+            **(self.covers.status() if on else {}),
         }
 
     def _error_details(self, error: Exception) -> tuple[str, str]:
@@ -1231,6 +1260,101 @@ class SyncManager:
             return self._gdrive
         raise SyncError(msg("sync.message.choose_sync_location_first"), "sync_off")
 
+    def _cover_key(self) -> bytes | None:
+        """The key for pictures; None while the sync file is not encrypted."""
+        return base64.b64decode(self._setting("encryption_key")) or None
+
+    def _cover_connection(self) -> Connection | None:
+        """What the pictures of own covers move with, or None while none may move."""
+        location = self._setting("location")
+        if (
+            not location
+            or self.paused()
+            or not database.own_covers_synced()
+            # The first sync decides which library to use, and the file must be
+            # under the passphrase of today before any picture is.
+            or not self._setting("last_synced_at")
+            or self._setting("encryption_change")
+            or self._choice_revision is not None
+            or self._state in ("needs_choice", "needs_passphrase")
+        ):
+            return None
+        token = (
+            self._setting(location + "_refresh_token") if location != "folder" else ""
+        )
+        return Connection(
+            database.DB_PATH,
+            (location, self._setting("folder_path"), token),
+            self._cover_key(),
+        )
+
+    def _cover_store(self) -> CoverStore:
+        """Opened for each pass: the services keep their access token in memory,
+        and the library sync uses its own location at the same time."""
+        location = self._setting("location")
+        if location == "dropbox":
+            return DropboxCoverStore(
+                DropboxLocation(self._setting("dropbox_refresh_token"))
+            )
+        if location == "gdrive":
+            return DriveCoverStore(
+                GoogleDriveLocation(self._setting("gdrive_refresh_token"))
+            )
+        return FolderCoverStore(self._setting("folder_path"))
+
+    def _retire_cover_names(self, new_key: bytes | None) -> None:
+        """Remember the encrypted pictures: the passphrase that names them ends.
+
+        Also while this computer does not share covers, because no other computer
+        has to know the old passphrase any more."""
+        old_key = self._cover_key()
+        if old_key is None or old_key == new_key:
+            return
+        now = utc_now()
+        in_use = [cover for cover in database.get_own_covers().values() if cover.sha256]
+        known = [(cover.sha256, cover.ext, now) for cover in in_use]
+        known += [
+            (row.sha256, row.ext, row.since)
+            for row in database.get_retired_covers()
+            if not row.name
+        ]
+        database.retire_cover_files(
+            database.RetiredCover(
+                sha256,
+                ext,
+                own_covers.cover_file_name(
+                    own_covers.OwnCover(sha256, ext, 0, ""), old_key
+                ),
+                since,
+            )
+            for sha256, ext, since in known
+        )
+
+    def own_covers_amount(self) -> dict[str, object]:
+        """What the question before the switch turns on says."""
+        count, size, paths = self.covers.paths.amount(COVER_SIZE_WAIT_SECONDS)
+        return {"success": True, "count": count, "bytes": size, "paths": paths}
+
+    def set_own_covers(self, on: bool) -> dict[str, object]:
+        """The switch "Sync your own covers" of this computer."""
+        if on and self._setting("location") not in COVER_LOCATIONS:
+            return {
+                **self.status(),
+                "success": False,
+                "error": msg("sync.message.choose_sync_location_first"),
+                "error_code": "sync_off",
+            }
+        if on == database.own_covers_synced():
+            return self.status()
+        if on:
+            self.covers.turned_on()
+        database.update_setting(database.SYNC_OWN_COVERS_SETTING, "true" if on else "")
+        if not on:
+            return self.status()
+        # A full sync first, so that this computer knows the covers of the others.
+        self._next_full_run = 0.0
+        return self.start_run()
+
     def _reset_connection(self, values: Mapping[str, str]) -> None:
         database.update_settings(
             {
@@ -1241,9 +1365,11 @@ class SyncManager:
                 "sync_pending_push": "",
                 "sync_gdrive_replaced": "",
                 "sync_paused": "",
+                database.SYNC_OWN_COVERS_SETTING: "",
                 **values,
             }
         )
+        database.forget_own_covers()
         self._state, self._error_code = "idle", ""
         self._signin_error_message = ""
         self._first_pending = None
@@ -1350,6 +1476,7 @@ class SyncManager:
             "sync_local_modified_at": modified,
         }
         if not self._remote_encrypted:
+            self._retire_cover_names(None)
             settings.update({"sync_encryption_key": "", "sync_encryption_salt": ""})
         result = apply_library_backup(
             backup,
@@ -1533,6 +1660,9 @@ class SyncManager:
                     "invalid_sync_choice",
                 )
             self._state = "syncing"
+            turn = self.covers.turn
+            if not push_only:
+                self.covers.before_full_sync()
             for attempt in range(2):
                 try:
                     self._run_once(choice, push_only=push_only)
@@ -1540,9 +1670,13 @@ class SyncManager:
                     self._failures = 0
                     if not push_only:
                         self._next_full_run = time.monotonic() + FULL_SYNC_INTERVAL
-                    if self._state == "syncing":
-                        self._state = "idle"
-                    return self.status()
+                    if self._state != "syncing":
+                        return self.status()
+                    self._state = "idle"
+                    result = self.status()
+                    # Last, so that the covers take no time from this run.
+                    self.covers.after_sync(full=not push_only, turn=turn)
+                    return result
                 except (SyncConflict, BackupValidationError) as error:
                     if error.error_code != "sync_conflict" or attempt:
                         raise
@@ -1861,6 +1995,7 @@ class SyncManager:
                         derive_backup_key(passphrase, raw_salt)
                     ).decode("ascii")
                     salt = base64.b64encode(raw_salt).decode("ascii")
+                self._retire_cover_names(base64.b64decode(key) or None)
                 database.update_settings(
                     {
                         "sync_encryption_key": key,
@@ -1881,6 +2016,7 @@ class SyncManager:
                 salt = encrypted_backup_salt(document)
                 key = derive_backup_key(passphrase, salt)
                 _ = decrypt_library_backup(document, key=key)
+                self._retire_cover_names(key)
                 database.update_settings(
                     {
                         "sync_encryption_key": base64.b64encode(key).decode("ascii"),
@@ -2116,9 +2252,11 @@ class SyncManager:
                     "last_device",
                     "last_error",
                     "paused",
+                    "own_covers",
                 )
             }
         )
+        database.forget_own_covers()
         self._dropbox, self._gdrive, self._pending = None, None, None
         self._state, self._error_code = "idle", ""
         self._signin_error_message = ""

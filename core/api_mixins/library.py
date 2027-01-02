@@ -746,6 +746,8 @@ class LibraryMixin(ApiBase):
                 # A class this device hides: no remote or cached copy shows.
                 game["cover_image_path"] = ""
                 game["cover_restricted"] = True
+            if temporary_artwork_url(game.get("cover_image_path")):
+                game["cover_link_temporary"] = True
             rating = origins.get("rating")
             game["rating_site"] = (
                 ""
@@ -1216,6 +1218,9 @@ class LibraryMixin(ApiBase):
     def set_game_cover_file(
         self, game_id: object = None, path: object = ""
     ) -> dict[str, object]:
+        """Copy an image file as the game's local cover (picker and cover link field)."""
+        from core.game_covers import cover_file_problem, validate_cover_file
+
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None or database.get_game(coerced_id) is None:
             return {
@@ -1225,7 +1230,16 @@ class LibraryMixin(ApiBase):
             }
         if not isinstance(path, str) or not path.strip():
             return {"success": False, "error": msg("game.message.choose_image_file")}
-        return self._save_game_cover(coerced_id, os.path.expanduser(path))
+        source = os.path.expanduser(path.strip())
+        try:
+            _ = validate_cover_file(source)
+        except (OSError, ValueError) as exc:
+            return {
+                "success": False,
+                "error": cover_file_problem(exc),
+                "error_code": "invalid_cover_file",
+            }
+        return self._save_game_cover(coerced_id, source)
 
     def _save_game_cover(
         self, coerced_id: int, source: str | bytes
@@ -3092,7 +3106,9 @@ class LibraryMixin(ApiBase):
     ) -> dict[str, object]:
         import sqlite3
 
+        from core.cover_links import web_cover_link
         from core.database import get_game, update_game
+        from core.thread_details import BASELINE_COLUMN
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
@@ -3206,6 +3222,22 @@ class LibraryMixin(ApiBase):
                     "error_code": "invalid_user_screenshots",
                 }
 
+        cover_link = updated_fields.get("cover_image_path")
+        if cover_link is not None and BASELINE_COLUMN not in updated_fields:
+            # A path from an older wLib may stay, and a source Undo may put it back.
+            checked_link = web_cover_link(cover_link)
+            stored_link = str(stored.get("cover_image_path") or "")
+            if checked_link is not None:
+                updated_fields["cover_image_path"] = checked_link
+            elif str(cover_link).strip() == stored_link.strip():
+                del updated_fields["cover_image_path"]
+            else:
+                return {
+                    "success": False,
+                    "error": msg("game.message.cover_link_not_valid"),
+                    "error_code": "invalid_cover_link",
+                }
+
         # A user's tag edit is recorded apart from the source lists.
         updated_fields.update(user_tag_edit_fields(stored, updated_fields))
         if "f95_url" in updated_fields:
@@ -3275,7 +3307,6 @@ class LibraryMixin(ApiBase):
             "ignored_sources",
             database.SOURCE_LISTINGS_COLUMN,
         }
-        from core.thread_details import BASELINE_COLUMN
 
         before_locked = effective_locked_fields(stored)
         triggers_source_resolve = BASELINE_COLUMN not in updated_fields and (
@@ -3386,6 +3417,10 @@ class LibraryMixin(ApiBase):
             and updated_fields.get("finished_version") is None
         ):
             response["finished_version"] = applied_fields["finished_version"]
+        if "cover_image_path" in applied_fields:
+            response["cover_link_temporary"] = temporary_artwork_url(
+                applied_fields["cover_image_path"]
+            )
         self.cover_cache.wake()
         self._schedule_steam_sync()
         return response
