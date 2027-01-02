@@ -97,7 +97,7 @@ RESTORE_WAIT_ERRORS = frozenset(
 )
 STALE_CHOICE_ERROR = msg("sync.message.sync_file_changed_before_choice_applied")
 # The locations that can hold the pictures of own covers.
-COVER_LOCATIONS = frozenset({"folder", "dropbox"})
+COVER_LOCATIONS = frozenset({"folder", "dropbox", "gdrive"})
 # How long the question about own covers waits for the sizes of files that are
 # only a path, which can be on a network drive that is gone.
 COVER_SIZE_WAIT_SECONDS = 3.0
@@ -1669,7 +1669,12 @@ class SyncManager:
                     self._error_code = ""
                     self._failures = 0
                     if not push_only:
-                        self._next_full_run = time.monotonic() + FULL_SYNC_INTERVAL
+                        # Covers turned on during this run wait for a later one.
+                        self._next_full_run = (
+                            time.monotonic() + FULL_SYNC_INTERVAL
+                            if turn == self.covers.turn
+                            else 0.0
+                        )
                     if self._state != "syncing":
                         return self.status()
                     self._state = "idle"

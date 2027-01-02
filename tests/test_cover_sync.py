@@ -876,6 +876,37 @@ def test_the_switch_itself(pair: Pair) -> None:
     assert (answer["success"], answer["error_code"]) == (False, "sync_off")
 
 
+def test_the_switch_during_a_sync_waits_for_no_timer(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow sync that began before the switch must not put off the next one."""
+    a, _b, _folder = pair
+    a.share(False)
+    a.set_cover("one")
+    a.settle()
+    manager = a.manager
+    began, go_on = threading.Event(), threading.Event()
+    original = manager._run_once
+
+    def slow(*args: object, **kwargs: object) -> None:
+        began.set()
+        assert go_on.wait(20)
+        original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(manager, "_run_once", slow)
+    _ = manager.start_run()
+    assert began.wait(20)
+    assert manager.set_own_covers(True)["success"]
+    go_on.set()
+    assert manager._worker is not None
+    manager._worker.join(20)
+    assert covers_of(a)["checked"] is False
+    manager._watch_tick()
+    manager._worker.join(20)
+    assert manager.covers.wait(20)
+    assert counts(a) == (1, 0, 0, 0) and covers_of(a)["checked"] is True
+
+
 def test_received_covers_reach_the_page_and_steam(
     monkeypatch: pytest.MonkeyPatch, posted_events: list[tuple[str, object]]
 ) -> None:

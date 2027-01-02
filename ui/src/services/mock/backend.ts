@@ -2445,7 +2445,7 @@ export class MockBackend {
           : { available: true, on: false };
         // A new location starts with the switch off.
         if (["set_sync_folder", "connect_dropbox", "connect_gdrive", "disconnect_sync"].includes(method)) delete status.covers;
-        status.covers ??= { available: status.location !== "gdrive", on: false };
+        status.covers ??= { available: Boolean(status.location), on: false };
         if (method === "unlock_sync") {
           if (args[0] !== "mock-passphrase") return { ...status, success: false, error: "The file could not be decrypted.", error_code: "decrypt_failed" };
           Object.assign(status, { state: "idle", encrypted: true, last_error: "" });

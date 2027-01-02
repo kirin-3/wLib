@@ -141,10 +141,10 @@ async (page) => {
       // Own covers: the question, every state, the paths that cannot be used.
       const ownCovers = page.getByRole("checkbox", { name: "Sync your own covers", exact: true });
       const coverLines = () => page.getByTestId("sync-covers").locator("> p").allInnerTexts();
-      await setState("idle", { location: "gdrive" });
-      check(await ownCovers.count() === 0, "The cover switch must be hidden where covers cannot sync");
-      await setState("idle", { location: "dropbox" });
-      check(await ownCovers.count() === 1, "The cover switch must be there for Dropbox");
+      for (const location of ["gdrive", "dropbox"]) {
+        await setState("idle", { location });
+        check(await ownCovers.count() === 1, `The cover switch must be there for ${location}`);
+      }
       await setState("idle", { last_synced_at: "" });
       check(await ownCovers.isDisabled(), "The cover switch must wait for the first sync");
       await setState("idle");

@@ -64,7 +64,7 @@ Sync is off until you turn it on. wLib then writes one file, `wlib-library.json`
 
 - **A folder:** wLib also keeps a copy of the previous version there. The program that syncs the folder, such as Syncthing, handles the files under its own privacy policy.
 - **Dropbox:** wLib asks for access only to its own app folder, `/Apps/wLib`. It cannot see any other files in your Dropbox. Data goes directly to Dropbox, under [Dropbox's privacy policy](https://www.dropbox.com/privacy).
-- **Google Drive:** wLib asks for one Google permission, access to its own hidden app data folder in your Drive (the `drive.appdata` scope), and reads and writes only that file there. wLib cannot see or change any other file in your Drive, and the file does not appear in My Drive. Data goes directly between your computer and Google, under [Google's privacy policy](https://policies.google.com/privacy). wLib's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. wLib uses that access only to sync your library, does not transfer it to anyone, and does not use it for advertising.
+- **Google Drive:** wLib asks for one Google permission, access to its own hidden app data folder in your Drive (the `drive.appdata` scope), and reads and writes only that file there, and your own covers if you turn them on. wLib cannot see or change any other file in your Drive, and these files do not appear in My Drive. Data goes directly between your computer and Google, under [Google's privacy policy](https://policies.google.com/privacy). wLib's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. wLib uses that access only to sync your library, does not transfer it to anyone, and does not use it for advertising.
 
 **In the file:**
 
@@ -75,13 +75,13 @@ Sync is off until you turn it on. wLib then writes one file, `wlib-library.json`
 
 **Not in the file:** file paths, launch commands, sign-ins, passwords, save backups, cover files and PDFs.
 
-**Your own covers.** With a folder or Dropbox, you can turn on **Sync your own covers**. wLib then also puts the covers you picked from your own files there. Without a passphrase, anyone who can open that place can see them. wLib deletes a replaced cover there after 30 days.
+**Your own covers.** If you turn on **Sync your own covers**, wLib also puts the covers you picked from your own files there. Without a passphrase, anyone who can open that place can see them. wLib deletes a replaced cover there after 30 days.
 
 **Encryption.** You can protect the file and your covers with a passphrase. wLib then encrypts them before they leave your computer. wLib cannot recover a forgotten passphrase.
 
 **Credentials.** The Dropbox or Google token and the encryption key are stored only in wLib's local database on your computer. A token is sent only to Dropbox or Google. Signing in to Google also shows wLib your Google account email address, which it displays in the sync settings and does not send anywhere.
 
-**Disconnecting.** Use **Disconnect** in wLib's sync settings, or remove wLib in your Dropbox or Google account. Disconnecting in wLib deletes the token from your computer and asks Dropbox or Google to revoke it. The sync file and your covers (the `wlib-covers` folder) stay until you delete them.
+**Disconnecting.** Use **Disconnect** in wLib's sync settings, or remove wLib in your Dropbox or Google account. Disconnecting in wLib deletes the token from your computer and asks Dropbox or Google to revoke it. The sync file and your covers (the `wlib-covers` folder) stay until you delete them. In Google Drive, delete wLib's hidden app data.
 
 ## Delete your data
 

@@ -171,6 +171,11 @@ def connected(library: Path) -> SyncManager:
     return manager
 
 
+def synced(manager: SyncManager) -> bool:
+    """Run a sync, and wait for the covers: their thread reads this library too."""
+    return manager.run()["state"] == "idle" and manager.covers.wait(20)
+
+
 def picture(folder: Path, content: bytes = PNG) -> str:
     file = folder / "picked.png"
     _ = file.write_bytes(content)
@@ -324,13 +329,13 @@ def test_setting_replacing_and_removing_a_cover_is_a_change_for_sync(
     assert first.changed_at >= started and connected.local_changed()
     assert raw("cover_local_sha256") == first.sha256
 
-    assert connected.run()["state"] == "idle" and not connected.local_changed()
+    assert synced(connected) and not connected.local_changed()
     _ = game_covers.set_cover(game_id(), picture(library, PNG + b"2"))
     second = known()
     assert second is not None and second.sha256 != first.sha256
     assert second.changed_at > first.changed_at and connected.local_changed()
 
-    assert connected.run()["state"] == "idle"
+    assert synced(connected)
     game_covers.clear_cover(game_id())
     third = known()
     assert third is not None and third.sha256 == ""
@@ -338,7 +343,7 @@ def test_setting_replacing_and_removing_a_cover_is_a_change_for_sync(
     assert raw("cover_local_sha256") == ""
 
     # Nothing left to remove: no new choice.
-    assert connected.run()["state"] == "idle"
+    assert synced(connected)
     game_covers.clear_cover(game_id())
     assert known() == third and not connected.local_changed()
 
@@ -360,7 +365,7 @@ def test_with_the_switch_off_a_cover_changes_nothing_for_sync(
 ) -> None:
     database.update_setting(database.SYNC_OWN_COVERS_SETTING, "")
     put(cover())
-    assert connected.run()["state"] == "idle"
+    assert synced(connected)
     _ = game_covers.set_cover(game_id(), picture(library))
     game_covers.clear_cover(game_id())
     assert known() == cover() and not connected.local_changed()
@@ -375,7 +380,7 @@ def test_a_returned_cover_is_no_new_choice_and_keeps_its_time(
 ) -> None:
     name = game_covers.set_cover(game_id(), picture(library))
     os.utime(game_covers.covers_dir() / name, (1_700_000_000, 1_700_000_000))
-    assert connected.run()["state"] == "idle"
+    assert synced(connected)
     before, uid, move = known(), raw("sync_uid"), os.replace
 
     def replace(source: str | Path, target: str | Path) -> None:
